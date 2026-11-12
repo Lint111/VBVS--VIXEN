@@ -5,6 +5,7 @@
 
 #include "Core/NodeLogging.h"
 #include "Core/NodeRegistration.h"
+#include "Settings/RenderSettings.h"
 #include "Core/RenderGraph.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "VulkanDevice.h"
@@ -48,32 +49,17 @@ bool PhotonCellParamsConfigNode::EnvironmentFlag(const char* name) {
 }
 
 bool PhotonCellParamsConfigNode::FeatureEnabled() {
-    return EnvironmentFlag("VIXEN_PHOTON_CELLS");
+    return ActiveRenderSettings().photon_gi_settings.enabled != 0u;
 }
 
 PhotonCellConfiguration PhotonCellParamsConfigNode::ReadConfiguration() {
     PhotonCellConfiguration configuration;
-    if (const char* raw = std::getenv("VIXEN_PHOTON_CELL_SIZE")) {
-        const float value = std::strtof(raw, nullptr);
-        if (std::isfinite(value) && value > 0.0f) configuration.cellSize0 = value;
-    }
-    if (const char* raw = std::getenv("VIXEN_PHOTON_CELL_ALPHA")) {
-        const float value = std::strtof(raw, nullptr);
-        if (std::isfinite(value)) configuration.temporalAlpha =
-            std::clamp(value, 0.0f, 1.0f);
-    }
-    if (const char* raw = std::getenv("VIXEN_PHOTON_CELL_MAX_AGE")) {
-        char* end = nullptr;
-        const unsigned long value = std::strtoul(raw, &end, 10);
-        if (end != raw && value > 0ul) {
-            configuration.maxAge = static_cast<uint32_t>(std::min<unsigned long>(
-                value, Vixen::SVO::PhotonCells::kHalfGenerationRange));
-        }
-    }
-    if (const char* raw = std::getenv("VIXEN_PHOTON_RADIANCE_CLAMP")) {
-        const float value = std::strtof(raw, nullptr);
-        if (std::isfinite(value) && value > 0.0f) configuration.radianceClamp = value;
-    }
+    const auto& photon = ActiveRenderSettings().photon_gi_settings;
+    configuration.cellSize0 = photon.cell_size;
+    configuration.temporalAlpha = photon.temporal_alpha;
+    configuration.maxAge = photon.max_age;
+    configuration.radianceClamp = photon.radiance_clamp;
+    // Diagnostics stay environment controls (R491.3).
     if (const char* raw = std::getenv("VIXEN_PHOTON_CELLS_DIAG_FRAME")) {
         char* end = nullptr;
         const unsigned long long value = std::strtoull(raw, &end, 10);

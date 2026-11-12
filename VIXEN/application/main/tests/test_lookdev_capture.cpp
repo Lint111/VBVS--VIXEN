@@ -1,4 +1,6 @@
 #include "VulkanGraphApplication.h"
+#include "Settings/RenderSettings.h"
+#include <iostream>
 #include "FrameTrace.h"
 #include "graph/LookdevSceneDefinition.h"
 #include "Nodes/CameraNode.h"
@@ -2604,6 +2606,17 @@ TEST(LookdevCapture, RendersSdfFilterNonText) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // R859: a capture refuses a settings record it cannot fully resolve (strict), so the image always
+    // names the settings it was rendered with.
+    {
+        std::string settingsError;
+        if (!Vixen::RenderGraph::ConsumeRenderSettingsArgument(argc, argv, /*strict=*/true, settingsError)) {
+            std::cerr << settingsError << std::endl;
+            return 2;
+        }
+        std::cout << "[lookdev] render settings hash "
+                  << Vixen::RenderGraph::RenderSettingsHash(Vixen::RenderGraph::ActiveRenderSettings()) << std::endl;
+    }
     int forwardedArgc = 1;
     for (int index = 1; index < argc; ++index) {
         const std::string argument(argv[index]);

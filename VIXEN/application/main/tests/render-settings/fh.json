@@ -1,0 +1,1 @@
+{"formatVersion":1,"settings":{"accumulation_settings":{"enabled":1,"reprojection":1},"hit_accumulation_settings":{"enabled":1,"resolve":1},"photon_gi_settings":{"cell_size":0.25,"enabled":1},"probe_gi_settings":{"amortization_factor":2,"enabled":1,"rays_per_probe":128},"shading_sampling_settings":{"enabled":1,"spatial_count":8}}}

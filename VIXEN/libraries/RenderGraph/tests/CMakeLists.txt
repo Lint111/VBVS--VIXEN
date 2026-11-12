@@ -1050,6 +1050,16 @@ set_target_properties(test_node_self_registration PROPERTIES FOLDER "Tests/Rende
 vixen_gtest_discover_tests(RenderGraph test_node_self_registration)
 
 # ===========================================================================
+# Render settings store (R859 / QC2): defaults, fixture records, strict refusal. No GPU.
+# ===========================================================================
+add_executable(test_render_settings test_render_settings.cpp)
+target_link_libraries(test_render_settings PRIVATE GTest::gtest_main RenderGraph)
+target_compile_definitions(test_render_settings PRIVATE
+    RENDER_SETTINGS_FIXTURE_DIR="${VIXEN_ROOT}/application/main/tests/render-settings")
+set_target_properties(test_render_settings PROPERTIES FOLDER "Tests/RenderGraph Tests")
+vixen_gtest_discover_tests(RenderGraph test_render_settings)
+
+# ===========================================================================
 # Photon cell node pluggability witness (C0/C1)
 # ===========================================================================
 # The test instantiates every photon node type without VulkanGraphApplication

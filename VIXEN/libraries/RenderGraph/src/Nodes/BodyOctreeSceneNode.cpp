@@ -1,4 +1,5 @@
 #include "Nodes/BodyOctreeSceneNode.h"
+#include "Settings/RenderSettings.h"
 #include "Core/NodeRegistration.h"  // M3: VIXEN_REGISTER_NODE self-registration
 #include "Core/RenderGraph.h"
 #include "Core/NodeLogging.h"
@@ -94,17 +95,11 @@ bool envFlagEnabled(const char* name) {
 enum class RtLightingMode { Auto, Off, Force };
 
 RtLightingMode ParseRtLightingMode() {
-    const char* raw = std::getenv("VIXEN_RT_LIGHTING");
-    if (raw == nullptr) return RtLightingMode::Auto;
-    std::string value(raw);
-    value.erase(std::remove_if(value.begin(), value.end(),
-                               [](unsigned char c) { return std::isspace(c); }), value.end());
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (value.empty() || value == "auto") return RtLightingMode::Auto;
-    if (value == "off") return RtLightingMode::Off;
-    if (value == "force") return RtLightingMode::Force;
-    throw std::runtime_error("VIXEN_RT_LIGHTING must be one of auto, off, or force");
+    switch (ActiveRenderSettings().render_path_settings.rt_lighting) {
+        case 1u: return RtLightingMode::Off;
+        case 2u: return RtLightingMode::Force;
+        default: return RtLightingMode::Auto;
+    }
 }
 
 // Map a body kind index [0,kKindCount) to a material id in the default palette
@@ -2789,7 +2784,7 @@ void BodyOctreeSceneNode::EnsureRtQueryTlasBuilt(VulkanDevice* device) {
         [&] {
             if (rtLightingMode == RtLightingMode::Force) {
                 throw std::runtime_error(
-                    "VIXEN_RT_LIGHTING=force requested, but CapabilityGraph has no RayQueryLighting capability");
+                    "render_path_settings.rt_lighting=force requested, but CapabilityGraph has no RayQueryLighting capability");
             }
             static bool warnedOnce = false;
             if (!warnedOnce) {

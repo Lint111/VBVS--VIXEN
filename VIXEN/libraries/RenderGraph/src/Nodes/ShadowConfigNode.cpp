@@ -3,6 +3,7 @@
 
 #include "Nodes/ShadowConfigNode.h"
 #include "Core/NodeRegistration.h"
+#include "Settings/RenderSettings.h"
 #include "Core/RenderGraph.h"
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
@@ -34,23 +35,23 @@ Vixen::Gpu::ShadowConfig MakeDefaultShadowConfig() {
     cfg.maxShadowDistance = 1000.0f;          // whole-scene reach (world units)
     cfg.biasEpsilon       = 0.01f;            // self-intersection guard
 
-    // M4 gate lever: VIXEN_SHADOW_CONFIG_ENABLED=0 forces the disable path so the live
-    // gate can capture both the shadows-on render and the byte-identity-vs-M3-baseline
-    // disabled render from the SAME binary, no rebuild — mirrors the
-    // VIXEN_TIER_CROSSING_LOD_COEF_OVERRIDE demo-knob convention (BuildRenderGraph.cpp).
-    if (const char* enabledEnv = std::getenv("VIXEN_SHADOW_CONFIG_ENABLED")) {
-        cfg.enabled = (enabledEnv[0] == '0') ? 0u : 1u;
-    }
-    // Diagnostic capture control for separating shadow-origin acne from
-    // stored-SDF sampling. Normal scenes continue to use the authored default.
-    if (const char* biasEnv = std::getenv("VIXEN_SHADOW_CONFIG_BIAS_EPSILON")) {
-        char* parseEnd = nullptr;
-        const float parsedBias = std::strtof(biasEnv, &parseEnd);
-        if (parseEnd != biasEnv && *parseEnd == '\0' &&
-            std::isfinite(parsedBias) && parsedBias >= 0.0f) {
-            cfg.biasEpsilon = parsedBias;
+    // R859: the enable switch and the ray count come from the render settings (shadow_settings).
+    const auto& shadow = ActiveRenderSettings().shadow_settings;
+    cfg.enabled      = shadow.enabled;
+    cfg.raysPerLight = shadow.rays_per_light;
+    // Diagnostic capture control for separating shadow-origin acne from stored-SDF sampling
+    // (an environment diagnostic, R491.3). Read once: this runs every frame.
+    static const float kBiasOverride = [] {
+        if (const char* biasEnv = std::getenv("VIXEN_SHADOW_CONFIG_BIAS_EPSILON")) {
+            char* parseEnd = nullptr;
+            const float parsedBias = std::strtof(biasEnv, &parseEnd);
+            if (parseEnd != biasEnv && *parseEnd == '\0' && std::isfinite(parsedBias) && parsedBias >= 0.0f) {
+                return parsedBias;
+            }
         }
-    }
+        return -1.0f;
+    }();
+    if (kBiasOverride >= 0.0f) cfg.biasEpsilon = kBiasOverride;
     return cfg;
 }
 

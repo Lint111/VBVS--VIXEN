@@ -11,6 +11,7 @@
 
 #include "Nodes/AccumulationConfigNode.h"
 #include "Core/NodeRegistration.h"
+#include "Settings/RenderSettings.h"
 #include "Core/RenderGraph.h"
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
@@ -31,49 +32,22 @@ const uint32_t AccumulationConfigNode::kRingSize = FrameSyncNodeConfig::MAX_FRAM
 
 namespace {
 
-// Default content: DISABLED unless VIXEN_ACCUMULATION_ENABLED=1 (unchanged M1 gate
-// lever). When enabled, M2's default behavior is: alpha=0 (sentinel for the converging
-// 1/N mode -- BodyInstanceRayMarch.comp's accumulate seam), maxFrames caps that
-// convergence, resetOnMotion=1 (hard-reset the frame counter to 1 on any camera motion,
-// giving zero ghosting by construction -- see AccumulationConfigNode::ExecuteImpl).
-// Sampled Lighting Inc2 M4: VIXEN_ACCUMULATION_REPROJECT=1 flips reprojectionEnabled on
-// (opt-in, off by default so M1-M3 gates reproduce unchanged) -- the shader then reprojects
-// +validates per-pixel instead of this node hard-resetting the whole frame on motion.
+// Default content comes from the render settings (accumulation_settings): disabled, converging 1/N
+// mode (alpha 0), a 256-frame cap, hard reset on camera motion, no reprojection. The restir gate demo
+// scene (an environment diagnostic) needs its temporal reservoir reuse to fire every frame, which is
+// gated on reprojection, so it implies accumulation and reprojection on unless the record sets them.
 Vixen::Gpu::AccumulationConfig MakeDefaultAccumulationConfig() {
+    const auto& accumulation = ActiveRenderSettings().accumulation_settings;
     Vixen::Gpu::AccumulationConfig cfg{};
-    cfg.enabled             = 0u;      // disabled by default -- pure passthrough gate
-    cfg.alpha               = 0.0f;    // sentinel: converging 1/N mode (the M2 default)
-    cfg.maxFrames           = 256u;    // convergence cap
-    cfg.resetOnMotion       = 1u;      // M2 default: hard reset on camera motion (no ghosting)
-    cfg.reprojectionEnabled = 0u;      // M4 default OFF: M1-M3 behavior unchanged
-
-    // Gate lever: VIXEN_ACCUMULATION_ENABLED=1 forces the enable path so a live gate can
-    // capture both the disabled (byte-identical-to-Inc1) and enabled renders from the SAME
-    // binary, no rebuild -- mirrors ShadowConfigNode's own VIXEN_SHADOW_CONFIG_ENABLED A/B
-    // convention.
-    if (const char* enabledEnv = std::getenv("VIXEN_ACCUMULATION_ENABLED")) {
-        cfg.enabled = (enabledEnv[0] == '1') ? 1u : 0u;
-    }
-
-    // Gate lever: VIXEN_ACCUMULATION_REPROJECT=1 turns on M4's per-pixel reprojection mode
-    // (implies continuing to accumulate through camera motion instead of M2's hard reset --
-    // see ExecuteImpl's use of cfg.reprojectionEnabled below).
-    if (const char* reprojectEnv = std::getenv("VIXEN_ACCUMULATION_REPROJECT")) {
-        cfg.reprojectionEnabled = (reprojectEnv[0] == '1') ? 1u : 0u;
-    }
-
-    // Sampled Lighting Inc3 M4: the equal-error-vs-brute-force live gate demo scene
-    // (VIXEN_RESTIR_GATE_DEMO) needs its OWN temporal reservoir reuse (DirectLighting.comp's
-    // RIS+Combine block) to actually fire every frame -- that block is itself gated on
-    // accumulationConfig.reprojectionEnabled (reusing the M2 worldPos/depth reproject
-    // infrastructure), so without this, the demo's reservoir never accumulates past a single
-    // frame's M=8 candidates and the readback measures high-variance single-frame noise
-    // instead of the converged multi-frame estimate the gate's own kReadbackTick design
-    // assumes. Explicit overrides (VIXEN_ACCUMULATION_ENABLED/_REPROJECT, above) still win if
-    // set, matching every other VIXEN_*_DEMO block's "explicit override wins" convention.
-    if (std::getenv("VIXEN_RESTIR_GATE_DEMO")) {
-        if (!std::getenv("VIXEN_ACCUMULATION_ENABLED"))  cfg.enabled = 1u;
-        if (!std::getenv("VIXEN_ACCUMULATION_REPROJECT")) cfg.reprojectionEnabled = 1u;
+    cfg.enabled             = accumulation.enabled;
+    cfg.alpha               = accumulation.alpha;
+    cfg.maxFrames           = accumulation.max_frames;
+    cfg.resetOnMotion       = accumulation.reset_on_motion;
+    cfg.reprojectionEnabled = accumulation.reprojection;
+    static const bool kGateDemo = std::getenv("VIXEN_RESTIR_GATE_DEMO") != nullptr;
+    if (kGateDemo) {
+        if (!RenderSettingAssigned("accumulation_settings", "enabled")) cfg.enabled = 1u;
+        if (!RenderSettingAssigned("accumulation_settings", "reprojection")) cfg.reprojectionEnabled = 1u;
     }
     return cfg;
 }

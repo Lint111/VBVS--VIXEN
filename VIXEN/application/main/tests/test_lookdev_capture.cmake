@@ -344,7 +344,7 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
             ENVIRONMENT
                 "${_lookdev_test_environment};VIXEN_WINDOW_WIDTH=1920;VIXEN_WINDOW_HEIGHT=1080;VIXEN_GLYPHSDF_SCENE=1;VIXEN_GLYPHSDF_COMPARE=1;VIXEN_GLYPHSDF_VARIANT=latin-carved;VIXEN_GLYPHSDF_BAKE_RESOLUTION=${_resolution};VIXEN_LOOKDEV_CAPTURE_FRAMES=1;VIXEN_LOOKDEV_CAPTURE_BUDGET_MS=900000;VIXEN_LOOKDEV_CAPTURE_DIR=${_glyphsdf_compare_dir};VIXEN_PERF_CSV=${_glyphsdf_compare_dir}/native-perf.csv"
             ENVIRONMENT_MODIFICATION
-                "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_DDGI_CORNELL_MIXED_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_SHADOW_CONFIG_ENABLED=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
+                "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_DDGI_CORNELL_MIXED_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
         list(APPEND _glyphsdf_capture_tests "${_glyphsdf_compare_test}")
 
         set(_glyphsdf_yaw_test "Application.LookdevCapture.GlyphSdf.AnalyticVsVoxel${_resolution}.Yaw30")
@@ -357,7 +357,7 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
             ENVIRONMENT
                 "${_lookdev_test_environment};VIXEN_WINDOW_WIDTH=1920;VIXEN_WINDOW_HEIGHT=1080;VIXEN_GLYPHSDF_SCENE=1;VIXEN_GLYPHSDF_COMPARE=1;VIXEN_GLYPHSDF_VARIANT=latin-carved;VIXEN_GLYPHSDF_BAKE_RESOLUTION=${_resolution};VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_GLYPHSDF_CAPTURE_YAW_DEGREES=30;VIXEN_LOOKDEV_CAPTURE_FRAMES=1;VIXEN_LOOKDEV_CAPTURE_BUDGET_MS=900000;VIXEN_LOOKDEV_CAPTURE_DIR=${_glyphsdf_yaw_dir};VIXEN_PERF_CSV=${_glyphsdf_yaw_dir}/native-perf.csv"
             ENVIRONMENT_MODIFICATION
-                "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_DDGI_CORNELL_MIXED_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_SHADOW_CONFIG_ENABLED=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
+                "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_DDGI_CORNELL_MIXED_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
         list(APPEND _glyphsdf_capture_tests "${_glyphsdf_yaw_test}")
     endforeach()
 
@@ -385,7 +385,7 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
                 ENVIRONMENT
                     "${_lookdev_test_environment};VIXEN_WINDOW_WIDTH=1920;VIXEN_WINDOW_HEIGHT=1080;VIXEN_SDF_FILTER_NON_TEXT=1;VIXEN_SDF_FILTER_NON_TEXT_RESOLUTION=${_resolution};VIXEN_GLYPHSDF_CAPTURE_YAW_DEGREES=${_yaw};VIXEN_LOOKDEV_CAPTURE_STATE=midday;VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_LOOKDEV_CAPTURE_FRAMES=1;VIXEN_LOOKDEV_CAPTURE_BUDGET_MS=900000;VIXEN_LOOKDEV_CAPTURE_DIR=${_sdf_filter_nontext_dir};VIXEN_PERF_CSV=${_sdf_filter_nontext_dir}/native-perf.csv"
                 ENVIRONMENT_MODIFICATION
-                    "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_DDGI_CORNELL_MIXED_DEMO=unset:;VIXEN_GLYPHSDF_SCENE=unset:;VIXEN_GLYPHSDF_COMPARE=unset:;VIXEN_BRICKMAP_SCENE=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_SHADOW_CONFIG_ENABLED=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
+                    "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_DDGI_CORNELL_MIXED_DEMO=unset:;VIXEN_GLYPHSDF_SCENE=unset:;VIXEN_GLYPHSDF_COMPARE=unset:;VIXEN_BRICKMAP_SCENE=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
             list(APPEND _glyphsdf_capture_tests "${_sdf_filter_nontext_test}")
         endforeach()
     endforeach()
@@ -396,9 +396,11 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
     set(_stored_sdf_isolation_tests)
     foreach(_diagnostic IN ITEMS ShadowOff ShadowBiasOneVoxel StoredNormals SlowTrilinear ExtraApron)
         set(_diagnostic_test "Application.LookdevCapture.StoredSdf.Isolation.${_diagnostic}")
+        set(_diagnostic_settings_args)
         set(_diagnostic_dir "${_glyphsdf_capture_dir}/isolation-${_diagnostic}")
         if(_diagnostic STREQUAL "ShadowOff")
-            set(_diagnostic_override "VIXEN_SHADOW_CONFIG_ENABLED=set:0")
+            set(_diagnostic_override "")
+            set(_diagnostic_settings_args "--render-settings=${CMAKE_CURRENT_LIST_DIR}/render-settings/shadow-off.json")
         elseif(_diagnostic STREQUAL "ShadowBiasOneVoxel")
             set(_diagnostic_override "VIXEN_SHADOW_CONFIG_BIAS_EPSILON=set:0.15")
         elseif(_diagnostic STREQUAL "StoredNormals")
@@ -409,14 +411,14 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
             set(_diagnostic_override "VIXEN_SDF_FILTER_NON_TEXT_EXTRA_APRON=set:1")
         endif()
         _vixen_lookdev_add_exe_test("${_diagnostic_test}"
-                    "--gtest_filter=LookdevCapture.RendersSdfFilterNonText")
+                    "--gtest_filter=LookdevCapture.RendersSdfFilterNonText" ${_diagnostic_settings_args})
         set_tests_properties("${_diagnostic_test}" PROPERTIES
             LABELS "Application;StoredSdfIsolation${_diagnostic}"
             TIMEOUT 1800
             ENVIRONMENT
                 "${_lookdev_test_environment};VIXEN_WINDOW_WIDTH=1920;VIXEN_WINDOW_HEIGHT=1080;VIXEN_SDF_FILTER_NON_TEXT=1;VIXEN_SDF_FILTER_NON_TEXT_RESOLUTION=128;VIXEN_GLYPHSDF_CAPTURE_YAW_DEGREES=0;VIXEN_LOOKDEV_CAPTURE_STATE=midday;VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_LOOKDEV_CAPTURE_FRAMES=1;VIXEN_LOOKDEV_CAPTURE_BUDGET_MS=900000;VIXEN_LOOKDEV_CAPTURE_DIR=${_diagnostic_dir};VIXEN_PERF_CSV=${_diagnostic_dir}/native-perf.csv"
             ENVIRONMENT_MODIFICATION
-                "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_GLYPHSDF_SCENE=unset:;VIXEN_GLYPHSDF_COMPARE=unset:;VIXEN_BRICKMAP_SCENE=unset:;VIXEN_SDF_FILTER_NON_TEXT_EXTRA_APRON=unset:;VIXEN_SDF_FORCE_SLOW_TRILINEAR=unset:;VIXEN_SHELL_NORMALS=unset:;VIXEN_SHADOW_CONFIG_ENABLED=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:;${_diagnostic_override}")
+                "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_GLYPHSDF_SCENE=unset:;VIXEN_GLYPHSDF_COMPARE=unset:;VIXEN_BRICKMAP_SCENE=unset:;VIXEN_SDF_FILTER_NON_TEXT_EXTRA_APRON=unset:;VIXEN_SDF_FORCE_SLOW_TRILINEAR=unset:;VIXEN_SHELL_NORMALS=unset:;VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:;${_diagnostic_override}")
         list(APPEND _stored_sdf_isolation_tests "${_diagnostic_test}")
     endforeach()
     vixen_lock_gpu_tests(TESTS ${_glyphsdf_capture_tests} ${_stored_sdf_isolation_tests})
@@ -549,10 +551,10 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
             continue()
         endif()
         get_test_property("${_test}" ENVIRONMENT_MODIFICATION _test_environment_modification)
-        if("${_test_environment_modification}" MATCHES "VIXEN_SHADOW_CONFIG_ENABLED")
+        if("${_test_environment_modification}" MATCHES "VIXEN_SHADOW_CONFIG_BIAS_EPSILON")
             continue()
         endif()
         set_property(TEST "${_test}" APPEND PROPERTY ENVIRONMENT_MODIFICATION
-            "VIXEN_SHADOW_CONFIG_ENABLED=unset:" "VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
+            "VIXEN_SHADOW_CONFIG_BIAS_EPSILON=unset:")
     endforeach()
 endif()

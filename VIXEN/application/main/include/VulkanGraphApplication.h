@@ -525,18 +525,22 @@ private:
     // serializes same-HitRecord passes — ordering inherited, zero graph changes).
     bool bucketedShadeEnabled_ = false;
     std::unordered_map<uint32_t, SpecializedRecipePipeline> bucketShadePipelineCache_;
-    // W3b (wavefront epoch, VIXEN_HIT_ACCUM opt-in): the (recipeId, cell@mip)
+    // W3b (wavefront epoch, hit_accumulation_settings.enabled opt-in): the (recipeId, cell@mip)
     // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
     // kHitAccumTableCapacity (sync comment there; the diag readback's occupancy
     // scan catches a mismatch loudly, not silently). Entry stride = 12 words.
     static constexpr uint32_t kHitAccumTableCapacity   = 65536u;
     static constexpr uint32_t kHitAccumEntryBytes      = 56u;  // 14 words (two-word key rev 2 + W3c-2 repInstIdx)
     static constexpr float    kHitAccumDetailSize0     = 0.5f;  // engagement threshold (world units at mip 0)
+    // R859: the render settings revision the current graph was built from. A later apply of a settings
+    // record (Vixen::RenderGraph::ApplyRenderSettingsRecord) is picked up at the next frame boundary
+    // (PreTick) by rebuilding the graph, the same teardown/rebuild Prepare() uses for a provider retry.
+    uint64_t builtRenderSettingsRevision_ = 0;
     bool hitAccumEnabled_ = false;
-    bool hitAccumResolveEnabled_ = false;      // W3c-2: VIXEN_HIT_ACCUM_RESOLVE (requires VIXEN_HIT_ACCUM)
+    bool hitAccumResolveEnabled_ = false;      // W3c-2: hit_accumulation_settings.resolve (requires hit_accumulation_settings.enabled)
     float hitAccumDetailSize0_ = kHitAccumDetailSize0;  // resolved (env-overridable) engagement threshold
-    float hitAccumTemporalAlpha_ = 0.25f;      // W3c-3: cell-radiance EMA alpha (VIXEN_HIT_ACCUM_TEMPORAL; 1 = off)
-    bool hitAccumLeanEnabled_ = false;         // W-LEAN L1: VIXEN_HIT_ACCUM_LEAN (requires RESOLVE) — skip per-pixel traces for w==1 pixels
+    float hitAccumTemporalAlpha_ = 0.25f;      // W3c-3: cell-radiance EMA alpha (hit_accumulation_settings.temporal_alpha; 1 = off)
+    bool hitAccumLeanEnabled_ = false;         // W-LEAN L1: hit_accumulation_settings.lean (requires RESOLVE) — skip per-pixel traces for w==1 pixels
     NodeHandle hitAccumParamsBuffer_{};        // 48-byte host-written per-frame params (epoch/cone/detail/camera; W3c-1)
     NodeHandle hitAccumCellRadianceBuffer_{};  // W3c-2: vec4 per table slot (the cell shade's output)
     uint32_t hitAccumFrameEpoch_ = 0;

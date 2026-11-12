@@ -4,7 +4,6 @@ REM run_baked.bat but writes to its own subdir so ON/OFF captures don't clobber
 REM each other, and does NOT set VIXEN_OCCUPANCY_JSON (irrelevant to this A/B).
 for %%I in ("%~dp0..") do set VIXEN_ROOT=%%~fI
 set VIXEN_DDGI_CORNELL_BAKED_DEMO=1
-set VIXEN_SHADOW_CONFIG_ENABLED=1
 set VIXEN_PERF_CSV=%VIXEN_ROOT%\temp_bench\baked_shadow_on\perf.csv
 set VIXEN_HUD_CAPTURE_FRAMES=150
 set VIXEN_HUD_CAPTURE_DIR=%VIXEN_ROOT%\temp_bench\baked_shadow_on
