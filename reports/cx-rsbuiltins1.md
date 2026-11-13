@@ -43,6 +43,21 @@ The pinned provider's `--render-systems` module supplies stable vocabulary indic
 | RenderGraph CPU/GPU suites | NOT RUN for L3 | no generated shade plan exists |
 | Shade timing before/after | NOT RUN | no before/after implementation exists |
 
+### Look-dev parity matrix
+
+The required native comparison is against the current SDI shade pass, within the `[Relaxed]` tolerance. No generated L3 system exists in this lane, so every capture is intentionally **NOT RUN**.
+
+| Look-dev state | `core:shade-unlit` | `core:shade-cel` | `core:shade-lambert-ggx` |
+|---|---|---|---|
+| `midday` | NOT RUN | NOT RUN | NOT RUN |
+| `overcast` | NOT RUN | NOT RUN | NOT RUN |
+| `late-afternoon` | NOT RUN | NOT RUN | NOT RUN |
+| `night-service` | NOT RUN | NOT RUN | NOT RUN |
+
+### Shade-pass timing
+
+No before/after timing was collected because the L3 systems were not implemented. The existing design evidence records a 1080p SDI shade-pass reference of **1.35 ms**; an after measurement must be taken once the generated dispatch is available.
+
 ## RECOVERY RECORD
 
 - `tools/vixen-native.sh prepare` was run through the queue and succeeded; it provisioned the missing pinned Ninja 1.13.1 tool into the lane-local native cache.
