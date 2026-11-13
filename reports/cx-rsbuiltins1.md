@@ -36,7 +36,7 @@ The pinned provider's `--render-systems` module supplies stable vocabulary indic
 | Visual pre-edit references | viewed | C16, S55, and three lighting iteration refs |
 | WSL configure after pin | PASS | queued `cx-rsbuiltins1:configure-pin-wsl`, build tree `build/wsl` |
 | VIXEN codegen after pin migration | PASS: 39/39 checks | queued `cx-rsbuiltins1:render-pin-codegen-check4` |
-| Native unchanged-tree baseline build | RUNNING at report checkpoint; no red observed | queued `cx-rsbuiltins1:baseline-build`, base `c27282c48db6`, native log `.tmp/vixen-native/rsbuiltins1-build-20261113-230305.log` |
+| Native unchanged-tree baseline build | PASS: 1369/1369 actions, exit 0 | queued `cx-rsbuiltins1:baseline-build`, base `c27282c48db6`, native log `.tmp/vixen-native/rsbuiltins1-build-20261113-230305.log` |
 | Cel/GGX native four-state parity | NOT RUN — no L3 implementation | required native capture scope cannot be validly exercised |
 | Unlit full-screen sanity | NOT RUN — no L3 implementation | same |
 | CPU span == GPU fixture | NOT RUN — output channel lowering is missing | same |
@@ -49,6 +49,7 @@ The pinned provider's `--render-systems` module supplies stable vocabulary indic
 - The first queued codegen check exited 2 because `build/wsl/build.ninja` did not exist. The documented `cmake --preset vixen-wsl` configure was then run through the queue and succeeded with the required kernel SHA.
 - The first pinned codegen check then failed at `VIXEN/codegen/RecipeOpDeclarations.cs(24)` because `DeclarePosition` was redeclared against the kernel-owned opcode. The overlay was removed from the CodegenTool inputs.
 - The next check reported stale generated `SdfOpCodes.g.h`; the documented `recipe_opcode_mirror_regen` target was run through the queue, then the full 39-check gate passed.
+- The unchanged-tree native baseline then completed all 1369 actions successfully (exit 0); this validates the pre-L3 build only and does not change the missing output-channel contract.
 
 ## CONSOLIDATION ISSUES (non-facade deltas this lane needed)
 
