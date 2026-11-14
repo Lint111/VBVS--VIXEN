@@ -391,6 +391,13 @@ void MultiDispatchNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         if (timelineSem != VK_NULL_HANDLE) {
             const FrameSyncSchedule& sched = GetOwningGraph()->GetFrameSyncSchedule();
             if (const SubmitGroup* grp = FindGroupForNode(sched, this)) {
+                for (uint32_t idx : grp->waitEdges) {
+                    VkSemaphoreSubmitInfo twait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+                    twait.semaphore = timelineSem;
+                    twait.value     = sched.edges[idx].timelineOffset + frameBase;
+                    twait.stageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+                    waits.push_back(twait);
+                }
                 std::set<uint64_t> distinctSignalValues;
                 for (uint32_t idx : grp->signalEdges) {
                     distinctSignalValues.insert(sched.edges[idx].timelineOffset + frameBase);
@@ -445,6 +452,9 @@ void MultiDispatchNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     // Output command buffer
     ctx.Out(MultiDispatchNodeConfig::COMMAND_BUFFER, cmdBuffer);
     ctx.Out(MultiDispatchNodeConfig::COMMAND_BUFFERS, recorded);
+    // The offscreen producer has no binary present handoff. The connected output still
+    // establishes the graph edge, while the frame-sync timeline carries GPU ordering.
+    ctx.Out(MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORE, VK_NULL_HANDLE);
     ctx.Out(MultiDispatchNodeConfig::VULKAN_DEVICE_OUT, vulkanDevice_);
 
     // Log stats periodically (Sprint 6.1: Task #314 - Enhanced with per-group stats)

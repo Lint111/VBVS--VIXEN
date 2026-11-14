@@ -6088,7 +6088,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         // order two stages). The chain wave → cell_shade → SRS pins: the cell
         // shade sees THIS frame's epoch-stamped table, and the shade's fold
         // reads THIS frame's cell radiance.
-        batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(renderSystemDispatch, MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       hitAccumCellShadeNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
         batch.Connect(hitAccumCellShadeNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
@@ -6260,8 +6260,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // SpatialReuseShade consumes this frame's visibility bits. When the optional cell shade
     // exists, the wave → cell-shade → SRS chain below supplies this order; otherwise the
     // direct ordering edge keeps the shade after the wave for every topology tie-break.
+    // The generated face is the primary shading producer. It must sit after the
+    // hit-record visibility wave and before the shade consumer; this is an ordering
+    // edge, not an instruction walk or a consumer-side shader path.
+    batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+                  renderSystemDispatch, MultiDispatchNodeConfig::ORDERING_WAIT_SEMAPHORE);
     if (!hitAccumResolveEnabled) {
-        batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(renderSystemDispatch, MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 
