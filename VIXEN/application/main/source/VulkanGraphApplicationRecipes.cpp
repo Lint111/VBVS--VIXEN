@@ -855,8 +855,11 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
         std::vector<VkDescriptorImageInfo> imageInfos(frameSetCount);
         std::vector<VkWriteDescriptorSet> writes(frameSetCount * 6u);
         for (uint32_t frameSlot = 0; frameSlot < frameSetCount; ++frameSlot) {
+            // LightingConfig publishes the current ring member through its single graph output;
+            // it is not a slot-indexed output array.  The body material stream is the provider
+            // whose handoff is explicitly ring-slot indexed.
             const auto* lightingResource = lightingNode->GetOutput(
-                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, frameSlot);
+                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, 0);
             const auto* imageResource = radianceNode->GetOutput(
                 SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
             const VkBuffer lightingBuffer = lightingResource
@@ -927,18 +930,51 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
         SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
     const VkImageView currentRadianceView = currentRadiance
         ? currentRadiance->GetHandle<VkImageView>() : VK_NULL_HANDLE;
+    const auto* hitProvider = yeroket::render::RenderSystemProviderTable::Find("HitRecords");
+    const auto* recipeProvider = yeroket::render::RenderSystemProviderTable::Find("RecipeTables");
+    const auto* cameraProvider = yeroket::render::RenderSystemProviderTable::Find("Camera");
+    const auto* profileProvider = yeroket::render::RenderSystemProviderTable::Find("CelProfile");
+    const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("LightSet");
     const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
-    if (!currentRadianceView || !radianceProvider) {
+    if (!currentRadianceView || !hitProvider || !recipeProvider || !cameraProvider ||
+        !profileProvider || !lightProvider || !radianceProvider) {
         throw std::runtime_error("[R796] generated render-system Radiance provider is not published");
     }
+    const auto* lightingResource = lightingNode->GetOutput(
+        LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, 0);
+    const VkBuffer lightingBuffer = lightingResource
+        ? lightingResource->GetHandle<VkBuffer>() : VK_NULL_HANDLE;
+    const VkBuffer hitBuffer = hitRecordNode->GetBufferHandle(frameIndex);
+    const VkBuffer recipeBuffer = bodyScene->GetInstanceBufferHandle(frameIndex);
+    if (!lightingBuffer || !hitBuffer || !recipeBuffer) {
+        throw std::runtime_error("[R796] generated render-system provider resource handle is unavailable for current frame slot " +
+                                 std::to_string(frameIndex));
+    }
+    const VkBuffer buffers[5] = {lightingBuffer, hitBuffer, recipeBuffer,
+                                 lightingBuffer, lightingBuffer};
+    const uint32_t bindings[5] = {cameraProvider->binding, hitProvider->binding,
+                                  recipeProvider->binding, profileProvider->binding,
+                                  lightProvider->binding};
+    std::array<VkDescriptorBufferInfo, 5> currentBufferInfos{};
+    std::array<VkWriteDescriptorSet, 6> currentWrites{};
+    for (uint32_t row = 0; row < 5u; ++row) {
+        currentBufferInfos[row] = {buffers[row], 0, VK_WHOLE_SIZE};
+        currentWrites[row].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        currentWrites[row].dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+        currentWrites[row].dstBinding = bindings[row];
+        currentWrites[row].descriptorCount = 1;
+        currentWrites[row].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        currentWrites[row].pBufferInfo = &currentBufferInfos[row];
+    }
     VkDescriptorImageInfo currentRadianceInfo{VK_NULL_HANDLE, currentRadianceView, VK_IMAGE_LAYOUT_GENERAL};
-    VkWriteDescriptorSet currentRadianceWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
-    currentRadianceWrite.dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
-    currentRadianceWrite.dstBinding = radianceProvider->binding;
-    currentRadianceWrite.descriptorCount = 1;
-    currentRadianceWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
-    currentRadianceWrite.pImageInfo = &currentRadianceInfo;
-    vkUpdateDescriptorSets(device->device, 1, &currentRadianceWrite, 0, nullptr);
+    currentWrites[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    currentWrites[5].dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+    currentWrites[5].dstBinding = radianceProvider->binding;
+    currentWrites[5].descriptorCount = 1;
+    currentWrites[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    currentWrites[5].pImageInfo = &currentRadianceInfo;
+    vkUpdateDescriptorSets(device->device, static_cast<uint32_t>(currentWrites.size()),
+                            currentWrites.data(), 0, nullptr);
 
     const uint32_t systemIndex = lightingNode
         ? lightingNode->GetParameterValue<uint32_t>(
