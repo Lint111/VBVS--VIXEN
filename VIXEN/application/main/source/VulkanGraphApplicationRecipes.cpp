@@ -1286,13 +1286,6 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
     generatedRenderSystemIndex_ = systemIndex;
     generatedRenderSystemWidth_ = width;
     generatedRenderSystemHeight_ = height;
-    if (mainLogger) {
-        mainLogger->Info("[R877] generated render-system dispatch systemIndex=" +
-                         std::to_string(generatedRenderSystemIndex_) +
-                         " recipeBuckets=" + std::to_string(generatedRenderSystemRecipeIds_.size()) +
-                         " extent=" + std::to_string(generatedRenderSystemWidth_) + "x" +
-                         std::to_string(generatedRenderSystemHeight_));
-    }
 }
 
 std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
