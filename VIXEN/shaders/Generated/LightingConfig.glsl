@@ -16,7 +16,7 @@ struct LightingConfig {
     float ambientIntensity;
     Light lights[4];
     float celSpillPurposeScales[4];
-    uint shadingMode;
+    uint defaultRenderSystem;
     uint celBandCount;
     float celShadowThreshold;
     float celLitThreshold;

@@ -24,7 +24,7 @@ struct LightingConfig {
     uint8_t _pad0[8];
     Light lights[4];
     float celSpillPurposeScales[4];
-    uint32_t shadingMode;
+    uint32_t defaultRenderSystem;
     uint32_t celBandCount;
     float celShadowThreshold;
     float celLitThreshold;
@@ -58,7 +58,7 @@ static_assert(offsetof(LightingConfig, lightCount) == 0, "lightCount@0");
 static_assert(offsetof(LightingConfig, ambientIntensity) == 4, "ambientIntensity@4");
 static_assert(offsetof(LightingConfig, lights) == 16, "lights@16");
 static_assert(offsetof(LightingConfig, celSpillPurposeScales) == 144, "celSpillPurposeScales@144");
-static_assert(offsetof(LightingConfig, shadingMode) == 160, "shadingMode@160");
+static_assert(offsetof(LightingConfig, defaultRenderSystem) == 160, "defaultRenderSystem@160");
 static_assert(offsetof(LightingConfig, celBandCount) == 164, "celBandCount@164");
 static_assert(offsetof(LightingConfig, celShadowThreshold) == 168, "celShadowThreshold@168");
 static_assert(offsetof(LightingConfig, celLitThreshold) == 172, "celLitThreshold@172");

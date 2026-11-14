@@ -111,10 +111,10 @@ TEST(VoxelDocumentDecode, SampleTriLayerGoldenDecodesToExpectedValues) {
     ASSERT_TRUE(ReadVoxelDocument(bytes.data(), bytes.size(), view));
 
     EXPECT_EQ(view.header.magic, 0x31434456u);       // 'VDC1'
-    EXPECT_EQ(view.header.formatVersion, 2u);
+    EXPECT_EQ(view.header.formatVersion, 3u);
     EXPECT_EQ(view.header.channelCount, 1u);
     EXPECT_EQ(view.header.layerCount, 3u);
-    EXPECT_EQ(view.header.reserved0, 1u);  // VDC v2 parameter count
+    EXPECT_EQ(view.header.parameterCount, 1u);  // VDC v3 parameter count
 
     ASSERT_NE(view.parameters, nullptr);
     const auto& radius = view.parameters[0];

@@ -139,7 +139,7 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
 
     const Field celFields[] = {
         {"celSpillPurposeScales", offsetof(LightingConfig, celSpillPurposeScales)},
-        {"shadingMode", offsetof(LightingConfig, shadingMode)},
+        {"defaultRenderSystem", offsetof(LightingConfig, defaultRenderSystem)},
         {"celBandCount", offsetof(LightingConfig, celBandCount)},
         {"celShadowThreshold", offsetof(LightingConfig, celShadowThreshold)},
         {"celLitThreshold", offsetof(LightingConfig, celLitThreshold)},

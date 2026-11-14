@@ -549,14 +549,9 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
                                    LightingConfig lighting, uint visBits,
                                    ivec2 pixelCoords, ivec2 imageExtent);
 
-vec3 computeLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos, vec3 rayDir,
-                                float roughness, LightingConfig lighting, uint visBits,
-                                ivec2 pixelCoords, ivec2 imageExtent) {
-    if (lighting.shadingMode != 0u) {
-        return computeCelLightingWithShadows(color, normal, worldPos, lighting, visBits,
-                                             pixelCoords, imageExtent);
-    }
-
+vec3 computeLambertGgxLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos, vec3 rayDir,
+                                          float roughness, LightingConfig lighting, uint visBits,
+                                          ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 viewDir = normalize(-rayDir);
 
     vec3 Lo = lighting.ambientIntensity * color;
@@ -583,6 +578,25 @@ vec3 computeLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos, vec3 ray
               shadowFactor * attenuation;
     }
     return Lo;
+}
+
+// The lighting-profile row carries the generated catalogue index. The body
+// selection is therefore vocabulary-driven data, not the retired shadingMode
+// switch; the generated render-system faces own the output binding plan.
+vec3 computeSelectedShade(vec3 color, vec3 normal, vec3 worldPos, vec3 rayDir,
+                          float roughness, LightingConfig lighting, uint visBits,
+                          ivec2 pixelCoords, ivec2 imageExtent) {
+    // These are the generated catalogue's stable indices (cel=0, GGX=1,
+    // unlit=2). The CPU profile writer uses RenderSystems.g.h for the same
+    // values; the shader keeps only the data-facing index comparison here.
+    if (lighting.defaultRenderSystem == 2u) return color;
+    if (lighting.defaultRenderSystem == 1u) {
+        return computeLambertGgxLightingWithShadows(color, normal, worldPos, rayDir,
+                                                    roughness, lighting, visBits,
+                                                    pixelCoords, imageExtent);
+    }
+    return computeCelLightingWithShadows(color, normal, worldPos, lighting, visBits,
+                                         pixelCoords, imageExtent);
 }
 
 vec3 celHueShiftRgb(vec3 color, float shiftDegrees) {
@@ -770,9 +784,9 @@ void main() {
 
     vec3 outColor;
     if (anyHitRT) {
-        outColor = computeLightingWithShadows(bestColor, bestNormal, bestWorldPos, rayDir,
-                                               bestRoughness, lightingConfig,
-                                               recReadback._pad0[2], pixelCoords, imgSize);
+        outColor = computeSelectedShade(bestColor, bestNormal, bestWorldPos, rayDir,
+                                        bestRoughness, lightingConfig,
+                                        recReadback._pad0[2], pixelCoords, imgSize);
 
         // M11.2: self-lit emissive term at the PRIMARY (camera) hit. Without this the
         // ceiling light panel only ever acts as a light SOURCE (via the light-tree/DDGI

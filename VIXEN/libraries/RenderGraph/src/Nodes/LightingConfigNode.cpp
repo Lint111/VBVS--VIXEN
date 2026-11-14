@@ -7,6 +7,7 @@
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "Generated/LightingConfig.g.h"
+#include "Generated/RenderSystems.g.h"
 #include "Look/LookResolver.h"
 #include "VulkanDevice.h"
 #include <algorithm>
@@ -148,12 +149,11 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         cfg.lightCount = 0u;
     }
 
-    const uint32_t requestedMode = GetParameterValue<uint32_t>(
-        LightingConfigNodeConfig::PARAM_SHADING_MODE,
-        LightingConfigNodeConfig::SHADING_MODE_CEL);
-    cfg.shadingMode = requestedMode == LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX
-        ? LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX
-        : LightingConfigNodeConfig::SHADING_MODE_CEL;
+    const uint32_t celSystem = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL);
+    const uint32_t systemCount = static_cast<uint32_t>(yeroket::render::RenderSystemId::Count);
+    const uint32_t requestedSystem = GetParameterValue<uint32_t>(
+        LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM, celSystem);
+    cfg.defaultRenderSystem = requestedSystem < systemCount ? requestedSystem : celSystem;
     cfg.celBandCount = std::clamp(GetParameterValue<uint32_t>(
         LightingConfigNodeConfig::PARAM_CEL_BAND_COUNT,
         LightingConfigNodeConfig::DEFAULT_CEL_BAND_COUNT), 2u, 5u);

@@ -51,6 +51,7 @@
 #include "merged/DirectLighting-SDI.g.h"          // Semantic-wiring S1: lighting passes each cite their OWN interface
 #include "merged/ExposureTonemapReference-SDI.g.h"
 #include "Nodes/GeneratedSystemStage.h"            // renderbridge S1: generated GPU systems from the composition manifest
+#include "Generated/RenderSystems.g.h"              // R877 L3: profile render-system vocabulary
 #include "merged/SpatialReuseShade-SDI.g.h"
 #include "merged/ExposureMeter-SDI.g.h"
 #include "merged/ExposureReduce-SDI.g.h"
@@ -618,18 +619,16 @@ void VulkanGraphApplication::BuildRenderGraph() {
         }
     }
 #if defined(VIXEN_CAPTURE_TEST_HOOKS)
-    // The native capture witness compares the preserved Lambert+GGX path with the
-    // lane's untouched baseline. Product hosts select this same mode through the
-    // node parameter; this environment hook exists only in BUILD_TESTS binaries.
+    // The native migration witness selects the generated catalogue index through
+    // the same lighting-profile row used by product content.
     if (envFlagEnabled("VIXEN_TEST_CELSHADE_LAMBERT_GGX")) {
         if (auto* lighting = static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))) {
-            lighting->SetParameter(LightingConfigNodeConfig::PARAM_SHADING_MODE,
-                                   LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX);
-            const uint32_t selectedMode = lighting->GetParameterValue<uint32_t>(
-                LightingConfigNodeConfig::PARAM_SHADING_MODE, UINT32_MAX);
-            mainLogger->Info("[capture-test] shadingMode parameter=" + std::to_string(selectedMode));
+            const uint32_t lambertIndex = static_cast<uint32_t>(
+                yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX);
+            lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM, lambertIndex);
+            mainLogger->Info("[capture-test] defaultRenderSystem index=" + std::to_string(lambertIndex));
         } else {
-            mainLogger->Warning("[capture-test] lighting_config node instance unavailable for mode override");
+            mainLogger->Warning("[capture-test] lighting_config node instance unavailable for render-system override");
         }
     }
 #endif

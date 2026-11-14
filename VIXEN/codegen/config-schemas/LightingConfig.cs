@@ -42,8 +42,9 @@ public struct LightingConfig
     // addition does not change the legacy Light array stride.
     [GpuArray(LightingConfigLimits.kMaxLightsInc0)] public float celSpillPurposeScales;
 
-    // Runtime node parameters for the selectable Lambert+GGX and cel modes.
-    public uint shadingMode;
+    // Lighting-profile default render-system catalogue index. The generated
+    // render-system vocabulary supplies the stable indices; cel is the default.
+    public uint defaultRenderSystem;
     public uint celBandCount;
     public float celShadowThreshold;
     public float celLitThreshold;

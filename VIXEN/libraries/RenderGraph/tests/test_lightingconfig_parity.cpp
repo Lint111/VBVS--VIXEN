@@ -61,7 +61,7 @@ TEST(LightingConfigParity, LightingConfigStd430Layout) {
     EXPECT_EQ(offsetof(LightingConfig, lights), 16u)
         << "lights[] must sit at offset 16 (std430 16-byte alignment of the nested Light struct)";
     EXPECT_EQ(offsetof(LightingConfig, celSpillPurposeScales), 144u);
-    EXPECT_EQ(offsetof(LightingConfig, shadingMode), 160u);
+    EXPECT_EQ(offsetof(LightingConfig, defaultRenderSystem), 160u);
     EXPECT_EQ(offsetof(LightingConfig, celBandCount), 164u);
     EXPECT_EQ(offsetof(LightingConfig, celShadowThreshold), 168u);
     EXPECT_EQ(offsetof(LightingConfig, celLitThreshold), 172u);

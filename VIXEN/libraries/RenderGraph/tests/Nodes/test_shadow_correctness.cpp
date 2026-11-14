@@ -1468,7 +1468,6 @@ TEST_F(ShadowCorrectnessTest, CelPointLightFalloffAndPurposeRemainLocalThroughLa
                     lighting.lights[i].radianceY = lighting.lights[i].radianceZ = 0.0f;
             }
             lighting.lightCount = slot+1;
-            lighting.shadingMode = 1u;
             lighting.celBandCount = 4u;
             lighting.celShadowThreshold = 0.2f;
             lighting.celLitThreshold = 0.7f;

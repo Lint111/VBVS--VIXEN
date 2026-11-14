@@ -205,7 +205,7 @@ endif()
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
-set(_vixen_tracked_yeroket_kernel_sha "2edc85cecac6ba52e03538dee0dc6b552bba1805")
+set(_vixen_tracked_yeroket_kernel_sha "af9dccb84")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -232,6 +232,7 @@ set(_schema_gpu_systems "${_cg}/gpu-systems")
 set(_schema_aa_callables "${_cg}/aa-callables")
 set(_schema_gpu_generated "${_cg}/generated/gpu")
 set(_schema_gpu_staged "${CMAKE_CURRENT_BINARY_DIR}/gpu-schema-source")
+set(_gpu_systems_schedule_stage "${CMAKE_CURRENT_BINARY_DIR}/gpu-systems-scheduled")
 set(_schema_kernel_runtime "${_yk_root}/Packages/com.yeroket.utility.kernel-framework/Runtime")
 set(_schema_kernel_schema "${_schema_kernel_runtime}/Schema")
 set(_undertow_core_src "")
@@ -260,6 +261,9 @@ set(_out_gpu_kind_cs "${_schema_gpu_generated}/FrameTargets.g.cs")
 # declared system. The runner reads the manifest; no C++ schedule header is generated.
 set(_out_gpu_systems_manifest "${VIXEN_ROOT}/shaders/Generated/GpuSystems.manifest.json")
 set(_out_gpu_systems_glsl_dir "${VIXEN_ROOT}/shaders/Generated")
+set(_out_render_systems_header "${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/RenderSystems.g.h")
+set(_out_render_systems_glsl "${VIXEN_ROOT}/shaders/Generated/RenderSystems.glsl")
+set(_out_render_systems_json "${VIXEN_ROOT}/shaders/Generated/RenderSystems.g.json")
 
 # FrameTargets is a renderer-owned schema projection. Its source closure is
 # intentionally independent of Undertow's full core/src tree; keep the paired
@@ -407,6 +411,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_cg}/view-schemas" _schema_view_run)
         _codegen_to_wsl_path("${_schema_gpu_staged}" _schema_gpu_staged_run)
         _codegen_to_wsl_path("${_schema_gpu_systems}" _schema_gpu_systems_run)
+        _codegen_to_wsl_path("${_gpu_systems_schedule_stage}" _gpu_systems_schedule_stage_run)
         _codegen_to_wsl_path("${_schema_aa_callables}" _schema_aa_callables_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp" _out_temporal_resolve_hdr_run)
         _codegen_to_wsl_path("${_schema_gpu_generated}" _schema_gpu_generated_run)
@@ -428,6 +433,9 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_out_gpu_kind_cs}" _out_gpu_kind_cs_run)
         _codegen_to_wsl_path("${_out_gpu_systems_manifest}" _out_gpu_systems_manifest_run)
         _codegen_to_wsl_path("${_out_gpu_systems_glsl_dir}" _out_gpu_systems_glsl_dir_run)
+        _codegen_to_wsl_path("${_out_render_systems_header}" _out_render_systems_header_run)
+        _codegen_to_wsl_path("${_out_render_systems_glsl}" _out_render_systems_glsl_run)
+        _codegen_to_wsl_path("${_out_render_systems_json}" _out_render_systems_json_run)
         # Undertow's schema catalogue exists only in the superproject layout. Engine-standalone
         # builds consume the committed AppFlow/ViewNounId headers when this tool is absent.
         set(_schema_catalog_run "")
@@ -527,6 +535,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_view_run "${_cg}/view-schemas")
         set(_schema_gpu_staged_run "${_schema_gpu_staged}")
         set(_schema_gpu_systems_run "${_schema_gpu_systems}")
+        set(_gpu_systems_schedule_stage_run "${_gpu_systems_schedule_stage}")
         set(_schema_aa_callables_run "${_schema_aa_callables}")
         set(_out_temporal_resolve_hdr_run "${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp")
         set(_schema_gpu_generated_run "${_schema_gpu_generated}")
@@ -537,6 +546,9 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_out_gpu_kind_cs_run "${_out_gpu_kind_cs}")
         set(_out_gpu_systems_manifest_run "${_out_gpu_systems_manifest}")
         set(_out_gpu_systems_glsl_dir_run "${_out_gpu_systems_glsl_dir}")
+        set(_out_render_systems_header_run "${_out_render_systems_header}")
+        set(_out_render_systems_glsl_run "${_out_render_systems_glsl}")
+        set(_out_render_systems_json_run "${_out_render_systems_json}")
         # See the WSL-bridge block's engine-standalone caveat above.
         set(_schema_catalog_run "${_schema_catalog_source}")
         set(_out_octreeconfig_cpp_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/OctreeConfig.g.h")
@@ -996,6 +1008,27 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             COMMENT "[codegen] stage VIXEN FrameTargets schema source from ${_schema_gpu_source}"
             VERBATIM)
 
+        # Render-system declarations share this directory with ordinary GPU systems,
+        # but are consumed by --render-systems rather than the Gaia schedule.  Stage
+        # the schedule's two existing bodies explicitly so a render-system signature
+        # cannot be accidentally admitted as a row-owned Gaia lifecycle system.
+        file(GLOB_RECURSE _gpu_systems_source_files CONFIGURE_DEPENDS
+            "${_schema_gpu_systems}/*.cs")
+        set(_gpu_systems_schedule_excluded "${_schema_gpu_systems}/BuiltinShadeSystems.cs")
+        # The codegen check records every --schema directory as a Ninja input.
+        # Materialize the staged root at configure time so the producing target
+        # can populate it before the check scans its copied sources.
+        file(MAKE_DIRECTORY "${_gpu_systems_schedule_stage}")
+        add_custom_target(gpu_systems_schedule_source_stage
+            COMMAND "${CMAKE_COMMAND}"
+                "-DSOURCE_ROOT=${_schema_gpu_systems}"
+                "-DOUTPUT_ROOT=${_gpu_systems_schedule_stage}"
+                "-DEXCLUDED_SOURCES=${_gpu_systems_schedule_excluded}"
+                -P "${_gpu_schema_stage_script}"
+            DEPENDS ${_gpu_systems_source_files} "${_gpu_schema_stage_script}"
+            COMMENT "[codegen] stage Gaia GPU systems excluding render-system declarations"
+            VERBATIM)
+
         set(_frame_targets_schema_args
             "${_yk_dll_run}" --schema-json-source
             --schema-source "${_schema_gpu_staged_run}"
@@ -1044,10 +1077,12 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
 
         set(_gpu_systems_args
             "${_yk_dll_run}"
-            --schema "${_schema_gpu_systems_run}"
+            --schema "${_gpu_systems_schedule_stage_run}"
             --schema "${_schema_aa_callables_run}"
             --schema "${_schema_gpu_generated_run}"
             --schema "${_schema_kernel_runtime_run}"
+            --schema "${_schema_kernel_runtime_run}/Channels"
+            --schema "${_schema_kernel_runtime_run}/RenderChannels"
             --schema "${_schema_sim_framework_run}"
             --schema "${_schema_config_run}"
             --schema-json "${_out_gpu_schema_json_run}"
@@ -1059,12 +1094,38 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             COMMENT "[codegen] golden check: GPU system manifest, shaders and schedule match their systems"
             VERBATIM)
         add_dependencies(gpu_systems_check frame_targets_schema_check frame_targets_ref_check)
+        add_dependencies(gpu_systems_check gpu_systems_schedule_source_stage)
         add_custom_target(gpu_systems_regen
             COMMAND ${_CODEGEN_RUNNER} ${_gpu_systems_args}
             COMMENT "[codegen] regenerate GPU system manifest, shaders and schedule"
             JOB_POOL msbuild
             VERBATIM)
         add_dependencies(gpu_systems_regen frame_targets_ref_regen)
+
+        set(_render_systems_args
+            "${_yk_dll_run}"
+            --schema "${_schema_gpu_systems_run}"
+            --schema "${_schema_gpu_generated_run}"
+            --schema "${_schema_kernel_runtime_run}"
+            --schema "${_schema_sim_framework_run}"
+            --schema "${_schema_config_run}"
+            --channels "${_schema_kernel_runtime_run}/Channels"
+            --channels "${_schema_kernel_runtime_run}/RenderChannels"
+            --out-header "${_out_render_systems_header_run}"
+            --out-glsl "${_out_render_systems_glsl_run}"
+            --out-json "${_out_render_systems_json_run}"
+            --render-systems)
+        vixen_add_codegen_check(render_systems_check ALL
+            COMMAND ${_CODEGEN_RUNNER} ${_render_systems_args} --check
+            COMMENT "[codegen] golden check: render-system vocabulary and image binding plan match its systems"
+            VERBATIM)
+        add_dependencies(render_systems_check engine_codegen_tool)
+        add_custom_target(render_systems_regen
+            COMMAND ${_CODEGEN_RUNNER} ${_render_systems_args}
+            COMMENT "[codegen] regenerate render-system vocabulary and image binding plan"
+            JOB_POOL msbuild
+            VERBATIM)
+        add_dependencies(render_systems_regen engine_codegen_tool)
         # One supported refresh: schema, typed refs, composition outputs and UI SPIR-V.
         if(TARGET ui_shader_spirv_regen)
             add_custom_target(frame_targets_refresh)
