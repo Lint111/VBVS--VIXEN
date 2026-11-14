@@ -7,6 +7,7 @@
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "Generated/LightingConfig.g.h"
+#include "Generated/RenderSystemChannelTypes.h"
 #include "Generated/RenderSystems.g.h"
 #include "Look/LookResolver.h"
 #include "VulkanDevice.h"

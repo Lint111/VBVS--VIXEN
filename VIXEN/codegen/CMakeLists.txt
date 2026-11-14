@@ -205,7 +205,7 @@ endif()
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
-set(_vixen_tracked_yeroket_kernel_sha "af9dccb84")
+set(_vixen_tracked_yeroket_kernel_sha "4c65c8d418f8aa147704e99624ec740623a68357")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -232,7 +232,6 @@ set(_schema_gpu_systems "${_cg}/gpu-systems")
 set(_schema_aa_callables "${_cg}/aa-callables")
 set(_schema_gpu_generated "${_cg}/generated/gpu")
 set(_schema_gpu_staged "${CMAKE_CURRENT_BINARY_DIR}/gpu-schema-source")
-set(_gpu_systems_schedule_stage "${CMAKE_CURRENT_BINARY_DIR}/gpu-systems-scheduled")
 set(_schema_kernel_runtime "${_yk_root}/Packages/com.yeroket.utility.kernel-framework/Runtime")
 set(_schema_kernel_schema "${_schema_kernel_runtime}/Schema")
 set(_undertow_core_src "")
@@ -411,7 +410,6 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_cg}/view-schemas" _schema_view_run)
         _codegen_to_wsl_path("${_schema_gpu_staged}" _schema_gpu_staged_run)
         _codegen_to_wsl_path("${_schema_gpu_systems}" _schema_gpu_systems_run)
-        _codegen_to_wsl_path("${_gpu_systems_schedule_stage}" _gpu_systems_schedule_stage_run)
         _codegen_to_wsl_path("${_schema_aa_callables}" _schema_aa_callables_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp" _out_temporal_resolve_hdr_run)
         _codegen_to_wsl_path("${_schema_gpu_generated}" _schema_gpu_generated_run)
@@ -535,7 +533,6 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_view_run "${_cg}/view-schemas")
         set(_schema_gpu_staged_run "${_schema_gpu_staged}")
         set(_schema_gpu_systems_run "${_schema_gpu_systems}")
-        set(_gpu_systems_schedule_stage_run "${_gpu_systems_schedule_stage}")
         set(_schema_aa_callables_run "${_schema_aa_callables}")
         set(_out_temporal_resolve_hdr_run "${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp")
         set(_schema_gpu_generated_run "${_schema_gpu_generated}")
@@ -1008,27 +1005,6 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             COMMENT "[codegen] stage VIXEN FrameTargets schema source from ${_schema_gpu_source}"
             VERBATIM)
 
-        # Render-system declarations share this directory with ordinary GPU systems,
-        # but are consumed by --render-systems rather than the Gaia schedule.  Stage
-        # the schedule's two existing bodies explicitly so a render-system signature
-        # cannot be accidentally admitted as a row-owned Gaia lifecycle system.
-        file(GLOB_RECURSE _gpu_systems_source_files CONFIGURE_DEPENDS
-            "${_schema_gpu_systems}/*.cs")
-        set(_gpu_systems_schedule_excluded "${_schema_gpu_systems}/BuiltinShadeSystems.cs")
-        # The codegen check records every --schema directory as a Ninja input.
-        # Materialize the staged root at configure time so the producing target
-        # can populate it before the check scans its copied sources.
-        file(MAKE_DIRECTORY "${_gpu_systems_schedule_stage}")
-        add_custom_target(gpu_systems_schedule_source_stage
-            COMMAND "${CMAKE_COMMAND}"
-                "-DSOURCE_ROOT=${_schema_gpu_systems}"
-                "-DOUTPUT_ROOT=${_gpu_systems_schedule_stage}"
-                "-DEXCLUDED_SOURCES=${_gpu_systems_schedule_excluded}"
-                -P "${_gpu_schema_stage_script}"
-            DEPENDS ${_gpu_systems_source_files} "${_gpu_schema_stage_script}"
-            COMMENT "[codegen] stage Gaia GPU systems excluding render-system declarations"
-            VERBATIM)
-
         set(_frame_targets_schema_args
             "${_yk_dll_run}" --schema-json-source
             --schema-source "${_schema_gpu_staged_run}"
@@ -1077,7 +1053,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
 
         set(_gpu_systems_args
             "${_yk_dll_run}"
-            --schema "${_gpu_systems_schedule_stage_run}"
+            --schema "${_schema_gpu_systems_run}"
             --schema "${_schema_aa_callables_run}"
             --schema "${_schema_gpu_generated_run}"
             --schema "${_schema_kernel_runtime_run}"
@@ -1094,7 +1070,6 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             COMMENT "[codegen] golden check: GPU system manifest, shaders and schedule match their systems"
             VERBATIM)
         add_dependencies(gpu_systems_check frame_targets_schema_check frame_targets_ref_check)
-        add_dependencies(gpu_systems_check gpu_systems_schedule_source_stage)
         add_custom_target(gpu_systems_regen
             COMMAND ${_CODEGEN_RUNNER} ${_gpu_systems_args}
             COMMENT "[codegen] regenerate GPU system manifest, shaders and schedule"

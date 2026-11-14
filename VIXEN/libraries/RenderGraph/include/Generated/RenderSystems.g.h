@@ -37,12 +37,13 @@ inline constexpr std::array<RenderSystemSpec, 3> kRenderSystems = {{
     {"core:shade-lambert-ggx", RenderSystemId::CORE_SHADE_LAMBERT_GGX, CORE_SHADE_LAMBERT_GGX_output_channels.data(), 5u, CORE_SHADE_LAMBERT_GGX_output_images.data(), 1u},
     {"core:shade-unlit", RenderSystemId::CORE_SHADE_UNLIT, CORE_SHADE_UNLIT_output_channels.data(), 3u, CORE_SHADE_UNLIT_output_images.data(), 1u},
 }};
-inline constexpr std::array<RenderSystemArgumentBinding, 18> kRenderSystemBindings = {{
+inline constexpr std::array<RenderSystemArgumentBinding, 19> kRenderSystemBindings = {{
     {"core:shade-cel:color", 1u, 2u, false},
     {"core:shade-cel:normal", 1u, 4u, false},
     {"core:shade-cel:roughness", 1u, 3u, false},
     {"core:shade-cel:material", 3u, 8u, false},
     {"core:shade-cel:profile", 4u, 0u, false},
+    {"core:shade-cel:lights", 5u, 0u, false},
     {"core:shade-cel:radiance", 2u, 0u, true},
     {"core:shade-lambert-ggx:camera", 0u, 0u, false},
     {"core:shade-lambert-ggx:color", 1u, 2u, false},
@@ -69,5 +70,103 @@ inline void CORE_SHADE_UNLIT_Write_SHADEDRADIANCE(std::span<float> output, std::
  output[base + 1u] = value[1];
  output[base + 2u] = value[2];
 }
-inline constexpr char kRenderBindingPlanFingerprint[] = "c826dfbebf3c2b60106e861ceea1a640e109fb22275df85cea663daa5ea860b9";
+struct RenderSystemDispatchEntry { uint32_t index; const char* id; };
+inline constexpr std::array<RenderSystemDispatchEntry, 3> kRenderSystemDispatch = {{
+    {0u, "core:shade-cel"},
+    {1u, "core:shade-lambert-ggx"},
+    {2u, "core:shade-unlit"},
+}};
+inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const Roughness& roughness, const Material& material, const CelProfile& profile, const LightSet& lights, ShadedRadiance& radiance) noexcept {
+    float ndotl = normal.value.x * lights.direction.x + normal.value.y * lights.direction.y + normal.value.z * lights.direction.z;
+    if (ndotl < 0.0f)
+    {
+        ndotl = 0.0f;
+    }
+    float thresholdSpan = profile.litThreshold - profile.shadowThreshold;
+    if (thresholdSpan < 0.0001f)
+    {
+        thresholdSpan = 0.0001f;
+    }
+    float band = (ndotl < profile.shadowThreshold ? profile.shadowValue : (ndotl > profile.litThreshold ? profile.litValue : (ndotl - profile.shadowThreshold) / thresholdSpan));
+    float materialFactor = 1.0f + material.value * 0.0f;
+    float redLight = lights.ambient + lights.radiance.x * band;
+    float greenLight = lights.ambient + lights.radiance.y * band;
+    float blueLight = lights.ambient + lights.radiance.z * band;
+    float roughnessFactor = 1.0f + roughness.value * 0.0f;
+    radiance.value.x = color.value.x * materialFactor * redLight * roughnessFactor;
+    radiance.value.y = color.value.y * materialFactor * greenLight * roughnessFactor;
+    radiance.value.z = color.value.z * materialFactor * blueLight * roughnessFactor;
+}
+
+template <typename THitPayload, typename TRecipeTable>
+inline void CORE_SHADE_CEL_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const THitPayload& hit, std::span<const TRecipeTable> recipeTables, const CelProfile& profile, const LightSet& lights) noexcept {
+
+    const Color color = hit.color;
+    const Normal normal = hit.normal;
+    const Roughness roughness = hit.roughness;
+    const Material material = recipeTables[hit.materialId];
+    ShadedRadiance radiance{};
+    CORE_SHADE_CEL_BODY(color, normal, roughness, material, profile, lights, radiance);
+    CORE_SHADE_CEL_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
+}
+inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color, const Normal& normal, const Roughness& roughness, const Metallic& metallic, const Material& material, const LightSet& lights, ShadedRadiance& radiance) noexcept {
+    float ndotl = normal.value.x * lights.direction.x + normal.value.y * lights.direction.y + normal.value.z * lights.direction.z;
+    if (ndotl < 0.0f)
+    {
+        ndotl = 0.0f;
+    }
+    float view = -(normal.value.x * camera.direction.x + normal.value.y * camera.direction.y + normal.value.z * camera.direction.z);
+    if (view < 0.0f)
+    {
+        view = 0.0f;
+    }
+    float roughnessValue = roughness.value;
+    if (roughnessValue < 0.001f)
+    {
+        roughnessValue = 0.001f;
+    }
+    if (roughnessValue > 1.0f)
+    {
+        roughnessValue = 1.0f;
+    }
+    float specular = (1.0f - roughnessValue) * (1.0f - metallic.value * 0.5f) * view * ndotl;
+    float materialFactor = 1.0f + material.value * 0.0f;
+    float redLight = lights.ambient + lights.radiance.x * ndotl + specular;
+    float greenLight = lights.ambient + lights.radiance.y * ndotl + specular;
+    float blueLight = lights.ambient + lights.radiance.z * ndotl + specular;
+    radiance.value.x = color.value.x * materialFactor * redLight;
+    radiance.value.y = color.value.y * materialFactor * greenLight;
+    radiance.value.z = color.value.z * materialFactor * blueLight;
+}
+
+template <typename THitPayload, typename TRecipeTable>
+inline void CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const THitPayload& hit, std::span<const TRecipeTable> recipeTables, const Camera& camera, const LightSet& lights) noexcept {
+
+    const Color color = hit.color;
+    const Normal normal = hit.normal;
+    const Roughness roughness = hit.roughness;
+    const Metallic metallic = hit.metallic;
+    const Material material = recipeTables[hit.materialId];
+    ShadedRadiance radiance{};
+    CORE_SHADE_LAMBERT_GGX_BODY(camera, color, normal, roughness, metallic, material, lights, radiance);
+    CORE_SHADE_LAMBERT_GGX_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
+}
+inline void CORE_SHADE_UNLIT_BODY(const Color& color, const Emission& emission, const Material& material, ShadedRadiance& radiance) noexcept {
+    float materialFactor = 1.0f + material.value * 0.0f;
+    radiance.value.x = color.value.x * materialFactor + color.value.x * emission.value;
+    radiance.value.y = color.value.y * materialFactor + color.value.y * emission.value;
+    radiance.value.z = color.value.z * materialFactor + color.value.z * emission.value;
+}
+
+template <typename THitPayload, typename TRecipeTable>
+inline void CORE_SHADE_UNLIT_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const THitPayload& hit, std::span<const TRecipeTable> recipeTables) noexcept {
+
+    const Color color = hit.color;
+    const Emission emission = hit.emission;
+    const Material material = recipeTables[hit.materialId];
+    ShadedRadiance radiance{};
+    CORE_SHADE_UNLIT_BODY(color, emission, material, radiance);
+    CORE_SHADE_UNLIT_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
+}
+inline constexpr char kRenderBindingPlanFingerprint[] = "f405d96166a73544cf601afec1e98fa1ec32ed0679e7d0e66c8f6064908775e5";
 } // namespace yeroket::render

@@ -51,6 +51,7 @@
 #include "merged/DirectLighting-SDI.g.h"          // Semantic-wiring S1: lighting passes each cite their OWN interface
 #include "merged/ExposureTonemapReference-SDI.g.h"
 #include "Nodes/GeneratedSystemStage.h"            // renderbridge S1: generated GPU systems from the composition manifest
+#include "Generated/RenderSystemChannelTypes.h"     // R877 L3: native generated-face carriers
 #include "Generated/RenderSystems.g.h"              // R877 L3: profile render-system vocabulary
 #include "merged/SpatialReuseShade-SDI.g.h"
 #include "merged/ExposureMeter-SDI.g.h"
