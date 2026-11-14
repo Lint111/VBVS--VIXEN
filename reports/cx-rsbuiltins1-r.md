@@ -52,7 +52,7 @@ native parity result is claimed for this incomplete seam.
 | Kernel authoring rules | PASS | `kernel-authoring-rules/SKILL.md` read before declarations |
 | `--render-systems` regeneration | PASS | queued `render-regen2`/`render-regen3`; log `1794639205-light-cx-rsbuiltins1-r:render-regen3.log` |
 | Render-system codegen check | PASS | queued `codegen-render-check2`; log `1794638865-light-cx-rsbuiltins1-r:codegen-render-check2.log` |
-| Fresh VIXEN build after af9/VoxelDocument recovery | PASS, 1162/1163 completed and final link succeeded | queued `build-after-voxel-regeneration`; log `1794639940-build-cx-rsbuiltins1-r:build-after-voxel-regeneration.log` |
+| Fresh VIXEN build after af9/VoxelDocument recovery | PASS, 1162/1163 completed and final link succeeded | queued `build-after-voxel-regeneration`; log `1794639940-build-cx-rsbuiltins1-r:build-after-voxel-regeneration.log` (the repository still emits unrelated pre-existing deprecation/unused warnings) |
 | Targeted RenderGraph tests | PASS: 10 executed, 10 passed | queued `rendergraph-targeted`; log `1794641241-test-cx-rsbuiltins1-r:rendergraph-targeted.log` |
 | CPU span face == GPU fixture | NOT RUN | no generated body/dispatch fixture exists in the consumer |
 | Native four-look parity | NOT RUN | generated body/dispatch seam is unavailable |
