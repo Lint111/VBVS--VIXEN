@@ -329,6 +329,8 @@ private:
     // buckets. This remains a consumer-side Vulkan binding operation; the body
     // and output writer are kernel-generated.
     void RunGeneratedRenderSystemDispatchPreTick();
+    std::string RecordGeneratedRenderSystemDispatch(VkCommandBuffer commandBuffer,
+                                                    uint32_t frameIndex);
 
     // Raster-proxy B1 M4: per-frame push-constant feed for the occlusion-cull pass, called
     // from PreTick() only when b1OcclusionCullEnabled_ is true. Feeds LAST frame's
@@ -540,6 +542,10 @@ private:
     // bucket; no consumer-side system switch or instruction walk.
     bool renderSystemPipelineReady_ = false;
     SpecializedRecipePipeline renderSystemPipeline_;
+    std::vector<uint32_t> generatedRenderSystemRecipeIds_;
+    uint32_t generatedRenderSystemIndex_ = 0;
+    uint32_t generatedRenderSystemWidth_ = 0;
+    uint32_t generatedRenderSystemHeight_ = 0;
     // W3b (wavefront epoch, VIXEN_HIT_ACCUM opt-in): the (recipeId, cell@mip)
     // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
     // kHitAccumTableCapacity (sync comment there; the diag readback's occupancy

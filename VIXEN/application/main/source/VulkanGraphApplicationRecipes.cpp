@@ -1048,7 +1048,7 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
         renderGraph->GetInstanceByName("hit_record_buffer"));
     auto* lightingNode = renderGraph->GetInstanceByName("lighting_config");
     auto* radianceNode = renderGraph->GetInstanceByName("scene_radiance");
-    auto* dispatchNode = static_cast<MultiDispatchNode*>(
+    auto* dispatchNode = static_cast<ComputeStageNode*>(
         renderGraph->GetInstance(renderSystemDispatch_));
     auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
     if (!bodyScene || !hitRecordNode || !lightingNode || !radianceNode || !dispatchNode ||
@@ -1282,41 +1282,38 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
     std::sort(recipeIds.begin(), recipeIds.end());
     if (recipeIds.empty()) return;
 
+    generatedRenderSystemRecipeIds_ = std::move(recipeIds);
+    generatedRenderSystemIndex_ = systemIndex;
+    generatedRenderSystemWidth_ = width;
+    generatedRenderSystemHeight_ = height;
+}
+
+std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
+    VkCommandBuffer commandBuffer, uint32_t frameIndex) {
+    if (!renderSystemPipelineReady_ || renderSystemPipeline_.pipeline == VK_NULL_HANDLE ||
+        renderSystemPipeline_.pipelineLayout == VK_NULL_HANDLE) {
+        return "generated render-system pipeline is not ready";
+    }
+    if (generatedRenderSystemRecipeIds_.empty() || generatedRenderSystemWidth_ == 0 ||
+        generatedRenderSystemHeight_ == 0) {
+        return "generated render-system recipe buckets are empty";
+    }
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, renderSystemPipeline_.pipeline);
+    const VkDescriptorSet descriptorSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                            renderSystemPipeline_.pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
     struct RenderSystemPushCpu { uint32_t systemIndex; glm::uvec2 extent; };
     static_assert(sizeof(RenderSystemPushCpu) == 12, "generated render-system push layout");
-    const RenderSystemPushCpu push{systemIndex, {width, height}};
-    for (uint32_t recipeId : recipeIds) {
-        Vixen::RenderGraph::DispatchPass pass;
-        pass.pipeline = renderSystemPipeline_.pipeline;
-        pass.layout = renderSystemPipeline_.pipelineLayout;
-        pass.descriptorSets = {renderSystemPipeline_.DescriptorSetForFrame(frameIndex)};
-        pass.workGroupCount = {(width + 63u) / 64u, height, 1u};
-        pass.debugName = "render_system_" + std::to_string(systemIndex) + "_recipe_" + std::to_string(recipeId);
-        Vixen::RenderGraph::PushConstantData pushData;
-        pushData.data.resize(renderSystemPipeline_.pushSize);
-        std::memcpy(pushData.data.data(), &push, sizeof(push));
-        pushData.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        pushData.offset = 0;
-        pass.pushConstants = std::move(pushData);
-        dispatchNode->QueueDispatch(std::move(pass));
+    const RenderSystemPushCpu push{generatedRenderSystemIndex_,
+                                   {generatedRenderSystemWidth_, generatedRenderSystemHeight_}};
+    vkCmdPushConstants(commandBuffer, renderSystemPipeline_.pipelineLayout,
+                       VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    const uint32_t pixelCount = generatedRenderSystemWidth_ * generatedRenderSystemHeight_;
+    const uint32_t groups = (pixelCount + 63u) / 64u;
+    for (size_t bucket = 0; bucket < generatedRenderSystemRecipeIds_.size(); ++bucket) {
+        vkCmdDispatch(commandBuffer, groups, 1, 1);
     }
-
-    const auto* imageResource = radianceNode->GetOutput(
-        SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE.index, 0);
-    const VkImage image = imageResource ? imageResource->GetHandle<VkImage>() : VK_NULL_HANDLE;
-    if (!image) throw std::runtime_error("[R796] generated render-system Radiance image handle is unavailable");
-    VkImageMemoryBarrier2 imageBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-    imageBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    imageBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-    imageBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    imageBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-    imageBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-    imageBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-    imageBarrier.image = image;
-    imageBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    DispatchBarrier barrier;
-    barrier.imageBarriers.push_back(imageBarrier);
-    dispatchNode->QueueBarrier(std::move(barrier));
+    return {};
 }
 
 

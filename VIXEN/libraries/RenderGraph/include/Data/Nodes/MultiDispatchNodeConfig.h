@@ -29,8 +29,8 @@ namespace MultiDispatchNodeCounts {
     // the 3 existing test suites above, none of which wire these, keep compiling and
     // behaving byte-identically: ExecuteImpl only calls vkQueueSubmit2 when the fence
     // input is actually connected (see that function's own guard).
-    static constexpr size_t INPUTS = 12;  // Sprint 6.1: GROUP_INPUTS; Inc4 M3: +5 submit inputs; R877 ordering
-    static constexpr size_t OUTPUTS = 4;
+    static constexpr size_t INPUTS = 11;  // Sprint 6.1: GROUP_INPUTS; Inc4 M3: +5 submit inputs
+    static constexpr size_t OUTPUTS = 3;
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
 
@@ -196,14 +196,6 @@ CONSTEXPR_NODE_CONFIG(MultiDispatchNodeConfig,
         SlotRole::Execute,
         SlotMutability::ReadOnly,
         SlotScope::NodeLevel);
-
-    /** @brief Ordering-only predecessor edge; the value is consumed by the graph scheduler. */
-    INPUT_SLOT(ORDERING_WAIT_SEMAPHORE, VkSemaphore, 11,
-        SlotNullability::Optional,
-        SlotRole::Dependency,
-        SlotMutability::ReadOnly,
-        SlotScope::NodeLevel);
-
     // ===== OUTPUTS (3) =====
 
     /**
@@ -225,12 +217,6 @@ CONSTEXPR_NODE_CONFIG(MultiDispatchNodeConfig,
     OUTPUT_SLOT(COMMAND_BUFFERS, std::vector<VkCommandBuffer>, 2,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
-
-    /** @brief Ordering-only completion edge for downstream compute stages. */
-    OUTPUT_SLOT(RENDER_COMPLETE_SEMAPHORE, VkSemaphore, 3,
-        SlotNullability::Required,
-        SlotMutability::WriteOnly);
-
     // ===== CONSTRUCTOR (Runtime descriptor initialization) =====
 
     MultiDispatchNodeConfig() {
@@ -276,11 +262,6 @@ CONSTEXPR_NODE_CONFIG(MultiDispatchNodeConfig,
         HandleDescriptor timelineBaseDesc{"uint64_t"};
         INIT_INPUT_DESC(TIMELINE_FRAME_BASE_IN, "timeline_frame_base_in",
             ResourceLifetime::Transient, timelineBaseDesc);
-
-        HandleDescriptor orderingSemDesc{"VkSemaphore"};
-        INIT_INPUT_DESC(ORDERING_WAIT_SEMAPHORE, "ordering_wait_semaphore",
-            ResourceLifetime::Transient, orderingSemDesc);
-
         // Initialize output descriptors
         HandleDescriptor cmdBufferDesc{"VkCommandBuffer"};
         INIT_OUTPUT_DESC(COMMAND_BUFFER, "command_buffer",
@@ -289,9 +270,6 @@ CONSTEXPR_NODE_CONFIG(MultiDispatchNodeConfig,
         HandleDescriptor commandBuffersDesc{"std::vector<VkCommandBuffer>"};
         INIT_OUTPUT_DESC(COMMAND_BUFFERS, "command_buffers",
             ResourceLifetime::Transient, commandBuffersDesc);
-        HandleDescriptor renderCompleteDesc{"VkSemaphore"};
-        INIT_OUTPUT_DESC(RENDER_COMPLETE_SEMAPHORE, "render_complete_semaphore",
-            ResourceLifetime::Transient, renderCompleteDesc);
         HandleDescriptor deviceOutDesc{"VulkanDevice*"};
         INIT_OUTPUT_DESC(VULKAN_DEVICE_OUT, "vulkan_device_out",
             ResourceLifetime::Persistent, deviceOutDesc);

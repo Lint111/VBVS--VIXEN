@@ -1246,7 +1246,12 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle recipeBucketingMaxBucketsConstant{};
     NodeHandle recipeBucketingMaxMembersConstant{};
     NodeHandle recipeBucketingViewProjConstant{};
-    NodeHandle renderSystemDispatch = renderGraph->AddNode<MultiDispatchNodeType>("render_system_dispatch");
+    NodeHandle renderSystemDispatch = renderGraph->AddNode<ComputeStageNodeType>("render_system_dispatch");
+    static_cast<ComputeStageNode*>(renderGraph->GetInstance(renderSystemDispatch))
+        ->SetExternalCommandRecorder([this](auto&, VkCommandBuffer commandBuffer,
+                                             uint32_t, uint32_t frameIndex) {
+            return RecordGeneratedRenderSystemDispatch(commandBuffer, frameIndex);
+        });
 
     if (recipeBucketedDispatchEnabled) {
         mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_BUCKETED_DISPATCH set -- wiring the "
@@ -3693,24 +3698,26 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // The graph supplies lifetime, frame, and ordering; the provider table
     // supplies the published descriptor bindings at PreTick.
     batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                  renderSystemDispatch, MultiDispatchNodeConfig::VULKAN_DEVICE_IN)
+                  renderSystemDispatch, ComputeStageNodeConfig::VULKAN_DEVICE_IN)
          .Connect(commandPoolNode, CommandPoolNodeConfig::COMMAND_POOL,
-                  renderSystemDispatch, MultiDispatchNodeConfig::COMMAND_POOL);
-    connectPresentationTargetInfo(renderSystemDispatch, MultiDispatchNodeConfig::SWAPCHAIN_INFO);
-    connectPresentationImageIndex(renderSystemDispatch, MultiDispatchNodeConfig::IMAGE_INDEX);
+                  renderSystemDispatch, ComputeStageNodeConfig::COMMAND_POOL);
+    connectPresentationImageIndex(renderSystemDispatch, ComputeStageNodeConfig::IMAGE_INDEX);
     batch.Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
-                  renderSystemDispatch, MultiDispatchNodeConfig::CURRENT_FRAME_INDEX)
+                  renderSystemDispatch, ComputeStageNodeConfig::CURRENT_FRAME_INDEX)
          .Connect(frameSyncNode, FrameSyncNodeConfig::IN_FLIGHT_FENCE,
-                  renderSystemDispatch, MultiDispatchNodeConfig::IN_FLIGHT_FENCE)
+                  renderSystemDispatch, ComputeStageNodeConfig::IN_FLIGHT_FENCE)
          .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_SEMAPHORE,
-                  renderSystemDispatch, MultiDispatchNodeConfig::TIMELINE_SEMAPHORE_IN)
+                  renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_SEMAPHORE_IN)
          .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_FRAME_BASE,
-                  renderSystemDispatch, MultiDispatchNodeConfig::TIMELINE_FRAME_BASE_IN);
-    if (usesWsi) {
-        batch.Connect(frameSyncNode, FrameSyncNodeConfig::IMAGE_AVAILABLE_SEMAPHORES_ARRAY,
-                      renderSystemDispatch, MultiDispatchNodeConfig::IMAGE_AVAILABLE_SEMAPHORES_ARRAY)
-             .Connect(swapChainNode, SwapChainNodeConfig::RENDER_COMPLETE_SEMAPHORES_ARRAY,
-                      renderSystemDispatch, MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORES_ARRAY);
+                  renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_FRAME_BASE_IN);
+    if (hdrExposureEnabled) {
+        batch.Connect(sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET,
+                      renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
+                      SlotRoleModifier(SlotRole::Execute));
+    } else {
+        batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
+                      renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
+                      SlotRoleModifier(SlotRole::Execute));
     }
 
     // --- Raster-proxy B1 M4: occlusion-probe chain connections (VIXEN_B1_OCCLUSION_CULL) ---
@@ -6088,7 +6095,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         // order two stages). The chain wave → cell_shade → SRS pins: the cell
         // shade sees THIS frame's epoch-stamped table, and the shade's fold
         // reads THIS frame's cell radiance.
-        batch.Connect(renderSystemDispatch, MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       hitAccumCellShadeNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
         batch.Connect(hitAccumCellShadeNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
@@ -6264,9 +6271,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // hit-record visibility wave and before the shade consumer; this is an ordering
     // edge, not an instruction walk or a consumer-side shader path.
     batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                  renderSystemDispatch, MultiDispatchNodeConfig::ORDERING_WAIT_SEMAPHORE);
+                  renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     if (!hitAccumResolveEnabled) {
-        batch.Connect(renderSystemDispatch, MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 
