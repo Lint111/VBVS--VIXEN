@@ -1183,8 +1183,11 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
         std::vector<VkDescriptorImageInfo> imageInfos(frameSetCount);
         std::vector<VkWriteDescriptorSet> writes(frameSetCount * 6u);
         for (uint32_t frameSlot = 0; frameSlot < frameSetCount; ++frameSlot) {
+            // LightingConfig publishes the current ring member through its single graph output;
+            // it is not a slot-indexed output array.  The body material stream is the provider
+            // whose handoff is explicitly ring-slot indexed.
             const auto* lightingResource = lightingNode->GetOutput(
-                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, frameSlot);
+                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, 0);
             const auto* imageResource = radianceNode->GetOutput(
                 SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
             const VkBuffer lightingBuffer = lightingResource
