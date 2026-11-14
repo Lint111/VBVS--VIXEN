@@ -325,6 +325,11 @@ private:
     // is true. See its own definition (VulkanGraphApplication.cpp) for the full account.
     void RunRecipeBucketedDispatchPreTick();
 
+    // R877 L3: generated catalogue dispatch over the existing per-recipe render
+    // buckets. This remains a consumer-side Vulkan binding operation; the body
+    // and output writer are kernel-generated.
+    void RunGeneratedRenderSystemDispatchPreTick();
+
     // Raster-proxy B1 M4: per-frame push-constant feed for the occlusion-cull pass, called
     // from PreTick() only when b1OcclusionCullEnabled_ is true. Feeds LAST frame's
     // viewProj/cameraPos (the cull reprojects against last frame's depth) + the live
@@ -449,6 +454,7 @@ private:
     static constexpr uint32_t kRecipeBucketingHotnessThreshold = 4;
 
     bool recipeBucketedDispatchEnabled_ = false;
+    NodeHandle renderSystemDispatch_{};
     NodeHandle recipeBucketCountBuffer_{};
     NodeHandle recipeBucketIndicesBuffer_{};
     NodeHandle recipeBucketCoverageMinXBuffer_{};

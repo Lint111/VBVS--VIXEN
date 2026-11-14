@@ -1246,6 +1246,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle recipeBucketingMaxBucketsConstant{};
     NodeHandle recipeBucketingMaxMembersConstant{};
     NodeHandle recipeBucketingViewProjConstant{};
+    NodeHandle renderSystemDispatch = renderGraph->AddNode<MultiDispatchNodeType>("render_system_dispatch");
 
     if (recipeBucketedDispatchEnabled) {
         mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_BUCKETED_DISPATCH set -- wiring the "
@@ -1338,6 +1339,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     recipeBucketMetaBuffer_ = recipeBucketMetaBuffer;
     recipeBucketingViewProjConstant_ = recipeBucketingViewProjConstant;
     recipeSpecializedDispatch_ = recipeSpecializedDispatch;
+    renderSystemDispatch_ = renderSystemDispatch;
     instanceSkipMaskBuffer_ = instanceSkipMaskBuffer;
 
     // --- Raster-proxy B1: occlusion-probe chain — DEFAULT ON (ruling 2026-08-04) ---
@@ -3684,6 +3686,31 @@ void VulkanGraphApplication::BuildRenderGraph() {
         // instanceSkipMaskBuffer is populated by PreTick (VulkanGraphApplication.cpp) through its
         // persistent frame-indexed mapping. Its frame-selected output is explicitly wired into
         // every consumer below; B1 retains ownership of the high mask words.
+    }
+
+    // R877 L3: the generated render-system face is a real graph submit even
+    // though its Vulkan pipeline is compiled lazily from the generated GLSL.
+    // The graph supplies lifetime, frame, and ordering; the provider table
+    // supplies the published descriptor bindings at PreTick.
+    batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
+                  renderSystemDispatch, MultiDispatchNodeConfig::VULKAN_DEVICE_IN)
+         .Connect(commandPoolNode, CommandPoolNodeConfig::COMMAND_POOL,
+                  renderSystemDispatch, MultiDispatchNodeConfig::COMMAND_POOL);
+    connectPresentationTargetInfo(renderSystemDispatch, MultiDispatchNodeConfig::SWAPCHAIN_INFO);
+    connectPresentationImageIndex(renderSystemDispatch, MultiDispatchNodeConfig::IMAGE_INDEX);
+    batch.Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
+                  renderSystemDispatch, MultiDispatchNodeConfig::CURRENT_FRAME_INDEX)
+         .Connect(frameSyncNode, FrameSyncNodeConfig::IN_FLIGHT_FENCE,
+                  renderSystemDispatch, MultiDispatchNodeConfig::IN_FLIGHT_FENCE)
+         .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_SEMAPHORE,
+                  renderSystemDispatch, MultiDispatchNodeConfig::TIMELINE_SEMAPHORE_IN)
+         .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_FRAME_BASE,
+                  renderSystemDispatch, MultiDispatchNodeConfig::TIMELINE_FRAME_BASE_IN);
+    if (usesWsi) {
+        batch.Connect(frameSyncNode, FrameSyncNodeConfig::IMAGE_AVAILABLE_SEMAPHORES_ARRAY,
+                      renderSystemDispatch, MultiDispatchNodeConfig::IMAGE_AVAILABLE_SEMAPHORES_ARRAY)
+             .Connect(swapChainNode, SwapChainNodeConfig::RENDER_COMPLETE_SEMAPHORES_ARRAY,
+                      renderSystemDispatch, MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORES_ARRAY);
     }
 
     // --- Raster-proxy B1 M4: occlusion-probe chain connections (VIXEN_B1_OCCLUSION_CULL) ---

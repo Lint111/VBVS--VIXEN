@@ -419,6 +419,7 @@ void VulkanGraphApplication::PreTick() {
         if (recipeBucketedDispatchEnabled_) {
             RunRecipeBucketedDispatchPreTick();
         }
+        RunGeneratedRenderSystemDispatchPreTick();
 
         // W-SPLIT: the accumulate pass's per-frame params — ONE host-written
         // 48-byte block (epoch, PRIMARY cone, detail, camera). NEVER push
