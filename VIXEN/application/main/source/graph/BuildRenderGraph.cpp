@@ -643,12 +643,21 @@ void VulkanGraphApplication::BuildRenderGraph() {
 #if defined(VIXEN_CAPTURE_TEST_HOOKS)
     // The native migration witness selects the generated catalogue index through
     // the same lighting-profile row used by product content.
+    const char* forcedRenderSystemFlag = nullptr;
+    yeroket::render::RenderSystemId forcedRenderSystem = yeroket::render::RenderSystemId::CORE_SHADE_CEL;
     if (envFlagEnabled("VIXEN_TEST_CELSHADE_LAMBERT_GGX")) {
+        forcedRenderSystemFlag = "VIXEN_TEST_CELSHADE_LAMBERT_GGX";
+        forcedRenderSystem = yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX;
+    } else if (envFlagEnabled("VIXEN_TEST_CELSHADE_UNLIT")) {
+        forcedRenderSystemFlag = "VIXEN_TEST_CELSHADE_UNLIT";
+        forcedRenderSystem = yeroket::render::RenderSystemId::CORE_SHADE_UNLIT;
+    }
+    if (forcedRenderSystemFlag != nullptr) {
         if (auto* lighting = static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))) {
-            const uint32_t lambertIndex = static_cast<uint32_t>(
-                yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX);
-            lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM, lambertIndex);
-            mainLogger->Info("[capture-test] defaultRenderSystem index=" + std::to_string(lambertIndex));
+            const uint32_t forcedIndex = static_cast<uint32_t>(forcedRenderSystem);
+            lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM, forcedIndex);
+            mainLogger->Info("[capture-test] " + std::string(forcedRenderSystemFlag)
+                + " defaultRenderSystem index=" + std::to_string(forcedIndex));
         } else {
             mainLogger->Warning("[capture-test] lighting_config node instance unavailable for render-system override");
         }
