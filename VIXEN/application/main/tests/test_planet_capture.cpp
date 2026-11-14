@@ -11,6 +11,7 @@
 #include "Nodes/ReservoirConfigNode.h"
 #include "Data/Nodes/CameraNodeConfig.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
+#include "Generated/RenderSystemChannelTypes.h"
 #include "Generated/RenderSystems.g.h"
 
 #include <gtest/gtest.h>

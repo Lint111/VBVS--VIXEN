@@ -1,6 +1,7 @@
 #include "VulkanGraphApplication.h"
 #include "Core/NodeInstance.h"
 #include "Data/Nodes/LightingConfigNodeConfig.h"
+#include "Generated/RenderSystemChannelTypes.h"
 #include "Generated/RenderSystems.g.h"
 #include "Nodes/LightingConfigNode.h"
 #include <stb_image.h>
