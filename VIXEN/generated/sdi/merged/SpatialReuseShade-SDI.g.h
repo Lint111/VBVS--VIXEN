@@ -24,7 +24,7 @@ namespace Set0 {
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 0;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::WriteOnly;
+        static constexpr Access ACCESS = Access::ReadWrite;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
@@ -459,7 +459,7 @@ inline constexpr const char* const kFeatures_Set0_Binding45[] = {"VIXEN_MINING_B
 inline constexpr const char* const kFeatures_Set0_Binding46[] = {"VIXEN_MINING_BEAM"};
 
 inline constexpr MemberInfo MEMBERS[] = {
-    {"sceneRadianceImage", false, 0, 0, 0, Access::WriteOnly, 0, nullptr},
+    {"sceneRadianceImage", false, 0, 0, 0, Access::ReadWrite, 0, nullptr},
     {"OctreeConfigsSSBO", false, 0, 5, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding5},
     {"LightingConfigSSBO", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
     {"HitRecordBuffer", false, 0, 17, 0, Access::ReadOnly, 0, nullptr},

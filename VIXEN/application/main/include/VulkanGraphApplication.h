@@ -529,6 +529,11 @@ private:
     // serializes same-HitRecord passes — ordering inherited, zero graph changes).
     bool bucketedShadeEnabled_ = false;
     std::unordered_map<uint32_t, SpecializedRecipePipeline> bucketShadePipelineCache_;
+    // R877 L3: one generated catalogue dispatch pipeline. Its descriptor rows
+    // are populated from RenderSystemProviderTable and selected per recipe
+    // bucket; no consumer-side system switch or instruction walk.
+    bool renderSystemPipelineReady_ = false;
+    SpecializedRecipePipeline renderSystemPipeline_;
     // W3b (wavefront epoch, VIXEN_HIT_ACCUM opt-in): the (recipeId, cell@mip)
     // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
     // kHitAccumTableCapacity (sync comment there; the diag readback's occupancy

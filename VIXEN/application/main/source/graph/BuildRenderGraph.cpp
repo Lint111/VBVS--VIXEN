@@ -19,6 +19,7 @@
 #include <cmath>    // std::tan for the LOD ray-cone (raySizeCoef) computation
 #include <cstdlib>  // Environment switches used by the existing optional render paths.
 #include <fstream>  // Inc0 M5: read BodyInstanceRayMarch.comp's raw source for the recipe splice
+#include <filesystem>
 #include <sstream>  // Inc0 M5: rdbuf() into a string for the splice
 #include <iostream> // Round-5 [ComposedBackend] boot print (mirrors VoxelGridNode.cpp's [FarFieldCount])
 #include <mutex>    // Baked-Perf M7 Task 7.1: serializes calls into Gaia's shared ChunkAllocator
@@ -53,6 +54,7 @@
 #include "Nodes/GeneratedSystemStage.h"            // renderbridge S1: generated GPU systems from the composition manifest
 #include "Generated/RenderSystemChannelTypes.h"     // R877 L3: native generated-face carriers
 #include "Generated/RenderSystems.g.h"              // R877 L3: profile render-system vocabulary
+#include "Generated/RenderSystemProviderTable.h"    // R877 L3: plan-keyed VIXEN providers
 #include "merged/SpatialReuseShade-SDI.g.h"
 #include "merged/ExposureMeter-SDI.g.h"
 #include "merged/ExposureReduce-SDI.g.h"
@@ -500,6 +502,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
         mainLogger->Error("Cannot build render graph: RenderGraph not initialized");
         return;
     }
+
+    // R877 L3: the generated metadata is the load-time contract for every
+    // VIXEN-owned resource row.  Fail with a located R796 error if the pinned
+    // plan and this consumer table drift; no binding may disappear through a
+    // best-effort descriptor map.
+    std::filesystem::path renderSystemPlanPath;
+#ifdef VIXEN_SHADER_SOURCE_DIR
+    renderSystemPlanPath = std::filesystem::path(ShaderSourceDir()) / "Generated" / "RenderSystems.g.json";
+#else
+    renderSystemPlanPath = std::filesystem::path("shaders") / "Generated" / "RenderSystems.g.json";
+#endif
+    const auto renderSystemProviderValidation =
+        yeroket::render::RenderSystemProviderTable::ValidateJsonPlan(renderSystemPlanPath);
+    if (!renderSystemProviderValidation) {
+        mainLogger->Error(renderSystemProviderValidation.message);
+        throw std::runtime_error(renderSystemProviderValidation.message);
+    }
+    mainLogger->Info("[R877] render-system provider table validated binding plan "
+                     + std::string(yeroket::render::kRenderBindingPlanFingerprint));
 
     // S0: opt into the UI-only RmlUi demo graph via env var, leaving the voxel path untouched.
     if (envFlagEnabled("VIXEN_UI_DEMO")) {

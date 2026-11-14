@@ -37,7 +37,11 @@ layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 // Binding 0 (outputImage): THIS pass owns the write (moved from DirectLighting.comp,
 // M5 — see that shader's own binding-0 comment for why it keeps a read-only copy).
 
-layout(binding = 0) uniform writeonly image2D sceneRadianceImage;
+// R877 L3: the generated render-system dispatch writes this same frame-radiance
+// image before this composite pass.  Keep read/write access here so the shade
+// pass consumes the generated ShadedRadiance value rather than reintroducing a
+// handwritten shading body.
+layout(rgba16f, binding = 0) uniform image2D sceneRadianceImage;
 
 #include "RecipeGlyphBindings.glsl"
 #include "recipe/SdfCoreKernels.g.glsl"
@@ -587,10 +591,9 @@ void main() {
     vec3 outColor;
     if (anyHitRT) {
         // The generated render-system dispatch is the sole owner of the primary
-        // ShadedRadiance value. This legacy composite pass keeps the hit colour as
-        // its neutral input until the graph binds that generated Radiance image;
-        // it must not reintroduce a hand-written shading body or mode switch.
-        outColor = bestColor;
+        // ShadedRadiance value. This composite pass consumes that generated image;
+        // it must not reintroduce a handwritten shading body or mode switch.
+        outColor = imageLoad(sceneRadianceImage, pixelCoords).rgb;
 
         // M11.2: self-lit emissive term at the PRIMARY (camera) hit. Without this the
         // ceiling light panel only ever acts as a light SOURCE (via the light-tree/DDGI
