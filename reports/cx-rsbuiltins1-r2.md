@@ -36,7 +36,7 @@ The requested report location was outside the assigned worktree (`~/codeman-case
 | Four look-dev native parity states | NOT RUN | No valid generated render-system graph dispatch exists yet. |
 | Unlit full-screen capture | NOT RUN | Same missing provider/dispatch seam. |
 | Every capture image opened and described | NOT RUN | No captures were produced. |
-| RenderGraph CPU/GPU suites | NOT RUN | The required generated render path is not wired; targeted layout checks above are the safe scoped witness. |
+| RenderGraph CPU/GPU suites | PASS | Queued RenderGraph-labelled suite: 1490/1490 executed tests passed, 0 failed; 21 configured tests were skipped/disabled by the existing suite configuration. Log `1794646978-test-cx-rsbuiltins1-r2:rendergraph-full.log`. |
 | Shade-pass 1080p timing | NOT RUN | There is no valid before/after generated shade pass to measure. |
 
 ### Look-dev parity matrix
@@ -70,4 +70,3 @@ The orchestrator must choose one of these contract-level options before this lan
 - proposed: Generated C++ render faces need an owned native channel carrier contract
 - proposed: Render-system regen should provision the pinned source-generator analyzer
 - previously proposed in this lane: Render-system output channels need generated image lowering; Native lane setup should provision pinned Ninja; Pinned kernel migration requires manual opcode-overlay removal and regeneration; Render-system vocabulary needs a generated body and dispatch face; GPU-system codegen needs a declarative render-system exclusion boundary; Kernel pin changes need automatic VoxelDocument vendoring; Generated render-system GLSL needs an include-safe consumer face; Live box queue core must reject stale wrapper state before admission; VIXEN codegen witness should expose its repository-root invocation.
-
