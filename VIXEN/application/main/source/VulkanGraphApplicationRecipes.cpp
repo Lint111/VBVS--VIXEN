@@ -988,10 +988,26 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
     }
     struct RenderSystemPushCpu {
         uint32_t systemIndex;
+        uint32_t _pad0;
         glm::uvec2 extent;
+        uint32_t frame;
+        uint32_t _pad1[3];
+        yeroket::render::Camera camera;
     };
-    static_assert(sizeof(RenderSystemPushCpu) == 12, "generated render-system push layout");
-    RenderSystemPushCpu push{systemIndex, {bucketWidth, bucketHeight}};
+    static_assert(offsetof(RenderSystemPushCpu, systemIndex) == 0);
+    static_assert(offsetof(RenderSystemPushCpu, extent) == 8);
+    static_assert(offsetof(RenderSystemPushCpu, frame) == 16);
+    static_assert(offsetof(RenderSystemPushCpu, camera) == 32);
+    static_assert(sizeof(RenderSystemPushCpu) == 64, "generated render-system push layout");
+    RenderSystemPushCpu push{};
+    push.systemIndex = systemIndex;
+    push.extent = {bucketWidth, bucketHeight};
+    push.frame = frameIndex;
+    if (auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_))) {
+        const CameraData& camera = cameraInst->GetCurrentCameraData();
+        push.camera.position = {camera.cameraPos.x, camera.cameraPos.y, camera.cameraPos.z};
+        push.camera.direction = {camera.cameraDir.x, camera.cameraDir.y, camera.cameraDir.z};
+    }
     for (uint32_t recipeId : hotRecipeIds) {
         Vixen::RenderGraph::DispatchPass pass;
         pass.pipeline = renderSystemPipeline_.pipeline;
