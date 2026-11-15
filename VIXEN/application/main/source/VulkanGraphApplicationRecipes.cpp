@@ -1133,7 +1133,7 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
                               "}\n"
                             : std::getenv("VIXEN_GENERATED_DISPATCH_LIGHT_DEBUG")
                             ? "void main() {\n"
-                              "    vec3 value = vec3(float(RENDER_LIGHTS.values[0].kind) / 2.0, RENDER_LIGHTS.values[0].color.X, RENDER_LIGHTS.values[2].intensity);\n"
+                              "    vec3 value = vec3(float(RENDER_LIGHTS.values[0].kind) / 2.0, float(RENDER_LIGHTS.values[1].kind) / 2.0, float(RENDER_LIGHTS.values[2].kind) / 2.0);\n"
                               "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(gl_GlobalInvocationID.xy), vec4(value, 1.0));\n"
                               "}\n"
                             : "void main() {\n"
