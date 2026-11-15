@@ -949,8 +949,10 @@ protected:
 
         struct alignas(16) GeneratedPushConstants {
             uint32_t systemIndex;
+            uint32_t systemIndexPad;
             uint32_t extent[2];
             uint32_t frame;
+            uint32_t framePad[3];
             glm::vec3 cameraPosition;
             uint32_t cameraPositionPad;
             glm::vec3 cameraDirection;
@@ -958,6 +960,9 @@ protected:
             uint32_t tailPadding[4];
         };
         static_assert(sizeof(GeneratedPushConstants) == 64, "generated render-system push layout");
+        static_assert(offsetof(GeneratedPushConstants, extent) == 8, "generated extent@8");
+        static_assert(offsetof(GeneratedPushConstants, frame) == 16, "generated frame@16");
+        static_assert(offsetof(GeneratedPushConstants, cameraPosition) == 32, "generated camera@32");
         VkPushConstantRange generatedPcr{};
         generatedPcr.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         generatedPcr.offset = 0;
