@@ -1362,6 +1362,20 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     for (size_t bucket = 0; bucket < generatedRenderSystemRecipeIds_.size(); ++bucket) {
         vkCmdDispatch(commandBuffer, groupsX, generatedRenderSystemHeight_, 1);
     }
+    VkImageMemoryBarrier2 radianceBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    radianceBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    radianceBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    radianceBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    radianceBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    radianceBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    radianceBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    radianceBarrier.image = outputTarget->GetCurrentImage();
+    radianceBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo radianceDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    radianceDependency.imageMemoryBarrierCount = 1;
+    radianceDependency.pImageMemoryBarriers = &radianceBarrier;
+    vkCmdPipelineBarrier2(commandBuffer, &radianceDependency);
     return {};
 }
 
