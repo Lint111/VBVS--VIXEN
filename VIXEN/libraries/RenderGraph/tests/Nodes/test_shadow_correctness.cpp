@@ -579,6 +579,14 @@ protected:
                                << result.errorMessage;
                 return std::vector<uint32_t>{};
             }
+            if (result.bundle->reflectionData != nullptr) {
+                for (const auto& push : result.bundle->reflectionData->pushConstants) {
+                    std::printf("[GENERATED-PUSH-DEBUG] %s size=%u", push.name.c_str(), push.size);
+                    for (const auto& member : push.structDef.members)
+                        std::printf(" %s@%u", member.name.c_str(), member.offset);
+                    std::printf("\n");
+                }
+            }
             return result.bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
         }();
         return spirv;
