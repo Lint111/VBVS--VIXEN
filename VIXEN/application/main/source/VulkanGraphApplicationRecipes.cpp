@@ -1113,13 +1113,26 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
         if (!shaderFile || shaderText.str().empty()) {
             throw std::runtime_error("[R796] generated render-system shader is unavailable: " + shaderPath.string());
         }
+        std::string generatedShaderSource = shaderText.str();
+        if (std::getenv("VIXEN_GENERATED_DISPATCH_INPUT_DEBUG")) {
+            const std::string dispatchStart = "void RenderSystemDispatch(";
+            const std::string dispatchEnd = "void main()";
+            const size_t dispatchBegin = generatedShaderSource.find(dispatchStart);
+            const size_t dispatchFinish = generatedShaderSource.find(dispatchEnd, dispatchBegin);
+            if (dispatchBegin != std::string::npos && dispatchFinish != std::string::npos) {
+                generatedShaderSource.replace(dispatchBegin, dispatchFinish - dispatchBegin,
+                    "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
+                    "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, pixel, vec4(1.0, 0.0, 0.0, 1.0));\n"
+                    "}\n");
+            }
+        }
 
         ShaderManagement::CompilationOptions options;
         options.validateSpirv = false;
         ShaderManagement::ShaderBundleBuilder builder;
         builder.SetProgramName("GeneratedRenderSystems")
                .SetPipelineType(ShaderManagement::PipelineTypeConstraint::Compute)
-               .AddStage(ShaderManagement::ShaderStage::Compute, shaderText.str(), "main", options);
+               .AddStage(ShaderManagement::ShaderStage::Compute, generatedShaderSource, "main", options);
         const auto buildResult = builder.Build();
         if (!buildResult.success || !buildResult.bundle) {
             throw std::runtime_error("[R796] generated render-system shader build failed: " +
