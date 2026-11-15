@@ -796,7 +796,6 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
         if (spirv.empty()) {
             throw std::runtime_error("[R796] generated render-system shader produced empty SPIR-V");
         }
-
         VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         moduleInfo.codeSize = spirv.size() * sizeof(uint32_t);
         moduleInfo.pCode = spirv.data();
@@ -1141,6 +1140,15 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
         const auto& spirv = buildResult.bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
         if (spirv.empty()) {
             throw std::runtime_error("[R796] generated render-system shader produced empty SPIR-V");
+        }
+        if (std::getenv("VIXEN_GENERATED_DISPATCH_REFLECTION_DEBUG") && mainLogger) {
+            const auto reflectedBindings = buildResult.bundle->GetDescriptorSet(0);
+            for (const auto& reflected : reflectedBindings) {
+                mainLogger->Info("[R877-reflection] name=" + reflected.name +
+                                 " binding=" + std::to_string(reflected.binding) +
+                                 " type=" + std::to_string(reflected.descriptorType) +
+                                 " count=" + std::to_string(reflected.descriptorCount));
+            }
         }
 
         VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
