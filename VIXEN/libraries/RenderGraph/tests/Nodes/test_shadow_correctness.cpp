@@ -785,6 +785,12 @@ protected:
             probeHit.color.value = {0.9f, 0.9f, 0.9f};
             probeHit.emission.value = 0.0f;
         }
+        std::printf("[GENERATED-PROBE-HOST] center color=(%g,%g,%g) stride=%zu bytes=%llu\n",
+                    generatedProbeHits[(h / 2u) * w + w / 2u].color.value[0],
+                    generatedProbeHits[(h / 2u) * w + w / 2u].color.value[1],
+                    generatedProbeHits[(h / 2u) * w + w / 2u].color.value[2],
+                    sizeof(yeroket::render::FrameHitPayload),
+                    static_cast<unsigned long long>(hitRecordSize));
         UploadHostBuffer(generatedProbeMem, generatedProbeHits.data(), hitRecordSize);
 
         // --- SpatialReuseShade-only bindings (19/20/22/23/24/25/26/27/31/34/48/49; 21 is
@@ -934,6 +940,11 @@ protected:
         const ShaderManagement::DescriptorLayoutSpec generatedLayout = ReflectComputeLayout(generatedSpirv);
         ASSERT_TRUE(marchLayout.IsValid() && shadeLayout.IsValid() && waveLayout.IsValid() &&
                     generatedLayout.IsValid());
+        for (const auto& binding : generatedLayout.bindings) {
+            std::printf("[GENERATED-LAYOUT] binding=%u type=%d count=%u name=%s\n",
+                        binding.binding, static_cast<int>(binding.descriptorType),
+                        binding.descriptorCount, binding.name.c_str());
+        }
         VkDescriptorSetLayout marchDsl = VK_NULL_HANDLE;
         ASSERT_EQ(createSetLayout(marchLayout, marchDsl), VK_SUCCESS);
 
