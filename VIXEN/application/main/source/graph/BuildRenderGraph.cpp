@@ -1265,9 +1265,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle recipeBucketingMaxMembersConstant{};
     NodeHandle recipeBucketingViewProjConstant{};
     NodeHandle renderSystemDispatch = renderGraph->AddNode<ComputeStageNodeType>("render_system_dispatch");
-    // The generated render-system face is the final radiance writer.  Keep the
-    // exposure/blit producer handle aligned with that declaration below.
-    exposureInputProducer = renderSystemDispatch;
     static_cast<ComputeStageNode*>(renderGraph->GetInstance(renderSystemDispatch))
         ->SetExternalCommandRecorder([this](auto& context, VkCommandBuffer commandBuffer,
                                              uint32_t, uint32_t frameIndex) {
@@ -5177,7 +5174,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         frameResources.Provide(sceneRadiance, sceneRadianceNode,
                                SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW, SlotRole::Execute);
         frameResources.ProvideImage(sceneRadiance, sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET);
-        frameResources.ProvideProducer(sceneRadiance, renderSystemDispatch);
+        frameResources.ProvideProducer(sceneRadiance, spatialReuseNode);
         if (!taaSelected) {
             // With the `none` AA provider the resolve the meter and tone map read is the scene radiance.
             frameResources.Provide(resolvedRadiance, sceneRadianceNode,
@@ -6294,16 +6291,15 @@ void VulkanGraphApplication::BuildRenderGraph() {
                       shadowVisibilityWaveNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 
-    // SpatialReuseShade consumes this frame's visibility bits.  The generated
-    // face is the final radiance writer, so it must follow the legacy reservoir
-    // work and precede exposure/blit; otherwise SRS overwrites the generated
-    // image before presentation.
+    // The generated face produces the scene-linear radiance consumed by
+    // SpatialReuseShade.  SRS owns the miss/sky composite and the final
+    // history write, so it must remain after the generated shading dispatch.
     if (!hitAccumResolveEnabled) {
         batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+                      renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE)
+             .Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
-    batch.Connect(spatialReuseNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                  renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
 
     // KI-052 fix (E12-T1): the march's write side — policyStencilTileWriteGatherer feeds
     // computeDispatch's new BUFFER_WRITE_ARRAY slot (ComputeDispatchNodeConfig.h). This is
