@@ -1265,6 +1265,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle recipeBucketingMaxMembersConstant{};
     NodeHandle recipeBucketingViewProjConstant{};
     NodeHandle renderSystemDispatch = renderGraph->AddNode<ComputeStageNodeType>("render_system_dispatch");
+    // The generated render-system face is the final radiance writer.  Keep the
+    // exposure/blit producer handle aligned with that declaration below.
+    exposureInputProducer = renderSystemDispatch;
     static_cast<ComputeStageNode*>(renderGraph->GetInstance(renderSystemDispatch))
         ->SetExternalCommandRecorder([this](auto& context, VkCommandBuffer commandBuffer,
                                              uint32_t, uint32_t frameIndex) {
@@ -5181,7 +5184,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         frameResources.Provide(sceneRadiance, sceneRadianceNode,
                                SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW, SlotRole::Execute);
         frameResources.ProvideImage(sceneRadiance, sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET);
-        frameResources.ProvideProducer(sceneRadiance, spatialReuseNode);
+        frameResources.ProvideProducer(sceneRadiance, renderSystemDispatch);
         if (!taaSelected) {
             // With the `none` AA provider the resolve the meter and tone map read is the scene radiance.
             frameResources.Provide(resolvedRadiance, sceneRadianceNode,
@@ -6298,18 +6301,16 @@ void VulkanGraphApplication::BuildRenderGraph() {
                       shadowVisibilityWaveNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 
-    // SpatialReuseShade consumes this frame's visibility bits. When the optional cell shade
-    // exists, the wave → cell-shade → SRS chain below supplies this order; otherwise the
-    // direct ordering edge keeps the shade after the wave for every topology tie-break.
-    // The generated face is the primary shading producer. It must sit after the
-    // hit-record visibility wave and before the shade consumer; this is an ordering
-    // edge, not an instruction walk or a consumer-side shader path.
-    batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                  renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
+    // SpatialReuseShade consumes this frame's visibility bits.  The generated
+    // face is the final radiance writer, so it must follow the legacy reservoir
+    // work and precede exposure/blit; otherwise SRS overwrites the generated
+    // image before presentation.
     if (!hitAccumResolveEnabled) {
-        batch.Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
+    batch.Connect(spatialReuseNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+                  renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
 
     // KI-052 fix (E12-T1): the march's write side — policyStencilTileWriteGatherer feeds
     // computeDispatch's new BUFFER_WRITE_ARRAY slot (ComputeDispatchNodeConfig.h). This is
@@ -6398,7 +6399,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         batch.Connect(exposureNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       blitNode, BlitNodeConfig::ORDERING_WAIT_SEMAPHORE);
     } else if (!upscalerModule.has_value()) {
-        batch.Connect(spatialReuseNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(exposureInputProducer, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       blitNode, BlitNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 
