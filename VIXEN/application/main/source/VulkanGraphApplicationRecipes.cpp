@@ -1391,6 +1391,25 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     const VkDescriptorSet descriptorSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             renderSystemPipeline_.pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+    if (std::getenv("VIXEN_GENERATED_DISPATCH_PRECLEAR_DEBUG")) {
+        const VkClearColorValue clearValue{{0.25f, 0.5f, 0.75f, 1.0f}};
+        const VkImageSubresourceRange clearRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(commandBuffer, outputImage, VK_IMAGE_LAYOUT_GENERAL,
+                             &clearValue, 1, &clearRange);
+        VkImageMemoryBarrier2 clearToCompute{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        clearToCompute.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        clearToCompute.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        clearToCompute.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        clearToCompute.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        clearToCompute.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        clearToCompute.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        clearToCompute.image = outputImage;
+        clearToCompute.subresourceRange = clearRange;
+        VkDependencyInfo clearToComputeDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        clearToComputeDependency.imageMemoryBarrierCount = 1;
+        clearToComputeDependency.pImageMemoryBarriers = &clearToCompute;
+        vkCmdPipelineBarrier2(commandBuffer, &clearToComputeDependency);
+    }
     struct RenderSystemPushCpu {
         uint32_t systemIndex;
         glm::uvec2 extent;
