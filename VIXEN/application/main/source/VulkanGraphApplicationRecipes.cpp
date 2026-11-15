@@ -1119,10 +1119,18 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
             const size_t dispatchBegin = generatedShaderSource.find(dispatchStart);
             const size_t dispatchFinish = generatedShaderSource.find(dispatchEnd, dispatchBegin);
             if (dispatchBegin != std::string::npos && dispatchFinish != std::string::npos) {
-                generatedShaderSource.replace(dispatchBegin, dispatchFinish - dispatchBegin,
-                    "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
-                    "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, pixel, vec4(1.0, 0.0, 0.0, 1.0));\n"
-                    "}\n");
+                if (std::getenv("VIXEN_GENERATED_DISPATCH_HARD_DEBUG")) {
+                    generatedShaderSource.replace(dispatchBegin,
+                        dispatchFinish + std::string(dispatchEnd).size() - dispatchBegin,
+                        "void main() {\n"
+                        "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(gl_GlobalInvocationID.xy), vec4(1.0, 0.0, 0.0, 1.0));\n"
+                        "}\n");
+                } else {
+                    generatedShaderSource.replace(dispatchBegin, dispatchFinish - dispatchBegin,
+                        "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
+                        "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, pixel, vec4(1.0, 0.0, 0.0, 1.0));\n"
+                        "}\n");
+                }
             }
         }
 
