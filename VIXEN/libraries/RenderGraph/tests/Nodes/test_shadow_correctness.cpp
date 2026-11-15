@@ -860,6 +860,10 @@ protected:
         VkImageView colorView = CreateView(colorImg, kColorFmt);
         VkImageView idView    = CreateView(idImg, kIdFmt);
         ASSERT_NE(colorView, VK_NULL_HANDLE); ASSERT_NE(idView, VK_NULL_HANDLE);
+        const VkDeviceSize rgbaSize = static_cast<VkDeviceSize>(w) * h * 4 * sizeof(uint16_t);
+        VkBuffer generatedDebugBuf = VK_NULL_HANDLE; VkDeviceMemory generatedDebugMem = VK_NULL_HANDLE;
+        CreateHostBuffer(rgbaSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                         generatedDebugBuf, generatedDebugMem, false);
 
         // --- Pass 1: BodyInstanceRayMarch.comp. It initializes HitRecordBuffer and leaves
         // outputImage declared but unwritten; only HitRecordBuffer/idOutputImage are outputs. ---
@@ -1300,6 +1304,24 @@ protected:
                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
                              1, &generatedImageBarrier);
 
+        VkImageMemoryBarrier generatedToTransfer = generatedImageBarrier;
+        generatedToTransfer.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        generatedToTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &generatedToTransfer);
+        VkBufferImageCopy generatedCopy{};
+        generatedCopy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        generatedCopy.imageExtent = {w, h, 1};
+        vkCmdCopyImageToBuffer(cmd, colorImg, VK_IMAGE_LAYOUT_GENERAL,
+                               generatedDebugBuf, 1, &generatedCopy);
+        VkImageMemoryBarrier transferToShade = generatedImageBarrier;
+        transferToShade.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        transferToShade.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &transferToShade);
+
         // Pass 4: shade composite. Reads the generated image and preserves the existing
         // sky/optional-composite behavior.
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadePipeline);
@@ -1316,7 +1338,6 @@ protected:
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toSrc);
 
-        const VkDeviceSize rgbaSize = static_cast<VkDeviceSize>(w) * h * 4 * sizeof(uint16_t);
         VkBuffer rgbaBuf = VK_NULL_HANDLE; VkDeviceMemory rgbaMem = VK_NULL_HANDLE;
         CreateHostBuffer(rgbaSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT, rgbaBuf, rgbaMem, false);
         VkBufferImageCopy colorCopy{};
@@ -1333,6 +1354,18 @@ protected:
         ASSERT_TRUE(softwareConfirmed_) << "ABORT: software device not confirmed; refusing vkQueueSubmit.";
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
+
+        void* mappedGeneratedDebug = nullptr;
+        ASSERT_EQ(vkMapMemory(logicalDevice_, generatedDebugMem, 0, rgbaSize, 0,
+                              &mappedGeneratedDebug), VK_SUCCESS);
+        const auto* generatedHalfDebug = static_cast<const uint16_t*>(mappedGeneratedDebug);
+        const size_t generatedCenter = (static_cast<size_t>(h / 2u) * w + w / 2u) * 4u;
+        std::printf("[GENERATED-DEBUG] center rgba=(%g,%g,%g,%g)\n",
+                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 0u]),
+                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 1u]),
+                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 2u]),
+                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 3u]));
+        vkUnmapMemory(logicalDevice_, generatedDebugMem);
 
         // Temporary r8 diagnosis: prove whether the migrated payload survives the
         // march/wave/generated/shade chain before attributing zero luma to the output image.
@@ -1374,6 +1407,7 @@ protected:
 
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyBuffer(logicalDevice_, rgbaBuf, nullptr); vkFreeMemory(logicalDevice_, rgbaMem, nullptr);
+        vkDestroyBuffer(logicalDevice_, generatedDebugBuf, nullptr); vkFreeMemory(logicalDevice_, generatedDebugMem, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, marchDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, shadeDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, waveDescPool, nullptr);
