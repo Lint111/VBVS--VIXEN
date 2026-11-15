@@ -1301,7 +1301,7 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
 }
 
 std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
-    Vixen::RenderGraph::Context& context, VkCommandBuffer commandBuffer, uint32_t frameIndex) {
+    VkCommandBuffer commandBuffer, uint32_t frameIndex) {
     if (!renderSystemPipelineReady_ || renderSystemPipeline_.pipeline == VK_NULL_HANDLE ||
         renderSystemPipeline_.pipelineLayout == VK_NULL_HANDLE) {
         return "generated render-system pipeline is not ready";
@@ -1310,7 +1310,12 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
         generatedRenderSystemHeight_ == 0) {
         return "generated render-system recipe buckets are empty";
     }
-    auto* outputTarget = context.In(ComputeStageNodeConfig::IMAGE_WRITE);
+    auto* radianceNode = renderGraph->GetInstanceByName("scene_radiance");
+    const auto* outputResource = radianceNode
+        ? radianceNode->GetOutput(SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET.index, 0)
+        : nullptr;
+    auto* outputTarget = outputResource
+        ? outputResource->GetHandle<Vixen::Vulkan::Resources::IRenderTarget*>() : nullptr;
     auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
     auto* device = deviceInst ? deviceInst->GetVulkanDevice() : nullptr;
     const VkImageView outputView = outputTarget ? outputTarget->GetCurrentView() : VK_NULL_HANDLE;
