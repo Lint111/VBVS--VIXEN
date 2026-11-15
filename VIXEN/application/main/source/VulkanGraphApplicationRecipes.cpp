@@ -1341,23 +1341,26 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     if (!device || !outputView || !outputImage || !radianceProvider) {
         return "generated render-system output target is unavailable at record time";
     }
+    auto* hitRecordNode = static_cast<StorageBufferNode*>(
+        renderGraph->GetInstanceByName("hit_record_buffer"));
+    const VkBuffer hitRecordBuffer = hitRecordNode
+        ? hitRecordNode->GetBufferHandle(frameIndex) : VK_NULL_HANDLE;
+    if (!hitRecordBuffer) return "generated render-system hit-record buffer is unavailable";
     if (std::getenv("VIXEN_GENERATED_DISPATCH_DEBUG") && mainLogger) {
-        auto* hitRecordNode = static_cast<StorageBufferNode*>(
-            renderGraph->GetInstanceByName("hit_record_buffer"));
         uint32_t flags = 0u;
         glm::vec3 color(0.0f);
         if (hitRecordNode) {
-            void* mapped = hitRecordNode->MapForReadback(device);
+            void* mapped = hitRecordNode->MapCurrentForWrite(frameIndex);
             if (mapped) {
                 std::memcpy(&color, mapped, sizeof(color));
                 std::memcpy(&flags, static_cast<const uint8_t*>(mapped) + 20u, sizeof(flags));
-                hitRecordNode->UnmapReadback(device);
             }
         }
         mainLogger->Info("[R877-debug] frame=" + std::to_string(frameIndex) +
                          " system=" + std::to_string(generatedRenderSystemIndex_) +
                          " outputView=" + std::to_string(reinterpret_cast<uintptr_t>(outputView)) +
                          " outputImage=" + std::to_string(reinterpret_cast<uintptr_t>(outputImage)) +
+                         " hitBuffer=" + std::to_string(reinterpret_cast<uintptr_t>(hitRecordBuffer)) +
                          " firstColor=" + std::to_string(color.x) + "," +
                          std::to_string(color.y) + "," + std::to_string(color.z) +
                          " flags=" + std::to_string(flags));
@@ -1371,11 +1374,6 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     outputWrite.pImageInfo = &outputInfo;
     vkUpdateDescriptorSets(device->device, 1, &outputWrite, 0, nullptr);
 
-    auto* hitRecordNode = static_cast<StorageBufferNode*>(
-        renderGraph->GetInstanceByName("hit_record_buffer"));
-    const VkBuffer hitRecordBuffer = hitRecordNode
-        ? hitRecordNode->GetBufferHandle(frameIndex) : VK_NULL_HANDLE;
-    if (!hitRecordBuffer) return "generated render-system hit-record buffer is unavailable";
     VkBufferMemoryBarrier2 hitRecordBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
     hitRecordBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     hitRecordBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
