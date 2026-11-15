@@ -783,7 +783,10 @@ protected:
             static_cast<size_t>(w) * h);
         for (auto& probeHit : generatedProbeHits) {
             probeHit.color.value = {0.9f, 0.9f, 0.9f};
-            probeHit.emission.value = 0.0f;
+            probeHit.roughness.value = 0.2f;
+            probeHit.normal.value = {0.3f, 0.3f, 0.3f};
+            probeHit.emission.value = 0.4f;
+            probeHit.position.value = {0.5f, 0.5f, 0.5f};
         }
         std::printf("[GENERATED-PROBE-HOST] center color=(%g,%g,%g) stride=%zu bytes=%llu\n",
                     generatedProbeHits[(h / 2u) * w + w / 2u].color.value[0],
