@@ -1032,7 +1032,14 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
 }
 
 void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
-    if (!renderGraph || !renderSystemDispatch_.IsValid()) return;
+    if (!renderGraph) {
+        if (mainLogger) mainLogger->Error("[R877] generated render-system PreTick skipped: render graph is null");
+        return;
+    }
+    if (!renderSystemDispatch_.IsValid()) {
+        if (mainLogger) mainLogger->Error("[R877] generated render-system PreTick skipped: dispatch node handle is invalid");
+        return;
+    }
 
     auto* targetNode = renderGraph->GetInstanceByName("compute_render_target");
     auto* targetWidth = targetNode
