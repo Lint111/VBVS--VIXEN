@@ -1266,9 +1266,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle recipeBucketingViewProjConstant{};
     NodeHandle renderSystemDispatch = renderGraph->AddNode<ComputeStageNodeType>("render_system_dispatch");
     static_cast<ComputeStageNode*>(renderGraph->GetInstance(renderSystemDispatch))
-        ->SetExternalCommandRecorder([this](auto&, VkCommandBuffer commandBuffer,
+        ->SetExternalCommandRecorder([this](auto& context, VkCommandBuffer commandBuffer,
                                              uint32_t, uint32_t frameIndex) {
-            return RecordGeneratedRenderSystemDispatch(commandBuffer, frameIndex);
+            return RecordGeneratedRenderSystemDispatch(context, commandBuffer, frameIndex);
         });
 
     if (recipeBucketedDispatchEnabled) {

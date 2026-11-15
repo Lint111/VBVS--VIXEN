@@ -41,6 +41,7 @@
 class VulkanRenderer;
 class VulkanSwapChain;
 struct GLFWwindow;  // cross-platform window handle (GLFW); real include only in the .cpp
+namespace Vixen::RenderGraph { class Context; }
 namespace Vixen::RenderGraph { class UIRenderNode; }  // composite HUD node; real include only in the .cpp
 namespace Vixen::RenderGraph { class UISelectionProviderNode; }  // UI hit-test provider; real include only in the .cpp
 namespace Vixen::RenderGraph { class BodyOctreeSceneNode; }  // M-wire: sparse shell octree upload node; real include in .cpp
@@ -334,7 +335,8 @@ private:
     // buckets. This remains a consumer-side Vulkan binding operation; the body
     // and output writer are kernel-generated.
     void RunGeneratedRenderSystemDispatchPreTick();
-    std::string RecordGeneratedRenderSystemDispatch(VkCommandBuffer commandBuffer,
+    std::string RecordGeneratedRenderSystemDispatch(Vixen::RenderGraph::Context& context,
+                                                    VkCommandBuffer commandBuffer,
                                                     uint32_t frameIndex);
 
     // Raster-proxy B1 M4: per-frame push-constant feed for the occlusion-cull pass, called

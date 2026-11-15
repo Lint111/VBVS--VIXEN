@@ -1301,7 +1301,7 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
 }
 
 std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
-    VkCommandBuffer commandBuffer, uint32_t frameIndex) {
+    Vixen::RenderGraph::Context& context, VkCommandBuffer commandBuffer, uint32_t frameIndex) {
     if (!renderSystemPipelineReady_ || renderSystemPipeline_.pipeline == VK_NULL_HANDLE ||
         renderSystemPipeline_.pipelineLayout == VK_NULL_HANDLE) {
         return "generated render-system pipeline is not ready";
@@ -1310,6 +1310,23 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
         generatedRenderSystemHeight_ == 0) {
         return "generated render-system recipe buckets are empty";
     }
+    auto* outputTarget = context.In(ComputeStageNodeConfig::IMAGE_WRITE);
+    auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
+    auto* device = deviceInst ? deviceInst->GetVulkanDevice() : nullptr;
+    const VkImageView outputView = outputTarget ? outputTarget->GetCurrentView() : VK_NULL_HANDLE;
+    const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
+    if (!device || !outputView || !radianceProvider) {
+        return "generated render-system output target is unavailable at record time";
+    }
+    VkDescriptorImageInfo outputInfo{VK_NULL_HANDLE, outputView, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet outputWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    outputWrite.dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+    outputWrite.dstBinding = radianceProvider->binding;
+    outputWrite.descriptorCount = 1;
+    outputWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    outputWrite.pImageInfo = &outputInfo;
+    vkUpdateDescriptorSets(device->device, 1, &outputWrite, 0, nullptr);
+
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, renderSystemPipeline_.pipeline);
     const VkDescriptorSet descriptorSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
