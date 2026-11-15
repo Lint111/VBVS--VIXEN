@@ -1122,9 +1122,18 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
                 if (std::getenv("VIXEN_GENERATED_DISPATCH_HARD_DEBUG")) {
                     generatedShaderSource.replace(dispatchBegin,
                         generatedShaderSource.size() - dispatchBegin,
-                        "void main() {\n"
-                        "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(gl_GlobalInvocationID.xy), vec4(1.0, 0.0, 0.0, 1.0));\n"
-                        "}\n");
+                        std::getenv("VIXEN_GENERATED_DISPATCH_HIT_DEBUG")
+                            ? "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
+                              "    FrameHitPayload hit = RENDER_HIT_RECORDS.values[pixelIndex];\n"
+                              "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, pixel, vec4(hit.color.value, 1.0));\n"
+                              "}\n"
+                              "void main() {\n"
+                              "    uvec2 invocation = gl_GlobalInvocationID.xy;\n"
+                              "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(invocation), vec4(RENDER_HIT_RECORDS.values[invocation.y * renderParams.extent.x + invocation.x].color.value, 1.0));\n"
+                              "}\n"
+                            : "void main() {\n"
+                              "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(gl_GlobalInvocationID.xy), vec4(1.0, 0.0, 0.0, 1.0));\n"
+                              "}\n");
                 } else {
                     generatedShaderSource.replace(dispatchBegin, dispatchFinish - dispatchBegin,
                         "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
