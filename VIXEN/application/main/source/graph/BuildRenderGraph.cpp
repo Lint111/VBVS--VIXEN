@@ -678,8 +678,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // header for the separate-vs-extend decision).
     NodeHandle shadowConfigNode = renderGraph->AddNode<ShadowConfigNodeType>("shadow_config");
 
-    // Sampled Lighting Inc1 M3: HitRecord SSBO (binding 17) — one HitRecord (64 B, see
-    // shaders/HitRecord.glsl) per pixel of the offscreen render target. Reuses the generic
+    // Sampled Lighting Inc1 M3: HitRecord SSBO (binding 17) — one generated FrameHitPayload
+    // (96 B, see shaders/HitRecord.glsl) — per pixel of the offscreen render target. Reuses
     // StorageBufferNode (auto-sync P4 M4) rather than a bespoke node: this milestone's whole
     // scope is proving the pack/write/read/unpack round-trips losslessly THROUGH a real SSBO
     // inside BodyInstanceRayMarch.comp's own dispatch (no separate pass yet — that is Task 4's
@@ -981,7 +981,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle probeApplyReadGatherer      = renderGraph->AddNode<BufferSyncGathererNodeType>("probe_apply_read_gatherer");
 
     // W1b (wavefront epoch): the DERIVED-REQUEST shadow wave — answers the
-    // production per-pixel-per-light shadow question into HitRecord._pad0[2]
+    // production per-pixel-per-light shadow question into HitRecord.shadowVisibility
     // between the march (record producer) and the shade pass (record
     // consumer), so SpatialReuseShade's default variant never traces. NO
     // request/result buffers exist (the user bandwidth ruling: derivable rays
@@ -997,7 +997,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // W2a (wavefront epoch): the ReSTIR seam — SpatialReuseGather (the spatial
     // fold, split out of the shade; ALL spatial RNG) + the wave's RESERVOIR
     // PHASE (a second dispatch of the same program as its own compiled
-    // variant, answering _pad0[2] bit 4 post-gather). B1's conditional-creation
+    // variant, answering shadowVisibility bit 4 post-gather). B1's conditional-creation
     // shape: the reservoir path opt-in (ResolveReservoirEnabled — the SAME
     // accessor that fills ReservoirConfig.reservoirEnabled) creates the whole
     // node set or none of it, so the default path's graph is UNCHANGED, not
@@ -1661,12 +1661,12 @@ void VulkanGraphApplication::BuildRenderGraph() {
                          " RG16F (default 8x8x8 probe grid)");
     }
 
-    // Sampled Lighting Inc1 M3: HitRecord SSBO sized to sizeof(HitRecord) (64 B, see
+    // Sampled Lighting Inc1 M3: HitRecord SSBO sized to the generated FrameHitPayload (96 B, see
     // shaders/HitRecord.glsl) bytes per pixel of the offscreen render target it is wired to
     // below (SWAPCHAIN_INFO <- renderTargetNode's RENDER_TARGET), so it always matches
     // outputImage's own extent (including under render-scale).
     auto* hitRecordBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitRecordBufferNode));
-    hitRecordBuffer->SetParameter(StorageBufferNodeConfig::PARAM_BYTES_PER_PIXEL, 64u);
+    hitRecordBuffer->SetParameter(StorageBufferNodeConfig::PARAM_BYTES_PER_PIXEL, 96u);
 
     if (hdrExposureEnabled) {
         // ExposureHistogram.glsl: 16-byte ExposureMeterState, then 128 uint histogram bins.

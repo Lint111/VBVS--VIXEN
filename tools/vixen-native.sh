@@ -79,10 +79,50 @@ win_path() {
 }
 
 do_ps() {
-    local ps_exe script win_script check=0
+    local ps_exe script win_script check=0 command_text
     ps_exe="$(find_powershell)" || die "powershell.exe not found (PATH has no Windows entries and no System32 directory was found; set VIXEN_NATIVE_SYSTEM32)"
     case "${1:-}" in
-        -Command) shift; exec "$ps_exe" -NoProfile -ExecutionPolicy Bypass -Command "$@" ;;
+        -Command)
+            shift
+            command_text="$*"
+            # A native debug assertion opens a modal Windows dialog.  In a queued WSL run that
+            # dialog hides the useful failure text, leaves the capture child alive, and makes the
+            # next lane inherit the GPU/process.  Look-dev is the only direct PowerShell route that
+            # intentionally owns a long-lived GUI child; watch only newly-created capture processes
+            # and kill the exact PID whose title proves it is the assertion dialog.
+            if [[ "$command_text" == *vixen_lookdev_capture* ]]; then
+                local taskkill probe candidates candidate pid title path cmdline details
+                need_cmd
+                taskkill="$(dirname "$cmd_exe")/taskkill.exe"
+                probe='Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "vixen_lookdev_capture.exe" } | ForEach-Object { $p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowTitle -match "Assertion Failure") { "{0}`t{1}`t{2}`t{3}" -f $_.ProcessId,$p.MainWindowTitle,$_.ExecutablePath,$_.CommandLine } }'
+                "$ps_exe" -NoProfile -ExecutionPolicy Bypass -Command "$command_text" &
+                run_pid=$!
+                while kill -0 "$run_pid" 2>/dev/null; do
+                    candidates="$("$ps_exe" -NoProfile -Command "$probe" 2>/dev/null || true)"
+                    while IFS=$'\t' read -r pid title path cmdline; do
+                        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+                        [[ -n "$path" && -n "$cmdline" ]] || continue
+                        say "located native assertion dialog: pid=$pid title=$title executable=$path command=$cmdline" >&2
+                        if [[ ! -x "$taskkill" ]]; then
+                            say "ERROR: $taskkill not found; cannot reap the located assertion child PID $pid" >&2
+                            wait "$run_pid" 2>/dev/null || true
+                            return 86
+                        fi
+                        if "$taskkill" /PID "$pid" /T /F >/dev/null 2>&1; then
+                            say "reaped native assertion dialog process tree rooted at PID $pid" >&2
+                        else
+                            say "ERROR: taskkill could not reap located assertion child PID $pid" >&2
+                        fi
+                        wait "$run_pid" 2>/dev/null || true
+                        return 86
+                    done <<< "$candidates"
+                    sleep 0.25
+                done
+                wait "$run_pid"
+                return $?
+            fi
+            exec "$ps_exe" -NoProfile -ExecutionPolicy Bypass -Command "$@"
+            ;;
         -Check) check=1; shift ;;
     esac
     script="${1:?ps needs a .ps1 path (or -Command TEXT)}"; shift

@@ -245,17 +245,23 @@ struct ColdPush {
     uint32_t  _p2;
 };
 
-// Byte-identical to HitRecord.glsl's std430 layout (64 B/element).
-struct HitRecordCpu {
+// Byte-identical to the generated FrameHitPayload contract (96 B/element).
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    uint32_t _pad0[4];
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
+    float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 
 // Per-instance record fed to BOTH the bucketing pass and the cold-path shader below — same
 // 64-byte std430 layout as Vixen::SVO::BodyInstanceGpu / SceneBindings.glsl's BodyInstance,
@@ -1062,10 +1068,12 @@ layout(std430, binding = 0) readonly buffer ColdInstanceBuffer { ColdInstance co
 #define HITRECORD_GLSL
 #define HITRECORD_FLAG_HIT 0x1u
 struct HitRecord {
-    vec3 albedo; float roughness;
-    vec3 worldNormal; float hitT;
-    vec3 worldPos; uint flags;
-    uint _pad0[3];
+    vec3 albedo; uint _albedoPad;
+    float roughness; uint flags; uint instanceIndex; float hitT;
+    vec3 worldNormal; float primaryFootprint;
+    float emission; uint _pad1[3];
+    vec3 worldPos; uint shadowVisibility;
+    uint _pad2[3];
 };
 #endif
 layout(std430, binding = 1) buffer HitRecordBuffer { HitRecord hitRecords[]; };
@@ -1164,7 +1172,13 @@ void main() {
         rec.hitT = bestT;
         rec.worldPos = rayOrigin + rayDir * bestT;
         rec.flags = HITRECORD_FLAG_HIT;
-        rec._pad0 = uint[3](0u, 0u, 0u);
+        rec._albedoPad = 0u;
+        rec.instanceIndex = 0u;
+        rec.primaryFootprint = 0.0;
+        rec.emission = 0.0;
+        rec._pad1 = uint[3](0u, 0u, 0u);
+        rec.shadowVisibility = 0u;
+        rec._pad2 = uint[3](0u, 0u, 0u);
         hitRecords[hitIdx] = rec;
     }
 }

@@ -57,9 +57,14 @@ public:
     static constexpr VkDeviceSize RenderSystemProviderOffset() noexcept {
         return sizeof(Vixen::Gpu::LightingConfig);
     }
+    static constexpr VkDeviceSize RenderSystemProviderLightsOffset() noexcept {
+        return RenderSystemProviderOffset() + 48u; // CelProfile plus std430 row padding.
+    }
+    static constexpr VkDeviceSize RenderSystemProviderUvOffset() noexcept {
+        return RenderSystemProviderLightsOffset() + sizeof(yeroket::render::Light) * 4u;
+    }
     static constexpr VkDeviceSize RenderSystemProviderSize() noexcept {
-        return sizeof(yeroket::render::CelProfile) +
-               sizeof(yeroket::render::Light) * 4u + sizeof(yeroket::render::Uv);
+        return 48u + sizeof(yeroket::render::Light) * 4u + sizeof(yeroket::render::Uv);
     }
     VkBuffer GetRenderSystemProviderBuffer(uint32_t frameIndex) const {
         return perFrame_.GetUniformBuffer(frameIndex % kRingSize);

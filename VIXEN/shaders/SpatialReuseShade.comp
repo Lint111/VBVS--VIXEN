@@ -313,7 +313,7 @@ bool CellResolveLookup(HitRecord rec, out vec3 cellMean, out float cellW) {
     float footprint = rec.hitT * hitAccumParams.primaryCoef + hitAccumParams.primaryBias;
     uint mip = HitAccumSelectMip(footprint, hitAccumParams.detailSize0);
     if (mip == 0u) return false;  // un-engaged: the per-pixel result stands
-    uint instIdx = rec._pad0[0];
+    uint instIdx = rec.instanceIndex;
     if (instIdx >= bodyInstances.length()) return false;
     uint recipeId = bodyInstances[instIdx].recipeId;
     float cellSize = HitAccumCellSize(mip, hitAccumParams.detailSize0);
@@ -599,7 +599,7 @@ void main() {
         // ceiling light panel only ever acts as a light SOURCE (via the light-tree/DDGI
         // gather below) -- its own camera-visible face renders at whatever the analytic
         // direct-lighting term above gives it, same as any other diffuse surface, so it
-        // never reads as "glowing". recReadback._pad0[1] carries WorldHit.emission
+        // never reads as "glowing". recReadback.emission carries WorldHit.emission
         // (BodyInstanceRayMarch.comp's HitRecord write) -- 0.0 for every non-emissive
         // body, so this is a no-op everywhere else in the scene. Tinted by bestColor
         // (the light body's own instance color, flat white per BuildRenderGraph.cpp's
@@ -607,7 +607,7 @@ void main() {
         // shading term here composes color * intensity. Purely additive, applied BEFORE
         // ReSTIR/DDGI accumulate their own terms below -- does not touch or double-count
         // against the light-tree's independent emission sampling for indirect bounces.
-        float emission = uintBitsToFloat(recReadback._pad0[1]);
+        float emission = recReadback.emission;
         outColor += bestColor * emission;
     } else {
         // Keep the existing assignment as the exact disabled path. An opt-in image marks valid
@@ -634,7 +634,7 @@ void main() {
         vec3 dLightDir = lightDirectionAt(dlight, bestWorldPos, dLightDistance);
         float dNdotL = max(dot(bestNormal, dLightDir), 0.0);
         float dOriginBias = storedSdfShadowOriginBias(
-            recReadback._pad0[0], shadowConfig.biasEpsilon, bestNormal, dLightDir,
+            recReadback.instanceIndex, shadowConfig.biasEpsilon, bestNormal, dLightDir,
             recReadback.primaryFootprint);
         vec3 dShadowOrigin = bestWorldPos + bestNormal * dOriginBias;
         g_shadowDbgArm      = 1;
@@ -661,9 +661,9 @@ void main() {
                      | (uint(g_shadowDbgHops + 1) << 10)         // [10..21] hops
                      | ((uint(g_shadowDbgInst + 1) & 0x3Fu) << 22)   // [22..27] instIdx+1 (0=none)
                      | ((uint(g_shadowDbgLeafKind + 1) & 0x7u) << 28); // [28..30] leafKind+1 (0=none,1=SDF,2=binary,3=proc)
-        hitRecords[hitRecordIdx]._pad0[0] = packed0;
-        hitRecords[hitRecordIdx]._pad0[1] = floatBitsToUint(g_shadowDbgD);
-        hitRecords[hitRecordIdx]._pad0[2] = floatBitsToUint(g_shadowDbgSHitGrid);
+        hitRecords[hitRecordIdx]._pad2[0] = packed0;
+        hitRecords[hitRecordIdx]._pad2[1] = floatBitsToUint(g_shadowDbgD);
+        hitRecords[hitRecordIdx]._pad2[2] = floatBitsToUint(g_shadowDbgSHitGrid);
     }
 #endif
 
@@ -700,7 +700,7 @@ void main() {
                 float shadowFactor = 1.0;
                 if (shadowConfig.enabled != 0u) {
                     // W1b/W2 seam: the reservoir ray's answer arrives via the
-                    // wave in HitRecord._pad0[2] BIT 4 (bits 0..3 are the
+                    // wave in HitRecord.shadowVisibility BIT 4 (bits 0..3 are the
                     // analytic-light bitmask; see HitRecord.glsl's ledger) —
                     // the ray itself is derivable from the combined reservoir
                     // + this record, so no inline trace and no request buffer.
@@ -708,7 +708,7 @@ void main() {
                     // design), bit 4 is unwritten (0 = occluded) and an
                     // enabled-ReSTIR build gets zero direct-reservoir
                     // contribution — ReSTIR is opt-in-OFF everywhere today.
-                    shadowFactor = ((recReadback._pad0[2] >> 4) & 1u) != 0u ? 1.0 : 0.0;
+                    shadowFactor = ((recReadback.shadowVisibility >> 4) & 1u) != 0u ? 1.0 : 0.0;
                 }
 
                 float emittedPower = chosen.intensity * chosen.coverage *

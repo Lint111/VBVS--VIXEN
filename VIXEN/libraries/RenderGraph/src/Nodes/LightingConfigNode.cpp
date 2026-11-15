@@ -29,6 +29,7 @@ namespace {
 
 struct RenderSystemProviderData {
     yeroket::render::CelProfile cel{};
+    std::uint8_t celToLightsPadding[8]{};
     yeroket::render::Light lights[4]{};
     yeroket::render::Uv uv{};
 };
@@ -60,13 +61,13 @@ RenderSystemProviderData MakeRenderSystemProviderData(const Vixen::Gpu::Lighting
     data.cel.light_spill_scale = cfg.celLightSpillScale;
     data.cel.dim_band_floor = cfg.dimBandFloor;
 
-    // The generated Light[] contract owns ambient as a row.  Keep it first so
-    // the shadow bit mask remains aligned with the authored rows after it.
-    data.lights[0].kind = 2u;
-    data.lights[0].intensity = cfg.ambientIntensity;
-    data.lights[0].color = {1.0f, 1.0f, 1.0f};
-    for (uint32_t source = 0; source < std::min<uint32_t>(cfg.lightCount, 3u); ++source) {
-        auto& dst = data.lights[source + 1u];
+    // Keep authored light indices identical to ShadowVisibility.bits.  If the
+    // authored set leaves a spare row, append ambient as a generated kind-2
+    // light; this preserves all four declared light slots and keeps the
+    // generated support record authoritative for both rows.
+    const uint32_t sourceCount = std::min<uint32_t>(cfg.lightCount, 4u);
+    for (uint32_t source = 0; source < sourceCount; ++source) {
+        auto& dst = data.lights[source];
         const auto& src = cfg.lights[source];
         dst.kind = src.kind;
         dst.intensity = 1.0f;
@@ -79,7 +80,13 @@ RenderSystemProviderData MakeRenderSystemProviderData(const Vixen::Gpu::Lighting
         } else {
             SetDirectionalPlacement(dst, src.direction_or_positionX,
                                     src.direction_or_positionY, src.direction_or_positionZ);
-        }
+    }
+    if (sourceCount < 4u) {
+        auto& ambient = data.lights[sourceCount];
+        ambient.kind = 2u;
+        ambient.intensity = cfg.ambientIntensity;
+        ambient.color = {1.0f, 1.0f, 1.0f};
+    }
     }
     data.uv.value = {0.5f, 0.5f};
     return data;

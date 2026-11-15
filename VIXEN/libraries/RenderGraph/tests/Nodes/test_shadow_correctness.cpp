@@ -48,6 +48,7 @@
 #include "RenderGraphHeavyTestFixtures.h"
 #include "TestVulkanDeviceShell.h"
 #include "Generated/LightingConfig.g.h"
+#include "Generated/RenderSystems.g.h"
 #include "Recipe/UberShaderSplice.h"
 #include <sstream>
 #include "ShaderBundleBuilder.h"  // shading and visibility-wave shaders compiled at test runtime
@@ -57,6 +58,7 @@
 
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/packing.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <array>
@@ -87,7 +89,7 @@ using Vixen::Vulkan::Resources::VulkanDevice;
 // outputImage writer). W1b (6a8500a2) then made ShadowVisibilityWave.comp the producer of the
 // analytic visibility bits consumed by SpatialReuseShade.comp. The test had been updated for
 // the M1/M5 output path but still dispatched only march -> shade, so march's zero-initialized
-// HitRecordBuffer._pad0[2] made every shadow-enabled light appear occluded: both target and
+// HitRecordBuffer.shadowVisibility made every shadow-enabled light appear occluded: both target and
 // litControl became ambient-only (luma 11), while shadows-disabled bypassed the mask (luma 75).
 // Fix: dispatch the complete current production chain -- march -> ShadowVisibilityWave ->
 // SpatialReuseShade -- with barriers around the read/write HitRecordBuffer transitions.
@@ -403,6 +405,16 @@ protected:
 
         VkPhysicalDeviceFeatures features{};
         features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
+        // The generated Light row carries the authored transform as f64.  The
+        // generated render-system module therefore declares Float64; enabling
+        // the feature is part of creating the device used by this contract
+        // test, rather than relying on a driver to accept an undeclared
+        // capability.
+        VkPhysicalDeviceFeatures supported{};
+        vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
+        ASSERT_TRUE(supported.shaderFloat64)
+            << "generated Light rows require VkPhysicalDeviceFeatures::shaderFloat64";
+        features.shaderFloat64 = VK_TRUE;
 
         VkDeviceCreateInfo dInfo{};
         dInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
@@ -549,6 +561,29 @@ protected:
         return spirv;
     }
 
+    static const std::vector<uint32_t>& GeneratedRenderSystemsSpirv() {
+        static const std::vector<uint32_t> spirv = [] {
+            const std::filesystem::path shaderDir(VIXEN_SHADER_SOURCE_DIR);
+            ShaderManagement::ShaderBundleBuilder builder;
+            builder.SetProgramName("GeneratedRenderSystems")
+                   .SetTargetVulkanVersion(12)
+                   .SetTargetSpirvVersion(15)
+                   .SetPipelineType(ShaderManagement::PipelineTypeConstraint::Compute)
+                   .AddIncludePath(shaderDir)
+                   .AddStageFromFile(ShaderManagement::ShaderStage::Compute,
+                                     shaderDir / "Generated" / "RenderSystems.glsl", "main")
+                   .EnableSdiGeneration(false);
+            const auto result = builder.Build();
+            if (!result.success || !result.bundle) {
+                ADD_FAILURE() << "Generated/RenderSystems.glsl failed to build: "
+                               << result.errorMessage;
+                return std::vector<uint32_t>{};
+            }
+            return result.bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
+        }();
+        return spirv;
+    }
+
     // Reflects the single descriptor set of a compute module with the production reflector, so
     // the layout and pool counts below can never drift from the shader's declared bindings.
     static ShaderManagement::DescriptorLayoutSpec ReflectComputeLayout(
@@ -618,6 +653,8 @@ protected:
 
         const std::vector<uint32_t>& shadeSpirv = SpatialReuseShadeSpirv();
         ASSERT_FALSE(shadeSpirv.empty()) << "SpatialReuseShade.comp SPIR-V is empty (build failed above)";
+        const std::vector<uint32_t>& generatedSpirv = GeneratedRenderSystemsSpirv();
+        ASSERT_FALSE(generatedSpirv.empty()) << "Generated render-system SPIR-V is empty (build failed above)";
         const std::vector<uint32_t> waveSpirv = registry
             ? RecipeConsumerSpirv("ShadowVisibilityWave.comp", *registry)
             : ShadowVisibilityWaveSpirv();
@@ -660,6 +697,60 @@ protected:
         CreateHostBuffer(sizeof(LightingConfigCpu), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, lightBuf, lightMem, false);
         UploadHostBuffer(lightMem, &lighting, sizeof(LightingConfigCpu));
 
+        // Bind the generated support rows as their declared records. Separate buffers make
+        // each row independently aligned in this focused fixture; production packs these same
+        // rows into LightingConfig's aligned provider tail.
+        yeroket::render::CelProfile generatedCel{};
+        generatedCel.band_count = lighting.celBandCount;
+        generatedCel.shadow_threshold = lighting.celShadowThreshold;
+        generatedCel.lit_threshold = lighting.celLitThreshold;
+        generatedCel.ramp_softness = lighting.celRampSoftness;
+        generatedCel.lit_hue_shift = lighting.celLitHueShiftDegrees;
+        generatedCel.shadow_hue_shift = lighting.celShadowHueShiftDegrees;
+        generatedCel.band_falloff_start = lighting.celBandFalloffStart;
+        generatedCel.band_falloff_end = lighting.celBandFalloffEnd;
+        generatedCel.light_spill_scale = lighting.celLightSpillScale;
+        generatedCel.dim_band_floor = lighting.dimBandFloor;
+        std::array<yeroket::render::Light, 4> generatedLights{};
+        const uint32_t generatedSourceCount = std::min<uint32_t>(lighting.lightCount, 4u);
+        for (uint32_t source = 0; source < generatedSourceCount; ++source) {
+            auto& dst = generatedLights[source];
+            const auto& src = lighting.lights[source];
+            dst.kind = src.kind;
+            dst.intensity = 1.0f;
+            dst.range = src.range;
+            dst.spill_purpose = lighting.celSpillPurposeScales[source];
+            dst.color = {src.radianceX, src.radianceY, src.radianceZ};
+            if (src.kind == 1u) {
+                dst.local.Tx = src.direction_or_positionX;
+                dst.local.Ty = src.direction_or_positionY;
+                dst.local.Tz = src.direction_or_positionZ;
+            } else {
+                dst.local.M02 = src.direction_or_positionX;
+                dst.local.M12 = src.direction_or_positionY;
+                dst.local.M22 = src.direction_or_positionZ;
+            }
+        }
+        if (generatedSourceCount < 4u) {
+            generatedLights[generatedSourceCount].kind = 2u;
+            generatedLights[generatedSourceCount].intensity = lighting.ambientIntensity;
+            generatedLights[generatedSourceCount].color = {1.0f, 1.0f, 1.0f};
+        }
+        const yeroket::render::Uv generatedUv{{0.5f, 0.5f}};
+        VkBuffer generatedCelBuf = VK_NULL_HANDLE, generatedLightsBuf = VK_NULL_HANDLE,
+                 generatedUvBuf = VK_NULL_HANDLE;
+        VkDeviceMemory generatedCelMem = VK_NULL_HANDLE, generatedLightsMem = VK_NULL_HANDLE,
+                        generatedUvMem = VK_NULL_HANDLE;
+        CreateHostBuffer(sizeof(generatedCel), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                         generatedCelBuf, generatedCelMem, false);
+        CreateHostBuffer(sizeof(generatedLights), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                         generatedLightsBuf, generatedLightsMem, false);
+        CreateHostBuffer(sizeof(generatedUv), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                         generatedUvBuf, generatedUvMem, false);
+        UploadHostBuffer(generatedCelMem, &generatedCel, sizeof(generatedCel));
+        UploadHostBuffer(generatedLightsMem, generatedLights.data(), sizeof(generatedLights));
+        UploadHostBuffer(generatedUvMem, &generatedUv, sizeof(generatedUv));
+
         VkBuffer shadowBuf = VK_NULL_HANDLE; VkDeviceMemory shadowMem = VK_NULL_HANDLE;
         CreateHostBuffer(sizeof(ShadowConfigCpu), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, shadowBuf, shadowMem, false);
         UploadHostBuffer(shadowMem, &shadow, sizeof(ShadowConfigCpu));
@@ -670,7 +761,8 @@ protected:
         // HitRecordBuffer: WRITTEN by march, then read/written by ShadowVisibilityWave, then
         // READ by shade. All three dispatches go through ONE command buffer with barriers between
         // the producer/consumer transitions below, so no separate submit is needed.
-        const VkDeviceSize hitRecordSize = static_cast<VkDeviceSize>(w) * h * 64;
+        const VkDeviceSize hitRecordSize = static_cast<VkDeviceSize>(w) * h *
+                                           yeroket::render::kFrameHitPayloadStrideBytes;
         VkBuffer hitRecordBuf = VK_NULL_HANDLE; VkDeviceMemory hitRecordMem = VK_NULL_HANDLE;
         CreateHostBuffer(hitRecordSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hitRecordBuf, hitRecordMem, true);
 
@@ -756,7 +848,10 @@ protected:
         CreateHostBuffer(sizeof(ProbeGridConfigCpu), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, probeGridBuf, probeGridMem, false);
         UploadHostBuffer(probeGridMem, &probeGrid, sizeof(ProbeGridConfigCpu));
 
-        const VkFormat kColorFmt = VK_FORMAT_R8G8B8A8_UNORM;
+        // The generated render-system plan declares ShadedRadiance as rgba16f at binding 2
+        // (VK_FORMAT_R16G16B16A16_SFLOAT). Keep this fixture on that contract: the old R8
+        // allocation was the legacy output format and is rejected by the generated shader.
+        const VkFormat kColorFmt = VK_FORMAT_R16G16B16A16_SFLOAT;
         const VkFormat kIdFmt    = VK_FORMAT_R32G32_UINT;
         VkImage colorImg = VK_NULL_HANDLE, idImg = VK_NULL_HANDLE;
         VkDeviceMemory colorMem = VK_NULL_HANDLE, idMem = VK_NULL_HANDLE;
@@ -790,6 +885,13 @@ protected:
         VkShaderModule waveModule = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &waveSmci, nullptr, &waveModule), VK_SUCCESS);
 
+        VkShaderModuleCreateInfo generatedSmci{};
+        generatedSmci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
+        generatedSmci.codeSize = generatedSpirv.size() * sizeof(uint32_t);
+        generatedSmci.pCode = generatedSpirv.data();
+        VkShaderModule generatedModule = VK_NULL_HANDLE;
+        ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &generatedSmci, nullptr, &generatedModule), VK_SUCCESS);
+
         // Each pass's descriptor set layout and pool counts are reflected from its own SPIR-V
         // (the same reflector the production shader bundles use); the write tables below are
         // checked against that reflected binding set.
@@ -804,7 +906,9 @@ protected:
         const ShaderManagement::DescriptorLayoutSpec marchLayout = ReflectComputeLayout(marchSpirv);
         const ShaderManagement::DescriptorLayoutSpec shadeLayout = ReflectComputeLayout(shadeSpirv);
         const ShaderManagement::DescriptorLayoutSpec waveLayout = ReflectComputeLayout(waveSpirv);
-        ASSERT_TRUE(marchLayout.IsValid() && shadeLayout.IsValid() && waveLayout.IsValid());
+        const ShaderManagement::DescriptorLayoutSpec generatedLayout = ReflectComputeLayout(generatedSpirv);
+        ASSERT_TRUE(marchLayout.IsValid() && shadeLayout.IsValid() && waveLayout.IsValid() &&
+                    generatedLayout.IsValid());
         VkDescriptorSetLayout marchDsl = VK_NULL_HANDLE;
         ASSERT_EQ(createSetLayout(marchLayout, marchDsl), VK_SUCCESS);
 
@@ -812,6 +916,8 @@ protected:
         ASSERT_EQ(createSetLayout(shadeLayout, shadeDsl), VK_SUCCESS);
         VkDescriptorSetLayout waveDsl = VK_NULL_HANDLE;
         ASSERT_EQ(createSetLayout(waveLayout, waveDsl), VK_SUCCESS);
+        VkDescriptorSetLayout generatedDsl = VK_NULL_HANDLE;
+        ASSERT_EQ(createSetLayout(generatedLayout, generatedDsl), VK_SUCCESS);
 
         VkPushConstantRange pcr{};
         pcr.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT; pcr.offset = 0; pcr.size = sizeof(PushConstants);
@@ -836,6 +942,31 @@ protected:
         wavePlci.pushConstantRangeCount = 1; wavePlci.pPushConstantRanges = &pcr;
         VkPipelineLayout wavePipelineLayout = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &wavePlci, nullptr, &wavePipelineLayout), VK_SUCCESS);
+
+        struct alignas(16) GeneratedPushConstants {
+            uint32_t systemIndex;
+            uint32_t extent[2];
+            uint32_t frame;
+            glm::vec3 cameraPosition;
+            uint32_t cameraPositionPad;
+            glm::vec3 cameraDirection;
+            uint32_t cameraDirectionPad;
+            uint32_t tailPadding[4];
+        };
+        static_assert(sizeof(GeneratedPushConstants) == 64, "generated render-system push layout");
+        VkPushConstantRange generatedPcr{};
+        generatedPcr.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        generatedPcr.offset = 0;
+        generatedPcr.size = sizeof(GeneratedPushConstants);
+        VkPipelineLayoutCreateInfo generatedPlci{};
+        generatedPlci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
+        generatedPlci.setLayoutCount = 1;
+        generatedPlci.pSetLayouts = &generatedDsl;
+        generatedPlci.pushConstantRangeCount = 1;
+        generatedPlci.pPushConstantRanges = &generatedPcr;
+        VkPipelineLayout generatedPipelineLayout = VK_NULL_HANDLE;
+        ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &generatedPlci, nullptr,
+                                         &generatedPipelineLayout), VK_SUCCESS);
 
         VkComputePipelineCreateInfo marchCpci{};
         marchCpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
@@ -863,6 +994,17 @@ protected:
         waveCpci.layout = wavePipelineLayout;
         VkPipeline wavePipeline = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &waveCpci, nullptr, &wavePipeline), VK_SUCCESS);
+
+        VkComputePipelineCreateInfo generatedCpci{};
+        generatedCpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+        generatedCpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+        generatedCpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+        generatedCpci.stage.module = generatedModule;
+        generatedCpci.stage.pName = "main";
+        generatedCpci.layout = generatedPipelineLayout;
+        VkPipeline generatedPipeline = VK_NULL_HANDLE;
+        ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &generatedCpci,
+                                           nullptr, &generatedPipeline), VK_SUCCESS);
 
         const auto marchPoolSizes = marchLayout.ToPoolSizes();
         VkDescriptorPoolCreateInfo marchDpci{};
@@ -903,6 +1045,23 @@ protected:
         VkDescriptorSet waveDescSet = VK_NULL_HANDLE;
         ASSERT_EQ(vkAllocateDescriptorSets(logicalDevice_, &waveDsai, &waveDescSet), VK_SUCCESS);
 
+        const auto generatedPoolSizes = generatedLayout.ToPoolSizes();
+        VkDescriptorPoolCreateInfo generatedDpci{};
+        generatedDpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
+        generatedDpci.maxSets = 1;
+        generatedDpci.poolSizeCount = static_cast<uint32_t>(generatedPoolSizes.size());
+        generatedDpci.pPoolSizes = generatedPoolSizes.data();
+        VkDescriptorPool generatedDescPool = VK_NULL_HANDLE;
+        ASSERT_EQ(vkCreateDescriptorPool(logicalDevice_, &generatedDpci, nullptr,
+                                         &generatedDescPool), VK_SUCCESS);
+        VkDescriptorSetAllocateInfo generatedDsai{};
+        generatedDsai.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO;
+        generatedDsai.descriptorPool = generatedDescPool;
+        generatedDsai.descriptorSetCount = 1;
+        generatedDsai.pSetLayouts = &generatedDsl;
+        VkDescriptorSet generatedDescSet = VK_NULL_HANDLE;
+        ASSERT_EQ(vkAllocateDescriptorSets(logicalDevice_, &generatedDsai, &generatedDescSet), VK_SUCCESS);
+
         VkDescriptorImageInfo colorInfo{VK_NULL_HANDLE, colorView, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo idInfo{VK_NULL_HANDLE, idView, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorBufferInfo nodesInfo{dummyNodes, 0, VK_WHOLE_SIZE};
@@ -938,6 +1097,9 @@ protected:
         VkDescriptorImageInfo probeVisInfo{VK_NULL_HANDLE, probeVisView, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo skySphereInfo{VK_NULL_HANDLE, skySphereView, VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorBufferInfo probeGridInfo{probeGridBuf, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo generatedCelInfo{generatedCelBuf, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo generatedLightsInfo{generatedLightsBuf, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo generatedUvInfo{generatedUvBuf, 0, VK_WHOLE_SIZE};
 
         auto wImg = [&](VkDescriptorSet set, uint32_t b, VkDescriptorImageInfo* info) {
             VkWriteDescriptorSet w2{};
@@ -953,6 +1115,16 @@ protected:
             w2.descriptorType = t; w2.pBufferInfo = info;
             return w2;
         };
+
+        const std::array<VkWriteDescriptorSet, 5> generatedWrites = {
+            wBuf(generatedDescSet, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &hitRecordInfo),
+            wImg(generatedDescSet, 2, &colorInfo),
+            wBuf(generatedDescSet, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedCelInfo),
+            wBuf(generatedDescSet, 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedLightsInfo),
+            wBuf(generatedDescSet, 5, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedUvInfo),
+        };
+        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(generatedWrites.size()),
+                               generatedWrites.data(), 0, nullptr);
 
         const std::array<VkWriteDescriptorSet, 18> marchWrites = {
             wImg(marchDescSet, 0, &colorInfo),
@@ -1083,7 +1255,7 @@ protected:
                              0, 0, nullptr, 1, &hitRecordBarrier, 0, nullptr);
 
         // Pass 2: visibility wave. Reads scene/light inputs, traces the configured shadow rays,
-        // and writes analytic visibility bits into HitRecordBuffer._pad0[2].
+        // and writes analytic visibility bits into HitRecordBuffer.shadowVisibility.
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wavePipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wavePipelineLayout, 0, 1, &waveDescSet, 0, nullptr);
         vkCmdPushConstants(cmd, wavePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -1095,7 +1267,38 @@ protected:
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              0, 0, nullptr, 1, &hitRecordBarrier, 0, nullptr);
 
-        // Pass 3: shade. Reads HitRecordBuffer, writes outputImage (colorImg).
+        // Pass 3: generated render-system face. It consumes the generated FrameHitPayload
+        // directly and owns ShadedRadiance at the plan-declared rgba16f image binding.
+        GeneratedPushConstants generatedPc{};
+        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX);
+        generatedPc.extent[0] = w;
+        generatedPc.extent[1] = h;
+        generatedPc.frame = pc.accumFrameCount;
+        generatedPc.cameraPosition = pc.cameraPos;
+        generatedPc.cameraDirection = pc.cameraDir;
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, generatedPipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, generatedPipelineLayout,
+                                0, 1, &generatedDescSet, 0, nullptr);
+        vkCmdPushConstants(cmd, generatedPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
+                           sizeof(generatedPc), &generatedPc);
+        vkCmdDispatch(cmd, (w * h + 63) / 64, 1, 1);
+
+        VkImageMemoryBarrier generatedImageBarrier{};
+        generatedImageBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        generatedImageBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        generatedImageBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        generatedImageBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        generatedImageBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        generatedImageBarrier.image = colorImg;
+        generatedImageBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        generatedImageBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        generatedImageBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &generatedImageBarrier);
+
+        // Pass 4: shade composite. Reads the generated image and preserves the existing
+        // sky/optional-composite behavior.
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadePipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadePipelineLayout, 0, 1, &shadeDescSet, 0, nullptr);
         vkCmdPushConstants(cmd, shadePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
@@ -1110,7 +1313,7 @@ protected:
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &toSrc);
 
-        const VkDeviceSize rgbaSize = static_cast<VkDeviceSize>(w) * h * 4;
+        const VkDeviceSize rgbaSize = static_cast<VkDeviceSize>(w) * h * 4 * sizeof(uint16_t);
         VkBuffer rgbaBuf = VK_NULL_HANDLE; VkDeviceMemory rgbaMem = VK_NULL_HANDLE;
         CreateHostBuffer(rgbaSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT, rgbaBuf, rgbaMem, false);
         VkBufferImageCopy colorCopy{};
@@ -1130,8 +1333,14 @@ protected:
 
         void* mappedRgba = nullptr;
         ASSERT_EQ(vkMapMemory(logicalDevice_, rgbaMem, 0, rgbaSize, 0, &mappedRgba), VK_SUCCESS);
+        // Preserve the test's byte-oriented luma interface while reading the generated half-float
+        // output. Do not reinterpret the R16G16B16A16_SFLOAT payload as four UNORM bytes.
+        const auto* halfPixels = static_cast<const uint16_t*>(mappedRgba);
         outRgba.assign(static_cast<size_t>(w) * h * 4, 0);
-        std::memcpy(outRgba.data(), mappedRgba, static_cast<size_t>(rgbaSize));
+        for (size_t i = 0; i < outRgba.size(); ++i) {
+            const float value = glm::unpackHalf1x16(halfPixels[i]);
+            outRgba[i] = static_cast<uint8_t>(glm::clamp(value * 255.0f, 0.0f, 255.0f));
+        }
         vkUnmapMemory(logicalDevice_, rgbaMem);
 
         if (outSelections != nullptr) {
@@ -1143,18 +1352,23 @@ protected:
         vkDestroyDescriptorPool(logicalDevice_, marchDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, shadeDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, waveDescPool, nullptr);
+        vkDestroyDescriptorPool(logicalDevice_, generatedDescPool, nullptr);
         vkDestroyPipeline(logicalDevice_, marchPipeline, nullptr);
         vkDestroyPipeline(logicalDevice_, shadePipeline, nullptr);
         vkDestroyPipeline(logicalDevice_, wavePipeline, nullptr);
+        vkDestroyPipeline(logicalDevice_, generatedPipeline, nullptr);
         vkDestroyPipelineLayout(logicalDevice_, marchPipelineLayout, nullptr);
         vkDestroyPipelineLayout(logicalDevice_, shadePipelineLayout, nullptr);
         vkDestroyPipelineLayout(logicalDevice_, wavePipelineLayout, nullptr);
+        vkDestroyPipelineLayout(logicalDevice_, generatedPipelineLayout, nullptr);
         vkDestroyDescriptorSetLayout(logicalDevice_, marchDsl, nullptr);
         vkDestroyDescriptorSetLayout(logicalDevice_, shadeDsl, nullptr);
         vkDestroyDescriptorSetLayout(logicalDevice_, waveDsl, nullptr);
+        vkDestroyDescriptorSetLayout(logicalDevice_, generatedDsl, nullptr);
         vkDestroyShaderModule(logicalDevice_, marchModule, nullptr);
         vkDestroyShaderModule(logicalDevice_, shadeModule, nullptr);
         vkDestroyShaderModule(logicalDevice_, waveModule, nullptr);
+        vkDestroyShaderModule(logicalDevice_, generatedModule, nullptr);
         vkDestroyImageView(logicalDevice_, colorView, nullptr);
         vkDestroyImageView(logicalDevice_, idView, nullptr);
         vkDestroyImageView(logicalDevice_, historyView, nullptr);
@@ -1187,6 +1401,9 @@ protected:
         vkDestroyBuffer(logicalDevice_, instBuf, nullptr);      vkFreeMemory(logicalDevice_, instMem, nullptr);
         vkDestroyBuffer(logicalDevice_, transformBuf, nullptr); vkFreeMemory(logicalDevice_, transformMem, nullptr);
         vkDestroyBuffer(logicalDevice_, lightBuf, nullptr);     vkFreeMemory(logicalDevice_, lightMem, nullptr);
+        vkDestroyBuffer(logicalDevice_, generatedCelBuf, nullptr); vkFreeMemory(logicalDevice_, generatedCelMem, nullptr);
+        vkDestroyBuffer(logicalDevice_, generatedLightsBuf, nullptr); vkFreeMemory(logicalDevice_, generatedLightsMem, nullptr);
+        vkDestroyBuffer(logicalDevice_, generatedUvBuf, nullptr); vkFreeMemory(logicalDevice_, generatedUvMem, nullptr);
         vkDestroyBuffer(logicalDevice_, hitRecordBuf, nullptr); vkFreeMemory(logicalDevice_, hitRecordMem, nullptr);
         vkDestroyBuffer(logicalDevice_, shadowBuf, nullptr);    vkFreeMemory(logicalDevice_, shadowMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummySkipMask, nullptr); vkFreeMemory(logicalDevice_, dummySkipMaskMem, nullptr);

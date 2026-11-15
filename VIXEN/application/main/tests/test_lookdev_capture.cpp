@@ -34,6 +34,7 @@
 #include "Recipe/generated/RecipeContainer.g.h"
 #include "Recipe/RecipeBounds.h"
 #include "Recipe/RecipeIngest.h"
+#include "Generated/RenderSystems.g.h"
 
 #include <gtest/gtest.h>
 #include <stb_image.h>
@@ -47,6 +48,7 @@
 #include <bit>
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cmath>
 #include <cstddef>
@@ -2176,7 +2178,7 @@ private:
         float maxViewError = 0.0f, maxNormalizedError = 0.0f;
         std::vector<uint8_t> preview(count * 3);
         if (viewBytes.size() != count * sizeof(float) || normalizedBytes.size() != viewBytes.size() ||
-            snapshotSize_ < count * 64) {
+            snapshotSize_ < count * sizeof(yeroket::render::FrameHitPayload)) {
             vkUnmapMemory(device->device, snapshotMemory_);
             captureError_ = "depth readback byte count does not match the internal extent";
             return false;
@@ -2185,10 +2187,10 @@ private:
             float viewDepth, normalizedDepth, hitT;
             uint32_t flags;
             glm::vec3 world;
-            const auto* record = static_cast<const uint8_t*>(mapped) + i * 64;
+            const auto* record = static_cast<const uint8_t*>(mapped) + i * sizeof(yeroket::render::FrameHitPayload);
             std::memcpy(&hitT, record + 28, sizeof(hitT));
-            std::memcpy(&world, record + 32, sizeof(world));
-            std::memcpy(&flags, record + 44, sizeof(flags));
+            std::memcpy(&world, record + offsetof(yeroket::render::FrameHitPayload, position), sizeof(world));
+            std::memcpy(&flags, record + offsetof(yeroket::render::FrameHitPayload, roughness) + sizeof(float), sizeof(flags));
             std::memcpy(&viewDepth, viewBytes.data() + i * 4, 4);
             std::memcpy(&normalizedDepth, normalizedBytes.data() + i * 4, 4);
             if ((flags & 1u) != 0u) {
@@ -2248,11 +2250,11 @@ private:
             float vector[2], correspondence;
             std::memcpy(vector, motionBytes.data() + i * 8u, 8u);
             std::memcpy(&correspondence, validityBytes.data() + i * 4u, 4u);
-            const auto* record = static_cast<const uint8_t*>(mapped) + i * 64u;
+            const auto* record = static_cast<const uint8_t*>(mapped) + i * sizeof(yeroket::render::FrameHitPayload);
             uint32_t flags;
             glm::vec3 world;
-            std::memcpy(&world, record + 32u, sizeof(world));
-            std::memcpy(&flags, record + 44u, sizeof(flags));
+            std::memcpy(&world, record + offsetof(yeroket::render::FrameHitPayload, position), sizeof(world));
+            std::memcpy(&flags, record + offsetof(yeroket::render::FrameHitPayload, roughness) + sizeof(float), sizeof(flags));
             glm::vec2 expected(0.0f);
             float expectedCorrespondence = 0.0f;
             if (flags & 1u) {

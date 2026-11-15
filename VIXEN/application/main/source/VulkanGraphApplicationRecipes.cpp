@@ -873,8 +873,8 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             const VkBuffer buffers[4] = {hitBuffer, lightingBuffer, lightingBuffer, lightingBuffer};
             const VkDeviceSize offsets[4] = {
                 0u, LightingConfigNode::RenderSystemProviderOffset(),
-                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile),
-                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile) + sizeof(yeroket::render::Light) * 4u};
+                LightingConfigNode::RenderSystemProviderLightsOffset(),
+                LightingConfigNode::RenderSystemProviderUvOffset()};
             const VkDeviceSize ranges[4] = {
                 VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
                 sizeof(yeroket::render::Light) * 4u, sizeof(yeroket::render::Uv)};
@@ -1204,8 +1204,8 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
             const VkBuffer buffers[4] = {hitBuffer, lightingBuffer, lightingBuffer, lightingBuffer};
             const VkDeviceSize offsets[4] = {
                 0u, LightingConfigNode::RenderSystemProviderOffset(),
-                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile),
-                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile) + sizeof(yeroket::render::Light) * 4u};
+                LightingConfigNode::RenderSystemProviderLightsOffset(),
+                LightingConfigNode::RenderSystemProviderUvOffset()};
             const VkDeviceSize ranges[4] = {
                 VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
                 sizeof(yeroket::render::Light) * 4u, sizeof(yeroket::render::Uv)};

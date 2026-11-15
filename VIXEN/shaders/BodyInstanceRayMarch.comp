@@ -453,7 +453,9 @@ void main() {
             worldHit.footprintRegime, worldHit.sourceMask);
     }
 #endif
-    rec._pad0       = uint[3](worldHit.instIdx, floatBitsToUint(worldHit.emission), policyStencilWord);
+    rec.instanceIndex = worldHit.instIdx;
+    rec.emission = worldHit.emission;
+    rec.shadowVisibility = policyStencilWord;
 
     uint hitRecordIdx = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
 
@@ -511,7 +513,7 @@ void main() {
 
     HitRecord recReadback = hitRecords[hitRecordIdx];
 #ifdef VIXEN_POLICY_STENCIL
-    recordPolicyStencilPrimary(recReadback._pad0[2]);
+    recordPolicyStencilPrimary(recReadback.shadowVisibility);
 #endif
 
 #ifdef VIXEN_POLICY_STENCIL_TILES

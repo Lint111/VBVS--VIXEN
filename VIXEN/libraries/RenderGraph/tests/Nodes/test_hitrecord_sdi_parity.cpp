@@ -38,30 +38,38 @@ namespace {
 // generated type (no engine code includes this) — local to this test, whose entire job is
 // to catch the two copies (this one and the GLSL one) drifting apart.
 //
-// Sized 64 B, including the primary camera-footprint word in the existing std430 tail.
-struct HitRecordCpu {
+// Sized 96 B, matching the generated FrameHitPayload stride. Legacy hit metadata
+// occupies padding words of the generated channels.
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    uint32_t _pad0[3];
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
     float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 static_assert(offsetof(HitRecordCpu, albedo)      == 0,  "albedo@0");
-static_assert(offsetof(HitRecordCpu, roughness)   == 12, "roughness@12");
-static_assert(offsetof(HitRecordCpu, worldNormal) == 16, "worldNormal@16");
+static_assert(offsetof(HitRecordCpu, roughness)   == 16, "roughness@16");
+static_assert(offsetof(HitRecordCpu, flags)       == 20, "flags@20");
+static_assert(offsetof(HitRecordCpu, _pad0)       == 24, "instanceIndex@24");
 static_assert(offsetof(HitRecordCpu, hitT)        == 28, "hitT@28");
-static_assert(offsetof(HitRecordCpu, worldPos)    == 32, "worldPos@32");
-static_assert(offsetof(HitRecordCpu, flags)       == 44, "flags@44");
-static_assert(offsetof(HitRecordCpu, _pad0)       == 48, "_pad0@48");
-static_assert(offsetof(HitRecordCpu, primaryFootprint) == 60, "primaryFootprint@60");
+static_assert(offsetof(HitRecordCpu, worldNormal) == 32, "worldNormal@32");
+static_assert(offsetof(HitRecordCpu, primaryFootprint) == 44, "primaryFootprint@44");
+static_assert(offsetof(HitRecordCpu, emission)    == 48, "emission@48");
+static_assert(offsetof(HitRecordCpu, worldPos)    == 64, "worldPos@64");
+static_assert(offsetof(HitRecordCpu, shadowVisibility) == 80, "shadowVisibility@80");
 
 // The REAL per-element buffer stride (see comment above) — what C++ code allocating/indexing
 // a HitRecordBuffer-shaped SSBO must actually use (test_hitrecord_readback.cpp does).
-constexpr std::size_t kHitRecordBufferStride = 64;
+constexpr std::size_t kHitRecordBufferStride = 96;
 
 std::vector<uint32_t> ReadSpirv(const char* path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -117,7 +125,7 @@ TEST(HitRecordSdiParity, ReflectedLayoutMatchesCppMirror) {
     EXPECT_EQ(static_cast<std::size_t>(hitRecords->type.sizeInBytes), sizeof(HitRecordCpu))
         << "HitRecord declared size (" << hitRecords->type.sizeInBytes
         << ") != sizeof(HitRecordCpu) (" << sizeof(HitRecordCpu) << ") — std430 drift";
-    EXPECT_EQ(hitRecords->type.sizeInBytes, 64u) << "HitRecord declared size must be 64";
+    EXPECT_EQ(hitRecords->type.sizeInBytes, 96u) << "HitRecord declared size must be 96";
     (void)kHitRecordBufferStride;  // documented, exercised by test_hitrecord_readback.cpp
 
     // (b) Per-field offsets.
