@@ -1301,7 +1301,8 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
 }
 
 std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
-    VkCommandBuffer commandBuffer, uint32_t frameIndex) {
+    VkCommandBuffer commandBuffer, uint32_t frameIndex,
+    VkImageView outputView, VkImage outputImage) {
     if (!renderSystemPipelineReady_ || renderSystemPipeline_.pipeline == VK_NULL_HANDLE ||
         renderSystemPipeline_.pipelineLayout == VK_NULL_HANDLE) {
         return "generated render-system pipeline is not ready";
@@ -1310,17 +1311,10 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
         generatedRenderSystemHeight_ == 0) {
         return "generated render-system recipe buckets are empty";
     }
-    auto* radianceNode = renderGraph->GetInstanceByName("scene_radiance");
-    const auto* outputResource = radianceNode
-        ? radianceNode->GetOutput(SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET.index, 0)
-        : nullptr;
-    auto* outputTarget = outputResource
-        ? outputResource->GetHandle<Vixen::Vulkan::Resources::IRenderTarget*>() : nullptr;
     auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
     auto* device = deviceInst ? deviceInst->GetVulkanDevice() : nullptr;
-    const VkImageView outputView = outputTarget ? outputTarget->GetCurrentView() : VK_NULL_HANDLE;
     const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
-    if (!device || !outputView || !radianceProvider) {
+    if (!device || !outputView || !outputImage || !radianceProvider) {
         return "generated render-system output target is unavailable at record time";
     }
     VkDescriptorImageInfo outputInfo{VK_NULL_HANDLE, outputView, VK_IMAGE_LAYOUT_GENERAL};
@@ -1370,7 +1364,7 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
                                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     radianceBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
     radianceBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-    radianceBarrier.image = outputTarget->GetCurrentImage();
+    radianceBarrier.image = outputImage;
     radianceBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     VkDependencyInfo radianceDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
     radianceDependency.imageMemoryBarrierCount = 1;

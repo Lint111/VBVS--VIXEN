@@ -335,7 +335,9 @@ private:
     // and output writer are kernel-generated.
     void RunGeneratedRenderSystemDispatchPreTick();
     std::string RecordGeneratedRenderSystemDispatch(VkCommandBuffer commandBuffer,
-                                                    uint32_t frameIndex);
+                                                    uint32_t frameIndex,
+                                                    VkImageView outputView,
+                                                    VkImage outputImage);
 
     // Raster-proxy B1 M4: per-frame push-constant feed for the occlusion-cull pass, called
     // from PreTick() only when b1OcclusionCullEnabled_ is true. Feeds LAST frame's
