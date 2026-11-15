@@ -773,6 +773,18 @@ protected:
                                            yeroket::render::kFrameHitPayloadStrideBytes;
         VkBuffer hitRecordBuf = VK_NULL_HANDLE; VkDeviceMemory hitRecordMem = VK_NULL_HANDLE;
         CreateHostBuffer(hitRecordSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hitRecordBuf, hitRecordMem, true);
+        // Temporary generated-face isolation: feed the generated shader a known payload so
+        // the descriptor/decoder path can be separated from the march/wave producer chain.
+        VkBuffer generatedProbeBuf = VK_NULL_HANDLE; VkDeviceMemory generatedProbeMem = VK_NULL_HANDLE;
+        CreateHostBuffer(hitRecordSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                         generatedProbeBuf, generatedProbeMem, true);
+        std::vector<yeroket::render::FrameHitPayload> generatedProbeHits(
+            static_cast<size_t>(w) * h);
+        for (auto& probeHit : generatedProbeHits) {
+            probeHit.color.value = {0.9f, 0.9f, 0.9f};
+            probeHit.emission.value = 0.0f;
+        }
+        UploadHostBuffer(generatedProbeMem, generatedProbeHits.data(), hitRecordSize);
 
         // --- SpatialReuseShade-only bindings (19/20/22/23/24/25/26/27/31/34/48/49; 21 is
         // the march's own too but unread by both here, still bound to satisfy reflection). ---
@@ -1116,6 +1128,7 @@ protected:
         VkDescriptorBufferInfo generatedCelInfo{generatedCelBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo generatedLightsInfo{generatedLightsBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo generatedUvInfo{generatedUvBuf, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo generatedProbeInfo{generatedProbeBuf, 0, VK_WHOLE_SIZE};
 
         auto wImg = [&](VkDescriptorSet set, uint32_t b, VkDescriptorImageInfo* info) {
             VkWriteDescriptorSet w2{};
@@ -1133,7 +1146,7 @@ protected:
         };
 
         const std::array<VkWriteDescriptorSet, 5> generatedWrites = {
-            wBuf(generatedDescSet, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &hitRecordInfo),
+            wBuf(generatedDescSet, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedProbeInfo),
             wImg(generatedDescSet, 2, &colorInfo),
             wBuf(generatedDescSet, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedCelInfo),
             wBuf(generatedDescSet, 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedLightsInfo),
@@ -1424,6 +1437,7 @@ protected:
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyBuffer(logicalDevice_, rgbaBuf, nullptr); vkFreeMemory(logicalDevice_, rgbaMem, nullptr);
         vkDestroyBuffer(logicalDevice_, generatedDebugBuf, nullptr); vkFreeMemory(logicalDevice_, generatedDebugMem, nullptr);
+        vkDestroyBuffer(logicalDevice_, generatedProbeBuf, nullptr); vkFreeMemory(logicalDevice_, generatedProbeMem, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, marchDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, shadeDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, waveDescPool, nullptr);
