@@ -1331,6 +1331,28 @@ protected:
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
+        // Temporary r8 diagnosis: prove whether the migrated payload survives the
+        // march/wave/generated/shade chain before attributing zero luma to the output image.
+        // Remove after the native witness identifies the failing boundary.
+        void* mappedHitDebug = nullptr;
+        ASSERT_EQ(vkMapMemory(logicalDevice_, hitRecordMem, 0, hitRecordSize, 0, &mappedHitDebug), VK_SUCCESS);
+        const auto* hitWordsDebug = static_cast<const uint32_t*>(mappedHitDebug);
+        const size_t centerWord = (static_cast<size_t>(h / 2u) * w + w / 2u) * 24u;
+        std::printf("[HIT-DEBUG] center words: flags=%u instance=%u hitT=%g albedo=(%g,%g,%g) normal=(%g,%g,%g) pos=(%g,%g,%g) shadow=%u\n",
+                    hitWordsDebug[centerWord + 5u], hitWordsDebug[centerWord + 6u],
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 7u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 0u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 1u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 2u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 8u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 9u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 10u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 16u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 17u),
+                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 18u),
+                    hitWordsDebug[centerWord + 20u]);
+        vkUnmapMemory(logicalDevice_, hitRecordMem);
+
         void* mappedRgba = nullptr;
         ASSERT_EQ(vkMapMemory(logicalDevice_, rgbaMem, 0, rgbaSize, 0, &mappedRgba), VK_SUCCESS);
         // Preserve the test's byte-oriented luma interface while reading the generated half-float
