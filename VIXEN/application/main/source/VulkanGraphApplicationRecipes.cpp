@@ -757,30 +757,6 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             throw std::runtime_error("[R796] generated render-system shader is unavailable: " + shaderPath.string());
         }
         std::string generatedShaderSource = shaderText.str();
-        if (std::getenv("VIXEN_GENERATED_DISPATCH_INPUT_DEBUG")) {
-            const std::string bodyStart = "void CORE_SHADE_UNLIT_BODY(";
-            const std::string entryStart = "void CORE_SHADE_UNLIT_DISPATCH_ENTRY";
-            const size_t begin = generatedShaderSource.find(bodyStart);
-            const size_t end = generatedShaderSource.find(entryStart, begin);
-            if (begin != std::string::npos && end != std::string::npos) {
-                generatedShaderSource.replace(begin, end - begin,
-                    "void CORE_SHADE_UNLIT_BODY(in Color color, in Emission emission, "
-                    "inout ShadedRadiance radiance, uint _renderPixelIndex) {\n"
-                    "    radiance.value = vec3(1.0, 0.0, 0.0);\n"
-                    "}\n");
-            }
-            const std::string dispatchStart = "void RenderSystemDispatch(";
-            const std::string dispatchEnd = "void main()";
-            const size_t dispatchBegin = generatedShaderSource.find(dispatchStart);
-            const size_t dispatchFinish = generatedShaderSource.find(dispatchEnd, dispatchBegin);
-            if (dispatchBegin != std::string::npos && dispatchFinish != std::string::npos) {
-                generatedShaderSource.replace(dispatchBegin, dispatchFinish - dispatchBegin,
-                    "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
-                    "    imageStore(CORE_SHADE_UNLIT_SHADEDRADIANCE_IMAGE, pixel, vec4(1.0, 0.0, 0.0, 1.0));\n"
-                    "}\n");
-            }
-        }
-
         ShaderManagement::CompilationOptions options;
         options.validateSpirv = false;
         ShaderManagement::ShaderBundleBuilder builder;
@@ -1113,41 +1089,6 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
             throw std::runtime_error("[R796] generated render-system shader is unavailable: " + shaderPath.string());
         }
         std::string generatedShaderSource = shaderText.str();
-        if (std::getenv("VIXEN_GENERATED_DISPATCH_INPUT_DEBUG")) {
-            const std::string dispatchStart = "void RenderSystemDispatch(";
-            const std::string dispatchEnd = "void main()";
-            const size_t dispatchBegin = generatedShaderSource.find(dispatchStart);
-            const size_t dispatchFinish = generatedShaderSource.find(dispatchEnd, dispatchBegin);
-            if (dispatchBegin != std::string::npos && dispatchFinish != std::string::npos) {
-                if (std::getenv("VIXEN_GENERATED_DISPATCH_HARD_DEBUG")) {
-                    generatedShaderSource.replace(dispatchBegin,
-                        generatedShaderSource.size() - dispatchBegin,
-                        std::getenv("VIXEN_GENERATED_DISPATCH_HIT_DEBUG")
-                            ? "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
-                              "    FrameHitPayload hit = RENDER_HIT_RECORDS.values[pixelIndex];\n"
-                              "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, pixel, vec4(hit.color.value, 1.0));\n"
-                              "}\n"
-                              "void main() {\n"
-                              "    uvec2 invocation = gl_GlobalInvocationID.xy;\n"
-                              "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(invocation), vec4(RENDER_HIT_RECORDS.values[invocation.y * renderParams.extent.x + invocation.x].color.value, 1.0));\n"
-                              "}\n"
-                            : std::getenv("VIXEN_GENERATED_DISPATCH_LIGHT_DEBUG")
-                            ? "void main() {\n"
-                              "    vec3 value = vec3(float(RENDER_LIGHTS.values[0].kind) / 2.0, float(RENDER_LIGHTS.values[1].kind) / 2.0, float(RENDER_LIGHTS.values[2].kind) / 2.0);\n"
-                              "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(gl_GlobalInvocationID.xy), vec4(value, 1.0));\n"
-                              "}\n"
-                            : "void main() {\n"
-                              "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(gl_GlobalInvocationID.xy), vec4(1.0, 0.0, 0.0, 1.0));\n"
-                              "}\n");
-                } else {
-                    generatedShaderSource.replace(dispatchBegin, dispatchFinish - dispatchBegin,
-                        "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
-                        "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, pixel, vec4(1.0, 0.0, 0.0, 1.0));\n"
-                        "}\n");
-                }
-            }
-        }
-
         ShaderManagement::CompilationOptions options;
         options.validateSpirv = false;
         ShaderManagement::ShaderBundleBuilder builder;
@@ -1163,16 +1104,6 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
         if (spirv.empty()) {
             throw std::runtime_error("[R796] generated render-system shader produced empty SPIR-V");
         }
-        if (std::getenv("VIXEN_GENERATED_DISPATCH_REFLECTION_DEBUG") && mainLogger) {
-            const auto reflectedBindings = buildResult.bundle->GetDescriptorSet(0);
-            for (const auto& reflected : reflectedBindings) {
-                mainLogger->Info("[R877-reflection] name=" + reflected.name +
-                                 " binding=" + std::to_string(reflected.binding) +
-                                 " type=" + std::to_string(reflected.descriptorType) +
-                                 " count=" + std::to_string(reflected.descriptorCount));
-            }
-        }
-
         VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
         moduleInfo.codeSize = spirv.size() * sizeof(uint32_t);
         moduleInfo.pCode = spirv.data();
@@ -1389,28 +1320,6 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     const VkBuffer hitRecordBuffer = hitRecordNode
         ? hitRecordNode->GetBufferHandle(frameIndex) : VK_NULL_HANDLE;
     if (!hitRecordBuffer) return "generated render-system hit-record buffer is unavailable";
-    if (std::getenv("VIXEN_GENERATED_DISPATCH_DEBUG") && mainLogger) {
-        uint32_t flags = 0u;
-        glm::vec3 color(0.0f);
-        if (hitRecordNode) {
-            void* mapped = hitRecordNode->MapCurrentForWrite(frameIndex);
-            if (mapped) {
-                std::memcpy(&color, mapped, sizeof(color));
-                std::memcpy(&flags, static_cast<const uint8_t*>(mapped) + 20u, sizeof(flags));
-            }
-        }
-        mainLogger->Info("[R877-debug] frame=" + std::to_string(frameIndex) +
-                         " system=" + std::to_string(generatedRenderSystemIndex_) +
-                         " outputView=" + std::to_string(reinterpret_cast<uintptr_t>(outputView)) +
-                         " outputImage=" + std::to_string(reinterpret_cast<uintptr_t>(outputImage)) +
-                         " hitBuffer=" + std::to_string(reinterpret_cast<uintptr_t>(hitRecordBuffer)) +
-                         " extent=" + std::to_string(generatedRenderSystemWidth_) + "x" +
-                         std::to_string(generatedRenderSystemHeight_) +
-                         " recipes=" + std::to_string(generatedRenderSystemRecipeIds_.size()) +
-                         " firstColor=" + std::to_string(color.x) + "," +
-                         std::to_string(color.y) + "," + std::to_string(color.z) +
-                         " flags=" + std::to_string(flags));
-    }
     VkDescriptorImageInfo outputInfo{VK_NULL_HANDLE, outputView, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet outputWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     outputWrite.dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
@@ -1437,25 +1346,6 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     const VkDescriptorSet descriptorSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             renderSystemPipeline_.pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
-    if (std::getenv("VIXEN_GENERATED_DISPATCH_PRECLEAR_DEBUG")) {
-        const VkClearColorValue clearValue{{0.25f, 0.5f, 0.75f, 1.0f}};
-        const VkImageSubresourceRange clearRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(commandBuffer, outputImage, VK_IMAGE_LAYOUT_GENERAL,
-                             &clearValue, 1, &clearRange);
-        VkImageMemoryBarrier2 clearToCompute{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-        clearToCompute.srcStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        clearToCompute.srcAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        clearToCompute.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        clearToCompute.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        clearToCompute.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        clearToCompute.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        clearToCompute.image = outputImage;
-        clearToCompute.subresourceRange = clearRange;
-        VkDependencyInfo clearToComputeDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        clearToComputeDependency.imageMemoryBarrierCount = 1;
-        clearToComputeDependency.pImageMemoryBarriers = &clearToCompute;
-        vkCmdPipelineBarrier2(commandBuffer, &clearToComputeDependency);
-    }
     struct RenderSystemPushCpu {
         uint32_t systemIndex;
         uint32_t _pad0;
@@ -1488,32 +1378,9 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     for (size_t bucket = 0; bucket < generatedRenderSystemRecipeIds_.size(); ++bucket) {
         vkCmdDispatch(commandBuffer, groupsX, generatedRenderSystemHeight_, 1);
     }
-    if (std::getenv("VIXEN_GENERATED_DISPATCH_CLEAR_DEBUG")) {
-        VkImageMemoryBarrier2 clearBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-        clearBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-        clearBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
-        clearBarrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
-        clearBarrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
-        clearBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        clearBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        clearBarrier.image = outputImage;
-        clearBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        VkDependencyInfo clearDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
-        clearDependency.imageMemoryBarrierCount = 1;
-        clearDependency.pImageMemoryBarriers = &clearBarrier;
-        vkCmdPipelineBarrier2(commandBuffer, &clearDependency);
-        const VkClearColorValue clearValue{{0.25f, 0.5f, 0.75f, 1.0f}};
-        const VkImageSubresourceRange clearRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        vkCmdClearColorImage(commandBuffer, outputImage, VK_IMAGE_LAYOUT_GENERAL,
-                             &clearValue, 1, &clearRange);
-    }
     VkImageMemoryBarrier2 radianceBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-    radianceBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
-                                   (std::getenv("VIXEN_GENERATED_DISPATCH_CLEAR_DEBUG")
-                                        ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : 0);
-    radianceBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
-                                    (std::getenv("VIXEN_GENERATED_DISPATCH_CLEAR_DEBUG")
-                                         ? VK_ACCESS_2_TRANSFER_WRITE_BIT : 0);
+    radianceBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    radianceBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
     radianceBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     radianceBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
                                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;

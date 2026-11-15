@@ -1274,15 +1274,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
             auto* outputTarget = context.In(ComputeStageNodeConfig::IMAGE_WRITE);
             const VkImageView outputView = outputTarget ? outputTarget->GetCurrentView() : VK_NULL_HANDLE;
             const VkImage outputImage = outputTarget ? outputTarget->GetCurrentImage() : VK_NULL_HANDLE;
-            if (std::getenv("VIXEN_GENERATED_DISPATCH_TARGET_DEBUG") && mainLogger && outputTarget) {
-                const VkExtent2D extent = outputTarget->GetExtent();
-                mainLogger->Info("[R877-target] format=" + std::to_string(outputTarget->GetFormat()) +
-                                 " extent=" + std::to_string(extent.width) + "x" +
-                                 std::to_string(extent.height) + " index=" +
-                                 std::to_string(outputTarget->GetCurrentIndex()) +
-                                 " view=" + std::to_string(reinterpret_cast<uintptr_t>(outputView)) +
-                                 " image=" + std::to_string(reinterpret_cast<uintptr_t>(outputImage)));
-            }
             return RecordGeneratedRenderSystemDispatch(commandBuffer, frameIndex, outputView, outputImage);
         });
 
