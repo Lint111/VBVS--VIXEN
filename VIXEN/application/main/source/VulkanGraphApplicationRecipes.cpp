@@ -1121,7 +1121,7 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
             if (dispatchBegin != std::string::npos && dispatchFinish != std::string::npos) {
                 if (std::getenv("VIXEN_GENERATED_DISPATCH_HARD_DEBUG")) {
                     generatedShaderSource.replace(dispatchBegin,
-                        dispatchFinish + std::string(dispatchEnd).size() - dispatchBegin,
+                        generatedShaderSource.size() - dispatchBegin,
                         "void main() {\n"
                         "    imageStore(CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE, ivec2(gl_GlobalInvocationID.xy), vec4(1.0, 0.0, 0.0, 1.0));\n"
                         "}\n");
