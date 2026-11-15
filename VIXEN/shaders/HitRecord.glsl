@@ -28,7 +28,8 @@
 //   16 roughness          float + flags + instanceIndex + hitT
 //   32 worldNormal        vec3 + primaryFootprint
 //   48 emission           float + reserved words
-//   64 worldPos           vec3 + shadowVisibility.bits
+//   64 worldPos           vec3 + explicit std430 row pad
+//   80 shadowVisibility.bits
 //   84 _pad2              uint[3]
 // Total: 96 bytes/element (the generated FrameHitPayload stride).
 //
@@ -81,6 +82,7 @@ struct HitRecord {
     float emission;
     uint  _pad1[3];
     vec3  worldPos;
+    uint  _worldPosPad;
     uint  shadowVisibility;
     uint  _pad2[3];
 };
