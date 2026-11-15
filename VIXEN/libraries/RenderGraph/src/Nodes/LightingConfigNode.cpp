@@ -81,8 +81,19 @@ RenderSystemProviderData MakeRenderSystemProviderData(const Vixen::Gpu::Lighting
             SetDirectionalPlacement(dst, src.direction_or_positionX,
                                     src.direction_or_positionY, src.direction_or_positionZ);
     }
-    if (sourceCount < 4u) {
-        auto& ambient = data.lights[sourceCount];
+    uint32_t ambientSlot = sourceCount;
+    if (sourceCount == 4u) {
+        for (uint32_t source = 0u; source < sourceCount; ++source) {
+            const auto& authored = cfg.lights[source];
+            if (authored.radianceX == 0.0f && authored.radianceY == 0.0f &&
+                authored.radianceZ == 0.0f) {
+                ambientSlot = source;
+                break;
+            }
+        }
+    }
+    if (ambientSlot < 4u) {
+        auto& ambient = data.lights[ambientSlot];
         ambient.kind = 2u;
         ambient.intensity = cfg.ambientIntensity;
         ambient.color = {1.0f, 1.0f, 1.0f};

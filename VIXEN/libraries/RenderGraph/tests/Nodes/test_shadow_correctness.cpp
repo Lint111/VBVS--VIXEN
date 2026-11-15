@@ -740,10 +740,21 @@ protected:
                 dst.local.M22 = src.direction_or_positionZ;
             }
         }
-        if (generatedSourceCount < 4u) {
-            generatedLights[generatedSourceCount].kind = 2u;
-            generatedLights[generatedSourceCount].intensity = lighting.ambientIntensity;
-            generatedLights[generatedSourceCount].color = {1.0f, 1.0f, 1.0f};
+        uint32_t generatedAmbientSlot = generatedSourceCount;
+        if (generatedSourceCount == 4u) {
+            for (uint32_t source = 0u; source < generatedSourceCount; ++source) {
+                const auto& authored = lighting.lights[source];
+                if (authored.radianceX == 0.0f && authored.radianceY == 0.0f &&
+                    authored.radianceZ == 0.0f) {
+                    generatedAmbientSlot = source;
+                    break;
+                }
+            }
+        }
+        if (generatedAmbientSlot < 4u) {
+            generatedLights[generatedAmbientSlot].kind = 2u;
+            generatedLights[generatedAmbientSlot].intensity = lighting.ambientIntensity;
+            generatedLights[generatedAmbientSlot].color = {1.0f, 1.0f, 1.0f};
         }
         const yeroket::render::Uv generatedUv{{0.5f, 0.5f}};
         VkBuffer generatedCelBuf = VK_NULL_HANDLE, generatedLightsBuf = VK_NULL_HANDLE,
