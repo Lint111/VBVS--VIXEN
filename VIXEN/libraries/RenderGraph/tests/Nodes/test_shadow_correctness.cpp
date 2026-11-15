@@ -450,8 +450,7 @@ protected:
         ci.imageType = VK_IMAGE_TYPE_2D; ci.format = format; ci.extent = {w, h, 1};
         ci.mipLevels = 1; ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
-                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
         ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         ASSERT_EQ(vkCreateImage(logicalDevice_, &ci, nullptr, &outImage), VK_SUCCESS);
 
@@ -579,14 +578,6 @@ protected:
                 ADD_FAILURE() << "Generated/RenderSystems.glsl failed to build: "
                                << result.errorMessage;
                 return std::vector<uint32_t>{};
-            }
-            if (result.bundle->reflectionData != nullptr) {
-                for (const auto& push : result.bundle->reflectionData->pushConstants) {
-                    std::printf("[GENERATED-PUSH-DEBUG] %s size=%u", push.name.c_str(), push.size);
-                    for (const auto& member : push.structDef.members)
-                        std::printf(" %s@%u", member.name.c_str(), member.offset);
-                    std::printf("\n");
-                }
             }
             return result.bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
         }();
@@ -785,30 +776,6 @@ protected:
                                            yeroket::render::kFrameHitPayloadStrideBytes;
         VkBuffer hitRecordBuf = VK_NULL_HANDLE; VkDeviceMemory hitRecordMem = VK_NULL_HANDLE;
         CreateHostBuffer(hitRecordSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hitRecordBuf, hitRecordMem, true);
-        // Temporary generated-face isolation: feed the generated shader a known payload so
-        // the descriptor/decoder path can be separated from the march/wave producer chain.
-        VkBuffer generatedProbeBuf = VK_NULL_HANDLE; VkDeviceMemory generatedProbeMem = VK_NULL_HANDLE;
-        CreateHostBuffer(hitRecordSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                         generatedProbeBuf, generatedProbeMem, true);
-        std::vector<yeroket::render::FrameHitPayload> generatedProbeHits(
-            static_cast<size_t>(w) * h);
-        for (auto& probeHit : generatedProbeHits) {
-            probeHit.color.value = {0.9f, 0.9f, 0.9f};
-            probeHit.roughness.value = 0.2f;
-            probeHit.normal.value = {0.3f, 0.3f, 0.3f};
-            probeHit.emission.value = 0.4f;
-            probeHit.position.value = {0.5f, 0.5f, 0.5f};
-            std::fill(reinterpret_cast<std::uint32_t*>(&probeHit),
-                      reinterpret_cast<std::uint32_t*>(&probeHit) + 24u, 0x3f666666u);
-        }
-        std::printf("[GENERATED-PROBE-HOST] center color=(%g,%g,%g) stride=%zu bytes=%llu\n",
-                    generatedProbeHits[(h / 2u) * w + w / 2u].color.value[0],
-                    generatedProbeHits[(h / 2u) * w + w / 2u].color.value[1],
-                    generatedProbeHits[(h / 2u) * w + w / 2u].color.value[2],
-                    sizeof(yeroket::render::FrameHitPayload),
-                    static_cast<unsigned long long>(hitRecordSize));
-        UploadHostBuffer(generatedProbeMem, generatedProbeHits.data(), hitRecordSize);
-
         // --- SpatialReuseShade-only bindings (19/20/22/23/24/25/26/27/31/34/48/49; 21 is
         // the march's own too but unread by both here, still bound to satisfy reflection). ---
         const AccumulationConfigCpu accum{};  // all-zero: enabled=0 skips the accumulate seam
@@ -904,10 +871,6 @@ protected:
         VkImageView idView    = CreateView(idImg, kIdFmt);
         ASSERT_NE(colorView, VK_NULL_HANDLE); ASSERT_NE(idView, VK_NULL_HANDLE);
         const VkDeviceSize rgbaSize = static_cast<VkDeviceSize>(w) * h * 4 * sizeof(uint16_t);
-        VkBuffer generatedDebugBuf = VK_NULL_HANDLE; VkDeviceMemory generatedDebugMem = VK_NULL_HANDLE;
-        CreateHostBuffer(rgbaSize, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                         generatedDebugBuf, generatedDebugMem, false);
-
         // --- Pass 1: BodyInstanceRayMarch.comp. It initializes HitRecordBuffer and leaves
         // outputImage declared but unwritten; only HitRecordBuffer/idOutputImage are outputs. ---
         const std::vector<uint32_t> marchSpirv = registry
@@ -956,11 +919,6 @@ protected:
         const ShaderManagement::DescriptorLayoutSpec generatedLayout = ReflectComputeLayout(generatedSpirv);
         ASSERT_TRUE(marchLayout.IsValid() && shadeLayout.IsValid() && waveLayout.IsValid() &&
                     generatedLayout.IsValid());
-        for (const auto& binding : generatedLayout.bindings) {
-            std::printf("[GENERATED-LAYOUT] binding=%u type=%d count=%u name=%s\n",
-                        binding.binding, static_cast<int>(binding.descriptorType),
-                        binding.descriptorCount, binding.name.c_str());
-        }
         VkDescriptorSetLayout marchDsl = VK_NULL_HANDLE;
         ASSERT_EQ(createSetLayout(marchLayout, marchDsl), VK_SUCCESS);
 
@@ -1284,30 +1242,6 @@ protected:
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
         };
         barrierToGeneral(colorImg);
-        // Temporary generated-face probe: make a no-write result distinguishable from a
-        // successful imageStore, since newly allocated optimal images have undefined contents.
-        VkClearColorValue generatedClear{{0.0f, 0.0f, 0.0f, 0.0f}};
-        VkImageSubresourceRange generatedClearRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-        VkImageMemoryBarrier generatedClearBarrier{};
-        generatedClearBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
-        generatedClearBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
-        generatedClearBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
-        generatedClearBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        generatedClearBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        generatedClearBarrier.image = colorImg;
-        generatedClearBarrier.subresourceRange = generatedClearRange;
-        generatedClearBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        generatedClearBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
-                             1, &generatedClearBarrier);
-        vkCmdClearColorImage(cmd, colorImg, VK_IMAGE_LAYOUT_GENERAL, &generatedClear,
-                             1, &generatedClearRange);
-        generatedClearBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-        generatedClearBarrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
-                             1, &generatedClearBarrier);
         barrierToGeneral(idImg);
         barrierToGeneral(historyImg);
         barrierToGeneral(historyOutputImg);
@@ -1361,18 +1295,6 @@ protected:
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, generatedPipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, generatedPipelineLayout,
                                 0, 1, &generatedDescSet, 0, nullptr);
-        VkBufferMemoryBarrier generatedProbeBarrier{};
-        generatedProbeBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
-        generatedProbeBarrier.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
-        generatedProbeBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
-        generatedProbeBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        generatedProbeBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-        generatedProbeBarrier.buffer = generatedProbeBuf;
-        generatedProbeBarrier.offset = 0;
-        generatedProbeBarrier.size = VK_WHOLE_SIZE;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1,
-                             &generatedProbeBarrier, 0, nullptr);
         vkCmdPushConstants(cmd, generatedPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
                            sizeof(generatedPc), &generatedPc);
         // GeneratedRenderSystems.glsl is a 64x1 2-D workgroup; dispatch rows explicitly.
@@ -1391,24 +1313,6 @@ protected:
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                              VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
                              1, &generatedImageBarrier);
-
-        VkImageMemoryBarrier generatedToTransfer = generatedImageBarrier;
-        generatedToTransfer.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
-        generatedToTransfer.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
-                             1, &generatedToTransfer);
-        VkBufferImageCopy generatedCopy{};
-        generatedCopy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-        generatedCopy.imageExtent = {w, h, 1};
-        vkCmdCopyImageToBuffer(cmd, colorImg, VK_IMAGE_LAYOUT_GENERAL,
-                               generatedDebugBuf, 1, &generatedCopy);
-        VkImageMemoryBarrier transferToShade = generatedImageBarrier;
-        transferToShade.srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
-        transferToShade.dstAccessMask = VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT;
-        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
-                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
-                             1, &transferToShade);
 
         // Pass 4: shade composite. Reads the generated image and preserves the existing
         // sky/optional-composite behavior.
@@ -1443,40 +1347,6 @@ protected:
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
-        void* mappedGeneratedDebug = nullptr;
-        ASSERT_EQ(vkMapMemory(logicalDevice_, generatedDebugMem, 0, rgbaSize, 0,
-                              &mappedGeneratedDebug), VK_SUCCESS);
-        const auto* generatedHalfDebug = static_cast<const uint16_t*>(mappedGeneratedDebug);
-        const size_t generatedCenter = (static_cast<size_t>(h / 2u) * w + w / 2u) * 4u;
-        std::printf("[GENERATED-DEBUG] center rgba=(%g,%g,%g,%g)\n",
-                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 0u]),
-                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 1u]),
-                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 2u]),
-                    glm::unpackHalf1x16(generatedHalfDebug[generatedCenter + 3u]));
-        vkUnmapMemory(logicalDevice_, generatedDebugMem);
-
-        // Temporary r8 diagnosis: prove whether the migrated payload survives the
-        // march/wave/generated/shade chain before attributing zero luma to the output image.
-        // Remove after the native witness identifies the failing boundary.
-        void* mappedHitDebug = nullptr;
-        ASSERT_EQ(vkMapMemory(logicalDevice_, hitRecordMem, 0, hitRecordSize, 0, &mappedHitDebug), VK_SUCCESS);
-        const auto* hitWordsDebug = static_cast<const uint32_t*>(mappedHitDebug);
-        const size_t centerWord = (static_cast<size_t>(h / 2u) * w + w / 2u) * 24u;
-        std::printf("[HIT-DEBUG] center words: flags=%u instance=%u hitT=%g albedo=(%g,%g,%g) normal=(%g,%g,%g) pos=(%g,%g,%g) shadow=%u\n",
-                    hitWordsDebug[centerWord + 5u], hitWordsDebug[centerWord + 6u],
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 7u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 0u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 1u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 2u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 8u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 9u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 10u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 16u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 17u),
-                    *reinterpret_cast<const float*>(hitWordsDebug + centerWord + 18u),
-                    hitWordsDebug[centerWord + 20u]);
-        vkUnmapMemory(logicalDevice_, hitRecordMem);
-
         void* mappedRgba = nullptr;
         ASSERT_EQ(vkMapMemory(logicalDevice_, rgbaMem, 0, rgbaSize, 0, &mappedRgba), VK_SUCCESS);
         // Preserve the test's byte-oriented luma interface while reading the generated half-float
@@ -1495,8 +1365,6 @@ protected:
 
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyBuffer(logicalDevice_, rgbaBuf, nullptr); vkFreeMemory(logicalDevice_, rgbaMem, nullptr);
-        vkDestroyBuffer(logicalDevice_, generatedDebugBuf, nullptr); vkFreeMemory(logicalDevice_, generatedDebugMem, nullptr);
-        vkDestroyBuffer(logicalDevice_, generatedProbeBuf, nullptr); vkFreeMemory(logicalDevice_, generatedProbeMem, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, marchDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, shadeDescPool, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, waveDescPool, nullptr);

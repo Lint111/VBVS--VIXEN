@@ -52,6 +52,7 @@ struct alignas(16) HitRecordCpu {
     float emission;
     uint32_t _pad1[3];
     float worldPos[3];
+    uint32_t _worldPosPad;
     uint32_t shadowVisibility;
     uint32_t _pad2[3];
 };
