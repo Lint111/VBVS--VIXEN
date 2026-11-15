@@ -957,7 +957,6 @@ protected:
             uint32_t cameraPositionPad;
             glm::vec3 cameraDirection;
             uint32_t cameraDirectionPad;
-            uint32_t tailPadding[4];
         };
         static_assert(sizeof(GeneratedPushConstants) == 64, "generated render-system push layout");
         static_assert(offsetof(GeneratedPushConstants, extent) == 8, "generated extent@8");
