@@ -3734,15 +3734,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
                   renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_SEMAPHORE_IN)
          .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_FRAME_BASE,
                   renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_FRAME_BASE_IN);
-    if (hdrExposureEnabled) {
-        batch.Connect(sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET,
-                      renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
-                      SlotRoleModifier(SlotRole::Execute));
-    } else {
-        batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
-                      renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
-                      SlotRoleModifier(SlotRole::Execute));
-    }
+    // The generated ShadedRadiance channel is rgba16f.  Its VIXEN resource is
+    // therefore the scene-radiance history target in every presentation mode;
+    // the legacy rgba8 render target is presentation-only and remains the
+    // destination of the HDR tone-map path.
+    batch.Connect(sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET,
+                  renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
+                  SlotRoleModifier(SlotRole::Execute));
 
     // --- Raster-proxy B1 M4: occlusion-probe chain connections (VIXEN_B1_OCCLUSION_CULL) ---
     // Frame order baked by resource hazards alone: HiZ writes the tile image the cull reads
@@ -4586,16 +4584,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            SlotRole::Dependency | SlotRole::Execute | SlotRole::Debug);
     sceneProviders.Provide("idOutputImage", pickIdTargetNode,
                            PickIdTargetNodeConfig::ID_IMAGE_VIEW, SlotRole::Execute);
-    // SpatialReuseShade writes the fp16 intermediate only when the optional tonemap pass is
-    // present. With HDR exposure disabled, preserve the legacy direct-to-rgba8 render target:
-    // it is also the image declared by IMAGE_WRITE and consumed by BlitNode.
-    if (hdrExposureEnabled) {
-        sceneProviders.Provide("sceneRadianceImage", sceneRadianceNode,
-                               SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW, SlotRole::Execute);
-    } else {
-        sceneProviders.Provide("sceneRadianceImage", renderTargetNode,
-                               RenderTargetNodeConfig::CURRENT_VIEW, SlotRole::Execute);
-    }
+    // SpatialReuseShade declares sceneRadianceImage as rgba16f.  Keep this
+    // provider on the generated-format history image even when HDR presentation
+    // is disabled; only the later blit converts it to the display target.
+    sceneProviders.Provide("sceneRadianceImage", sceneRadianceNode,
+                           SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW, SlotRole::Execute);
     sceneProviders.Provide("sceneRadianceHistory", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW, SlotRole::Execute);
     // ExposureMeter consumes the complete post-accumulation scene-linear signal, including
@@ -6366,8 +6359,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // UPSCALED_IMAGE_READ input overrides it when the selected typed upscaler module is present.
     // Keep the fallback bound for both paths so graph validation doesn't depend on which module
     // was selected.
-    batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
-                  blitNode, BlitNodeConfig::IMAGE_READ, SlotRoleModifier(SlotRole::Execute));
+    if (hdrExposureEnabled) {
+        batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
+                      blitNode, BlitNodeConfig::IMAGE_READ, SlotRoleModifier(SlotRole::Execute));
+    } else {
+        batch.Connect(sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET,
+                      blitNode, BlitNodeConfig::IMAGE_READ, SlotRoleModifier(SlotRole::Execute));
+    }
     if (upscalerModule.has_value()) {
         renderGraph->Connect(*upscalerModule, UpscalerModulePorts::UPSCALED_TARGET,
                              blitNode, BlitNodeConfig::UPSCALED_IMAGE_READ);
