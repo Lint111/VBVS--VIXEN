@@ -1347,6 +1347,24 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     outputWrite.pImageInfo = &outputInfo;
     vkUpdateDescriptorSets(device->device, 1, &outputWrite, 0, nullptr);
 
+    auto* hitRecordNode = static_cast<StorageBufferNode*>(
+        renderGraph->GetInstanceByName("hit_record_buffer"));
+    const VkBuffer hitRecordBuffer = hitRecordNode
+        ? hitRecordNode->GetBufferHandle(frameIndex) : VK_NULL_HANDLE;
+    if (!hitRecordBuffer) return "generated render-system hit-record buffer is unavailable";
+    VkBufferMemoryBarrier2 hitRecordBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    hitRecordBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    hitRecordBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    hitRecordBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    hitRecordBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    hitRecordBarrier.buffer = hitRecordBuffer;
+    hitRecordBarrier.offset = 0;
+    hitRecordBarrier.size = VK_WHOLE_SIZE;
+    VkDependencyInfo hitRecordDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    hitRecordDependency.bufferMemoryBarrierCount = 1;
+    hitRecordDependency.pBufferMemoryBarriers = &hitRecordBarrier;
+    vkCmdPipelineBarrier2(commandBuffer, &hitRecordDependency);
+
     vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, renderSystemPipeline_.pipeline);
     const VkDescriptorSet descriptorSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
