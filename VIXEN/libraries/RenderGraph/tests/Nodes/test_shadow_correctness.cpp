@@ -1303,7 +1303,8 @@ protected:
                                 0, 1, &generatedDescSet, 0, nullptr);
         vkCmdPushConstants(cmd, generatedPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
                            sizeof(generatedPc), &generatedPc);
-        vkCmdDispatch(cmd, (w * h + 63) / 64, 1, 1);
+        // GeneratedRenderSystems.glsl is a 64x1 2-D workgroup; dispatch rows explicitly.
+        vkCmdDispatch(cmd, (w + 63) / 64, h, 1);
 
         VkImageMemoryBarrier generatedImageBarrier{};
         generatedImageBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
