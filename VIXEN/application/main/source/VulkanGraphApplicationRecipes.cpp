@@ -1458,11 +1458,17 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     }
     struct RenderSystemPushCpu {
         uint32_t systemIndex;
+        uint32_t _pad0;
         glm::uvec2 extent;
         uint32_t frame;
+        uint32_t _pad1[3];
         yeroket::render::Camera camera;
     };
-    static_assert(sizeof(RenderSystemPushCpu) == 48, "generated render-system push layout");
+    static_assert(offsetof(RenderSystemPushCpu, systemIndex) == 0);
+    static_assert(offsetof(RenderSystemPushCpu, extent) == 8);
+    static_assert(offsetof(RenderSystemPushCpu, frame) == 16);
+    static_assert(offsetof(RenderSystemPushCpu, camera) == 32);
+    static_assert(sizeof(RenderSystemPushCpu) == 64, "generated render-system push layout");
     RenderSystemPushCpu push{};
     push.systemIndex = generatedRenderSystemIndex_;
     push.extent = {generatedRenderSystemWidth_, generatedRenderSystemHeight_};
