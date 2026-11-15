@@ -1395,9 +1395,32 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     for (size_t bucket = 0; bucket < generatedRenderSystemRecipeIds_.size(); ++bucket) {
         vkCmdDispatch(commandBuffer, groupsX, generatedRenderSystemHeight_, 1);
     }
+    if (std::getenv("VIXEN_GENERATED_DISPATCH_CLEAR_DEBUG")) {
+        VkImageMemoryBarrier2 clearBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        clearBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        clearBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        clearBarrier.dstStageMask = VK_PIPELINE_STAGE_2_TRANSFER_BIT;
+        clearBarrier.dstAccessMask = VK_ACCESS_2_TRANSFER_WRITE_BIT;
+        clearBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        clearBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        clearBarrier.image = outputImage;
+        clearBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkDependencyInfo clearDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+        clearDependency.imageMemoryBarrierCount = 1;
+        clearDependency.pImageMemoryBarriers = &clearBarrier;
+        vkCmdPipelineBarrier2(commandBuffer, &clearDependency);
+        const VkClearColorValue clearValue{{0.25f, 0.5f, 0.75f, 1.0f}};
+        const VkImageSubresourceRange clearRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkCmdClearColorImage(commandBuffer, outputImage, VK_IMAGE_LAYOUT_GENERAL,
+                             &clearValue, 1, &clearRange);
+    }
     VkImageMemoryBarrier2 radianceBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
-    radianceBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
-    radianceBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    radianceBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT |
+                                   (std::getenv("VIXEN_GENERATED_DISPATCH_CLEAR_DEBUG")
+                                        ? VK_PIPELINE_STAGE_2_TRANSFER_BIT : 0);
+    radianceBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
+                                    (std::getenv("VIXEN_GENERATED_DISPATCH_CLEAR_DEBUG")
+                                         ? VK_ACCESS_2_TRANSFER_WRITE_BIT : 0);
     radianceBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
     radianceBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
                                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
