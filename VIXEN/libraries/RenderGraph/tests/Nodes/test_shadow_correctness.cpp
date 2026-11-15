@@ -1270,7 +1270,10 @@ protected:
         // Pass 3: generated render-system face. It consumes the generated FrameHitPayload
         // directly and owns ShadedRadiance at the plan-declared rgba16f image binding.
         GeneratedPushConstants generatedPc{};
-        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX);
+        // Temporary r8 isolation: the generated unlit body bypasses both the
+        // generated Light rows and ShadowVisibility; if this is still black the
+        // failure is in generated image dispatch/readback rather than lighting.
+        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_UNLIT);
         generatedPc.extent[0] = w;
         generatedPc.extent[1] = h;
         generatedPc.frame = pc.accumFrameCount;
