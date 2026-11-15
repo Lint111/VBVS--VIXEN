@@ -1355,6 +1355,18 @@ protected:
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, generatedPipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, generatedPipelineLayout,
                                 0, 1, &generatedDescSet, 0, nullptr);
+        VkBufferMemoryBarrier generatedProbeBarrier{};
+        generatedProbeBarrier.sType = VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER;
+        generatedProbeBarrier.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT;
+        generatedProbeBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+        generatedProbeBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        generatedProbeBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        generatedProbeBarrier.buffer = generatedProbeBuf;
+        generatedProbeBarrier.offset = 0;
+        generatedProbeBarrier.size = VK_WHOLE_SIZE;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_HOST_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 1,
+                             &generatedProbeBarrier, 0, nullptr);
         vkCmdPushConstants(cmd, generatedPipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0,
                            sizeof(generatedPc), &generatedPc);
         // GeneratedRenderSystems.glsl is a 64x1 2-D workgroup; dispatch rows explicitly.
