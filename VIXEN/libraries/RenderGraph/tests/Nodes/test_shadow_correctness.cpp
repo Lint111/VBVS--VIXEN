@@ -1145,7 +1145,6 @@ protected:
         VkDescriptorBufferInfo generatedCelInfo{generatedCelBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo generatedLightsInfo{generatedLightsBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo generatedUvInfo{generatedUvBuf, 0, VK_WHOLE_SIZE};
-        VkDescriptorBufferInfo generatedProbeInfo{generatedProbeBuf, 0, VK_WHOLE_SIZE};
 
         auto wImg = [&](VkDescriptorSet set, uint32_t b, VkDescriptorImageInfo* info) {
             VkWriteDescriptorSet w2{};
@@ -1163,7 +1162,7 @@ protected:
         };
 
         const std::array<VkWriteDescriptorSet, 5> generatedWrites = {
-            wBuf(generatedDescSet, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedProbeInfo),
+            wBuf(generatedDescSet, 1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &hitRecordInfo),
             wImg(generatedDescSet, 2, &colorInfo),
             wBuf(generatedDescSet, 3, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedCelInfo),
             wBuf(generatedDescSet, 4, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &generatedLightsInfo),
@@ -1343,10 +1342,7 @@ protected:
         // Pass 3: generated render-system face. It consumes the generated FrameHitPayload
         // directly and owns ShadedRadiance at the plan-declared rgba16f image binding.
         GeneratedPushConstants generatedPc{};
-        // Temporary r8 isolation: the generated unlit body bypasses both the
-        // generated Light rows and ShadowVisibility; if this is still black the
-        // failure is in generated image dispatch/readback rather than lighting.
-        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_UNLIT);
+        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX);
         generatedPc.extent[0] = w;
         generatedPc.extent[1] = h;
         generatedPc.frame = pc.accumFrameCount;
