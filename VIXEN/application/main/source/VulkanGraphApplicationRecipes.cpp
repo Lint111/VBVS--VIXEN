@@ -1333,10 +1333,12 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
                              generatedRenderSystemCameraDirection_.z};
     vkCmdPushConstants(commandBuffer, renderSystemPipeline_.pipelineLayout,
                        VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
-    const uint32_t pixelCount = generatedRenderSystemWidth_ * generatedRenderSystemHeight_;
-    const uint32_t groups = (pixelCount + 63u) / 64u;
+    // RenderSystems.glsl uses a 64x1 local size and derives the linear hit index
+    // from both invocation coordinates.  Preserve the image's two-dimensional
+    // dispatch shape so every row receives a generated shade invocation.
+    const uint32_t groupsX = (generatedRenderSystemWidth_ + 63u) / 64u;
     for (size_t bucket = 0; bucket < generatedRenderSystemRecipeIds_.size(); ++bucket) {
-        vkCmdDispatch(commandBuffer, groups, 1, 1);
+        vkCmdDispatch(commandBuffer, groupsX, generatedRenderSystemHeight_, 1);
     }
     return {};
 }
