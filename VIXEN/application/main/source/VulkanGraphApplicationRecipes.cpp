@@ -766,9 +766,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
                 generatedShaderSource.replace(begin, end - begin,
                     "void CORE_SHADE_UNLIT_BODY(in Color color, in Emission emission, "
                     "inout ShadedRadiance radiance, uint _renderPixelIndex) {\n"
-                    "    radiance.value = vec3(color.value.x > 0.001 ? 1.0 : 0.0,\n"
-                    "        abs(color.value.y) > 0.001 ? 1.0 : 0.0,\n"
-                    "        abs(emission.value) > 0.001 ? 1.0 : 0.0);\n"
+                    "    radiance.value = vec3(1.0, 0.0, 0.0);\n"
                     "}\n");
             }
         }
