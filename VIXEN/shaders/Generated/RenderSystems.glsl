@@ -287,7 +287,7 @@ void CORE_SHADE_UNLIT_OUTPUT_ENTRY(ivec2 pixel, ShadedRadiance value) {
 struct RenderSystemDispatchEntry { uint index; };
 const RenderSystemDispatchEntry RENDER_SYSTEM_DISPATCH[] = RenderSystemDispatchEntry[](RenderSystemDispatchEntry(0u), RenderSystemDispatchEntry(1u), RenderSystemDispatchEntry(2u));
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
-void CORE_SHADE_CEL_BODY(Color color, Normal normal, Position position, Camera camera, CelProfile profile, uint lights, ShadowVisibility shadow, Uv uv, ShadedRadiance radiance, uint _renderPixelIndex) {
+void CORE_SHADE_CEL_BODY(in Color color, in Normal normal, in Position position, in Camera camera, in CelProfile profile, in uint lights, in ShadowVisibility shadow, in Uv uv, inout ShadedRadiance radiance, uint _renderPixelIndex) {
     float red = max(color.value[0], 0.0);
     float green = max(color.value[1], 0.0);
     float blue = max(color.value[2], 0.0);
@@ -546,7 +546,7 @@ void CORE_SHADE_CEL_DISPATCH_ENTRY(uint pixelIndex, ivec2 pixel) {
     CORE_SHADE_CEL_BODY(color, normal, position, camera, profile, lights, shadow, uv, radiance, pixelIndex);
     CORE_SHADE_CEL_OUTPUT_ENTRY(pixel, radiance);
 }
-void CORE_SHADE_LAMBERT_GGX_BODY(Camera camera, Color color, Normal normal, Roughness roughness, Position position, uint lights, ShadowVisibility shadow, ShadedRadiance radiance, uint _renderPixelIndex) {
+void CORE_SHADE_LAMBERT_GGX_BODY(in Camera camera, in Color color, in Normal normal, in Roughness roughness, in Position position, in uint lights, in ShadowVisibility shadow, inout ShadedRadiance radiance, uint _renderPixelIndex) {
     float viewX = camera.position[0] - position.value[0];
     float viewY = camera.position[1] - position.value[1];
     float viewZ = camera.position[2] - position.value[2];
@@ -669,7 +669,7 @@ void CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(uint pixelIndex, ivec2 pixel) {
     CORE_SHADE_LAMBERT_GGX_BODY(camera, color, normal, roughness, position, lights, shadow, radiance, pixelIndex);
     CORE_SHADE_LAMBERT_GGX_OUTPUT_ENTRY(pixel, radiance);
 }
-void CORE_SHADE_UNLIT_BODY(Color color, Emission emission, ShadedRadiance radiance, uint _renderPixelIndex) {
+void CORE_SHADE_UNLIT_BODY(in Color color, in Emission emission, inout ShadedRadiance radiance, uint _renderPixelIndex) {
     radiance.value[0] = color.value[0] * (1.0 + emission.value);
     radiance.value[1] = color.value[1] * (1.0 + emission.value);
     radiance.value[2] = color.value[2] * (1.0 + emission.value);
