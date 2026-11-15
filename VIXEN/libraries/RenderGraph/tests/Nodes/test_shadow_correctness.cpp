@@ -787,6 +787,8 @@ protected:
             probeHit.normal.value = {0.3f, 0.3f, 0.3f};
             probeHit.emission.value = 0.4f;
             probeHit.position.value = {0.5f, 0.5f, 0.5f};
+            std::fill(reinterpret_cast<std::uint32_t*>(&probeHit),
+                      reinterpret_cast<std::uint32_t*>(&probeHit) + 24u, 0x3f666666u);
         }
         std::printf("[GENERATED-PROBE-HOST] center color=(%g,%g,%g) stride=%zu bytes=%llu\n",
                     generatedProbeHits[(h / 2u) * w + w / 2u].color.value[0],
@@ -1344,7 +1346,7 @@ protected:
         // Temporary r8 isolation: the generated unlit body bypasses both the
         // generated Light rows and ShadowVisibility; if this is still black the
         // failure is in generated image dispatch/readback rather than lighting.
-        generatedPc.systemIndex = 99u; // temporary invalid-dispatch probe
+        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_UNLIT);
         generatedPc.extent[0] = w;
         generatedPc.extent[1] = h;
         generatedPc.frame = pc.accumFrameCount;
