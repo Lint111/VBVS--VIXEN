@@ -1328,10 +1328,9 @@ protected:
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wavePipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, wavePipelineLayout, 0, 1, &waveDescSet, 0, nullptr);
         vkCmdPushConstants(cmd, wavePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-        // GeneratedRenderSystems.glsl is a 64x1 2-D workgroup. Its push extent
-        // remains the real image width/height, so dispatch X by width and Y by
-        // height; flattening w*h into X leaves every row after y=0 unwritten.
-        vkCmdDispatch(cmd, (w + 63) / 64, h, 1);
+        // ShadowVisibilityWave.comp is a 1-D buffer pass: waveSlot() indexes
+        // gl_GlobalInvocationID.x directly across the flattened hit-record array.
+        vkCmdDispatch(cmd, (w * h + 63) / 64, 1, 1);
 
         // Visibility wave write -> shade read.
         hitRecordBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
