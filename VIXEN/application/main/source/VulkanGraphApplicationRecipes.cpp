@@ -769,6 +769,16 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
                     "    radiance.value = vec3(1.0, 0.0, 0.0);\n"
                     "}\n");
             }
+            const std::string dispatchStart = "void RenderSystemDispatch(";
+            const std::string dispatchEnd = "void main()";
+            const size_t dispatchBegin = generatedShaderSource.find(dispatchStart);
+            const size_t dispatchFinish = generatedShaderSource.find(dispatchEnd, dispatchBegin);
+            if (dispatchBegin != std::string::npos && dispatchFinish != std::string::npos) {
+                generatedShaderSource.replace(dispatchBegin, dispatchFinish - dispatchBegin,
+                    "void RenderSystemDispatch(uint systemIndex, uint pixelIndex, ivec2 pixel) {\n"
+                    "    imageStore(CORE_SHADE_UNLIT_SHADEDRADIANCE_IMAGE, pixel, vec4(1.0, 0.0, 0.0, 1.0));\n"
+                    "}\n");
+            }
         }
 
         ShaderManagement::CompilationOptions options;
