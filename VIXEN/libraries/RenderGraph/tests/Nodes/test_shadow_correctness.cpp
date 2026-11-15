@@ -1344,7 +1344,7 @@ protected:
         // Temporary r8 isolation: the generated unlit body bypasses both the
         // generated Light rows and ShadowVisibility; if this is still black the
         // failure is in generated image dispatch/readback rather than lighting.
-        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_UNLIT);
+        generatedPc.systemIndex = 99u; // temporary invalid-dispatch probe
         generatedPc.extent[0] = w;
         generatedPc.extent[1] = h;
         generatedPc.frame = pc.accumFrameCount;
