@@ -3731,15 +3731,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
                   renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_SEMAPHORE_IN)
          .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_FRAME_BASE,
                   renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_FRAME_BASE_IN);
-    if (hdrExposureEnabled) {
-        batch.Connect(sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET,
-                      renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
-                      SlotRoleModifier(SlotRole::Execute));
-    } else {
-        batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
-                      renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
-                      SlotRoleModifier(SlotRole::Execute));
-    }
+    // The generated ShadedRadiance output is the same `outputImage` resource
+    // consumed by SpatialReuseShade's binding 0.  Keep both stages on the
+    // render-target resource; scene_radiance is a separate history input/output
+    // used by the composite's temporal seam.
+    batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
+                  renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
+                  SlotRoleModifier(SlotRole::Execute));
 
     // --- Raster-proxy B1 M4: occlusion-probe chain connections (VIXEN_B1_OCCLUSION_CULL) ---
     // Frame order baked by resource hazards alone: HiZ writes the tile image the cull reads
