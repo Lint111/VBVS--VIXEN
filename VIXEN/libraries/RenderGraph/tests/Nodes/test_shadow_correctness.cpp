@@ -450,7 +450,8 @@ protected:
         ci.imageType = VK_IMAGE_TYPE_2D; ci.format = format; ci.extent = {w, h, 1};
         ci.mipLevels = 1; ci.arrayLayers = 1; ci.samples = VK_SAMPLE_COUNT_1_BIT;
         ci.tiling = VK_IMAGE_TILING_OPTIMAL;
-        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
+        ci.usage = VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT |
+                   VK_IMAGE_USAGE_TRANSFER_DST_BIT;
         ci.sharingMode = VK_SHARING_MODE_EXCLUSIVE; ci.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
         ASSERT_EQ(vkCreateImage(logicalDevice_, &ci, nullptr, &outImage), VK_SUCCESS);
 
@@ -1257,6 +1258,30 @@ protected:
                                  VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
         };
         barrierToGeneral(colorImg);
+        // Temporary generated-face probe: make a no-write result distinguishable from a
+        // successful imageStore, since newly allocated optimal images have undefined contents.
+        VkClearColorValue generatedClear{{0.0f, 0.0f, 0.0f, 0.0f}};
+        VkImageSubresourceRange generatedClearRange{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        VkImageMemoryBarrier generatedClearBarrier{};
+        generatedClearBarrier.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+        generatedClearBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        generatedClearBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        generatedClearBarrier.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        generatedClearBarrier.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        generatedClearBarrier.image = colorImg;
+        generatedClearBarrier.subresourceRange = generatedClearRange;
+        generatedClearBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        generatedClearBarrier.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                             VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &generatedClearBarrier);
+        vkCmdClearColorImage(cmd, colorImg, VK_IMAGE_LAYOUT_GENERAL, &generatedClear,
+                             1, &generatedClearRange);
+        generatedClearBarrier.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+        generatedClearBarrier.dstAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                             VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0, 0, nullptr, 0, nullptr,
+                             1, &generatedClearBarrier);
         barrierToGeneral(idImg);
         barrierToGeneral(historyImg);
         barrierToGeneral(historyOutputImg);
