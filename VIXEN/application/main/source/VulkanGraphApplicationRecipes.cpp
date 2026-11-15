@@ -1374,6 +1374,9 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
                          " outputView=" + std::to_string(reinterpret_cast<uintptr_t>(outputView)) +
                          " outputImage=" + std::to_string(reinterpret_cast<uintptr_t>(outputImage)) +
                          " hitBuffer=" + std::to_string(reinterpret_cast<uintptr_t>(hitRecordBuffer)) +
+                         " extent=" + std::to_string(generatedRenderSystemWidth_) + "x" +
+                         std::to_string(generatedRenderSystemHeight_) +
+                         " recipes=" + std::to_string(generatedRenderSystemRecipeIds_.size()) +
                          " firstColor=" + std::to_string(color.x) + "," +
                          std::to_string(color.y) + "," + std::to_string(color.z) +
                          " flags=" + std::to_string(flags));
