@@ -5,7 +5,7 @@
 // vocabulary.  Keep this table declarative: no shader instruction inspection
 // or runtime string lookup is allowed here.
 
-#include "Generated/RenderSystemChannelTypes.h"
+#include <glm/glm.hpp>
 #include "Generated/RenderSystems.g.h"
 
 #include <array>
@@ -28,8 +28,8 @@ enum class RenderSystemProviderKind : uint8_t {
 };
 
 // These are the published plan keys, not consumer-created descriptor names.
-// Several generated channels share one SSBO (HitRecords or RecipeTables), so a
-// row may intentionally name the same VIXEN resource as another row.
+// Hit channels share one generated FrameHitPayload SSBO; profile rows share the
+// LightingConfigNode's appended generated support-record storage.
 struct RenderSystemProviderRow {
     const char* key;
     const char* vixenResource;
@@ -47,13 +47,12 @@ struct RenderSystemProviderValidation {
 class RenderSystemProviderTable {
 public:
     static constexpr std::array<RenderSystemProviderRow, 7> kRows = {{
-        // Generated hit-payload fields (color/normal/roughness/metallic/
-        // emission) are packed in this one published binding.
+        // All hit channels are packed into the one generated FrameHitPayload.
         {"HitRecords", "hit_record_buffer", 1u, RenderSystemProviderKind::StorageBuffer},
-        {"RecipeTables", "body_octree_scene.instance_buffer", 3u, RenderSystemProviderKind::StorageBuffer},
-        {"Camera", "lighting_config", 0u, RenderSystemProviderKind::StorageBuffer},
-        {"CelProfile", "lighting_config", 4u, RenderSystemProviderKind::StorageBuffer},
-        {"LightSet", "lighting_config", 5u, RenderSystemProviderKind::StorageBuffer},
+        {"Camera", "render_system_dispatch_push", 0u, RenderSystemProviderKind::PushConstants},
+        {"CelProfile", "lighting_profile.cel", 3u, RenderSystemProviderKind::StorageBuffer},
+        {"Lights", "lighting_profile.lights", 4u, RenderSystemProviderKind::StorageBuffer},
+        {"Uv", "render_system_neighbour_uv", 5u, RenderSystemProviderKind::StorageBuffer},
         {"Radiance", "scene_radiance", 2u, RenderSystemProviderKind::StorageImage},
         {"SystemIndexExtent", "render_system_dispatch_push", UINT32_MAX, RenderSystemProviderKind::PushConstants},
     }};
@@ -101,7 +100,7 @@ public:
             if (!plan[binding]) continue;
             bool covered = false;
             for (const auto& row : kRows) {
-                if (row.kind != RenderSystemProviderKind::PushConstants && row.binding == binding) {
+                if (row.binding == binding) {
                     covered = true;
                     break;
                 }
@@ -142,33 +141,27 @@ public:
     // Native parity face.  The generated C++ dispatch entries and writer are
     // the only output path; this function merely selects by the catalogue index
     // that the published render-system vocabulary assigns.
-    struct HitPayload {
-        Color color{};
-        Normal normal{};
-        Roughness roughness{};
-        Metallic metallic{};
-        Emission emission{};
-        uint32_t materialId = 0;
-    };
+    using HitPayload = FrameHitPayload;
 
     static void DispatchNative(
         std::span<float> output,
         std::size_t pixel,
         RenderSystemId system,
         const HitPayload& hit,
-        std::span<const Material> recipeTables,
         const Camera& camera,
         const CelProfile& celProfile,
-        const LightSet& lights) noexcept {
+        std::span<const Light> lights,
+        const Uv& uv,
+        const RenderSystemNeighbourhood& neighbourhood = {}) noexcept {
         switch (system) {
             case RenderSystemId::CORE_SHADE_CEL:
-                CORE_SHADE_CEL_DISPATCH_ENTRY(output, pixel, hit, recipeTables, celProfile, lights);
+                CORE_SHADE_CEL_DISPATCH_ENTRY(output, pixel, hit, camera, celProfile, lights, uv, neighbourhood);
                 return;
             case RenderSystemId::CORE_SHADE_LAMBERT_GGX:
-                CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(output, pixel, hit, recipeTables, camera, lights);
+                CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(output, pixel, hit, camera, lights, neighbourhood);
                 return;
             case RenderSystemId::CORE_SHADE_UNLIT:
-                CORE_SHADE_UNLIT_DISPATCH_ENTRY(output, pixel, hit, recipeTables);
+                CORE_SHADE_UNLIT_DISPATCH_ENTRY(output, pixel, hit, neighbourhood);
                 return;
             case RenderSystemId::Count:
                 return;

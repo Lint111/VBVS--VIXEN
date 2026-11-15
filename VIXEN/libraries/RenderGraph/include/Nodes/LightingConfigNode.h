@@ -5,6 +5,8 @@
 #include "Core/PerFrameResources.h"
 #include "Data/Nodes/LightingConfigNodeConfig.h"
 #include "Generated/LightingConfig.g.h"
+#include <glm/glm.hpp>
+#include "Generated/RenderSystems.g.h"
 #include "Look/LookResolver.h"
 #include <iterator>
 #include <memory>
@@ -47,6 +49,21 @@ public:
     // here and the node uploads the resolved result every frame.
     LookResolver& Look() { return look_; }
     const LookResolver& Look() const { return look_; }
+
+    // R877 L3 support rows are appended to the legacy lighting upload while
+    // the older exposure/sky consumers are migrated.  Generated render
+    // systems bind these rows by offset; they never read LightingConfig's
+    // hand-authored light/cel members.
+    static constexpr VkDeviceSize RenderSystemProviderOffset() noexcept {
+        return sizeof(Vixen::Gpu::LightingConfig);
+    }
+    static constexpr VkDeviceSize RenderSystemProviderSize() noexcept {
+        return sizeof(yeroket::render::CelProfile) +
+               sizeof(yeroket::render::Light) * 4u + sizeof(yeroket::render::Uv);
+    }
+    VkBuffer GetRenderSystemProviderBuffer(uint32_t frameIndex) const {
+        return perFrame_.GetUniformBuffer(frameIndex % kRingSize);
+    }
 
 protected:
     void TypedSetupImpl(TypedSetupContext&    ctx) override;

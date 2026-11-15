@@ -5,6 +5,182 @@
 #include <cstdint>
 #include <span>
 namespace yeroket::render {
+struct alignas(16) Camera {
+    std::array<float, 3> position;
+    std::uint8_t _pad0[4];
+    std::array<float, 3> direction;
+    std::uint8_t _pad1[4];
+};
+static_assert(sizeof(Camera) == 32, "render record std430 size");
+static_assert(offsetof(Camera, position) == 0, "render record std430 offset");
+static_assert(offsetof(Camera, direction) == 16, "render record std430 offset");
+inline constexpr char CAMERA_LAYOUT_HASH[] = "3bbc57850c37598c5be988c6990b2495d6fa1311a6ae328bbdd9bafe05db75f4";
+struct alignas(4) CelProfile {
+    std::uint32_t band_count;
+    float shadow_threshold;
+    float lit_threshold;
+    float ramp_softness;
+    float lit_hue_shift;
+    float shadow_hue_shift;
+    float band_falloff_start;
+    float band_falloff_end;
+    float light_spill_scale;
+    float dim_band_floor;
+};
+static_assert(sizeof(CelProfile) == 40, "render record std430 size");
+static_assert(offsetof(CelProfile, band_count) == 0, "render record std430 offset");
+static_assert(offsetof(CelProfile, shadow_threshold) == 4, "render record std430 offset");
+static_assert(offsetof(CelProfile, lit_threshold) == 8, "render record std430 offset");
+static_assert(offsetof(CelProfile, ramp_softness) == 12, "render record std430 offset");
+static_assert(offsetof(CelProfile, lit_hue_shift) == 16, "render record std430 offset");
+static_assert(offsetof(CelProfile, shadow_hue_shift) == 20, "render record std430 offset");
+static_assert(offsetof(CelProfile, band_falloff_start) == 24, "render record std430 offset");
+static_assert(offsetof(CelProfile, band_falloff_end) == 28, "render record std430 offset");
+static_assert(offsetof(CelProfile, light_spill_scale) == 32, "render record std430 offset");
+static_assert(offsetof(CelProfile, dim_band_floor) == 36, "render record std430 offset");
+inline constexpr char CELPROFILE_LAYOUT_HASH[] = "d833023ea30e07cb14b45cc0c79170d5f46cf461d86b05b0c15537aefb761250";
+struct alignas(16) Color {
+    std::array<float, 3> value;
+    std::uint8_t _pad0[4];
+};
+static_assert(sizeof(Color) == 16, "render record std430 size");
+static_assert(offsetof(Color, value) == 0, "render record std430 offset");
+inline constexpr char COLOR_LAYOUT_HASH[] = "014bcca7076287812aef26e2404fec60cccb326b603c90db0b95b28fd7203a3a";
+struct alignas(4) Emission {
+    float value;
+};
+static_assert(sizeof(Emission) == 4, "render record std430 size");
+static_assert(offsetof(Emission, value) == 0, "render record std430 offset");
+inline constexpr char EMISSION_LAYOUT_HASH[] = "a46c468d17839d15a41c282180d1f51984a664d14e400c78413cf27fb88972fb";
+struct alignas(4) Float3 {
+    float X;
+    float Y;
+    float Z;
+};
+static_assert(sizeof(Float3) == 12, "render record std430 size");
+static_assert(offsetof(Float3, X) == 0, "render record std430 offset");
+static_assert(offsetof(Float3, Y) == 4, "render record std430 offset");
+static_assert(offsetof(Float3, Z) == 8, "render record std430 offset");
+inline constexpr char FLOAT3_LAYOUT_HASH[] = "1d08da3d138a59558d0ecc87d40c3aff7e8c397740879cd7a1ee681e186e35f6";
+struct alignas(8) Transform {
+    double M00;
+    double M01;
+    double M02;
+    double Tx;
+    double M10;
+    double M11;
+    double M12;
+    double Ty;
+    double M20;
+    double M21;
+    double M22;
+    double Tz;
+};
+static_assert(sizeof(Transform) == 96, "render record std430 size");
+static_assert(offsetof(Transform, M00) == 0, "render record std430 offset");
+static_assert(offsetof(Transform, M01) == 8, "render record std430 offset");
+static_assert(offsetof(Transform, M02) == 16, "render record std430 offset");
+static_assert(offsetof(Transform, Tx) == 24, "render record std430 offset");
+static_assert(offsetof(Transform, M10) == 32, "render record std430 offset");
+static_assert(offsetof(Transform, M11) == 40, "render record std430 offset");
+static_assert(offsetof(Transform, M12) == 48, "render record std430 offset");
+static_assert(offsetof(Transform, Ty) == 56, "render record std430 offset");
+static_assert(offsetof(Transform, M20) == 64, "render record std430 offset");
+static_assert(offsetof(Transform, M21) == 72, "render record std430 offset");
+static_assert(offsetof(Transform, M22) == 80, "render record std430 offset");
+static_assert(offsetof(Transform, Tz) == 88, "render record std430 offset");
+inline constexpr char TRANSFORM_LAYOUT_HASH[] = "aee6b562c3d47fb73a213821ce76560a997a36aa1503ac7137e4df517ae99be6";
+struct alignas(8) Light {
+    std::uint32_t kind;
+    float intensity;
+    float range;
+    float spill_purpose;
+    Transform local;
+    Float3 color;
+    std::uint8_t _pad0[4];
+};
+static_assert(sizeof(Light) == 128, "render record std430 size");
+static_assert(offsetof(Light, kind) == 0, "render record std430 offset");
+static_assert(offsetof(Light, intensity) == 4, "render record std430 offset");
+static_assert(offsetof(Light, range) == 8, "render record std430 offset");
+static_assert(offsetof(Light, spill_purpose) == 12, "render record std430 offset");
+static_assert(offsetof(Light, local) == 16, "render record std430 offset");
+static_assert(offsetof(Light, color) == 112, "render record std430 offset");
+inline constexpr char LIGHT_LAYOUT_HASH[] = "766d27895ca552d92436b0eaea40e0171e2681fc07d5570dfcba44b9bef4ee92";
+struct alignas(16) Normal {
+    std::array<float, 3> value;
+    std::uint8_t _pad0[4];
+};
+static_assert(sizeof(Normal) == 16, "render record std430 size");
+static_assert(offsetof(Normal, value) == 0, "render record std430 offset");
+inline constexpr char NORMAL_LAYOUT_HASH[] = "2e5ad7d56b59928aa5f098ae0f20f63eb56151fa270e5f1df95811084487ea7b";
+struct alignas(16) Position {
+    std::array<float, 3> value;
+    std::uint8_t _pad0[4];
+};
+static_assert(sizeof(Position) == 16, "render record std430 size");
+static_assert(offsetof(Position, value) == 0, "render record std430 offset");
+inline constexpr char POSITION_LAYOUT_HASH[] = "1d419578bb0748dc247f24b16774edc4f112a96eeffe45b0fd4018c62c1b8897";
+struct alignas(4) Roughness {
+    float value;
+};
+static_assert(sizeof(Roughness) == 4, "render record std430 size");
+static_assert(offsetof(Roughness, value) == 0, "render record std430 offset");
+inline constexpr char ROUGHNESS_LAYOUT_HASH[] = "44820da47403b059f914ebe0be5c65ff8e6767929e96bfd2beb2b0aaeb9dab4d";
+struct alignas(16) ShadedRadiance {
+    std::array<float, 3> value;
+    std::uint8_t _pad0[4];
+};
+static_assert(sizeof(ShadedRadiance) == 16, "render record std430 size");
+static_assert(offsetof(ShadedRadiance, value) == 0, "render record std430 offset");
+inline constexpr char SHADEDRADIANCE_LAYOUT_HASH[] = "b5dd651deb1bb6139f57e86b0e3e6a9f6cf5b91a441135639785cb6423fa72a9";
+struct alignas(4) ShadowVisibility {
+    std::uint32_t bits;
+};
+static_assert(sizeof(ShadowVisibility) == 4, "render record std430 size");
+static_assert(offsetof(ShadowVisibility, bits) == 0, "render record std430 offset");
+inline constexpr char SHADOWVISIBILITY_LAYOUT_HASH[] = "e34099e2f6ff80f8c9fafdb8f79ca26c8f978d7b407c8831d5a0b04a844a1d77";
+struct alignas(8) Uv {
+    std::array<float, 2> value;
+};
+static_assert(sizeof(Uv) == 8, "render record std430 size");
+static_assert(offsetof(Uv, value) == 0, "render record std430 offset");
+inline constexpr char UV_LAYOUT_HASH[] = "13309a816e8cd19cb40b874e5f9cad5ed5ff2d5d3f2127e3df89f555cd4f26f8";
+struct RenderSystemFrameInputs {
+    std::uint32_t frame{};
+    Camera camera{};
+};
+struct alignas(16) FrameHitPayload {
+    Color color;
+    Roughness roughness;
+    std::uint8_t _pad0[12];
+    Normal normal;
+    Emission emission;
+    std::uint8_t _pad1[12];
+    Position position;
+    ShadowVisibility shadowVisibility;
+    std::uint8_t _pad2[12];
+};
+static_assert(sizeof(FrameHitPayload) == 96, "frame hit payload std430 size");
+static_assert(offsetof(FrameHitPayload, color) == 0, "frame hit payload std430 offset");
+static_assert(offsetof(FrameHitPayload, roughness) == 16, "frame hit payload std430 offset");
+static_assert(offsetof(FrameHitPayload, normal) == 32, "frame hit payload std430 offset");
+static_assert(offsetof(FrameHitPayload, emission) == 48, "frame hit payload std430 offset");
+static_assert(offsetof(FrameHitPayload, position) == 64, "frame hit payload std430 offset");
+static_assert(offsetof(FrameHitPayload, shadowVisibility) == 80, "frame hit payload std430 offset");
+inline constexpr char kFrameHitPayloadLayoutHash[] = "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9";
+inline constexpr std::size_t kFrameHitPayloadStrideBytes = 96u;
+struct RenderSystemNeighbourhood {
+    std::span<const FrameHitPayload> values{};
+    std::array<std::uint32_t, 2> extent{};
+};
+// R677.2 generated texture-style hit-channel neighbourhood read.
+inline Color SampleHit_COLOR(const FrameHitPayload& center, const RenderSystemNeighbourhood& neighbourhood, const std::array<float, 2>& uv) noexcept { if (neighbourhood.values.empty() || neighbourhood.extent[0] == 0u || neighbourhood.extent[1] == 0u) return center.color; std::size_t x = static_cast<std::size_t>(uv[0] * neighbourhood.extent[0]); std::size_t y = static_cast<std::size_t>(uv[1] * neighbourhood.extent[1]); if (x >= neighbourhood.extent[0]) x = neighbourhood.extent[0] - 1u; if (y >= neighbourhood.extent[1]) y = neighbourhood.extent[1] - 1u; return neighbourhood.values[y * neighbourhood.extent[0] + x].color; }
+inline Roughness SampleHit_ROUGHNESS(const FrameHitPayload& center, const RenderSystemNeighbourhood& neighbourhood, const std::array<float, 2>& uv) noexcept { if (neighbourhood.values.empty() || neighbourhood.extent[0] == 0u || neighbourhood.extent[1] == 0u) return center.roughness; std::size_t x = static_cast<std::size_t>(uv[0] * neighbourhood.extent[0]); std::size_t y = static_cast<std::size_t>(uv[1] * neighbourhood.extent[1]); if (x >= neighbourhood.extent[0]) x = neighbourhood.extent[0] - 1u; if (y >= neighbourhood.extent[1]) y = neighbourhood.extent[1] - 1u; return neighbourhood.values[y * neighbourhood.extent[0] + x].roughness; }
+inline Normal SampleHit_NORMAL(const FrameHitPayload& center, const RenderSystemNeighbourhood& neighbourhood, const std::array<float, 2>& uv) noexcept { if (neighbourhood.values.empty() || neighbourhood.extent[0] == 0u || neighbourhood.extent[1] == 0u) return center.normal; std::size_t x = static_cast<std::size_t>(uv[0] * neighbourhood.extent[0]); std::size_t y = static_cast<std::size_t>(uv[1] * neighbourhood.extent[1]); if (x >= neighbourhood.extent[0]) x = neighbourhood.extent[0] - 1u; if (y >= neighbourhood.extent[1]) y = neighbourhood.extent[1] - 1u; return neighbourhood.values[y * neighbourhood.extent[0] + x].normal; }
+inline Emission SampleHit_EMISSION(const FrameHitPayload& center, const RenderSystemNeighbourhood& neighbourhood, const std::array<float, 2>& uv) noexcept { if (neighbourhood.values.empty() || neighbourhood.extent[0] == 0u || neighbourhood.extent[1] == 0u) return center.emission; std::size_t x = static_cast<std::size_t>(uv[0] * neighbourhood.extent[0]); std::size_t y = static_cast<std::size_t>(uv[1] * neighbourhood.extent[1]); if (x >= neighbourhood.extent[0]) x = neighbourhood.extent[0] - 1u; if (y >= neighbourhood.extent[1]) y = neighbourhood.extent[1] - 1u; return neighbourhood.values[y * neighbourhood.extent[0] + x].emission; }
+inline Position SampleHit_POSITION(const FrameHitPayload& center, const RenderSystemNeighbourhood& neighbourhood, const std::array<float, 2>& uv) noexcept { if (neighbourhood.values.empty() || neighbourhood.extent[0] == 0u || neighbourhood.extent[1] == 0u) return center.position; std::size_t x = static_cast<std::size_t>(uv[0] * neighbourhood.extent[0]); std::size_t y = static_cast<std::size_t>(uv[1] * neighbourhood.extent[1]); if (x >= neighbourhood.extent[0]) x = neighbourhood.extent[0] - 1u; if (y >= neighbourhood.extent[1]) y = neighbourhood.extent[1] - 1u; return neighbourhood.values[y * neighbourhood.extent[0] + x].position; }
+inline ShadowVisibility SampleHit_SHADOWVISIBILITY(const FrameHitPayload& center, const RenderSystemNeighbourhood& neighbourhood, const std::array<float, 2>& uv) noexcept { if (neighbourhood.values.empty() || neighbourhood.extent[0] == 0u || neighbourhood.extent[1] == 0u) return center.shadowVisibility; std::size_t x = static_cast<std::size_t>(uv[0] * neighbourhood.extent[0]); std::size_t y = static_cast<std::size_t>(uv[1] * neighbourhood.extent[1]); if (x >= neighbourhood.extent[0]) x = neighbourhood.extent[0] - 1u; if (y >= neighbourhood.extent[1]) y = neighbourhood.extent[1] - 1u; return neighbourhood.values[y * neighbourhood.extent[0] + x].shadowVisibility; }
 enum class RenderSystemId : uint32_t {
     CORE_SHADE_CEL = 0u,
     CORE_SHADE_LAMBERT_GGX = 1u,
@@ -13,51 +189,60 @@ enum class RenderSystemId : uint32_t {
 };
 struct RenderSystemArgumentBinding { const char* name; uint32_t binding; uint32_t channel; bool output; };
 struct RenderSystemImageBinding { const char* channel; const char* format; const char* vulkan_format; uint32_t binding; bool storage; bool sampled; uint32_t components; };
-struct RenderSystemSpec { const char* id; RenderSystemId system; const uint32_t* output_channels; uint32_t output_count; const RenderSystemImageBinding* output_images; uint32_t image_count; };
-inline constexpr std::array<uint32_t, 4> CORE_SHADE_CEL_output_channels = {
-    1u, 3u, 2u, 7u
+struct RenderSystemSpec { const char* id; RenderSystemId system; const uint32_t* output_channels; uint32_t output_count; const RenderSystemImageBinding* output_images; uint32_t image_count; const char* hit_payload_layout_hash; uint32_t hit_payload_stride; };
+inline constexpr std::array<uint32_t, 6> CORE_SHADE_CEL_output_channels = {
+    1u, 2u, 3u, 5u, 17u, 20u
 };
 inline constexpr std::array<RenderSystemImageBinding, 1> CORE_SHADE_CEL_output_images = {{
     {"ShadedRadiance", "Rgba16f", "VK_FORMAT_R16G16B16A16_SFLOAT", 2u, true, true, 3u},
 }};
-inline constexpr std::array<uint32_t, 5> CORE_SHADE_LAMBERT_GGX_output_channels = {
-    1u, 3u, 2u, 4u, 7u
+inline constexpr std::array<uint32_t, 6> CORE_SHADE_LAMBERT_GGX_output_channels = {
+    1u, 2u, 3u, 5u, 17u, 20u
 };
 inline constexpr std::array<RenderSystemImageBinding, 1> CORE_SHADE_LAMBERT_GGX_output_images = {{
     {"ShadedRadiance", "Rgba16f", "VK_FORMAT_R16G16B16A16_SFLOAT", 2u, true, true, 3u},
 }};
-inline constexpr std::array<uint32_t, 3> CORE_SHADE_UNLIT_output_channels = {
-    1u, 5u, 7u
+inline constexpr std::array<uint32_t, 6> CORE_SHADE_UNLIT_output_channels = {
+    1u, 2u, 3u, 5u, 17u, 20u
 };
 inline constexpr std::array<RenderSystemImageBinding, 1> CORE_SHADE_UNLIT_output_images = {{
     {"ShadedRadiance", "Rgba16f", "VK_FORMAT_R16G16B16A16_SFLOAT", 2u, true, true, 3u},
 }};
 inline constexpr std::array<RenderSystemSpec, 3> kRenderSystems = {{
-    {"core:shade-cel", RenderSystemId::CORE_SHADE_CEL, CORE_SHADE_CEL_output_channels.data(), 4u, CORE_SHADE_CEL_output_images.data(), 1u},
-    {"core:shade-lambert-ggx", RenderSystemId::CORE_SHADE_LAMBERT_GGX, CORE_SHADE_LAMBERT_GGX_output_channels.data(), 5u, CORE_SHADE_LAMBERT_GGX_output_images.data(), 1u},
-    {"core:shade-unlit", RenderSystemId::CORE_SHADE_UNLIT, CORE_SHADE_UNLIT_output_channels.data(), 3u, CORE_SHADE_UNLIT_output_images.data(), 1u},
+    {"core:shade-cel", RenderSystemId::CORE_SHADE_CEL, CORE_SHADE_CEL_output_channels.data(), 6u, CORE_SHADE_CEL_output_images.data(), 1u, "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9", 96u},
+    {"core:shade-lambert-ggx", RenderSystemId::CORE_SHADE_LAMBERT_GGX, CORE_SHADE_LAMBERT_GGX_output_channels.data(), 6u, CORE_SHADE_LAMBERT_GGX_output_images.data(), 1u, "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9", 96u},
+    {"core:shade-unlit", RenderSystemId::CORE_SHADE_UNLIT, CORE_SHADE_UNLIT_output_channels.data(), 6u, CORE_SHADE_UNLIT_output_images.data(), 1u, "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9", 96u},
 }};
-inline constexpr std::array<RenderSystemArgumentBinding, 19> kRenderSystemBindings = {{
+inline constexpr std::array<RenderSystemArgumentBinding, 20> kRenderSystemBindings = {{
     {"core:shade-cel:color", 1u, 2u, false},
     {"core:shade-cel:normal", 1u, 4u, false},
-    {"core:shade-cel:roughness", 1u, 3u, false},
-    {"core:shade-cel:material", 3u, 8u, false},
-    {"core:shade-cel:profile", 4u, 0u, false},
-    {"core:shade-cel:lights", 5u, 0u, false},
+    {"core:shade-cel:position", 1u, 18u, false},
+    {"core:shade-cel:camera", 0u, 0u, false},
+    {"core:shade-cel:profile", 3u, 0u, false},
+    {"core:shade-cel:lights", 4u, 0u, false},
+    {"core:shade-cel:shadow", 1u, 21u, false},
+    {"core:shade-cel:uv", 5u, 0u, false},
     {"core:shade-cel:radiance", 2u, 0u, true},
     {"core:shade-lambert-ggx:camera", 0u, 0u, false},
     {"core:shade-lambert-ggx:color", 1u, 2u, false},
     {"core:shade-lambert-ggx:normal", 1u, 4u, false},
     {"core:shade-lambert-ggx:roughness", 1u, 3u, false},
-    {"core:shade-lambert-ggx:metallic", 1u, 5u, false},
-    {"core:shade-lambert-ggx:material", 3u, 8u, false},
-    {"core:shade-lambert-ggx:lights", 5u, 0u, false},
+    {"core:shade-lambert-ggx:position", 1u, 18u, false},
+    {"core:shade-lambert-ggx:lights", 4u, 0u, false},
+    {"core:shade-lambert-ggx:shadow", 1u, 21u, false},
     {"core:shade-lambert-ggx:radiance", 2u, 0u, true},
     {"core:shade-unlit:color", 1u, 2u, false},
     {"core:shade-unlit:emission", 1u, 6u, false},
-    {"core:shade-unlit:material", 3u, 8u, false},
     {"core:shade-unlit:radiance", 2u, 0u, true},
 }};
+inline void WriteFrameHitPayload(FrameHitPayload& payload, const Color& color, const Roughness& roughness, const Normal& normal, const Emission& emission, const Position& position, const ShadowVisibility& shadowVisibility) noexcept {
+    payload.color = color;
+    payload.roughness = roughness;
+    payload.normal = normal;
+    payload.emission = emission;
+    payload.position = position;
+    payload.shadowVisibility = shadowVisibility;
+}
 inline void CORE_SHADE_CEL_Write_SHADEDRADIANCE(std::span<float> output, std::size_t pixel, const std::array<float, 3>& value) noexcept { const std::size_t base = pixel * 3u; output[base + 0u] = value[0];
  output[base + 1u] = value[1];
  output[base + 2u] = value[2];
@@ -76,97 +261,395 @@ inline constexpr std::array<RenderSystemDispatchEntry, 3> kRenderSystemDispatch 
     {1u, "core:shade-lambert-ggx"},
     {2u, "core:shade-unlit"},
 }};
-inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const Roughness& roughness, const Material& material, const CelProfile& profile, const LightSet& lights, ShadedRadiance& radiance) noexcept {
-    float ndotl = normal.value.x * lights.direction.x + normal.value.y * lights.direction.y + normal.value.z * lights.direction.z;
-    if (ndotl < 0.0f)
+inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const Position& position, const Camera& camera, const CelProfile& profile, std::span<const Light> lights, const ShadowVisibility& shadow, const Uv& uv, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
+    float red = glm::max(color.value[0], 0.0f);
+    float green = glm::max(color.value[1], 0.0f);
+    float blue = glm::max(color.value[2], 0.0f);
+    float maximum = glm::max(red, glm::max(green, blue));
+    float minimum = glm::min(red, glm::min(green, blue));
+    float delta = maximum - minimum;
+    float hue = 0.0f;
+    if (delta > 1e-6f)
     {
-        ndotl = 0.0f;
+        if (maximum == red)
+        {
+            hue = glm::mod((green - blue) / delta, 6.0f);
+        }
+        else
+        {
+            if (maximum == green)
+            {
+                hue = (blue - red) / delta + 2.0f;
+            }
+            else
+            {
+                hue = (red - green) / delta + 4.0f;
+            }
+        }
+        hue = hue / 6.0f;
     }
-    float thresholdSpan = profile.litThreshold - profile.shadowThreshold;
-    if (thresholdSpan < 0.0001f)
+    float saturation = (maximum <= 1e-6f ? 0.0f : delta / maximum);
+    float shadowHue = hue + profile.shadow_hue_shift / 360.0f;
+    shadowHue = shadowHue - (float)std::floor(shadowHue);
+    float shadowR = glm::clamp(glm::abs(glm::mod(shadowHue * 6.0f, 6.0f) - 3.0f) - 1.0f, 0.0f, 1.0f);
+    float shadowG = glm::clamp(glm::abs(glm::mod(shadowHue * 6.0f + 4.0f, 6.0f) - 3.0f) - 1.0f, 0.0f, 1.0f);
+    float shadowB = glm::clamp(glm::abs(glm::mod(shadowHue * 6.0f + 2.0f, 6.0f) - 3.0f) - 1.0f, 0.0f, 1.0f);
+    shadowR = maximum * glm::mix(1.0f, shadowR, saturation);
+    shadowG = maximum * glm::mix(1.0f, shadowG, saturation);
+    shadowB = maximum * glm::mix(1.0f, shadowB, saturation);
+    float litHue = hue + (profile.lit_hue_shift - profile.shadow_hue_shift) / 360.0f;
+    litHue = litHue - (float)std::floor(litHue);
+    float litR = glm::clamp(glm::abs(glm::mod(litHue * 6.0f, 6.0f) - 3.0f) - 1.0f, 0.0f, 1.0f);
+    float litG = glm::clamp(glm::abs(glm::mod(litHue * 6.0f + 4.0f, 6.0f) - 3.0f) - 1.0f, 0.0f, 1.0f);
+    float litB = glm::clamp(glm::abs(glm::mod(litHue * 6.0f + 2.0f, 6.0f) - 3.0f) - 1.0f, 0.0f, 1.0f);
+    litR = maximum * glm::mix(1.0f, litR, saturation);
+    litG = maximum * glm::mix(1.0f, litG, saturation);
+    litB = maximum * glm::mix(1.0f, litB, saturation);
+    float dx = position.value[0] - camera.position[0];
+    float dy = position.value[1] - camera.position[1];
+    float dz = position.value[2] - camera.position[2];
+    float cameraDistance = glm::sqrt(dx * dx + dy * dy + dz * dz);
+    uint32_t bandCount = glm::clamp((uint32_t)profile.band_count, 2u, 5u);
+    if (profile.band_falloff_end > profile.band_falloff_start && cameraDistance > profile.band_falloff_start)
     {
-        thresholdSpan = 0.0001f;
+        float falloff = glm::clamp((cameraDistance - profile.band_falloff_start) / glm::max(profile.band_falloff_end - profile.band_falloff_start, 1e-4f), 0.0f, 1.0f);
+        bandCount = glm::clamp((uint32_t)(float)std::floor(glm::mix((float)bandCount, 2.0f, falloff) + 0.5f), 2u, bandCount);
     }
-    float band = (ndotl < profile.shadowThreshold ? profile.shadowValue : (ndotl > profile.litThreshold ? profile.litValue : (ndotl - profile.shadowThreshold) / thresholdSpan));
-    float materialFactor = 1.0f + material.value * 0.0f;
-    float redLight = lights.ambient + lights.radiance.x * band;
-    float greenLight = lights.ambient + lights.radiance.y * band;
-    float blueLight = lights.ambient + lights.radiance.z * band;
-    float roughnessFactor = 1.0f + roughness.value * 0.0f;
-    radiance.value.x = color.value.x * materialFactor * redLight * roughnessFactor;
-    radiance.value.y = color.value.y * materialFactor * greenLight * roughnessFactor;
-    radiance.value.z = color.value.z * materialFactor * blueLight * roughnessFactor;
+    float resultR = 0.0f;
+    float resultG = 0.0f;
+    float resultB = 0.0f;
+    for (int32_t i = 0; i < static_cast<int32_t>(lights.size()); ++i)
+    {
+        Light light = lights[i];
+        float lightR = light.color.X * light.intensity;
+        float lightG = light.color.Y * light.intensity;
+        float lightB = light.color.Z * light.intensity;
+        if (light.kind == 2)
+        {
+            resultR += shadowR * glm::max(lightR, 0.0f);
+            resultG += shadowG * glm::max(lightG, 0.0f);
+            resultB += shadowB * glm::max(lightB, 0.0f);
+            continue;
+        }
+        float lightX = 0;
+        float lightY = 0;
+        float lightZ = 0;
+        float distanceToLight = 0.0f;
+        if (light.kind == 1)
+        {
+            lightX = (float)light.local.Tx - position.value[0];
+            lightY = (float)light.local.Ty - position.value[1];
+            lightZ = (float)light.local.Tz - position.value[2];
+            distanceToLight = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
+            if (distanceToLight > 1e-6f)
+            {
+                lightX /= distanceToLight;
+                lightY /= distanceToLight;
+                lightZ /= distanceToLight;
+            }
+            else
+            {
+                lightX = 0.0f;
+                lightY = 0.0f;
+                lightZ = 0.0f;
+            }
+        }
+        else
+        {
+            lightX = (float)light.local.M02;
+            lightY = (float)light.local.M12;
+            lightZ = (float)light.local.M22;
+            float lightLength = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
+            if (lightLength > 1e-6f)
+            {
+                lightX /= lightLength;
+                lightY /= lightLength;
+                lightZ /= lightLength;
+            }
+        }
+        float attenuation = (light.kind == 1 ? ((light.range <= 0.0f || distanceToLight >= light.range ? 0.0f : glm::pow(1.0f - distanceToLight / light.range, 2.0f))) : 1.0f);
+        float ndotl = glm::max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
+        if (ndotl <= 0.0f || attenuation <= 0.0f)
+        {
+            continue;
+        }
+        float shadowFactor = (((shadow.bits >> (uint32_t)i) & 1u) != 0u ? 1.0f : 0.0f);
+        if (shadowFactor <= 0.0f)
+        {
+            continue;
+        }
+        Uv leftUv = uv;
+        Uv rightUv = uv;
+        Uv upUv = uv;
+        Uv downUv = uv;
+        leftUv.value[0] = glm::max(leftUv.value[0] - 0.001f, 0.0f);
+        rightUv.value[0] = glm::min(rightUv.value[0] + 0.001f, 1.0f);
+        upUv.value[1] = glm::max(upUv.value[1] - 0.001f, 0.0f);
+        downUv.value[1] = glm::min(downUv.value[1] + 0.001f, 1.0f);
+        Normal leftNormal = SampleHit_NORMAL(_renderHit, _renderNeighbourhood, leftUv.value);
+        Normal rightNormal = SampleHit_NORMAL(_renderHit, _renderNeighbourhood, rightUv.value);
+        Normal upNormal = SampleHit_NORMAL(_renderHit, _renderNeighbourhood, upUv.value);
+        Normal downNormal = SampleHit_NORMAL(_renderHit, _renderNeighbourhood, downUv.value);
+        Position leftPosition = SampleHit_POSITION(_renderHit, _renderNeighbourhood, leftUv.value);
+        Position rightPosition = SampleHit_POSITION(_renderHit, _renderNeighbourhood, rightUv.value);
+        Position upPosition = SampleHit_POSITION(_renderHit, _renderNeighbourhood, upUv.value);
+        Position downPosition = SampleHit_POSITION(_renderHit, _renderNeighbourhood, downUv.value);
+        float footprint = 0.0f;
+        float leftDx = leftPosition.value[0] - position.value[0];
+        float leftDy = leftPosition.value[1] - position.value[1];
+        float leftDz = leftPosition.value[2] - position.value[2];
+        float rightDx = rightPosition.value[0] - position.value[0];
+        float rightDy = rightPosition.value[1] - position.value[1];
+        float rightDz = rightPosition.value[2] - position.value[2];
+        float upDx = upPosition.value[0] - position.value[0];
+        float upDy = upPosition.value[1] - position.value[1];
+        float upDz = upPosition.value[2] - position.value[2];
+        float downDx = downPosition.value[0] - position.value[0];
+        float downDy = downPosition.value[1] - position.value[1];
+        float downDz = downPosition.value[2] - position.value[2];
+        float leftLightX = lightX;
+        float leftLightY = lightY;
+        float leftLightZ = lightZ;
+        float rightLightX = lightX;
+        float rightLightY = lightY;
+        float rightLightZ = lightZ;
+        float upLightX = lightX;
+        float upLightY = lightY;
+        float upLightZ = lightZ;
+        float downLightX = lightX;
+        float downLightY = lightY;
+        float downLightZ = lightZ;
+        if (light.kind == 1)
+        {
+            leftLightX = (float)light.local.Tx - leftPosition.value[0];
+            leftLightY = (float)light.local.Ty - leftPosition.value[1];
+            leftLightZ = (float)light.local.Tz - leftPosition.value[2];
+            float leftDistance = glm::sqrt(leftLightX * leftLightX + leftLightY * leftLightY + leftLightZ * leftLightZ);
+            if (leftDistance > 1e-6f)
+            {
+                leftLightX /= leftDistance;
+                leftLightY /= leftDistance;
+                leftLightZ /= leftDistance;
+            }
+            rightLightX = (float)light.local.Tx - rightPosition.value[0];
+            rightLightY = (float)light.local.Ty - rightPosition.value[1];
+            rightLightZ = (float)light.local.Tz - rightPosition.value[2];
+            float rightDistance = glm::sqrt(rightLightX * rightLightX + rightLightY * rightLightY + rightLightZ * rightLightZ);
+            if (rightDistance > 1e-6f)
+            {
+                rightLightX /= rightDistance;
+                rightLightY /= rightDistance;
+                rightLightZ /= rightDistance;
+            }
+            upLightX = (float)light.local.Tx - upPosition.value[0];
+            upLightY = (float)light.local.Ty - upPosition.value[1];
+            upLightZ = (float)light.local.Tz - upPosition.value[2];
+            float upDistance = glm::sqrt(upLightX * upLightX + upLightY * upLightY + upLightZ * upLightZ);
+            if (upDistance > 1e-6f)
+            {
+                upLightX /= upDistance;
+                upLightY /= upDistance;
+                upLightZ /= upDistance;
+            }
+            downLightX = (float)light.local.Tx - downPosition.value[0];
+            downLightY = (float)light.local.Ty - downPosition.value[1];
+            downLightZ = (float)light.local.Tz - downPosition.value[2];
+            float downDistance = glm::sqrt(downLightX * downLightX + downLightY * downLightY + downLightZ * downLightZ);
+            if (downDistance > 1e-6f)
+            {
+                downLightX /= downDistance;
+                downLightY /= downDistance;
+                downLightZ /= downDistance;
+            }
+        }
+        float leftNeighborNdotL = glm::max(leftNormal.value[0] * leftLightX + leftNormal.value[1] * leftLightY + leftNormal.value[2] * leftLightZ, 0.0f);
+        float rightNeighborNdotL = glm::max(rightNormal.value[0] * rightLightX + rightNormal.value[1] * rightLightY + rightNormal.value[2] * rightLightZ, 0.0f);
+        float upNeighborNdotL = glm::max(upNormal.value[0] * upLightX + upNormal.value[1] * upLightY + upNormal.value[2] * upLightZ, 0.0f);
+        float downNeighborNdotL = glm::max(downNormal.value[0] * downLightX + downNormal.value[1] * downLightY + downNormal.value[2] * downLightZ, 0.0f);
+        footprint = glm::max(footprint, glm::abs(leftNeighborNdotL - ndotl));
+        footprint = glm::max(footprint, glm::abs(rightNeighborNdotL - ndotl));
+        footprint = glm::max(footprint, glm::abs(upNeighborNdotL - ndotl));
+        footprint = glm::max(footprint, glm::abs(downNeighborNdotL - ndotl));
+        footprint = glm::max(footprint, glm::sqrt(leftDx * leftDx + leftDy * leftDy + leftDz * leftDz) * 0.01f);
+        footprint = glm::max(footprint, glm::sqrt(rightDx * rightDx + rightDy * rightDy + rightDz * rightDz) * 0.01f);
+        footprint = glm::max(footprint, glm::sqrt(upDx * upDx + upDy * upDy + upDz * upDz) * 0.01f);
+        footprint = glm::max(footprint, glm::sqrt(downDx * downDx + downDy * downDy + downDz * downDz) * 0.01f);
+        float luminosity = glm::max(glm::max(lightR, 0.0f) * 0.2126f + glm::max(lightG, 0.0f) * 0.7152f + glm::max(lightB, 0.0f) * 0.0722f, 0.0f);
+        float peakRadiance = glm::max(lightR, glm::max(lightG, lightB));
+        float celLightR = glm::max(lightR, 0.0f) / glm::max(peakRadiance, 1.0f);
+        float celLightG = glm::max(lightG, 0.0f) / glm::max(peakRadiance, 1.0f);
+        float celLightB = glm::max(lightB, 0.0f) / glm::max(peakRadiance, 1.0f);
+        float purposeScale = glm::clamp(light.spill_purpose, 0.0f, 4.0f);
+        float spill = glm::clamp(luminosity * purposeScale * profile.light_spill_scale * attenuation, 0.0f, 1.0f);
+        float spilledNdotL = glm::clamp(ndotl + spill * (1.0f - ndotl), 0.0f, 1.0f);
+        float thresholdSpan = glm::max(profile.lit_threshold - profile.shadow_threshold, 1e-4f);
+        float ramp = glm::clamp((spilledNdotL - profile.shadow_threshold) / thresholdSpan, 0.0f, 1.0f);
+        float bandPosition = ramp * (float)(bandCount - 1u);
+        float lowerBand = (float)std::floor(bandPosition);
+        float withinBand = bandPosition - lowerBand;
+        float softness = glm::clamp(profile.ramp_softness, 0.0f, 0.5f);
+        float footprintWidth = footprint * (float)(bandCount - 1u) / thresholdSpan;
+        float transitionWidth = glm::clamp(glm::max(softness, footprintWidth), 0.0f, 0.5f);
+        float transition = (transitionWidth <= 0.0f ? ((withinBand >= 0.5f ? 1.0f : 0.0f)) : glm::clamp((withinBand - (0.5f - transitionWidth * 0.5f)) / glm::max(transitionWidth, 1e-4f), 0.0f, 1.0f));
+        transition = transition * transition * (3.0f - 2.0f * transition);
+        float band = glm::clamp((lowerBand + transition) / (float)(bandCount - 1u), 0.0f, 1.0f);
+        float litSideThreshold = glm::mix(profile.shadow_threshold, profile.lit_threshold, 0.3f);
+        float hueTransition = (footprint <= 0.0f ? ((spilledNdotL >= litSideThreshold ? 1.0f : 0.0f)) : glm::clamp((spilledNdotL - (litSideThreshold - 0.5f * footprint)) / glm::max(footprint, 1e-4f), 0.0f, 1.0f));
+        hueTransition = hueTransition * hueTransition * (3.0f - 2.0f * hueTransition);
+        float celValue = (profile.dim_band_floor > 0.0f ? glm::pow(profile.dim_band_floor, 1.0f - band) : band);
+        resultR += glm::mix(shadowR, litR, hueTransition) * celLightR * celValue * shadowFactor * attenuation;
+        resultG += glm::mix(shadowG, litG, hueTransition) * celLightG * celValue * shadowFactor * attenuation;
+        resultB += glm::mix(shadowB, litB, hueTransition) * celLightB * celValue * shadowFactor * attenuation;
+    }
+    radiance.value[0] = resultR;
+    radiance.value[1] = resultG;
+    radiance.value[2] = resultB;
 }
 
-template <typename THitPayload, typename TRecipeTable>
-inline void CORE_SHADE_CEL_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const THitPayload& hit, std::span<const TRecipeTable> recipeTables, const CelProfile& profile, const LightSet& lights) noexcept {
+inline void CORE_SHADE_CEL_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const FrameHitPayload& hit, const Camera& camera, const CelProfile& profile, std::span<const Light> lights, const Uv& uv, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
 
     const Color color = hit.color;
     const Normal normal = hit.normal;
-    const Roughness roughness = hit.roughness;
-    const Material material = recipeTables[hit.materialId];
+    const Position position = hit.position;
+    const ShadowVisibility shadow = hit.shadowVisibility;
     ShadedRadiance radiance{};
-    CORE_SHADE_CEL_BODY(color, normal, roughness, material, profile, lights, radiance);
+    CORE_SHADE_CEL_BODY(color, normal, position, camera, profile, lights, shadow, uv, radiance, hit, _renderNeighbourhood);
     CORE_SHADE_CEL_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
-inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color, const Normal& normal, const Roughness& roughness, const Metallic& metallic, const Material& material, const LightSet& lights, ShadedRadiance& radiance) noexcept {
-    float ndotl = normal.value.x * lights.direction.x + normal.value.y * lights.direction.y + normal.value.z * lights.direction.z;
-    if (ndotl < 0.0f)
+inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color, const Normal& normal, const Roughness& roughness, const Position& position, std::span<const Light> lights, const ShadowVisibility& shadow, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
+    float viewX = camera.position[0] - position.value[0];
+    float viewY = camera.position[1] - position.value[1];
+    float viewZ = camera.position[2] - position.value[2];
+    float viewLength = glm::sqrt(viewX * viewX + viewY * viewY + viewZ * viewZ);
+    if (viewLength > 1e-6f)
     {
-        ndotl = 0.0f;
+        viewX /= viewLength;
+        viewY /= viewLength;
+        viewZ /= viewLength;
     }
-    float view = -(normal.value.x * camera.direction.x + normal.value.y * camera.direction.y + normal.value.z * camera.direction.z);
-    if (view < 0.0f)
+    float resultR = 0.0f;
+    float resultG = 0.0f;
+    float resultB = 0.0f;
+    for (int32_t i = 0; i < static_cast<int32_t>(lights.size()); ++i)
     {
-        view = 0.0f;
+        Light light = lights[i];
+        float lightR = light.color.X * light.intensity;
+        float lightG = light.color.Y * light.intensity;
+        float lightB = light.color.Z * light.intensity;
+        if (light.kind == 2)
+        {
+            resultR += color.value[0] * glm::max(lightR, 0.0f);
+            resultG += color.value[1] * glm::max(lightG, 0.0f);
+            resultB += color.value[2] * glm::max(lightB, 0.0f);
+            continue;
+        }
+        float lightX = 0;
+        float lightY = 0;
+        float lightZ = 0;
+        float distanceToLight = 0.0f;
+        if (light.kind == 1)
+        {
+            lightX = (float)light.local.Tx - position.value[0];
+            lightY = (float)light.local.Ty - position.value[1];
+            lightZ = (float)light.local.Tz - position.value[2];
+            distanceToLight = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
+            if (distanceToLight > 1e-6f)
+            {
+                lightX /= distanceToLight;
+                lightY /= distanceToLight;
+                lightZ /= distanceToLight;
+            }
+            else
+            {
+                lightX = 0.0f;
+                lightY = 0.0f;
+                lightZ = 0.0f;
+            }
+        }
+        else
+        {
+            lightX = (float)light.local.M02;
+            lightY = (float)light.local.M12;
+            lightZ = (float)light.local.M22;
+            float lightLength = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
+            if (lightLength > 1e-6f)
+            {
+                lightX /= lightLength;
+                lightY /= lightLength;
+                lightZ /= lightLength;
+            }
+        }
+        float attenuation = (light.kind == 1 ? ((light.range <= 0.0f || distanceToLight >= light.range ? 0.0f : glm::pow(1.0f - distanceToLight / light.range, 2.0f))) : 1.0f);
+        float ndotl = glm::max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
+        if (ndotl <= 0.0f || attenuation <= 0.0f)
+        {
+            continue;
+        }
+        float shadowFactor = (((shadow.bits >> (uint32_t)i) & 1u) != 0u ? 1.0f : 0.0f);
+        if (shadowFactor <= 0.0f)
+        {
+            continue;
+        }
+        float halfwayX = viewX + lightX;
+        float halfwayY = viewY + lightY;
+        float halfwayZ = viewZ + lightZ;
+        float halfwayLength = glm::sqrt(halfwayX * halfwayX + halfwayY * halfwayY + halfwayZ * halfwayZ);
+        if (halfwayLength > 1e-6f)
+        {
+            halfwayX /= halfwayLength;
+            halfwayY /= halfwayLength;
+            halfwayZ /= halfwayLength;
+        }
+        float ndotv = glm::max(normal.value[0] * viewX + normal.value[1] * viewY + normal.value[2] * viewZ, 1e-4f);
+        float ndoth = glm::max(normal.value[0] * halfwayX + normal.value[1] * halfwayY + normal.value[2] * halfwayZ, 0.0f);
+        float vdoth = glm::max(viewX * halfwayX + viewY * halfwayY + viewZ * halfwayZ, 0.0f);
+        float alpha = glm::max(roughness.value * roughness.value, 1e-3f);
+        float alpha2 = alpha * alpha;
+        float denominator = ndoth * ndoth * (alpha2 - 1.0f) + 1.0f;
+        float distribution = alpha2 / glm::max(3.14159265358979323846f * denominator * denominator, 1e-8f);
+        float lambdaV = ndotl * glm::sqrt(ndotv * ndotv * (1.0f - alpha2) + alpha2);
+        float lambdaL = ndotv * glm::sqrt(ndotl * ndotl * (1.0f - alpha2) + alpha2);
+        float geometry = 0.5f / glm::max(lambdaV + lambdaL, 1e-8f);
+        float fresnelM = glm::clamp(1.0f - vdoth, 0.0f, 1.0f);
+        float fresnelM2 = fresnelM * fresnelM;
+        float fresnelM5 = fresnelM2 * fresnelM2 * fresnelM;
+        float fresnel = 0.04f + (1.0f - 0.04f) * fresnelM5;
+        float specularScale = distribution * geometry;
+        float diffuseScale = (1.0f - fresnel) / 3.14159265358979323846f;
+        float scale = ndotl * shadowFactor * attenuation;
+        resultR += (diffuseScale * color.value[0] + fresnel * specularScale) * scale * lightR;
+        resultG += (diffuseScale * color.value[1] + fresnel * specularScale) * scale * lightG;
+        resultB += (diffuseScale * color.value[2] + fresnel * specularScale) * scale * lightB;
     }
-    float roughnessValue = roughness.value;
-    if (roughnessValue < 0.001f)
-    {
-        roughnessValue = 0.001f;
-    }
-    if (roughnessValue > 1.0f)
-    {
-        roughnessValue = 1.0f;
-    }
-    float specular = (1.0f - roughnessValue) * (1.0f - metallic.value * 0.5f) * view * ndotl;
-    float materialFactor = 1.0f + material.value * 0.0f;
-    float redLight = lights.ambient + lights.radiance.x * ndotl + specular;
-    float greenLight = lights.ambient + lights.radiance.y * ndotl + specular;
-    float blueLight = lights.ambient + lights.radiance.z * ndotl + specular;
-    radiance.value.x = color.value.x * materialFactor * redLight;
-    radiance.value.y = color.value.y * materialFactor * greenLight;
-    radiance.value.z = color.value.z * materialFactor * blueLight;
+    radiance.value[0] = resultR;
+    radiance.value[1] = resultG;
+    radiance.value[2] = resultB;
 }
 
-template <typename THitPayload, typename TRecipeTable>
-inline void CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const THitPayload& hit, std::span<const TRecipeTable> recipeTables, const Camera& camera, const LightSet& lights) noexcept {
+inline void CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const FrameHitPayload& hit, const Camera& camera, std::span<const Light> lights, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
 
     const Color color = hit.color;
     const Normal normal = hit.normal;
     const Roughness roughness = hit.roughness;
-    const Metallic metallic = hit.metallic;
-    const Material material = recipeTables[hit.materialId];
+    const Position position = hit.position;
+    const ShadowVisibility shadow = hit.shadowVisibility;
     ShadedRadiance radiance{};
-    CORE_SHADE_LAMBERT_GGX_BODY(camera, color, normal, roughness, metallic, material, lights, radiance);
+    CORE_SHADE_LAMBERT_GGX_BODY(camera, color, normal, roughness, position, lights, shadow, radiance, hit, _renderNeighbourhood);
     CORE_SHADE_LAMBERT_GGX_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
-inline void CORE_SHADE_UNLIT_BODY(const Color& color, const Emission& emission, const Material& material, ShadedRadiance& radiance) noexcept {
-    float materialFactor = 1.0f + material.value * 0.0f;
-    radiance.value.x = color.value.x * materialFactor + color.value.x * emission.value;
-    radiance.value.y = color.value.y * materialFactor + color.value.y * emission.value;
-    radiance.value.z = color.value.z * materialFactor + color.value.z * emission.value;
+inline void CORE_SHADE_UNLIT_BODY(const Color& color, const Emission& emission, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
+    radiance.value[0] = color.value[0] * (1.0f + emission.value);
+    radiance.value[1] = color.value[1] * (1.0f + emission.value);
+    radiance.value[2] = color.value[2] * (1.0f + emission.value);
 }
 
-template <typename THitPayload, typename TRecipeTable>
-inline void CORE_SHADE_UNLIT_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const THitPayload& hit, std::span<const TRecipeTable> recipeTables) noexcept {
+inline void CORE_SHADE_UNLIT_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const FrameHitPayload& hit, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
 
     const Color color = hit.color;
     const Emission emission = hit.emission;
-    const Material material = recipeTables[hit.materialId];
     ShadedRadiance radiance{};
-    CORE_SHADE_UNLIT_BODY(color, emission, material, radiance);
+    CORE_SHADE_UNLIT_BODY(color, emission, radiance, hit, _renderNeighbourhood);
     CORE_SHADE_UNLIT_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
-inline constexpr char kRenderBindingPlanFingerprint[] = "f405d96166a73544cf601afec1e98fa1ec32ed0679e7d0e66c8f6064908775e5";
+inline constexpr char kRenderBindingPlanFingerprint[] = "302340bb8e2bc5f8a7c73e889e1bd9936e6252255c2b91d468fb78f3a36c6e5c";
 } // namespace yeroket::render

@@ -588,6 +588,8 @@ private:
     uint32_t generatedRenderSystemIndex_ = 0;
     uint32_t generatedRenderSystemWidth_ = 0;
     uint32_t generatedRenderSystemHeight_ = 0;
+    glm::vec3 generatedRenderSystemCameraPosition_{};
+    glm::vec3 generatedRenderSystemCameraDirection_{0.0f, 0.0f, -1.0f};
     // W3b (wavefront epoch, VIXEN_HIT_ACCUM opt-in): the (recipeId, cell@mip)
     // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
     // kHitAccumTableCapacity (sync comment there; the diag readback's occupancy

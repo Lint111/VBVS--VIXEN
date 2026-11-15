@@ -7,11 +7,12 @@
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "Generated/LightingConfig.g.h"
-#include "Generated/RenderSystemChannelTypes.h"
 #include "Generated/RenderSystems.g.h"
+#include <glm/glm.hpp>
 #include "Look/LookResolver.h"
 #include "VulkanDevice.h"
 #include <algorithm>
+#include <cstddef>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -25,6 +26,64 @@ using namespace Vixen::Vulkan::Resources;
 const uint32_t LightingConfigNode::kRingSize = FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
 
 namespace {
+
+struct RenderSystemProviderData {
+    yeroket::render::CelProfile cel{};
+    yeroket::render::Light lights[4]{};
+    yeroket::render::Uv uv{};
+};
+static_assert(sizeof(RenderSystemProviderData) == LightingConfigNode::RenderSystemProviderSize(),
+              "render-system provider rows must remain tightly packed");
+
+void SetDirectionalPlacement(yeroket::render::Light& light, float x, float y, float z) {
+    light.local.M02 = x;
+    light.local.M12 = y;
+    light.local.M22 = z;
+}
+
+void SetPointPlacement(yeroket::render::Light& light, float x, float y, float z) {
+    light.local.Tx = x;
+    light.local.Ty = y;
+    light.local.Tz = z;
+}
+
+RenderSystemProviderData MakeRenderSystemProviderData(const Vixen::Gpu::LightingConfig& cfg) {
+    RenderSystemProviderData data{};
+    data.cel.band_count = cfg.celBandCount;
+    data.cel.shadow_threshold = cfg.celShadowThreshold;
+    data.cel.lit_threshold = cfg.celLitThreshold;
+    data.cel.ramp_softness = cfg.celRampSoftness;
+    data.cel.lit_hue_shift = cfg.celLitHueShiftDegrees;
+    data.cel.shadow_hue_shift = cfg.celShadowHueShiftDegrees;
+    data.cel.band_falloff_start = cfg.celBandFalloffStart;
+    data.cel.band_falloff_end = cfg.celBandFalloffEnd;
+    data.cel.light_spill_scale = cfg.celLightSpillScale;
+    data.cel.dim_band_floor = cfg.dimBandFloor;
+
+    // The generated Light[] contract owns ambient as a row.  Keep it first so
+    // the shadow bit mask remains aligned with the authored rows after it.
+    data.lights[0].kind = 2u;
+    data.lights[0].intensity = cfg.ambientIntensity;
+    data.lights[0].color = {1.0f, 1.0f, 1.0f};
+    for (uint32_t source = 0; source < std::min<uint32_t>(cfg.lightCount, 3u); ++source) {
+        auto& dst = data.lights[source + 1u];
+        const auto& src = cfg.lights[source];
+        dst.kind = src.kind;
+        dst.intensity = 1.0f;
+        dst.range = src.range;
+        dst.spill_purpose = cfg.celSpillPurposeScales[source];
+        dst.color = {src.radianceX, src.radianceY, src.radianceZ};
+        if (src.kind == 1u) {
+            SetPointPlacement(dst, src.direction_or_positionX,
+                              src.direction_or_positionY, src.direction_or_positionZ);
+        } else {
+            SetDirectionalPlacement(dst, src.direction_or_positionX,
+                                    src.direction_or_positionY, src.direction_or_positionZ);
+        }
+    }
+    data.uv.value = {0.5f, 0.5f};
+    return data;
+}
 
 // Default content: the single directional light Lighting.glsl previously
 // hardcoded (direction normalize(1,1,-1), white radiance, ambientIntensity
@@ -104,7 +163,8 @@ void LightingConfigNode::TypedCompileImpl(TypedCompileContext& ctx) {
         throw std::runtime_error("[LightingConfigNode] VULKAN_DEVICE_IN is null");
     }
 
-    static constexpr VkDeviceSize kBufferSize = sizeof(Vixen::Gpu::LightingConfig);
+    static constexpr VkDeviceSize kBufferSize = sizeof(Vixen::Gpu::LightingConfig) +
+        LightingConfigNode::RenderSystemProviderSize();
 
     // FR-7-style: the ring buffers are persistent across recompile — only create once.
     if (!perFrame_.IsInitialized()) {
@@ -226,10 +286,14 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     cfg.skyGradientSlope = ClampFinite(
         look.skyGradientSlope, LightingConfigNodeConfig::DEFAULT_SKY_GRADIENT_SLOPE, 0.0f, 1.0f);
 
+    const RenderSystemProviderData providers = MakeRenderSystemProviderData(cfg);
+
     // Upload into this frame's ring buffer (host-coherent: no flush needed).
     void* mapped = perFrame_.GetUniformBufferMapped(frameIndex);
     if (mapped) {
         std::memcpy(mapped, &cfg, sizeof(cfg));
+        std::memcpy(static_cast<std::byte*>(mapped) + RenderSystemProviderOffset(),
+                    &providers, sizeof(providers));
     }
 
     // Emit THIS frame's buffer so the descriptor binds the freshly written data.

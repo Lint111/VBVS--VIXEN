@@ -733,6 +733,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
     // This is deliberately one dispatch per existing recipe bucket, with no
     // per-system compaction or instruction walk.
     auto* lightingNode = renderGraph->GetInstanceByName("lighting_config");
+    auto* lightingConfig = static_cast<LightingConfigNode*>(lightingNode);
     auto* radianceNode = renderGraph->GetInstanceByName("scene_radiance");
     if (!lightingNode || !radianceNode) {
         throw std::runtime_error("[R796] generated render-system provider resource is missing: lighting_config or scene_radiance");
@@ -847,56 +848,52 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
         }
 
         const auto* hitProvider = yeroket::render::RenderSystemProviderTable::Find("HitRecords");
-        const auto* recipeProvider = yeroket::render::RenderSystemProviderTable::Find("RecipeTables");
-        const auto* cameraProvider = yeroket::render::RenderSystemProviderTable::Find("Camera");
         const auto* profileProvider = yeroket::render::RenderSystemProviderTable::Find("CelProfile");
-        const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("LightSet");
+        const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("Lights");
+        const auto* uvProvider = yeroket::render::RenderSystemProviderTable::Find("Uv");
         const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
-        if (!hitProvider || !recipeProvider || !cameraProvider || !profileProvider ||
-            !lightProvider || !radianceProvider) {
+        if (!hitProvider || !profileProvider || !lightProvider || !uvProvider || !radianceProvider) {
             throw std::runtime_error("[R796] generated render-system provider table is incomplete");
         }
-        std::vector<VkDescriptorBufferInfo> bufferInfos(frameSetCount * 5u);
+        std::vector<VkDescriptorBufferInfo> bufferInfos(frameSetCount * 4u);
         std::vector<VkDescriptorImageInfo> imageInfos(frameSetCount);
-        std::vector<VkWriteDescriptorSet> writes(frameSetCount * 6u);
+        std::vector<VkWriteDescriptorSet> writes(frameSetCount * 5u);
         for (uint32_t frameSlot = 0; frameSlot < frameSetCount; ++frameSlot) {
-            // LightingConfig publishes the current ring member through its single graph output;
-            // it is not a slot-indexed output array.  The body material stream is the provider
-            // whose handoff is explicitly ring-slot indexed.
-            const auto* lightingResource = lightingNode->GetOutput(
-                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, 0);
             const auto* imageResource = radianceNode->GetOutput(
                 SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
-            const VkBuffer lightingBuffer = lightingResource
-                ? lightingResource->GetHandle<VkBuffer>() : VK_NULL_HANDLE;
+            const VkBuffer lightingBuffer = lightingConfig->GetRenderSystemProviderBuffer(frameSlot);
             const VkImageView radianceView = imageResource
                 ? imageResource->GetHandle<VkImageView>() : VK_NULL_HANDLE;
             const VkBuffer hitBuffer = hitRecordNode->GetBufferHandle(frameSlot);
-            const VkBuffer recipeBuffer = bodyScene->GetInstanceBufferHandle(frameSlot);
-            if (!lightingBuffer || !radianceView || !hitBuffer || !recipeBuffer) {
+            if (!lightingBuffer || !radianceView || !hitBuffer) {
                 throw std::runtime_error("[R796] generated render-system provider resource handle is unavailable at frame slot " +
                                          std::to_string(frameSlot));
             }
 
-            const VkBuffer buffers[5] = {lightingBuffer, hitBuffer, recipeBuffer,
-                                         lightingBuffer, lightingBuffer};
-            const uint32_t bindings[5] = {cameraProvider->binding, hitProvider->binding,
-                                          recipeProvider->binding, profileProvider->binding,
-                                          lightProvider->binding};
-            for (uint32_t row = 0; row < 5u; ++row) {
-                const size_t writeIndex = static_cast<size_t>(frameSlot) * 6u + row;
-                bufferInfos[static_cast<size_t>(frameSlot) * 5u + row] =
-                    {buffers[row], 0, VK_WHOLE_SIZE};
+            const VkBuffer buffers[4] = {hitBuffer, lightingBuffer, lightingBuffer, lightingBuffer};
+            const VkDeviceSize offsets[4] = {
+                0u, LightingConfigNode::RenderSystemProviderOffset(),
+                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile),
+                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile) + sizeof(yeroket::render::Light) * 4u};
+            const VkDeviceSize ranges[4] = {
+                VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
+                sizeof(yeroket::render::Light) * 4u, sizeof(yeroket::render::Uv)};
+            const uint32_t bindings[4] = {hitProvider->binding, profileProvider->binding,
+                                          lightProvider->binding, uvProvider->binding};
+            for (uint32_t row = 0; row < 4u; ++row) {
+                const size_t writeIndex = static_cast<size_t>(frameSlot) * 5u + row;
+                bufferInfos[static_cast<size_t>(frameSlot) * 4u + row] =
+                    {buffers[row], offsets[row], ranges[row]};
                 writes[writeIndex].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[writeIndex].dstSet = descriptorSets[frameSlot];
                 writes[writeIndex].dstBinding = bindings[row];
                 writes[writeIndex].descriptorCount = 1;
                 writes[writeIndex].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
                 writes[writeIndex].pBufferInfo =
-                    &bufferInfos[static_cast<size_t>(frameSlot) * 5u + row];
+                    &bufferInfos[static_cast<size_t>(frameSlot) * 4u + row];
             }
             imageInfos[frameSlot] = {VK_NULL_HANDLE, radianceView, VK_IMAGE_LAYOUT_GENERAL};
-            const size_t imageWrite = static_cast<size_t>(frameSlot) * 6u + 5u;
+            const size_t imageWrite = static_cast<size_t>(frameSlot) * 5u + 4u;
             writes[imageWrite].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[imageWrite].dstSet = descriptorSets[frameSlot];
             writes[imageWrite].dstBinding = radianceProvider->binding;
@@ -919,7 +916,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             renderSystemPipeline_.pushSize = std::max(renderSystemPipeline_.pushSize,
                                                        range.offset + range.size);
         }
-        if (renderSystemPipeline_.pushSize < sizeof(uint32_t) + sizeof(glm::uvec2)) {
+        if (renderSystemPipeline_.pushSize < 48u) {
             throw std::runtime_error("[R796] generated render-system push contract has no systemIndex/extent");
         }
         renderSystemPipelineReady_ = true;
@@ -1052,11 +1049,12 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
     auto* hitRecordNode = static_cast<StorageBufferNode*>(
         renderGraph->GetInstanceByName("hit_record_buffer"));
     auto* lightingNode = renderGraph->GetInstanceByName("lighting_config");
+    auto* lightingConfig = static_cast<LightingConfigNode*>(lightingNode);
     auto* radianceNode = renderGraph->GetInstanceByName("scene_radiance");
     auto* dispatchNode = static_cast<ComputeStageNode*>(
         renderGraph->GetInstance(renderSystemDispatch_));
     auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
-    if (!bodyScene || !hitRecordNode || !lightingNode || !radianceNode || !dispatchNode ||
+    if (!bodyScene || !hitRecordNode || !lightingConfig || !radianceNode || !dispatchNode ||
         !deviceInst || !deviceInst->GetVulkanDevice()) {
         throw std::runtime_error("[R796] generated render-system provider resource is missing");
     }
@@ -1175,54 +1173,50 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
         }
 
         const auto* hitProvider = yeroket::render::RenderSystemProviderTable::Find("HitRecords");
-        const auto* recipeProvider = yeroket::render::RenderSystemProviderTable::Find("RecipeTables");
-        const auto* cameraProvider = yeroket::render::RenderSystemProviderTable::Find("Camera");
         const auto* profileProvider = yeroket::render::RenderSystemProviderTable::Find("CelProfile");
-        const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("LightSet");
+        const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("Lights");
+        const auto* uvProvider = yeroket::render::RenderSystemProviderTable::Find("Uv");
         const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
-        if (!hitProvider || !recipeProvider || !cameraProvider || !profileProvider ||
-            !lightProvider || !radianceProvider) {
+        if (!hitProvider || !profileProvider || !lightProvider || !uvProvider || !radianceProvider) {
             throw std::runtime_error("[R796] generated render-system provider table is incomplete");
         }
-        std::vector<VkDescriptorBufferInfo> bufferInfos(frameSetCount * 5u);
+        std::vector<VkDescriptorBufferInfo> bufferInfos(frameSetCount * 4u);
         std::vector<VkDescriptorImageInfo> imageInfos(frameSetCount);
-        std::vector<VkWriteDescriptorSet> writes(frameSetCount * 6u);
+        std::vector<VkWriteDescriptorSet> writes(frameSetCount * 5u);
         for (uint32_t frameSlot = 0; frameSlot < frameSetCount; ++frameSlot) {
-            // LightingConfig publishes the current ring member through its single graph output;
-            // it is not a slot-indexed output array.  The body material stream is the provider
-            // whose handoff is explicitly ring-slot indexed.
-            const auto* lightingResource = lightingNode->GetOutput(
-                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, 0);
             const auto* imageResource = radianceNode->GetOutput(
                 SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
-            const VkBuffer lightingBuffer = lightingResource
-                ? lightingResource->GetHandle<VkBuffer>() : VK_NULL_HANDLE;
+            const VkBuffer lightingBuffer = lightingConfig->GetRenderSystemProviderBuffer(frameSlot);
             const VkImageView radianceView = imageResource
                 ? imageResource->GetHandle<VkImageView>() : VK_NULL_HANDLE;
             const VkBuffer hitBuffer = hitRecordNode->GetBufferHandle(frameSlot);
-            const VkBuffer recipeBuffer = bodyScene->GetInstanceBufferHandle(frameSlot);
-            if (!lightingBuffer || !radianceView || !hitBuffer || !recipeBuffer) {
+            if (!lightingBuffer || !radianceView || !hitBuffer) {
                 throw std::runtime_error("[R796] generated render-system provider resource handle is unavailable at frame slot " +
                                          std::to_string(frameSlot));
             }
-            const VkBuffer buffers[5] = {lightingBuffer, hitBuffer, recipeBuffer,
-                                         lightingBuffer, lightingBuffer};
-            const uint32_t bindings[5] = {cameraProvider->binding, hitProvider->binding,
-                                          recipeProvider->binding, profileProvider->binding,
-                                          lightProvider->binding};
-            for (uint32_t row = 0; row < 5u; ++row) {
-                const size_t writeIndex = static_cast<size_t>(frameSlot) * 6u + row;
-                bufferInfos[static_cast<size_t>(frameSlot) * 5u + row] =
-                    {buffers[row], 0, VK_WHOLE_SIZE};
+            const VkBuffer buffers[4] = {hitBuffer, lightingBuffer, lightingBuffer, lightingBuffer};
+            const VkDeviceSize offsets[4] = {
+                0u, LightingConfigNode::RenderSystemProviderOffset(),
+                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile),
+                LightingConfigNode::RenderSystemProviderOffset() + sizeof(yeroket::render::CelProfile) + sizeof(yeroket::render::Light) * 4u};
+            const VkDeviceSize ranges[4] = {
+                VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
+                sizeof(yeroket::render::Light) * 4u, sizeof(yeroket::render::Uv)};
+            const uint32_t bindings[4] = {hitProvider->binding, profileProvider->binding,
+                                          lightProvider->binding, uvProvider->binding};
+            for (uint32_t row = 0; row < 4u; ++row) {
+                const size_t writeIndex = static_cast<size_t>(frameSlot) * 5u + row;
+                bufferInfos[static_cast<size_t>(frameSlot) * 4u + row] =
+                    {buffers[row], offsets[row], ranges[row]};
                 writes[writeIndex].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 writes[writeIndex].dstSet = descriptorSets[frameSlot];
                 writes[writeIndex].dstBinding = bindings[row];
                 writes[writeIndex].descriptorCount = 1;
                 writes[writeIndex].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-                writes[writeIndex].pBufferInfo = &bufferInfos[static_cast<size_t>(frameSlot) * 5u + row];
+                writes[writeIndex].pBufferInfo = &bufferInfos[static_cast<size_t>(frameSlot) * 4u + row];
             }
             imageInfos[frameSlot] = {VK_NULL_HANDLE, radianceView, VK_IMAGE_LAYOUT_GENERAL};
-            const size_t imageWrite = static_cast<size_t>(frameSlot) * 6u + 5u;
+            const size_t imageWrite = static_cast<size_t>(frameSlot) * 5u + 4u;
             writes[imageWrite].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[imageWrite].dstSet = descriptorSets[frameSlot];
             writes[imageWrite].dstBinding = radianceProvider->binding;
@@ -1244,7 +1238,7 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
             renderSystemPipeline_.pushSize = std::max(renderSystemPipeline_.pushSize,
                                                        range.offset + range.size);
         }
-        if (renderSystemPipeline_.pushSize < sizeof(uint32_t) + sizeof(glm::uvec2)) {
+        if (renderSystemPipeline_.pushSize < 48u) {
             throw std::runtime_error("[R796] generated render-system push contract has no systemIndex/extent");
         }
         renderSystemPipelineReady_ = true;
@@ -1287,6 +1281,12 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
     std::sort(recipeIds.begin(), recipeIds.end());
     if (recipeIds.empty()) return;
 
+    if (auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_))) {
+        const CameraData& camera = cameraInst->GetCurrentCameraData();
+        generatedRenderSystemCameraPosition_ = camera.cameraPos;
+        generatedRenderSystemCameraDirection_ = camera.cameraDir;
+    }
+
     generatedRenderSystemRecipeIds_ = std::move(recipeIds);
     generatedRenderSystemIndex_ = systemIndex;
     generatedRenderSystemWidth_ = width;
@@ -1307,10 +1307,23 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     const VkDescriptorSet descriptorSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
     vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
                             renderSystemPipeline_.pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
-    struct RenderSystemPushCpu { uint32_t systemIndex; glm::uvec2 extent; };
-    static_assert(sizeof(RenderSystemPushCpu) == 12, "generated render-system push layout");
-    const RenderSystemPushCpu push{generatedRenderSystemIndex_,
-                                   {generatedRenderSystemWidth_, generatedRenderSystemHeight_}};
+    struct RenderSystemPushCpu {
+        uint32_t systemIndex;
+        glm::uvec2 extent;
+        uint32_t frame;
+        yeroket::render::Camera camera;
+    };
+    static_assert(sizeof(RenderSystemPushCpu) == 48, "generated render-system push layout");
+    RenderSystemPushCpu push{};
+    push.systemIndex = generatedRenderSystemIndex_;
+    push.extent = {generatedRenderSystemWidth_, generatedRenderSystemHeight_};
+    push.frame = frameIndex;
+    push.camera.position = {generatedRenderSystemCameraPosition_.x,
+                            generatedRenderSystemCameraPosition_.y,
+                            generatedRenderSystemCameraPosition_.z};
+    push.camera.direction = {generatedRenderSystemCameraDirection_.x,
+                             generatedRenderSystemCameraDirection_.y,
+                             generatedRenderSystemCameraDirection_.z};
     vkCmdPushConstants(commandBuffer, renderSystemPipeline_.pipelineLayout,
                        VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
     const uint32_t pixelCount = generatedRenderSystemWidth_ * generatedRenderSystemHeight_;
