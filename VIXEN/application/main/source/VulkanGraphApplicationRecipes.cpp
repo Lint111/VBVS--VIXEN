@@ -1317,6 +1317,27 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     if (!device || !outputView || !outputImage || !radianceProvider) {
         return "generated render-system output target is unavailable at record time";
     }
+    if (std::getenv("VIXEN_GENERATED_DISPATCH_DEBUG") && mainLogger) {
+        auto* hitRecordNode = static_cast<StorageBufferNode*>(
+            renderGraph->GetInstanceByName("hit_record_buffer"));
+        uint32_t flags = 0u;
+        glm::vec3 color(0.0f);
+        if (hitRecordNode) {
+            void* mapped = hitRecordNode->MapForReadback(device);
+            if (mapped) {
+                std::memcpy(&color, mapped, sizeof(color));
+                std::memcpy(&flags, static_cast<const uint8_t*>(mapped) + 20u, sizeof(flags));
+                hitRecordNode->UnmapReadback(device);
+            }
+        }
+        mainLogger->Info("[R877-debug] frame=" + std::to_string(frameIndex) +
+                         " system=" + std::to_string(generatedRenderSystemIndex_) +
+                         " outputView=" + std::to_string(reinterpret_cast<uintptr_t>(outputView)) +
+                         " outputImage=" + std::to_string(reinterpret_cast<uintptr_t>(outputImage)) +
+                         " firstColor=" + std::to_string(color.x) + "," +
+                         std::to_string(color.y) + "," + std::to_string(color.z) +
+                         " flags=" + std::to_string(flags));
+    }
     VkDescriptorImageInfo outputInfo{VK_NULL_HANDLE, outputView, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet outputWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
     outputWrite.dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
