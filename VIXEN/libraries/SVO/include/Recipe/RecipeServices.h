@@ -5,6 +5,7 @@
 // the pinned kernel provider targets.
 #include "YkRecipeAnalysis.h"
 #include "YkRecipeGpuLowering.h"
+#include "YkRecipePlan.h"
 #include "YkRecipeRuntime.h"
 
 #include "Recipe/RecipeRegistry.h"
@@ -12,6 +13,7 @@
 #include "VoxelChannelFormat.h"
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <span>
@@ -26,7 +28,9 @@ struct RecipeServiceApis {
     YkRecipeRuntimeApi cpu{};
     YkRecipeGpuApi gpu{};
     YkRecipeAnalysisApi analysis{};
+    YkRecipePlanApi plan{};
     bool available = false;
+    bool planAvailable = false;
 };
 
 struct RecipeCpuEvaluation4 {
@@ -53,11 +57,68 @@ struct RecipeGpuTapeResult {
             YK_RECIPE_GPU_ABI_VERSION, &value.gpu, sizeof(value.gpu));
         const auto analysisStatus = ykRecipeAnalysisGetApi(
             YK_RECIPE_ANALYSIS_ABI_VERSION, &value.analysis, sizeof(value.analysis));
+        const auto planStatus = ykRecipePlanGetApi(
+            YK_RECIPE_PLAN_ABI_VERSION, &value.plan, sizeof(value.plan));
         value.available = cpuStatus == YK_RECIPE_OK && gpuStatus == YK_RECIPE_GPU_OK &&
                           analysisStatus == YK_RECIPE_ANALYSIS_OK;
+        value.planAvailable = planStatus == YK_RECIPE_PLAN_OK;
         return value;
     }();
     return apis;
+}
+
+// Plan derivation is a caller-owned query.  The generated service reports the required
+// capacities first; this wrapper keeps the two-pass contract in the consumer seam and never
+// exposes generated vector/allocator types to the editor.
+struct RecipePlanDerivation {
+    YkRecipePlanInfo info{};
+    std::vector<YkRecipePlanStep> steps;
+    std::vector<YkRecipePlanSet> sets;
+    std::vector<YkRecipePlanSlot> slots;
+    std::vector<YkRecipePlanDiagnostic> diagnostics;
+    std::string diagnostic;
+    std::uint32_t status = YK_RECIPE_PLAN_INVALID_ARGUMENT;
+
+    [[nodiscard]] bool valid() const noexcept {
+        return status == YK_RECIPE_PLAN_OK && info.valid != 0u;
+    }
+};
+
+[[nodiscard]] inline RecipePlanDerivation DeriveRecipePlan(
+    std::span<const SdfInstruction> instructions,
+    std::string_view layerName,
+    YkRecipePlanBackendProfile backend = YK_RECIPE_PLAN_BACKEND_STORED) {
+    RecipePlanDerivation output;
+    const auto& services = GetRecipeServiceApis();
+    if (!services.planAvailable || services.plan.deriveForBackend == nullptr) return output;
+
+    const auto* planInstructions = reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data());
+    const auto layer = std::string(layerName);
+    YkRecipePlanInfo sizes{};
+    YkRecipePlanDiagnostic failure{};
+    output.status = services.plan.deriveForBackend(
+        planInstructions, static_cast<std::uint32_t>(instructions.size()), nullptr, 0u, nullptr, 0u,
+        layer.c_str(), static_cast<std::uint8_t>(backend), nullptr, 0u, nullptr, 0u, nullptr, 0u,
+        nullptr, 0u, &sizes, &failure);
+    if (output.status != YK_RECIPE_PLAN_OK && output.status != YK_RECIPE_PLAN_BUFFER_TOO_SMALL) {
+        output.diagnostic = failure.message;
+        return output;
+    }
+
+    output.info = sizes;
+    output.steps.resize(sizes.stepCount);
+    output.sets.resize(sizes.setCount);
+    output.slots.resize(sizes.slotCount);
+    output.diagnostics.resize(sizes.diagnosticCount);
+    output.status = services.plan.deriveForBackend(
+        planInstructions, static_cast<std::uint32_t>(instructions.size()), nullptr, 0u, nullptr, 0u,
+        layer.c_str(), static_cast<std::uint8_t>(backend), output.steps.data(),
+        static_cast<std::uint32_t>(output.steps.size()), output.sets.data(),
+        static_cast<std::uint32_t>(output.sets.size()), output.slots.data(),
+        static_cast<std::uint32_t>(output.slots.size()), output.diagnostics.data(),
+        static_cast<std::uint32_t>(output.diagnostics.size()), &output.info, &failure);
+    if (output.status != YK_RECIPE_PLAN_OK) output.diagnostic = failure.message;
+    return output;
 }
 
 [[nodiscard]] inline std::string RecipeContentDigest(

@@ -2,6 +2,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 
 using namespace Vixen::SVO;
@@ -42,7 +43,7 @@ std::uint64_t HashVector(const std::vector<T>& values) {
 
 } // namespace
 
-TEST(RecipeServices, ProviderExposesAllThreeFixedAbis) {
+TEST(RecipeServices, ProviderExposesAllFourFixedAbis) {
     const auto& services = GetRecipeServiceApis();
     ASSERT_TRUE(services.available);
 
@@ -60,6 +61,36 @@ TEST(RecipeServices, ProviderExposesAllThreeFixedAbis) {
     analysisInfo.structSize = sizeof(analysisInfo);
     EXPECT_EQ(services.analysis.describe(&analysisInfo), YK_RECIPE_ANALYSIS_OK);
     EXPECT_NE(analysisInfo.backendMask & (1u << YK_RECIPE_ANALYSIS_BACKEND_GPU_DZN_PRECISE), 0u);
+
+    ASSERT_TRUE(services.planAvailable);
+    YkRecipePlanServiceInfo planInfo{};
+    planInfo.structSize = sizeof(planInfo);
+    EXPECT_EQ(services.plan.describe(&planInfo), YK_RECIPE_PLAN_OK);
+    EXPECT_EQ(planInfo.abiVersion, YK_RECIPE_PLAN_ABI_VERSION);
+    EXPECT_GT(planInfo.capacityClassCount, 0u);
+}
+
+TEST(RecipeServices, PlanDerivationUsesGeneratedSetLayout) {
+    const std::array<SdfInstruction, 1> program = [] {
+        SdfInstruction instruction{};
+        instruction.opCode = static_cast<std::uint8_t>(SdfOpCode::SampleSurface);
+        instruction.data[2] = 12.0f;
+        instruction.data[3] = 7.0f;
+        instruction.data[4] = 0.5f;
+        instruction.data[5] = 8.0f;
+        return std::array<SdfInstruction, 1>{instruction};
+    }();
+
+    const auto plan = DeriveRecipePlan(program, "spots");
+    ASSERT_TRUE(plan.valid()) << plan.diagnostic;
+    ASSERT_EQ(plan.sets.size(), 1u);
+    EXPECT_EQ(plan.sets.front().limit, 8u);
+    EXPECT_EQ(plan.sets.front().capacityBucket, 8u);
+    EXPECT_EQ(plan.sets.front().elementSchema[0], 'S');
+    EXPECT_TRUE(std::any_of(plan.diagnostics.begin(), plan.diagnostics.end(), [](const auto& diagnostic) {
+        return diagnostic.severity == YK_RECIPE_PLAN_WARNING &&
+               std::string_view(diagnostic.message).find("spots") != std::string_view::npos;
+    }));
 }
 
 TEST(RecipeServices, GlslFieldMatchesRecordedOldOracleForSphere) {

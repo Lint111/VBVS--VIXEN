@@ -842,6 +842,13 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         "${_recipe_services_dir}/RecipeGpuServiceGlslDispatch.g.inc"
         "${_recipe_services_dir}/RecipeGpuServiceHlslDispatch.g.inc"
         "${_recipe_services_dir}/RecipeGpuServiceModules.g.hpp"
+        "${_recipe_services_dir}/RecipePlanService.g.cpp"
+        "${_recipe_services_dir}/RecipePlanService.impl.g.hpp"
+        "${_recipe_services_dir}/RecipePlanService.manifest.json"
+        "${_recipe_services_dir}/RecipeSetLayouts.g.glsl"
+        "${_recipe_services_dir}/RecipeSetLayouts.g.hlsl"
+        "${_recipe_services_dir}/RecipeSetLayouts.g.hpp"
+        "${_recipe_services_dir}/RecipeSetLayouts.manifest.json"
         "${_recipe_services_dir}/RecipeLowering.impl.g.hpp"
         "${_recipe_services_dir}/RecipeScalarDispatch.g.inc"
         "${_recipe_services_dir}/SdfCoreKernels.g.hpp"
@@ -888,7 +895,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     add_library(recipe_cpu_service STATIC "${_recipe_services_dir}/RecipeCpuService.g.cpp")
     add_library(recipe_gpu_service STATIC "${_recipe_services_dir}/RecipeGpuService.g.cpp")
     add_library(recipe_analysis_service STATIC "${_recipe_services_dir}/RecipeAnalysisService.g.cpp")
-    foreach(_recipe_service IN ITEMS recipe_cpu_service recipe_gpu_service recipe_analysis_service)
+    add_library(recipe_plan_service STATIC "${_recipe_services_dir}/RecipePlanService.g.cpp")
+    foreach(_recipe_service IN ITEMS recipe_cpu_service recipe_gpu_service recipe_analysis_service recipe_plan_service)
         add_dependencies(${_recipe_service} recipe_services_codegen)
         target_compile_features(${_recipe_service} PRIVATE cxx_std_23)
         target_include_directories(${_recipe_service} PUBLIC "${_recipe_services_dir}")
@@ -903,7 +911,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     endforeach()
     if(TARGET SVO)
         target_include_directories(SVO PUBLIC "${_recipe_services_dir}")
-        target_link_libraries(SVO PUBLIC recipe_cpu_service recipe_gpu_service recipe_analysis_service)
+        target_link_libraries(SVO PUBLIC recipe_cpu_service recipe_gpu_service recipe_analysis_service recipe_plan_service)
         add_dependencies(SVO recipe_services_codegen)
     endif()
 
