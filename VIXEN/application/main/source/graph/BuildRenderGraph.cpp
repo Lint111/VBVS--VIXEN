@@ -2059,7 +2059,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                     rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
                     ForceProceduralMaterialVariant() ||
-                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
+                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                    proceduralEditMode_);
             } catch (const std::exception& e) {
                 if (mainLogger && mainLogger->IsEnabled()) {
                     mainLogger->Error(std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
@@ -2068,12 +2069,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
             }
             if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
                     renderGraph->GetInstance(bodyOctreeSceneNode_))) {
-                bodyScene->SetOccupancyGrid(std::move(occupancyGridBlob));
+                auto tableBuffered = proceduralEditMode_;
+                if (ForceProceduralMaterialVariant() ||
+                    Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
+                    for (const uint32_t id : proceduralRecipes_.Ids()) tableBuffered.insert(id);
+                }
+                auto recipeTables = Vixen::SVO::Recipe::BuildRecipeGpuTables(
+                    proceduralRecipes_, tableBuffered);
+                recipeTables.operands.resize(recipeTapeBlob.size());
+                if (!recipeTapeBlob.empty()) {
+                    static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) ==
+                                  sizeof(YkRecipeGpuTapeInstruction));
+                    std::memcpy(recipeTables.operands.data(), recipeTapeBlob.data(),
+                                recipeTapeBlob.size() * sizeof(YkRecipeGpuTapeInstruction));
+                }
+                bodyScene->SetRecipeGpuTables(std::move(recipeTables));
                 bodyScene->SetRecipeChunkBoxes(envFlagEnabled("VIXEN_RECIPE_CHUNK_CULL")
                     ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
                     : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
                 bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob));
-                bodyScene->SetRecipeTape(std::move(recipeTapeBlob));
                 bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
             }
 
@@ -2525,7 +2539,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     // Every traversal consumer compiles the registry's same emitted
                     // fields and grid offsets. The march owns the shared grid upload.
                     source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                        source, proceduralRecipes_, nullptr);
+                        source, proceduralRecipes_, nullptr, nullptr, nullptr,
+                        ForceProceduralMaterialVariant() ||
+                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                        proceduralEditMode_);
                 }
                 return source;
             });
@@ -4508,6 +4525,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeTapeBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, kSceneRoles);
+    sceneProviders.Provide("RecipeMetaBuffer", bodyOctreeSceneNode,
+                           BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, kSceneRoles);
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
@@ -4685,10 +4704,17 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // variadic binding seam; either the editor override or a registered MaterialId output makes
     // this binding present from the initial graph build onward.
     if (ForceProceduralMaterialVariant() ||
-        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
+        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_) ||
+        !proceduralEditMode_.empty()) {
         constexpr uint32_t kRecipeTapeBinding = 53u;
         batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER,
                       descriptorGatherer, kRecipeTapeBinding,
+                      ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
+    }
+    if (!proceduralEditMode_.empty()) {
+        constexpr uint32_t kRecipeMetaBinding = 54u;
+        batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER,
+                      descriptorGatherer, kRecipeMetaBinding,
                       ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
     }
 
