@@ -342,7 +342,10 @@ public:
         }
 
         const auto& set = plan.sets[placementSet];
-        output.capacityClass = set.capacityClassIndex;
+        // The editor exposes the concrete capacity class (32/64/...) rather than the
+        // generator's zero-based class ordinal.  This is the value that tells an author
+        // whether a count edit stays in the same upload bucket.
+        output.capacityClass = set.capacityBucket;
         output.points.resize(std::max<std::uint32_t>(1u, set.capacityBucket));
         std::uint32_t pointCount = 0u;
         std::uint32_t outputCount = 0u;

@@ -937,10 +937,21 @@ LayerSetState EditorDocumentModel::GetLayerSetState(uint32_t index) const {
             state.diagnostic = plan.diagnostic.empty() ? "set plan unavailable" : plan.diagnostic;
             return state;
         }
-        state.limit = plan.sets.front().limit;
         const float rawCount = instruction.data[2];
-        state.produced = std::isfinite(rawCount) && rawCount > 0.0f
-            ? std::min(state.limit, static_cast<uint32_t>(rawCount)) : 0u;
+        const uint32_t authoredCount = std::isfinite(rawCount) && rawCount > 0.0f
+            ? static_cast<uint32_t>(rawCount) : 0u;
+        // A zero limit is the generated representation of an unbounded set.  Project it to
+        // the authored count so the row remains truthful after an author removes the limit.
+        state.limit = plan.sets.front().limit == 0u ? authoredCount : plan.sets.front().limit;
+        state.produced = std::min(state.limit, authoredCount);
+        for (const auto& warning : LayerWarnings(LayerId(index))) {
+            if (warning.rfind("no surface:", 0u) == 0u) {
+                state.produced = 0u;
+                state.status = "no surface";
+                state.diagnostic = warning;
+                return state;
+            }
+        }
         state.status = "produced " + std::to_string(state.produced) + " of " +
                        std::to_string(state.limit);
         if (planPreviewStats_.valid && planPreviewStats_.setLayerId == LayerId(index)) {

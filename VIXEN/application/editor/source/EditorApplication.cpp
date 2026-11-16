@@ -2626,6 +2626,14 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         ReportEditorDiagnostic(diagnostic);
         return false;
     }
+    for (uint32_t layerIndex = 0u; layerIndex < doc_.LayerCount(); ++layerIndex) {
+        const auto state = doc_.GetLayerSetState(layerIndex);
+        if (!state.producer) continue;
+        logger_->Info("[EditorApplication] set-plan layer=" + doc_.LayerName(layerIndex) +
+                      " status=" + state.status +
+                      " eval=" + std::to_string(state.producerEvaluations) +
+                      " recomputeMs=" + std::to_string(state.recomputeMs));
+    }
     entry.defaultMaterialId = documentDefaultMaterial;
     ApplyEditorPreviewBounds(entry, doc_);
     TraceEditorLatency("flatten", "end", updateTick_);
