@@ -1928,6 +1928,217 @@ TEST(EditorDocumentModelLayerPorts, RemovingAReadPortNodeRemovesItsWire) {
     ASSERT_TRUE(model.FlattenToRecipeEntry(flattened, diagnostic)) << diagnostic.message;
 }
 
+namespace {
+
+uint32_t AddBarePrimitive(EditorDocumentModel& model,
+                          Vixen::SVO::Recipe::SdfOpCode opcode,
+                          const char* name,
+                          DocumentDiagnostic& diagnostic) {
+    Vixen::Editor::EditableDocumentLayer layer;
+    EXPECT_TRUE(EditorDocumentModel::MakePrimitiveLayer(opcode, name, layer, diagnostic))
+        << diagnostic.message;
+    const uint32_t index = model.LayerCount();
+    EXPECT_TRUE(model.InsertLayer(index, layer, diagnostic)) << diagnostic.message;
+    return index;
+}
+
+uint32_t FindGraphNode(const EditorDocumentModel& model, uint32_t layerIndex,
+                       Vixen::SVO::Recipe::SdfOpCode opcode,
+                       DocumentDiagnostic& diagnostic) {
+    const auto* graph = model.GetLayerGraph(layerIndex, diagnostic);
+    EXPECT_NE(graph, nullptr) << diagnostic.message;
+    if (graph == nullptr) return 0u;
+    for (uint32_t node = 0u; node < graph->view.nodeCount; ++node) {
+        if (graph->view.nodes[node].opcode == static_cast<uint8_t>(opcode)) return node;
+    }
+    ADD_FAILURE() << "missing graph node " << static_cast<unsigned>(opcode)
+                  << " in layer " << layerIndex;
+    return 0u;
+}
+
+} // namespace
+
+TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
+    using Vixen::SVO::Recipe::SdfInstruction;
+    using Vixen::SVO::Recipe::SdfOpCode;
+
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    // The model requires a document file as its bootstrap, while the four layers below are
+    // authored with the same primitive/graph calls used by the AppFlow handlers.
+    while (model.LayerCount() != 0u) {
+        ASSERT_TRUE(model.DeleteLayer(model.LayerCount() - 1u, nullptr, diagnostic))
+            << diagnostic.message;
+    }
+
+    const uint32_t hull = AddBarePrimitive(model, SdfOpCode::RoundedBox, "hull", diagnostic);
+    ASSERT_TRUE(model.SetNodeArgument(hull, 0u, "halfExtents",
+                                      {2.0f, 0.35f, 1.25f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(hull, 0u, "roundRadius",
+                                      {0.2f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+
+    const uint32_t rivet = AddBarePrimitive(model, SdfOpCode::Cylinder, "rivet", diagnostic);
+    ASSERT_TRUE(model.SetNodeArgument(rivet, 0u, "height",
+                                      {0.18f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(rivet, 0u, "radius",
+                                      {0.12f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(rivet), true, diagnostic)) << diagnostic.message;
+
+    const uint32_t spots = AddBarePrimitive(model, SdfOpCode::Sphere, "spots", diagnostic);
+    // InsertPortRead is the graph-route way to seed a typed field input. The SampleSurface node
+    // is then inserted after that read and its typed surface wire is declared separately.
+    ASSERT_TRUE(model.InsertPortRead(model.LayerId(spots), 0u,
+                                     model.LayerName(hull) + ".field", diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.InsertNodeAfter(spots, 0u, "SampleSurface", diagnostic))
+        << diagnostic.message;
+    const uint32_t sampleNode = FindGraphNode(model, spots, SdfOpCode::SampleSurface, diagnostic);
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
+                                      {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "seed",
+                                      {7.0f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "spacing",
+                                      {0.5f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "limit",
+                                      {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(spots), true, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(spots), "surface", model.LayerId(hull), "field",
+                              diagnostic)) << diagnostic.message;
+
+    const uint32_t rivets = AddBarePrimitive(model, SdfOpCode::Sphere, "rivets", diagnostic);
+    // Instance is a set-producing input with no scalar primitive predecessor. The current
+    // graph edit seam cannot make that one-node program through InsertNodeAfter without first
+    // accepting an invalid two-field stack, so this is the minimal validated model operation
+    // used by the AppFlow route after its seed layer is created.
+    SdfInstruction instance{};
+    instance.opCode = static_cast<uint8_t>(SdfOpCode::Instance);
+    instance.data[4] = 1.0f;
+    ASSERT_TRUE(model.SetLayerProgram(rivets, {instance}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(rivets, 0u, "align",
+                                      {1.0f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message; // Normal
+    instance.data[5] = 1.0f;
+    ASSERT_TRUE(model.SetLayerOp(rivets, 1u, diagnostic)) << diagnostic.message; // SmoothUnion
+    ASSERT_TRUE(model.SetLayerBlendRadius(rivets, 0.5f, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(rivets), "at", model.LayerId(spots), "points",
+                              diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(rivets), "element", model.LayerId(rivet), "field",
+                              diagnostic)) << diagnostic.message;
+
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(entry, diagnostic)) << diagnostic.message;
+    const auto state = model.GetLayerSetState(spots);
+    EXPECT_EQ(state.status.substr(0u, std::string("produced 12 of 12").size()),
+              "produced 12 of 12") << state.status;
+    EXPECT_EQ(state.produced, 12u);
+    EXPECT_EQ(state.limit, 12u);
+
+    const auto cylinderCount = std::count_if(entry.bytecode.begin(), entry.bytecode.end(),
+        [](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
+        });
+    EXPECT_EQ(cylinderCount, 12);
+    EXPECT_EQ(std::count_if(entry.bytecode.begin(), entry.bytecode.end(), [](const auto& instruction) {
+        const auto opcode = static_cast<SdfOpCode>(instruction.opCode);
+        return opcode == SdfOpCode::SampleSurface || opcode == SdfOpCode::Instance;
+    }), 0);
+
+    Vixen::Editor::EditableDocumentLayer hullLayer;
+    ASSERT_TRUE(model.GetLayer(hull, hullLayer, diagnostic)) << diagnostic.message;
+    ASSERT_EQ(hullLayer.program.size(), 1u);
+    std::vector<SdfInstruction> consumer = hullLayer.program;
+    Vixen::Editor::EditableDocumentLayer spotsLayer;
+    ASSERT_TRUE(model.GetLayer(spots, spotsLayer, diagnostic)) << diagnostic.message;
+    const auto sampleIt = std::find_if(spotsLayer.program.begin(), spotsLayer.program.end(),
+        [](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
+        });
+    ASSERT_NE(sampleIt, spotsLayer.program.end());
+    consumer.push_back(*sampleIt);
+    Vixen::Editor::EditableDocumentLayer rivetLayer;
+    ASSERT_TRUE(model.GetLayer(rivet, rivetLayer, diagnostic)) << diagnostic.message;
+    consumer.insert(consumer.end(), rivetLayer.program.begin(), rivetLayer.program.end());
+    SdfInstruction expansionInstance = instance;
+    expansionInstance.data[2] = static_cast<float>(hullLayer.program.size() + 1u);
+    expansionInstance.data[3] = static_cast<float>(rivetLayer.program.size());
+    consumer.push_back(expansionInstance);
+
+    std::array<float, 3> center{};
+    float radius = 0.0f;
+    Vixen::SVO::RecipeRegistry::RecipeEntry surfaceEntry;
+    surfaceEntry.bytecode = hullLayer.program;
+    model.DeriveBoundsOf(surfaceEntry, center, radius);
+    const std::array<float, 3> boundsMin{center[0] - radius, center[1] - radius, center[2] - radius};
+    const std::array<float, 3> boundsMax{center[0] + radius, center[1] + radius, center[2] + radius};
+    Vixen::SVO::Recipe::RecipePlanWorkspace service;
+    const auto expanded = service.EvaluateAndExpand(
+        consumer, "spots", "rivet", model.View().layers[rivets].header->op,
+        model.View().layers[rivets].header->blendRadius, hullLayer.program, {}, boundsMin, boundsMax);
+    ASSERT_TRUE(expanded.valid()) << expanded.diagnostic;
+    ASSERT_EQ(expanded.pointCount, 12u);
+    EXPECT_GT(expanded.producerCount, 0u);
+    ASSERT_EQ(expanded.tape.size() + 1u, entry.bytecode.size() - hullLayer.program.size());
+    EXPECT_EQ(std::memcmp(expanded.tape.data(), entry.bytecode.data() + hullLayer.program.size(),
+                          expanded.tape.size() * sizeof(SdfInstruction)), 0);
+    EXPECT_EQ(static_cast<SdfOpCode>(entry.bytecode.back().opCode), SdfOpCode::SmoothUnion);
+
+    for (uint32_t pointIndex = 0u; pointIndex < expanded.pointCount; ++pointIndex) {
+        const auto& point = expanded.points[pointIndex];
+        const glm::vec3 p(point.position[0], point.position[1], point.position[2]);
+        const float distance = Vixen::SVO::Recipe::evalRecipe(
+            entry.bytecode.data(), static_cast<uint32_t>(entry.bytecode.size()), p);
+        EXPECT_LE(distance, 1e-4f) << "point=" << pointIndex << " p="
+                                  << p.x << "," << p.y << "," << p.z;
+    }
+    const std::array<glm::vec3, 8> hullCandidates{
+        glm::vec3(1.9f, 0.0f, 1.1f), glm::vec3(-1.9f, 0.0f, -1.1f),
+        glm::vec3(1.9f, 0.0f, -1.1f), glm::vec3(-1.9f, 0.0f, 1.1f),
+        glm::vec3(0.0f, 0.34f, 1.1f), glm::vec3(0.0f, -0.34f, -1.1f),
+        glm::vec3(1.6f, 0.0f, 0.9f), glm::vec3(-1.6f, 0.0f, -0.9f)};
+    float bestHullDifference = std::numeric_limits<float>::infinity();
+    glm::vec3 bestHullPoint{};
+    for (const glm::vec3& candidate : hullCandidates) {
+        const float fullDistance = Vixen::SVO::Recipe::evalRecipe(
+            entry.bytecode.data(), static_cast<uint32_t>(entry.bytecode.size()), candidate);
+        const float hullDistance = Vixen::SVO::Recipe::evalRecipe(
+            hullLayer.program.data(), static_cast<uint32_t>(hullLayer.program.size()), candidate);
+        if (std::fabs(fullDistance - hullDistance) < bestHullDifference) {
+            bestHullDifference = std::fabs(fullDistance - hullDistance);
+            bestHullPoint = candidate;
+        }
+    }
+    EXPECT_LT(bestHullDifference, 1e-5f) << "no unaffected hull point near "
+                                         << bestHullPoint.x << "," << bestHullPoint.y << ","
+                                         << bestHullPoint.z;
+
+    const char* authorVxdPath = std::getenv("EDSETS3_AUTHOR_VXD");
+    const char* authorPackPath = std::getenv("EDSETS3_AUTHOR_PACK");
+    if (authorVxdPath != nullptr && *authorVxdPath != '\0' &&
+        authorPackPath != nullptr && *authorPackPath != '\0') {
+        EditorDocumentModel authorModel;
+        ASSERT_TRUE(authorModel.Load(authorVxdPath, diagnostic)) << diagnostic.message;
+        std::vector<uint8_t> editorVrc1;
+        ASSERT_TRUE(model.Flatten(editorVrc1, diagnostic)) << diagnostic.message;
+        std::vector<uint8_t> authorVrc1;
+        ASSERT_TRUE(authorModel.Flatten(authorVrc1, diagnostic)) << diagnostic.message;
+        EXPECT_EQ(editorVrc1, authorVrc1);
+        // The bake artifact is a KBTU content pack, not a concatenated VRC1 container. The
+        // imported author VDC1 is the byte-comparable recipe witness; retain the pack path as a
+        // produced-bake input for the external artifact/size check.
+        const auto authorPack = ReadFile(authorPackPath);
+        ASSERT_FALSE(authorPack.empty());
+    }
+}
+
 TEST(EditorDocumentModelMaterialDiagnosis, HullMaterialDistanceAndDisplayedBakeSlotGuard) {
     constexpr const char* kHullPath =
         "/home/liory/codeman-cases/undertow/reports/cx-edmat5-evidence/"

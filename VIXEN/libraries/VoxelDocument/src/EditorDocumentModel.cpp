@@ -2834,9 +2834,15 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         consumer.insert(consumer.end(), elementProgram.begin(), elementProgram.end());
         consumer.push_back(instance);
 
+        // The set producer is flattened while the document preview bounds are being derived.
+        // Calling DerivePreviewBounds here would re-enter FlattenToRecipeEntry through the same
+        // Instance layer and recurse until the stack is exhausted. The surface program is already
+        // expanded above, so derive the sampling envelope directly from that source instead.
         std::array<float, 3> center{};
         float radius = 0.0f;
-        DerivePreviewBounds(center, radius);
+        Vixen::SVO::RecipeRegistry::RecipeEntry surfaceEntry;
+        surfaceEntry.bytecode = surfaceProgram;
+        DeriveBoundsOf(surfaceEntry, center, radius);
         const std::array<float, 3> boundsMin{
             center[0] - radius, center[1] - radius, center[2] - radius};
         const std::array<float, 3> boundsMax{
