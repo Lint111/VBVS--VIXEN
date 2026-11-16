@@ -479,6 +479,13 @@ void EditorApplication::RefreshLayersView() {
         const auto warnings = doc_.LayerWarnings(row.id);
         row.warningMark = warnings.empty() ? "" : "!";
         row.warningTitle = join(warnings);
+        const auto setState = doc_.GetLayerSetState(i);
+        row.setStatus = setState.status;
+        if (!setState.diagnostic.empty()) {
+            if (!row.warningTitle.empty()) row.warningTitle += "; ";
+            row.warningTitle += setState.diagnostic;
+            row.warningMark = "!";
+        }
         if (row.id == lastLayerDiagnosticId_) row.diagnostic = lastLayerDiagnostic_;
         Vixen::Editor::DocumentDiagnostic materialDiagnostic;
         std::string material;

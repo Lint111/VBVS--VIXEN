@@ -109,6 +109,7 @@ public:
             row.warningMark = Rml::String(layerData[i].warningMark);
             row.warningTitle = Rml::String(layerData[i].warningTitle);
             row.diagnostic = Rml::String(layerData[i].diagnostic);
+            row.setStatus = Rml::String(layerData[i].setStatus);
             row.materialName = Rml::String(layerData[i].materialName);
             row.materialColor = Rml::String(layerData[i].materialColor);
             row.materialClearId = Rml::String(layerData[i].materialClearId);

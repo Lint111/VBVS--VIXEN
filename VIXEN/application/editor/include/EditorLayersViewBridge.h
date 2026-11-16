@@ -40,6 +40,7 @@ struct EditorLayerData {
     std::string warningMark;
     std::string warningTitle;
     std::string diagnostic;
+    std::string setStatus;
     std::string materialName;
     std::string materialColor;
     std::string materialClearId;

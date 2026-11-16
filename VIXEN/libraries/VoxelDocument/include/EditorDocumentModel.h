@@ -145,6 +145,17 @@ struct LayerGraph {
     bool raw = true;
 };
 
+// R876.3/LM-C1: the set producer's display state is derived from the pinned plan service. The
+// model owns the words; the view only renders them. `status` is empty for ordinary field layers.
+struct LayerSetState {
+    bool producer = false;
+    bool offSpine = false;
+    uint32_t produced = 0;
+    uint32_t limit = 0;
+    std::string status;
+    std::string diagnostic;
+};
+
 struct DocumentBakeSnapshot {
     uint64_t revision = 0;
     std::array<float, 6> parameterValues{};
@@ -173,6 +184,7 @@ public:
     const std::vector<LayerWire>& Wires() const { return wires_; }
     const std::vector<LayerBinding>& Bindings() const { return bindings_; }
     std::vector<std::string> LayerWarnings(uint32_t layerId) const;
+    LayerSetState GetLayerSetState(uint32_t index) const;
 
     uint32_t ParameterCount() const;
     std::string ParameterName(uint32_t index) const;

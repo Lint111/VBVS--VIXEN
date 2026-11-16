@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "Recipe/RecipeBounds.h"
+#include "Recipe/RecipeServices.h"
 #include "Recipe/generated/RecipeContainer.g.h"
 #include "Recipe/generated/GlyphOutlineInstance.g.hpp"
 #include "Recipe/generated/PathInstance.g.hpp"
@@ -878,6 +879,39 @@ std::vector<std::string> EditorDocumentModel::LayerWarnings(uint32_t layerId) co
         }
     }
     return warnings;
+}
+
+LayerSetState EditorDocumentModel::GetLayerSetState(uint32_t index) const {
+    LayerSetState state;
+    if (index >= LayerCount()) return state;
+    const auto& layer = view_.layers[index];
+    const std::span<const SdfInstruction> program(layer.instructions, layer.header->instructionCount);
+    for (const auto& instruction : program) {
+        if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::SampleSurface) continue;
+        state.producer = true;
+        state.offSpine = layer.header->op == 4u;
+        const auto plan = Vixen::SVO::Recipe::DeriveRecipePlan(program, LayerName(index));
+        if (!plan.valid() || plan.sets.empty()) {
+            state.diagnostic = plan.diagnostic.empty() ? "set plan unavailable" : plan.diagnostic;
+            return state;
+        }
+        state.limit = plan.sets.front().limit;
+        const float rawCount = instruction.data[2];
+        state.produced = std::isfinite(rawCount) && rawCount > 0.0f
+            ? std::min(state.limit, static_cast<uint32_t>(rawCount)) : 0u;
+        state.status = "produced " + std::to_string(state.produced) + " of " +
+                       std::to_string(state.limit);
+        if (state.offSpine) state.status += " · off spine";
+        for (const auto& diagnostic : plan.diagnostics) {
+            if (diagnostic.severity == YK_RECIPE_PLAN_WARNING ||
+                diagnostic.severity == YK_RECIPE_PLAN_ERROR) {
+                state.diagnostic = diagnostic.message;
+                break;
+            }
+        }
+        return state;
+    }
+    return state;
 }
 
 uint32_t EditorDocumentModel::ParameterCount() const {
