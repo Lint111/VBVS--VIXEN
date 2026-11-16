@@ -346,8 +346,7 @@ private:
             return false;
         }
         if (recompile) {
-            const bool started = RecompileProceduralShader();
-            (void)started;
+            RecompileProceduralShader();
         }
         rec.tCallEnd = Now();
         inFlight_ = rec;
