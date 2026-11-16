@@ -8,9 +8,13 @@ namespace Vixen::AppFlow {
 using namespace Generated;
 
 namespace {
-Logger& RuntimeLogger() {
+Logger* RuntimeLogger() {
+#if VIXEN_LOG_OUTPUT
     static Logger logger("AppFlowRuntime", true);
-    return logger;
+    return &logger;
+#else
+    return nullptr;
+#endif
 }
 
 FlowTriggerCause ActionCause(FlowActionId action) {
@@ -37,20 +41,20 @@ void AppFlowRuntime::PublishEdge(const FlowStateChange& change, FlowTriggerCause
 }
 
 void AppFlowRuntime::ReportDiagnostic(const std::string& message) {
-    RuntimeLogger().Error(message);
+    VIXEN_LOG_ERROR(RuntimeLogger(), message);
     if (bus_) {
         try {
             AppFlowDiagnosticEvent event(sender_, message);
             bus_->PublishImmediate(event);
         } catch (...) {
-            RuntimeLogger().Error("AppFlow diagnostic event subscriber threw while reporting a refusal");
+            VIXEN_LOG_ERROR(RuntimeLogger(), "AppFlow diagnostic event subscriber threw while reporting a refusal");
         }
     }
     if (diagnosticHandler_) {
         try {
             diagnosticHandler_(message);
         } catch (...) {
-            RuntimeLogger().Error("AppFlow diagnostic callback threw while reporting a refusal");
+            VIXEN_LOG_ERROR(RuntimeLogger(), "AppFlow diagnostic callback threw while reporting a refusal");
         }
     }
 }
@@ -81,7 +85,7 @@ void AppFlowRuntime::ReportUnimplementedAction(FlowActionId id, const std::strin
     ReportDiagnostic(message);
     if (unimplementedHandler_) {
         try { unimplementedHandler_(id, message); }
-        catch (...) { RuntimeLogger().Error("AppFlow unimplemented-action callback threw"); }
+        catch (...) { VIXEN_LOG_ERROR(RuntimeLogger(), "AppFlow unimplemented-action callback threw"); }
     }
 }
 

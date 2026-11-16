@@ -61,9 +61,8 @@ void ComputeDispatchNode::TypedSetupImpl(TypedSetupContext& ctx) {
     NODE_LOG_INFO("[ComputeDispatchNode::SetupImpl] Graph-scope initialization");
 
     // Create specialized performance logger (enabled for benchmarking, terminal output disabled)
-    perfLogger_ = std::make_shared<ComputePerformanceLogger>(instanceName);
-    perfLogger_->SetEnabled(true);  // Enabled for benchmark data collection
-    perfLogger_->SetTerminalOutput(false);  // Disabled for clean terminal output
+    VIXEN_COMPUTE_PERF_LOGGER_CREATE(perfLogger_, instanceName);
+    VIXEN_COMPUTE_PERF_LOGGER_CONFIGURE(perfLogger_, true, false);  // Enabled for benchmark data collection
 
     // Register to node logger hierarchy for shared ownership
     if (nodeLogger) {

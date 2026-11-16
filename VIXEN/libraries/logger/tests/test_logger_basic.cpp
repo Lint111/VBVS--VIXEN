@@ -2,6 +2,8 @@
 #include "Logger.h"
 #include <memory>
 
+#if VIXEN_LOG_OUTPUT
+
 // Test fixture
 class LoggerTest : public ::testing::Test {
 protected:
@@ -53,44 +55,44 @@ TEST_F(LoggerTest, TerminalOutputToggle) {
 // ============================================================================
 
 TEST_F(LoggerTest, DebugLogging) {
-    logger->Debug("Debug message");
+    VIXEN_LOG_DEBUG(logger, "Debug message");
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("Debug message"), std::string::npos);
     EXPECT_NE(logs.find("DEBUG"), std::string::npos);
 }
 
 TEST_F(LoggerTest, InfoLogging) {
-    logger->Info("Info message");
+    VIXEN_LOG_INFO(logger, "Info message");
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("Info message"), std::string::npos);
     EXPECT_NE(logs.find("INFO"), std::string::npos);
 }
 
 TEST_F(LoggerTest, WarningLogging) {
-    logger->Warning("Warning message");
+    VIXEN_LOG_WARNING(logger, "Warning message");
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("Warning message"), std::string::npos);
     EXPECT_NE(logs.find("WARNING"), std::string::npos);
 }
 
 TEST_F(LoggerTest, ErrorLogging) {
-    logger->Error("Error message");
+    VIXEN_LOG_ERROR(logger, "Error message");
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("Error message"), std::string::npos);
     EXPECT_NE(logs.find("ERROR"), std::string::npos);
 }
 
 TEST_F(LoggerTest, CriticalLogging) {
-    logger->Critical("Critical message");
+    VIXEN_LOG_CRITICAL(logger, "Critical message");
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("Critical message"), std::string::npos);
     EXPECT_NE(logs.find("CRITICAL"), std::string::npos);
 }
 
 TEST_F(LoggerTest, MultipleLogEntries) {
-    logger->Debug("First");
-    logger->Info("Second");
-    logger->Warning("Third");
+    VIXEN_LOG_DEBUG(logger, "First");
+    VIXEN_LOG_INFO(logger, "Second");
+    VIXEN_LOG_WARNING(logger, "Third");
 
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("First"), std::string::npos);
@@ -100,7 +102,7 @@ TEST_F(LoggerTest, MultipleLogEntries) {
 
 TEST_F(LoggerTest, DisabledLoggerDoesNotLog) {
     logger->SetEnabled(false);
-    logger->Info("Should not log");
+    VIXEN_LOG_INFO(logger, "Should not log");
 
     std::string logs = logger->ExtractLogs();
     EXPECT_EQ(logs.find("Should not log"), std::string::npos);
@@ -111,8 +113,8 @@ TEST_F(LoggerTest, DisabledLoggerDoesNotLog) {
 // ============================================================================
 
 TEST_F(LoggerTest, ClearRemovesLogs) {
-    logger->Info("Message 1");
-    logger->Info("Message 2");
+    VIXEN_LOG_INFO(logger, "Message 1");
+    VIXEN_LOG_INFO(logger, "Message 2");
 
     std::string logsBefore = logger->ExtractLogs();
     EXPECT_NE(logsBefore.find("Message 1"), std::string::npos);
@@ -146,10 +148,10 @@ TEST_F(LoggerTest, RemoveChildLogger) {
 }
 
 TEST_F(LoggerTest, ExtractLogsIncludesChildren) {
-    logger->Info("Parent message");
+    VIXEN_LOG_INFO(logger, "Parent message");
 
     auto childLogger = std::make_shared<Logger>("Child", true);
-    childLogger->Info("Child message");
+    VIXEN_LOG_INFO(childLogger, "Child message");
     logger->AddChild(childLogger);
 
     std::string logs = logger->ExtractLogs();
@@ -159,10 +161,10 @@ TEST_F(LoggerTest, ExtractLogsIncludesChildren) {
 }
 
 TEST_F(LoggerTest, ClearAllClearsChildrenToo) {
-    logger->Info("Parent message");
+    VIXEN_LOG_INFO(logger, "Parent message");
 
     auto childLogger = std::make_shared<Logger>("Child", true);
-    childLogger->Info("Child message");
+    VIXEN_LOG_INFO(childLogger, "Child message");
     logger->AddChild(childLogger);
 
     logger->ClearAll();
@@ -186,7 +188,7 @@ TEST_F(LoggerTest, ClearChildrenRemovesReferences) {
     EXPECT_EQ(logger->GetChildren().size(), 0);
 
     // Children themselves should still have their logs
-    child1->Info("Test");
+    VIXEN_LOG_INFO(child1, "Test");
     std::string childLogs = child1->ExtractLogs();
     EXPECT_NE(childLogs.find("Test"), std::string::npos);
 }
@@ -222,13 +224,13 @@ TEST_F(LoggerTest, AllLogLevelsWork) {
 // ============================================================================
 
 TEST_F(LoggerTest, EmptyMessageLogging) {
-    logger->Info("");
+    VIXEN_LOG_INFO(logger, "");
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("INFO"), std::string::npos);
 }
 
 TEST_F(LoggerTest, MultilineMessageLogging) {
-    logger->Info("Line 1\nLine 2\nLine 3");
+    VIXEN_LOG_INFO(logger, "Line 1\nLine 2\nLine 3");
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find("Line 1"), std::string::npos);
     EXPECT_NE(logs.find("Line 2"), std::string::npos);
@@ -237,7 +239,7 @@ TEST_F(LoggerTest, MultilineMessageLogging) {
 
 TEST_F(LoggerTest, LongMessageLogging) {
     std::string longMessage(1000, 'X');
-    logger->Info(longMessage);
+    VIXEN_LOG_INFO(logger, longMessage);
     std::string logs = logger->ExtractLogs();
     EXPECT_NE(logs.find(longMessage), std::string::npos);
 }
@@ -305,6 +307,28 @@ TEST_F(LoggerGlobalStateTest, GlobalTerminalOutputFalseRestoresGating) {
     std::string output = testing::internal::GetCapturedStdout();
     EXPECT_EQ(output.find("should stay hidden"), std::string::npos);
 }
+
+#else
+
+TEST(LoggerCompileOff, LogArgumentsAreNotEvaluated) {
+    int receiverEvaluations = 0;
+    int messageEvaluations = 0;
+
+    VIXEN_LOG_INFO((++receiverEvaluations, nullptr), ++messageEvaluations);
+    VIXEN_LOG_ERROR((++receiverEvaluations, nullptr), ++messageEvaluations);
+
+    EXPECT_EQ(receiverEvaluations, 0);
+    EXPECT_EQ(messageEvaluations, 0);
+}
+
+TEST(LoggerCompileOff, DeliberatelyBrokenExpressionIsErased) {
+    // This name is intentionally undefined. The OFF macro must erase the argument before
+    // parsing, proving that disabled logging does not impose a compile-time dependency.
+    VIXEN_LOG_DEBUG(nullptr, DeliberatelyUndefinedLoggingExpression::value);
+    SUCCEED();
+}
+
+#endif
 
 int main(int argc, char** argv) {
     ::testing::InitGoogleTest(&argc, argv);

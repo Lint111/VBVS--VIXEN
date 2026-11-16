@@ -14,24 +14,24 @@ GPUPerformanceLogger::GPUPerformanceLogger(const std::string& name, std::shared_
         querySlot_ = queryManager_->AllocateQuerySlot(name + "_GPUPerf");
 
         if (querySlot_ == GPUQueryManager::INVALID_SLOT) {
-            Error("No free GPU query slot for '" + name + "' (" + std::to_string(queryManager_->GetAllocatedSlotCount()) +
-                  " of " + std::to_string(queryManager_->GetMaxSlotCount()) +
-                  " in use): this pass's GPU timing is disabled and its perf column has no data; "
-                  "raise maxQueryConsumers in DeviceNode.cpp");
+            VIXEN_LOG_ERROR(this, "No free GPU query slot for '" + name + "' (" + std::to_string(queryManager_->GetAllocatedSlotCount()) +
+                             " of " + std::to_string(queryManager_->GetMaxSlotCount()) +
+                             " in use): this pass's GPU timing is disabled and its perf column has no data; "
+                             "raise maxQueryConsumers in DeviceNode.cpp");
         } else {
             frameDispatchInfo_.resize(queryManager_->GetFrameCount());
 
             if (queryManager_->IsTimestampSupported()) {
-                Info("GPU timestamp queries enabled (period: " +
-                     std::to_string(queryManager_->GetTimestampPeriod()) + " ns/tick, " +
-                     std::to_string(queryManager_->GetFrameCount()) + " frames-in-flight, slot " +
-                     std::to_string(querySlot_) + ")");
+                VIXEN_LOG_INFO(this, "GPU timestamp queries enabled (period: " +
+                                std::to_string(queryManager_->GetTimestampPeriod()) + " ns/tick, " +
+                                std::to_string(queryManager_->GetFrameCount()) + " frames-in-flight, slot " +
+                                std::to_string(querySlot_) + ")");
             } else {
-                Warning("GPU timestamp queries NOT supported on this device");
+                VIXEN_LOG_WARNING(this, "GPU timestamp queries NOT supported on this device");
             }
         }
     } else {
-        Warning("No GPUQueryManager provided - GPU timing disabled");
+        VIXEN_LOG_WARNING(this, "No GPUQueryManager provided - GPU timing disabled");
     }
 }
 
@@ -127,10 +127,10 @@ void GPUPerformanceLogger::CollectResults(uint32_t frameIndex) {
     ++frameCounter_;
     if (logFrequency_ > 0 && (frameCounter_ % logFrequency_) == 0) {
         std::string summary = GetPerformanceSummary();
-        Info(summary);
+        VIXEN_LOG_INFO(this, summary);
 
         if (printToTerminal_) {
-            Info("[GPU Perf] " + summary);
+            VIXEN_LOG_INFO(this, "[GPU Perf] " + summary);
         }
     }
 #endif
@@ -214,7 +214,7 @@ void GPUPerformanceLogger::RegisterBufferAllocation(const std::string& name, VkD
     oss << "Buffer '" << name << "' allocated: "
         << std::fixed << std::setprecision(2)
         << (static_cast<float>(sizeBytes) / 1024.0f) << " KB";
-    Debug(oss.str());
+    VIXEN_LOG_DEBUG(this, oss.str());
 }
 
 void GPUPerformanceLogger::UnregisterBufferAllocation(const std::string& name) {
@@ -222,7 +222,7 @@ void GPUPerformanceLogger::UnregisterBufferAllocation(const std::string& name) {
     if (it != bufferAllocations_.end()) {
         totalTrackedMemory_ -= it->second;
         bufferAllocations_.erase(it);
-        Debug("Buffer '" + name + "' deallocated");
+        VIXEN_LOG_DEBUG(this, "Buffer '" + name + "' deallocated");
     }
 }
 

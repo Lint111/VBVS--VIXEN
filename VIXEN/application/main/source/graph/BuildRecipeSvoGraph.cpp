@@ -159,7 +159,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
         // pixels (childScale^2 = 2^-20 of the body) -- narrow near-clip accordingly
         // (was 0.01wu for the Task-19-era override-based schedule).
         camera->SetParameter(CameraNodeConfig::PARAM_NEAR_PLANE, 0.0001f);
-        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_M8_FLIGHT_DEMO: near-clip plane "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_M8_FLIGHT_DEMO: near-clip plane "
                           "narrowed to 1e-4wu (M8 Task 23: true-2^-10 hop1 fires below "
                           "~7.3e-3wu and T2 needs a ~2e-4wu approach to be attributable)");
     }
@@ -192,7 +192,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Y, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, 236.0f);  // matches the at-rest Z=300 distance
-        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_ZOOM_DEMO: orbitCenter set to demo body's "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_ZOOM_DEMO: orbitCenter set to demo body's "
                           "world center (64,64,64) so the scripted zoom actually orbits the body");
     }
     // Tiered-ESVO Inc3 M4: the SAME orbitCenter gotcha applies to the Earth-scale zoom demo
@@ -208,7 +208,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Y, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, 236.0f);
-        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_EARTH_ZOOM_DEMO: orbitCenter set to demo "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_EARTH_ZOOM_DEMO: orbitCenter set to demo "
                           "body's world center (64,64,64) so the scripted Earth-scale zoom "
                           "actually orbits the body");
     }
@@ -228,7 +228,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             if (!(obsDistance > 0.0f)) obsDistance = 40.0f;
         }
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, obsDistance);
-        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: orbitCenter set to "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: orbitCenter set to "
                           "demo body's world center (64,64,64), orbitDistance=" + std::to_string(obsDistance));
     }
     // Tiered-ESVO Inc3 M8 Task 17: SAME orbitCenter gotcha applies to the true Earth-scale
@@ -250,10 +250,10 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Y, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, 236.0f);
-        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: orbitCenter set to demo "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: orbitCenter set to demo "
                           "body's world center (64,64,64) so the scripted zoom actually orbits the body");
     } else if (envFlagEnabled("VIXEN_TIER_M8_FLIGHT_DEMO")) {
-        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_M8_FLIGHT_DEMO: skipping orbit-param "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_M8_FLIGHT_DEMO: skipping orbit-param "
                           "wiring -- camera stays in FIXED mode so the Task 19 scripted "
                           "SetPositionForTest flight path is authoritative, not overridden by "
                           "an orbit-mode recompute every frame");
@@ -276,7 +276,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, 118.0f);  // near kOrbitDistanceMax
         camera->SetParameter(CameraNodeConfig::PARAM_PITCH, 0.9f);  // ~51 degrees, looking down at the grid
-        mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: orbitCenter set to "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: orbitCenter set to "
                           "(64,64,64), orbitDistance=118 (near the 120 cap), pitch=0.9rad -- frames "
                           "the grid's near region from above; the full grid may extend beyond frame "
                           "at high N, which the live-run gate accounts for");
@@ -287,7 +287,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, 64.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, 110.0f);
         camera->SetParameter(CameraNodeConfig::PARAM_FOV, 45.0f);
-        mainLogger->Info("[BuildRenderGraph] VIXEN_STARLIGHT_DEMO: framed star and three orbiting bodies");
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_STARLIGHT_DEMO: framed star and three orbiting bodies");
     }
     // Sampled Lighting Cornell Box Demo M1: shared camera preset (ONE source, both
     // VIXEN_DDGI_CORNELL_BAKED_DEMO and M2's VIXEN_DDGI_CORNELL_VIRTUAL_DEMO read the SAME
@@ -317,7 +317,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, kCameraOrbitCenter.z);
         camera->SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, kCameraOrbitDistance);
         camera->SetParameter(CameraNodeConfig::PARAM_FOV, kCameraFovDegrees);
-        mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_*_DEMO: orbitCenter set to shared "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_*_DEMO: orbitCenter set to shared "
                           "Cornell box center, framed straight into the open +Z face");
     }
     camera->SetParameter(CameraNodeConfig::PARAM_GRID_RESOLUTION, 128u);
@@ -364,7 +364,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // test_tier_crossing_construction.cpp/test_tier_ref_table.cpp/test_mip_
             // sample_bake.cpp all rely on) -- FindFirstLeaf below locates the first
             // one deterministically instead of guessing an index.
-            mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: building hand-authored two-tree tier-crossing scene");
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: building hand-authored two-tree tier-crossing scene");
 
             constexpr int   kN          = 16;
             constexpr float kR          = 6.0f;
@@ -419,9 +419,9 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                             }
                         }
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: child channelPool SEM_COLOR overwritten to solid magenta (1,0,1)");
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: child channelPool SEM_COLOR overwritten to solid magenta (1,0,1)");
                 } else {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: child has no SEM_COLOR channel — color override skipped");
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: child has no SEM_COLOR channel — color override skipped");
                 }
             }
 
@@ -519,7 +519,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (!(childScale > 0.0f)) {
                         childScale = 0.25f;  // guard against a garbage/zero env value
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CROSSING_SCALE_DEMO: childScale="
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_SCALE_DEMO: childScale="
                                   + std::to_string(childScale));
                 }
 
@@ -605,7 +605,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     bodyScene->SetRecipePool(std::move(cat));
                     if (forceNonResident) {
                         bodyScene->RequestBrickResidency(false);
-                        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CROSSING_NONRESIDENT/VIXEN_TIER_ZOOM_DEMO: "
+                        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_NONRESIDENT/VIXEN_TIER_ZOOM_DEMO: "
                                           "RequestBrickResidency(false) -- both octrees mip-only at start");
                     } else {
                         // Lazy-Procedural-Delta-Baseline Inc0 M2 Task 4 demo-knob audit: both
@@ -617,7 +617,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                         // plain VIXEN_TIER_CROSSING_DEMO (no _NONRESIDENT/_ZOOM_DEMO) keeps its
                         // pre-M2 boot behavior byte-for-byte.
                         bodyScene->RequestBrickResidency(true);
-                        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: "
+                        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: "
                                           "RequestBrickResidency(true) -- pinned eager (M2 demo-knob audit)");
                     }
 
@@ -649,12 +649,12 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     inst.material.recipeId     = 0u;
 
                     bodyScene->SetInstances({inst});
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: parent leaf ("
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: parent leaf ("
                                   + std::to_string(markParentDescIdx) + "," + std::to_string(markOctant)
                                   + ") marked tier-crossing -> child octree 1");
                 }
             } else {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: no leaf found in parent octree — demo scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_DEMO: no leaf found in parent octree — demo scene not built");
             }
         } else if (const char* uberDemoEnv = std::getenv("VIXEN_PROCEDURAL_UBER_DEMO")) {
             // VIXEN_PROCEDURAL_UBER_DEMO — Lazy-Procedural-Delta-Baseline Inc0 M5 Task 12 zero-bake
@@ -672,7 +672,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             constexpr int kMaxUberN = 2000;
             const int requestedN = std::atoi(uberDemoEnv);
             const int n = std::clamp(requestedN <= 0 ? 3 : requestedN, 1, kMaxUberN);
-            mainLogger->Info("[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: registering " +
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: registering " +
                              std::to_string(n) + " zero-bake procedural recipes");
 
             // Recipe programs must grow STRUCTURALLY distinct with N (not N clones of the same
@@ -795,7 +795,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 auto regResult = RegisterProceduralRecipe(recipeId, entry);
                 if (regResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: "
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: "
                                      "RegisterProceduralRecipe(" + std::to_string(recipeId) +
                                      ") failed, code " + std::to_string(static_cast<int>(regResult)));
                     continue;
@@ -856,7 +856,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 auto rpRegResult = RegisterProceduralRecipe(readParamRecipeId, rpEntry);
                 if (rpRegResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: "
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: "
                                      "RegisterProceduralRecipe(ReadParam demo, " +
                                      std::to_string(readParamRecipeId) + ") failed, code " +
                                      std::to_string(static_cast<int>(rpRegResult)));
@@ -869,7 +869,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     rpInst.material.recipeId     = readParamRecipeId;
                     rpInst.material.recipeParams[0] = 0.0f;  // PreTick's sweep overwrites this every frame
                     uberBodies.push_back(rpInst);
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: registered "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: registered "
                                      "ReadParam demo body recipeId=" + std::to_string(readParamRecipeId) +
                                      " baseRadius=" + std::to_string(kReadParamDemoBaseRadius));
                 }
@@ -877,7 +877,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(uberBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: seeded " +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: seeded " +
                                  std::to_string(n) + " zero-bake procedural body instances "
                                  "(0 BakeSdfWorld/BuildSdfBodyOctree calls for these bodies)");
             }
@@ -942,7 +942,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 auto regResult = RegisterProceduralRecipe(recipeId, entry);
                 if (regResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_RECIPE_HOT_COLD_DEMO: "
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_HOT_COLD_DEMO: "
                                      "RegisterProceduralRecipe(" + std::to_string(recipeId) +
                                      ") failed, code " + std::to_string(static_cast<int>(regResult)));
                     return;
@@ -972,7 +972,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(hotColdBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_HOT_COLD_DEMO: seeded " +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_HOT_COLD_DEMO: seeded " +
                                  std::to_string(totalInstances) + " instances across " +
                                  std::to_string(kHotRecipeCount) + " hot recipes (" +
                                  std::to_string(kInstancesPerHot) + " instances each) + " +
@@ -1052,13 +1052,13 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // it would only add instance COUNT, which is not what this milestone is measuring.
             const int diversityInstantiated = std::min(diversityN, 192);
             if (diversityInstantiated < diversityN) {
-                mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: "
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: "
                                  "requested N=" + std::to_string(diversityN) + " exceeds the "
                                  "192-instance tier-0 ceiling -- registering " +
                                  std::to_string(diversityN) + " distinct recipe programs but "
                                  "instantiating only the first " + std::to_string(diversityInstantiated));
             }
-            mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: registering " +
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: registering " +
                              std::to_string(diversityN) + " diverse ReadParamFloat3/DeclarePosition "
                              "recipes, instantiating " + std::to_string(diversityInstantiated));
 
@@ -1240,7 +1240,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 auto regResult = RegisterProceduralRecipe(recipeId, entry);
                 if (regResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: "
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: "
                                      "RegisterProceduralRecipe(" + std::to_string(recipeId) +
                                      ") failed, code " + std::to_string(static_cast<int>(regResult)));
                     continue;
@@ -1270,7 +1270,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(diversityBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: registered " +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: registered " +
                                  std::to_string(registeredCount) + "/" + std::to_string(diversityN) +
                                  " distinct recipe programs, seeded " +
                                  std::to_string(diversityInstantiated) + " body instances on a " +
@@ -1288,7 +1288,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // T1: solid green; T2: solid cyan) make each hop's contribution visually
             // attributable in a capture, matching Inc2 M3's own "distinct color per tier"
             // discipline (this milestone's own plan §M3 gate requirement).
-            mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: building hand-authored three-tree chained tier-crossing scene");
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: building hand-authored three-tree chained tier-crossing scene");
 
             constexpr int   kN          = 16;
             constexpr int   kBrickDepth = 3;
@@ -1317,7 +1317,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             auto overrideColor = [&](Vixen::SVO::SerializedOctree& ser, glm::vec3 rgb, const char* label) {
                 const uint32_t colorBase = ser.channelBaseFloats(Vixen::SVO::SEM_COLOR);
                 if (colorBase == 0xFFFFFFFFu) {
-                    mainLogger->Error(std::string("[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: ") + label
+                    VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: ") + label
                                       + " has no SEM_COLOR channel — color override skipped");
                     return;
                 }
@@ -1459,13 +1459,13 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     inst.material.recipeId     = 0u;
 
                     bodyScene->SetInstances({inst});
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: T0 leaf ("
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: T0 leaf ("
                                   + std::to_string(t0MarkDescIdx) + "," + std::to_string(t0MarkOctant)
                                   + ") -> T1 octree1; T1 leaf (" + std::to_string(t1MarkDescIdx) + ","
                                   + std::to_string(t1MarkOctant) + ") -> T2 octree2");
                 }
             } else {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CHAIN_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
             }
         } else if (envFlagEnabled("VIXEN_TIER_EARTH_DEMO")) {
             // Tiered-ESVO Inc3 M4 Task 6 (the epic gate): the SAME T0->T1->T2 chained
@@ -1491,7 +1491,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             //     estimate in the design doc, not a load-bearing exact figure; the
             //     precise, verifiable claim is the 2^-20 total ratio and the concrete
             //     per-tier meter figures above).
-            mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: building Earth-scale "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: building Earth-scale "
                               "(childScale=2^-10/hop) three-tree chained tier-crossing scene");
 
             constexpr int   kN          = 16;
@@ -1522,7 +1522,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             auto overrideColor = [&](Vixen::SVO::SerializedOctree& ser, glm::vec3 rgb, const char* label) {
                 const uint32_t colorBase = ser.channelBaseFloats(Vixen::SVO::SEM_COLOR);
                 if (colorBase == 0xFFFFFFFFu) {
-                    mainLogger->Error(std::string("[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: ") + label
+                    VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: ") + label
                                       + " has no SEM_COLOR channel — color override skipped");
                     return;
                 }
@@ -1716,7 +1716,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     bodyScene->SetRecipePool(std::move(cat));
                     if (envFlagEnabled("VIXEN_TIER_EARTH_ZOOM_DEMO")) {
                         bodyScene->RequestBrickResidency(false);
-                        mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_EARTH_ZOOM_DEMO: "
+                        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_EARTH_ZOOM_DEMO: "
                                           "RequestBrickResidency(false) -- all octrees mip-only at start");
                     }
 
@@ -1732,13 +1732,13 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     inst.material.recipeId     = 0u;
 
                     bodyScene->SetInstances({inst});
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: T0 leaf ("
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: T0 leaf ("
                                   + std::to_string(t0MarkDescIdx) + "," + std::to_string(t0MarkOctant)
                                   + ") -> T1 octree1 (childScale=2^-10); T1 leaf (" + std::to_string(t1MarkDescIdx) + ","
                                   + std::to_string(t1MarkOctant) + ") -> T2 octree2 (childScale=2^-10)");
                 }
             } else {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_TIER_EARTH_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
             }
         } else if (envFlagEnabled("VIXEN_TIER_OBSERVABLE_DEMO")) {
             // Tiered-ESVO Inc3 M7 Task 13: the SAME T0->T1->T2 chained construction as
@@ -1788,7 +1788,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // own off-axis angle is under 1.1 deg (bisection-verified below), an order
             // of magnitude inside the 22.5-deg half-cone, not merely "reachable" but
             // solidly centered.
-            mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: building "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: building "
                               "reconstructed three-tree chained tier-crossing scene "
                               "(R=0.1, childScale=0.25/hop -- both crossings observable "
                               "on the default view axis)");
@@ -1826,7 +1826,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             auto overrideColorObs = [&](Vixen::SVO::SerializedOctree& ser, glm::vec3 rgb, const char* label) {
                 const uint32_t colorBase = ser.channelBaseFloats(Vixen::SVO::SEM_COLOR);
                 if (colorBase == 0xFFFFFFFFu) {
-                    mainLogger->Error(std::string("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: ") + label
+                    VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: ") + label
                                       + " has no SEM_COLOR channel — color override skipped");
                     return;
                 }
@@ -1955,7 +1955,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (const Vixen::SVO::Octree* octFar = obsFarBody.octree->getOctree()) {
                         Vixen::SVO::BakeAndAttachMipPool(*octFar, obsFarSer);
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_FAR_SIBLING: "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_FAR_SIBLING: "
                                       "baked large non-tiered sibling body (radius=" + std::to_string(kFarRadius)
                                       + ", kN=" + std::to_string(kFarN) + ", band=" + std::to_string(kFarBand) + ")");
                 }
@@ -1986,7 +1986,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (const Vixen::SVO::Octree* octNear = obsNearBody.octree->getOctree()) {
                         Vixen::SVO::BakeAndAttachMipPool(*octNear, obsNearSer);
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_NEAR_SIBLING: "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_NEAR_SIBLING: "
                                       "baked small non-tiered sibling body (radius=" + std::to_string(kNearRadius)
                                       + ", kN=" + std::to_string(kNearN) + ", band=" + std::to_string(kNearBand) + ")");
                 }
@@ -2086,7 +2086,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (const Vixen::SVO::Octree* octStruct = obsStructBody.octree->getOctree()) {
                         Vixen::SVO::BakeAndAttachMipPool(*octStruct, obsStructSer);
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_STRUCTURE: "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_STRUCTURE: "
                                       "baked slab+tower structure body (kN=" + std::to_string(kStructN)
                                       + ", band=" + std::to_string(kStructBand) + ")");
                 }
@@ -2219,14 +2219,14 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                         obsInstances.push_back(obsStructInst);
                     }
                     bodyScene->SetInstances(std::move(obsInstances));
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: T0 leaf ("
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: T0 leaf ("
                                   + std::to_string(obsT0MarkDescIdx) + "," + std::to_string(obsT0MarkOctant)
                                   + ") -> T1 octree1 (childScale=0.25); T1 leaf (" + std::to_string(obsT1MarkDescIdx) + ","
                                   + std::to_string(obsT1MarkOctant) + ") -> T2 octree2 (childScale=0.25); "
                                   "predicted hop0~=79.58wu, hop1~=19.89wu, both <1.1deg off-axis");
                 }
             } else {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_TIER_OBSERVABLE_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
             }
         } else if (envFlagEnabled("VIXEN_RESTIR_GATE_DEMO")) {
             // Sampled Lighting Inc3 M4 live gate: the equal-error-vs-brute-force check the
@@ -2239,7 +2239,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // BodyOctreeSceneNode for the live render. VulkanGraphApplication::Update's own
             // VIXEN_RESTIR_GATE_DEMO tick hook (below) reads back reservoirRecordsA/B after
             // enough frames for temporal convergence and logs the numeric comparison.
-            mainLogger->Info("[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: building the M3 emissive gate scene "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: building the M3 emissive gate scene "
                               "for the ReSTIR equal-error-vs-brute-force live gate");
 
             constexpr int   kN      = 32;
@@ -2315,7 +2315,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 // (recomputed pHat vs the shader's own targetPdf, for the SAME chosen node, varied
                 // 28x-71x across different pixels/nodes -- the signature of a geometric mismatch,
                 // not a uniform scale bug). Per-pixel evaluation removes that assumption entirely.
-                mainLogger->Info("[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: cut=" + std::to_string(cut.size()) + " nodes");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: cut=" + std::to_string(cut.size()) + " nodes");
 
                 // Stash the world-transformed cut where VulkanGraphApplication::Update's tick hook
                 // can read it for its own per-pixel brute-force recomputation (a plain static --
@@ -2325,7 +2325,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 static std::vector<Vixen::SVO::LightTreeNode> worldCutStash = worldCut;
                 g_restirGateWorldCut = &worldCutStash;
             } else {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: body octree is null -- gate scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: body octree is null -- gate scene not built");
             }
 
             std::vector<const Vixen::SVO::SdfBodyOctree*> octreesForCat = {&body};
@@ -2345,7 +2345,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 inst.material.providerKind = 0u;  // PROVIDER_STORED
                 inst.material.recipeId     = 0u;
                 bodyScene->SetInstances({inst});
-                mainLogger->Info("[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: seeded 1 Stored-SDF body instance");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RESTIR_GATE_DEMO: seeded 1 Stored-SDF body instance");
             }
         } else if (envFlagEnabled("VIXEN_TIER_M8_EARTH_DEMO")) {
             // Tiered-ESVO Inc3 M8 Task 17: the TRUE Earth-scale (childScale=2^-10 at BOTH
@@ -2399,7 +2399,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // needed or wanted for this demo any more (the historical derivation above is
             // kept for the record; VIXEN_TIER_CROSSING_LOD_COEF_OVERRIDE remains a generic
             // debugging/ablation knob only).
-            mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: building TRUE "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: building TRUE "
                               "Earth-scale (childScale=2^-10/hop) three-tree chained "
                               "tier-crossing scene -- M8 Task 23 gate: crossing fires by "
                               "camera-to-child distance at the REAL raySizeCoef (no override)");
@@ -2428,7 +2428,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             auto overrideColorM8 = [&](Vixen::SVO::SerializedOctree& ser, glm::vec3 rgb, const char* label) {
                 const uint32_t colorBase = ser.channelBaseFloats(Vixen::SVO::SEM_COLOR);
                 if (colorBase == 0xFFFFFFFFu) {
-                    mainLogger->Error(std::string("[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: ") + label
+                    VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: ") + label
                                       + " has no SEM_COLOR channel — color override skipped");
                     return;
                 }
@@ -2623,7 +2623,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     m8EarthHop1OctantWorld_ = instWorldPos
                         + (m8T1AnchorInT0Local - glm::vec3(1.0f)) * kCubeWorldEdge;
 
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: T0 leaf ("
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: T0 leaf ("
                                   + std::to_string(m8T0MarkDescIdx) + "," + std::to_string(m8T0MarkOctant)
                                   + ") -> T1 octree1 (childScale=2^-10); T1 leaf (" + std::to_string(m8T1MarkDescIdx) + ","
                                   + std::to_string(m8T1MarkOctant) + ") -> T2 octree2 (childScale=2^-10); "
@@ -2637,7 +2637,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                                   + std::to_string(m8EarthHop1OctantWorld_.z) + ")");
                 }
             } else {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_TIER_M8_EARTH_DEMO: no camera-facing leaf found in T0 or T1 — demo scene not built");
             }
         } else if (envFlagEnabled("VIXEN_SHADOW_DEMO")) {
             // VIXEN_SHADOW_DEMO — Sampled Lighting Inc1 M4 live gate: two Procedural
@@ -2700,7 +2700,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             };
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(shadowBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_SHADOW_DEMO: seeded target+occluder+litControl body instances");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_SHADOW_DEMO: seeded target+occluder+litControl body instances");
             }
         } else if (envFlagEnabled("VIXEN_STARLIGHT_DEMO")) {
             // T-1139 witness scene: the emissive procedural sphere also authors
@@ -2747,7 +2747,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(starBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_STARLIGHT_DEMO: seeded one emissive star and three bodies");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_STARLIGHT_DEMO: seeded one emissive star and three bodies");
             }
             if (auto* lighting = static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))) {
                 Vixen::App::SetSceneLightsLayer(*lighting, LookLightSet::From({starLight}, 0.04f, {1.5f}));
@@ -2776,7 +2776,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // only, SetRecipePool + SetInstances. 8 bodies here (5 walls + 1 light + 2 objects)
             // vs. the leak-gate scene's 2 — same mechanism, more bodies.
             using namespace Vixen::App::CornellBox;
-            mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: building the Cornell "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: building the Cornell "
                               "box GI reference scene (baked/octree variant)");
 
             constexpr float kBand = 2.0f;
@@ -2981,11 +2981,11 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             std::optional<Vixen::SVO::BakeArtifactBundle> cachedBundle =
                 Vixen::SVO::LoadBakeArtifact(bakeArtifactKey);
             if (cachedBundle.has_value()) {
-                mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
                                   "cache HIT (key=" + bakeArtifactKey + ") -- skipping bake+concat+"
                                   "light-tree-cut, loading from disk");
             } else {
-                mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
                                   "cache MISS (key=" + bakeArtifactKey + ") -- baking fresh");
             }
 
@@ -3064,7 +3064,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
             const Vixen::SVO::Octree* lightOct = lightBody.octree->getOctree();
             if (lightOct == nullptr) {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: light body octree is null -- scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: light body octree is null -- scene not built");
                 bakeOk = false;  // skip the occupancy/instance-seeding tail below, same as the pre-M7 control flow
             } else {
                 // Baked-Perf M7 Task 7.2 (audit F5): the light body used to be serialized
@@ -3107,7 +3107,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 if (auto* lightTreeInst = static_cast<LightTreeBufferNode*>(renderGraph->GetInstance(lightTreeBufferNode))) {
                     lightTreeInst->SetLightTreeCut(worldCut);
                 }
-                mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: light-tree cut=" +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: light-tree cut=" +
                                   std::to_string(cut.size()) + " nodes");
 
                 std::vector<const Vixen::SVO::SdfBodyOctree*> octreesForCat = {
@@ -3150,7 +3150,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 const float overallDedupRatio = totalDedupedBricks > 0
                     ? static_cast<float>(totalOriginalBricks) / static_cast<float>(totalDedupedBricks)
                     : 1.0f;
-                mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: brick dedup -- "
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: brick dedup -- "
                                   "originalBricks=" + std::to_string(totalOriginalBricks) +
                                   " dedupedBricks=" + std::to_string(totalDedupedBricks) +
                                   " ratio=" + std::to_string(overallDedupRatio));
@@ -3165,10 +3165,10 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 bundleToStore.cat = cat;              // copy -- `cat` is still needed below (SetRecipePool moves it later)
                 bundleToStore.lightTreeCut = worldCut; // copy -- `worldCut` is still needed below (SetLightTreeCut reads it)
                 if (Vixen::SVO::StoreBakeArtifact(bakeArtifactKey, bundleToStore)) {
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
                                       "cache STORE ok (key=" + bakeArtifactKey + ")");
                 } else {
-                    mainLogger->Warning("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
+                    VIXEN_LOG_WARNING(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: bake-artifact "
                                           "cache STORE failed (key=" + bakeArtifactKey + ") -- next boot will bake fresh again");
                 }
                 }  // else (bake MISS)
@@ -3210,7 +3210,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                             ? static_cast<double>(occupiedBricks) / static_cast<double>(boundingVolumeBricks) : 0.0;
                         const double voxelFillRatio = voxelsInOccupiedBricks > 0
                             ? static_cast<double>(occupiedVoxels) / static_cast<double>(voxelsInOccupiedBricks) : 0.0;
-                        mainLogger->Info("[CornellDiag] occupancy body=" + std::string(kBodyNames[k]) +
+                        VIXEN_LOG_INFO(mainLogger, "[CornellDiag] occupancy body=" + std::string(kBodyNames[k]) +
                                           " occupiedBricks=" + std::to_string(occupiedBricks) +
                                           " boundingVolumeBricks=" + std::to_string(boundingVolumeBricks) +
                                           " brickOccupancyRatio=" + std::to_string(brickOccupancyRatio) +
@@ -3240,7 +3240,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (occFile) {
                         occFile << occJson.str();
                     } else {
-                        mainLogger->Warning("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: "
+                        VIXEN_LOG_WARNING(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: "
                                               "could not write occupancy JSON to " + occPath);
                     }
                 }
@@ -3299,7 +3299,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     //      exactly like VIXEN_TIER_ZOOM_DEMO's own scripted residency ownership.
                     bodyScene->RequestBrickResidency(true);
                     bodyScene->SetInstances(std::move(instances));
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: seeded 8 body "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: seeded 8 body "
                                       "instances (5 walls + 1 ceiling light + 2 objects)");
                 }
             }
@@ -3320,7 +3320,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 #else
             setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
 #endif
-            mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: force-enabled "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: force-enabled "
                               "VIXEN_PROBE_GRID_CONFIG_ENABLED=1 (probe grid must be on for this "
                               "demo's own point -- visible bounce lighting -- to be visible at all)");
         } else if (envFlagEnabled("VIXEN_DDGI_CORNELL_VIRTUAL_DEMO")) {
@@ -3373,7 +3373,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             //       virtual variant" gate wording) -- it is called out explicitly in both the
             //       log line and the Progress Log so this distinction is never silently assumed.
             using namespace Vixen::App::CornellBox;
-            mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: building the Cornell "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: building the Cornell "
                               "box GI reference scene (virtual/zero-bake variant)");
 
             using Vixen::SVO::Recipe::SdfInstruction;
@@ -3415,7 +3415,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 auto regResult = RegisterProceduralRecipe(recipeId, entry);
                 if (regResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                    mainLogger->Error(std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: "
+                    VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: "
                                      "RegisterProceduralRecipe(") + b.name + ") failed, code " +
                                      std::to_string(static_cast<int>(regResult)));
                     allRegistered = false;
@@ -3441,7 +3441,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(virtualBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: seeded " +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: seeded " +
                                   std::to_string(worldBodies.size()) + " zero-bake procedural body "
                                   "instances (5 walls + 1 ceiling light + 2 objects), allRegistered=" +
                                   (allRegistered ? std::string("true") : std::string("false")));
@@ -3471,7 +3471,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 const Vixen::SVO::Octree* lightOct = lightBody.octree->getOctree();
                 if (lightOct == nullptr) {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: light-tree "
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: light-tree "
                                        "side-bake octree is null -- no bounce lighting from the ceiling light");
                 } else {
                     Vixen::SVO::SerializedOctree lightSer = Vixen::SVO::SerializeSdf(lightBody);
@@ -3506,7 +3506,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (auto* lightTreeInst = static_cast<LightTreeBufferNode*>(renderGraph->GetInstance(lightTreeBufferNode))) {
                         lightTreeInst->SetLightTreeCut(worldCut);
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: light-tree "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: light-tree "
                                       "side-bake cut=" + std::to_string(cut.size()) + " nodes (side bake "
                                       "count=" + std::to_string(g_cornellVirtualLightTreeSideBakeCount) +
                                       ", NOT counted against the zero-bake render-path proof)");
@@ -3519,7 +3519,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 #else
             setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
 #endif
-            mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: force-enabled "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: force-enabled "
                               "VIXEN_PROBE_GRID_CONFIG_ENABLED=1 (probe grid must be on for this "
                               "demo's own point -- visible bounce lighting -- to be visible at all)");
         } else if (envFlagEnabled("VIXEN_DDGI_CORNELL_HYBRID_DEMO")) {
@@ -3541,7 +3541,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // ONLY visual difference from the virtual/baked baselines.
             using namespace Vixen::App::CornellBox;
             using Vixen::SVO::Recipe::SdfInstruction;
-            mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: building the Cornell "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: building the Cornell "
                               "box GI reference scene (hybrid variant: rightWall PROVIDER_STORED with "
                               "a baked hole, other 7 bodies PROVIDER_PROCEDURAL)");
 
@@ -3637,7 +3637,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
             const Vixen::SVO::Octree* holedWallOct = holedWallBody.octree->getOctree();
             if (holedWallOct == nullptr) {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: holed rightWall "
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: holed rightWall "
                                    "octree is null -- scene not built");
             } else {
                 std::vector<const Vixen::SVO::SdfBodyOctree*> octreesForCat = { &holedWallBody };
@@ -3671,7 +3671,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                             entry.boundRadius = b.boundRadius;
                             auto regResult = RegisterProceduralRecipe(recipeId, entry);
                             if (regResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                                mainLogger->Error(std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: "
+                                VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: "
                                                  "RegisterProceduralRecipe(") + b.name + ") failed, code " +
                                                  std::to_string(static_cast<int>(regResult)));
                                 allRegistered = false;
@@ -3684,7 +3684,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                         instances.push_back(inst);
                     }
                     bodyScene->SetInstances(std::move(instances));
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: seeded 8 body "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: seeded 8 body "
                                       "instances (rightWall PROVIDER_STORED w/ hole, 7 PROVIDER_PROCEDURAL), "
                                       "allRegistered=" + (allRegistered ? std::string("true") : std::string("false")));
                 }
@@ -3708,7 +3708,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 const Vixen::SVO::Octree* lightOct = lightBody.octree->getOctree();
                 if (lightOct == nullptr) {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: light-tree "
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: light-tree "
                                        "side-bake octree is null -- no bounce lighting from the ceiling light");
                 } else {
                     Vixen::SVO::SerializedOctree lightSer = Vixen::SVO::SerializeSdf(lightBody);
@@ -3735,7 +3735,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (auto* lightTreeInst = static_cast<LightTreeBufferNode*>(renderGraph->GetInstance(lightTreeBufferNode))) {
                         lightTreeInst->SetLightTreeCut(worldCut);
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: light-tree "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: light-tree "
                                       "side-bake cut=" + std::to_string(cut.size()) + " nodes");
                 }
             }
@@ -3745,7 +3745,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 #else
             setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
 #endif
-            mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: force-enabled "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: force-enabled "
                               "VIXEN_PROBE_GRID_CONFIG_ENABLED=1");
         } else if (envFlagEnabled("VIXEN_DDGI_CORNELL_MIXED_DEMO")) {
             // Sampled Lighting — Cornell Box GI Reference Scene, M6b Task 6b.2 (mixed-provider
@@ -3773,7 +3773,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             using Vixen::SVO::Recipe::SdfInstruction;
             const char* mixedMode = std::getenv("VIXEN_DDGI_CORNELL_MIXED_DEMO");
             const bool wallsStored = (std::string(mixedMode) == "walls_stored");
-            mainLogger->Info(std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: building the "
+            VIXEN_LOG_INFO(mainLogger, std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: building the "
                               "Cornell box GI reference scene (mixed-provider variant: ") +
                               (wallsStored ? "walls STORED, objects+light PROCEDURAL)" :
                                              "objects+light STORED, walls PROCEDURAL)"));
@@ -3860,7 +3860,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                         entry.boundRadius = b.boundRadius;
                         auto regResult = RegisterProceduralRecipe(recipeId, entry);
                         if (regResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                            mainLogger->Error(std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: "
+                            VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: "
                                              "RegisterProceduralRecipe(") + b.name + ") failed, code " +
                                              std::to_string(static_cast<int>(regResult)));
                             allRegistered = false;
@@ -3873,7 +3873,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     instances.push_back(inst);
                 }
                 bodyScene->SetInstances(std::move(instances));
-                mainLogger->Info(std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: seeded 8 body "
+                VIXEN_LOG_INFO(mainLogger, std::string("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: seeded 8 body "
                                   "instances (") + std::to_string(storedIdx.size()) + " PROVIDER_STORED, " +
                                   std::to_string(proceduralIdx.size()) + " PROVIDER_PROCEDURAL), allRegistered=" +
                                   (allRegistered ? std::string("true") : std::string("false")));
@@ -3896,7 +3896,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 const Vixen::SVO::Octree* lightOct = lightBody.octree->getOctree();
                 if (lightOct == nullptr) {
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: light-tree "
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: light-tree "
                                        "side-bake octree is null -- no bounce lighting from the ceiling light");
                 } else {
                     Vixen::SVO::SerializedOctree lightSer = Vixen::SVO::SerializeSdf(lightBody);
@@ -3923,7 +3923,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     if (auto* lightTreeInst = static_cast<LightTreeBufferNode*>(renderGraph->GetInstance(lightTreeBufferNode))) {
                         lightTreeInst->SetLightTreeCut(worldCut);
                     }
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: light-tree "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: light-tree "
                                       "side-bake cut=" + std::to_string(cut.size()) + " nodes");
                 }
             }
@@ -3933,7 +3933,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 #else
             setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
 #endif
-            mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: force-enabled "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: force-enabled "
                               "VIXEN_PROBE_GRID_CONFIG_ENABLED=1");
         } else if (envFlagEnabled("VIXEN_DDGI_LEAK_GATE_DEMO") || envFlagEnabled("VIXEN_DDGI_EDIT_LOOP_DEMO")) {
             // Sampled Lighting Inc4 M6 reuses this EXACT scene (geometry, probe placement,
@@ -3979,7 +3979,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             //     toward the wall is much closer than the near-probe-to-far-point test
             //     distance), while the ablation (test forced to 1) must NOT reject it, proving
             //     the scene leaks without the mechanism.
-            mainLogger->Info(std::string("[BuildRenderGraph] ") +
+            VIXEN_LOG_INFO(mainLogger, std::string("[BuildRenderGraph] ") +
                               (isEditLoopMode ? "VIXEN_DDGI_EDIT_LOOP_DEMO: building the M6 "
                                                 "edit-loop scene (source starts OFF)"
                                               : "VIXEN_DDGI_LEAK_GATE_DEMO: building the M4 "
@@ -4050,7 +4050,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     Vixen::SVO::BuildLightTreeCut(*sourceOct, sourceSer, sourceMipPool, kN, cutParams);
                 for (size_t di = 0; di < cut.size() && di < 5; ++di) {
                     const auto& n = cut[di];
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: DIAG rawGridCutNode[" + std::to_string(di) +
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: DIAG rawGridCutNode[" + std::to_string(di) +
                                       "] gridPos=(" + std::to_string(n.worldPos.x) + "," + std::to_string(n.worldPos.y) + "," + std::to_string(n.worldPos.z) +
                                       ") gridExtent=" + std::to_string(n.worldExtent));
                 }
@@ -4093,10 +4093,10 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                         lightTreeInst->SetLightTreeCut(worldCut);
                     }
                 }
-                mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: cut=" + std::to_string(cut.size()) + " nodes");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: cut=" + std::to_string(cut.size()) + " nodes");
                 for (size_t di = 0; di < worldCut.size() && di < 5; ++di) {
                     const auto& n = worldCut[di];
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: DIAG cutNode[" + std::to_string(di) +
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: DIAG cutNode[" + std::to_string(di) +
                                       "] worldPos=(" + std::to_string(n.worldPos.x) + "," + std::to_string(n.worldPos.y) + "," + std::to_string(n.worldPos.z) +
                                       ") worldExtent=" + std::to_string(n.worldExtent) +
                                       " intensity=" + std::to_string(n.intensity) + " coverage=" + std::to_string(n.coverage));
@@ -4132,7 +4132,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                     bodyScene->SetRecipePool(std::move(cat));
                     bodyScene->SetInstances({sourceInst, wallInst});
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: seeded emissive-source + thin-wall body instances");
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: seeded emissive-source + thin-wall body instances");
                 }
 
                 // ProbeGridConfig: ProbeGridConfigNode has no live setter this milestone
@@ -4168,12 +4168,12 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 ddgiLeakGateNearProbeIndex_ = nearProbeIndex;
                 ddgiLeakGateFarProbeIndex_  = farProbeIndex;
                 ddgiLeakGateFarShadingPos_  = farShadingPos;
-                mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: nearProbeIndex=" +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: nearProbeIndex=" +
                                   std::to_string(nearProbeIndex) + " farProbeIndex=" + std::to_string(farProbeIndex) +
                                   " farShadingPos=(" + std::to_string(farShadingPos.x) + "," +
                                   std::to_string(farShadingPos.y) + "," + std::to_string(farShadingPos.z) + ")");
             } else {
-                mainLogger->Error("[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: source body octree is null -- gate scene not built");
+                VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_DDGI_LEAK_GATE_DEMO: source body octree is null -- gate scene not built");
             }
         } else if (envFlagEnabled("VIXEN_BRICKMAP_SCENE")) {
             // W-BRICKMAP Slice 2 round 3 RETARGET: the default (env-unset) fallback below is
@@ -4386,7 +4386,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             }
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(brickmapBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_BRICKMAP_SCENE: seeded " +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_BRICKMAP_SCENE: seeded " +
                                   std::to_string(bodyScene->GetInstances().size()) +
                                   " FORMAT_STORED_SDF body instances "
                                   "(round 12: +1 far body D~612wu; round 18: +2 more D~800/D~1200wu; "
@@ -4447,7 +4447,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             };
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(storedBodies));
-                mainLogger->Info("[BuildRenderGraph] VIXEN_STORED_SDF_DEMO: seeded 3 Stored-SDF body instances");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_STORED_SDF_DEMO: seeded 3 Stored-SDF body instances");
             }
         } else {
             // Default — Procedural SDF bodies (Increment 1): true smooth spheres, no octree.
@@ -4478,7 +4478,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             };
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(defaultBodies));
-                mainLogger->Info("[BuildRenderGraph] Seeded 3 Procedural SDF body instances (standalone fallback)");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Seeded 3 Procedural SDF body instances (standalone fallback)");
             }
         }
     }

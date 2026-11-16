@@ -271,6 +271,23 @@ else()
     add_compile_definitions(UNDERSET_NATIVE_BENCHMARK=0)
 endif()
 
+# Logger output is a compile-time facility. Release defaults to no output; Debug keeps the
+# historical logger behavior unless a consumer explicitly overrides the option. The macros in
+# LoggerMacros.h erase their message argument before preprocessing the call site when this is OFF.
+set(_vixen_log_output_default OFF)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_CONFIGURATION_TYPES)
+    set(_vixen_log_output_default ON)
+endif()
+option(VIXEN_LOG_OUTPUT "Compile VIXEN logger output and sinks" ${_vixen_log_output_default})
+set(VIXEN_LOG_MIN_LEVEL "0" CACHE STRING "Compile-time minimum VIXEN log level (0=debug..4=critical)")
+set_property(CACHE VIXEN_LOG_MIN_LEVEL PROPERTY STRINGS 0 1 2 3 4)
+if(VIXEN_LOG_OUTPUT)
+    add_compile_definitions(VIXEN_LOG_OUTPUT=1)
+else()
+    add_compile_definitions(VIXEN_LOG_OUTPUT=0)
+endif()
+add_compile_definitions(VIXEN_LOG_MIN_LEVEL=${VIXEN_LOG_MIN_LEVEL})
+
 # Fail-scenario simulation (Inc 1): declarations, injection seams, and the live sweep harness.
 # OFF by default — zero footprint in real builds (everything guarded compiles out). ON must be a
 # global, consistent view (nodes, app, and tests all see the same macro expansion).

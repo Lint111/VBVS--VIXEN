@@ -90,7 +90,7 @@ void VulkanGraphApplication::RunHitAccumDiagReadback(uint64_t sampleFrame) {
                                 std::to_string(epochHist[d + kEpochHistRadius]) + (d == 0 ? "]" : "") + " ";
                 }
                 histLine += "other=" + std::to_string(epochHistOther);
-                mainLogger->Info(histLine);
+                VIXEN_LOG_INFO(mainLogger, histLine);
             }
 
             // --- CPU side: the mirror over the same records ---
@@ -155,12 +155,12 @@ void VulkanGraphApplication::RunHitAccumDiagReadback(uint64_t sampleFrame) {
                 const std::string frameTag = sampleFrame > 0
                     ? (" frame=" + std::to_string(sampleFrame))
                     : " frame=shutdown";
-                mainLogger->Info("[HitAccumDiag]" + frameTag + " GPU: occupied=" + std::to_string(gpuOccupied) +
+                VIXEN_LOG_INFO(mainLogger, "[HitAccumDiag]" + frameTag + " GPU: occupied=" + std::to_string(gpuOccupied) +
                                  " total=" + std::to_string(gpuTotal) + " mips:" + histStr(gpuMipHist));
-                mainLogger->Info("[HitAccumDiag] CPU-predict: distinctKeys=" + std::to_string(cpuKeys.size()) +
+                VIXEN_LOG_INFO(mainLogger, "[HitAccumDiag] CPU-predict: distinctKeys=" + std::to_string(cpuKeys.size()) +
                                  " engaged=" + std::to_string(cpuEngaged) + " mips:" + histStr(cpuMipHist) +
                                  " (detail=" + std::to_string(hitAccumDetailSize0_) + " coef=" + std::to_string(coef) + ")");
-                mainLogger->Info("[HitAccumDiag] Lean: eligible=" + std::to_string(cpuLeanEligible) +
+                VIXEN_LOG_INFO(mainLogger, "[HitAccumDiag] Lean: eligible=" + std::to_string(cpuLeanEligible) +
                                  " of hit=" + std::to_string(cpuHit) +
                                  (hitAccumLeanEnabled_ ? " (LEAN ON — eligible pixels skip their per-pixel traces)"
                                                        : " (lean off)"));
@@ -193,7 +193,7 @@ void VulkanGraphApplication::RunHitAccumDiagReadback(uint64_t sampleFrame) {
                             if (cells[s * 4u + 0u] + cells[s * 4u + 1u] + cells[s * 4u + 2u] > 0.0f) ++lit;
                         }
                         if (mainLogger) {
-                            mainLogger->Info("[HitAccumDiag] CellShade: shaded=" + std::to_string(shaded) +
+                            VIXEN_LOG_INFO(mainLogger, "[HitAccumDiag] CellShade: shaded=" + std::to_string(shaded) +
                                              " lit=" + std::to_string(lit) +
                                              " (tableLiveOccupied=" + std::to_string(gpuOccupied) + ")");
                         }
@@ -230,7 +230,7 @@ void VulkanGraphApplication::PollPendingCaptures() {
         const std::string path = pendingHudCapturePath_;
         if (!CaptureHudFrameToPng(path, captureErr) &&
             !pendingHudCapture_ && pendingOffscreenCaptures_.empty() && mainLogger) {
-            mainLogger->Error("[VulkanGraphApplication] CaptureHudFrameToPng failed for " + path + ": " + captureErr);
+            VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication] CaptureHudFrameToPng failed for " + path + ": " + captureErr);
         }
     }
     for (auto it = pendingOffscreenCaptures_.begin(); it != pendingOffscreenCaptures_.end();) {
@@ -242,7 +242,7 @@ void VulkanGraphApplication::PollPendingCaptures() {
         const std::string path = it->path;
         it = pendingOffscreenCaptures_.erase(it);
         if (!captureErr.empty() && mainLogger) {
-            mainLogger->Error("[VulkanGraphApplication] CaptureOffscreenFrameToPng failed for " + path + ": " + captureErr);
+            VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication] CaptureOffscreenFrameToPng failed for " + path + ": " + captureErr);
         }
     }
 }
@@ -279,7 +279,7 @@ bool VulkanGraphApplication::CaptureFrameToPng(const std::string& path) {
     // barrier -> vkCmdCopyImageToBuffer -> map -> BGRA->RGBA swizzle -> stbi_write_png sequence,
     // proven in the BenchmarkRunner path) instead of re-deriving that readback here.
     if (!renderGraph) {
-        if (mainLogger) mainLogger->Error("[CaptureFrameToPng] RenderGraph not initialized");
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[CaptureFrameToPng] RenderGraph not initialized");
         return false;
     }
     // "main_swapchain" is registered by BuildRenderGraph.cpp. SwapChainNode::CompileImpl already
@@ -288,25 +288,25 @@ bool VulkanGraphApplication::CaptureFrameToPng(const std::string& path) {
     auto* swapChainNode = static_cast<Vixen::RenderGraph::SwapChainNode*>(
         renderGraph->GetNodeByName("main_swapchain"));
     if (!swapChainNode) {
-        if (mainLogger) mainLogger->Error("[CaptureFrameToPng] 'main_swapchain' node not found");
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[CaptureFrameToPng] 'main_swapchain' node not found");
         return false;
     }
     auto* device = swapChainNode->GetDevice();
     SwapChainPublicVariables* swapVars = swapChainNode->GetSwapchainPublic();
     if (!device || !swapVars) {
-        if (mainLogger) mainLogger->Error("[CaptureFrameToPng] swapchain has no device/public vars yet");
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[CaptureFrameToPng] swapchain has no device/public vars yet");
         return false;
     }
 
     if (!pendingFrameCapturePath_.empty() && pendingFrameCapturePath_ != path) {
-        if (mainLogger) mainLogger->Error("[CaptureFrameToPng] another capture is pending");
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[CaptureFrameToPng] another capture is pending");
         return false;
     }
     if (!frameCapture_) frameCapture_ = std::make_unique<Vixen::Profiler::FrameCapture>();
     if (!frameCapture_->IsInitialized() && !frameCapture_->Initialize(
             device, device->device, *device->gpu, device->queue, device->graphicsQueueIndex,
             swapVars->Extent.width, swapVars->Extent.height)) {
-        if (mainLogger) mainLogger->Error("[CaptureFrameToPng] FrameCapture::Initialize failed");
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[CaptureFrameToPng] FrameCapture::Initialize failed");
         return false;
     }
 
@@ -330,16 +330,16 @@ bool VulkanGraphApplication::CaptureFrameToPng(const std::string& path) {
         }
     }
     if (!result.success) {
-        if (mainLogger) mainLogger->Error("[CaptureFrameToPng] capture failed: " + result.errorMessage);
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[CaptureFrameToPng] capture failed: " + result.errorMessage);
         return false;
     }
     std::error_code ec;
     std::filesystem::rename(result.savedPath, want, ec);
     if (ec) {
-        if (mainLogger) mainLogger->Error("[CaptureFrameToPng] rename to '" + path + "' failed: " + ec.message());
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[CaptureFrameToPng] rename to '" + path + "' failed: " + ec.message());
         return false;
     }
-    if (mainLogger) mainLogger->Info("[CaptureFrameToPng] wrote " + path + " (" +
+    if (mainLogger) VIXEN_LOG_INFO(mainLogger, "[CaptureFrameToPng] wrote " + path + " (" +
                                       std::to_string(result.capturedWidth) + "x" +
                                       std::to_string(result.capturedHeight) + ")");
     return true;

@@ -31,7 +31,7 @@ void VulkanGraphApplication::DeInitialize() {
                 const auto waited = renderGraph->FlushSubmittedWork(device);
                 PollPendingCaptures();
                 if (!waited.Ok() && mainLogger) {
-                    mainLogger->Error("[DeInitialize] pending capture queue did not retire: " +
+                    VIXEN_LOG_ERROR(mainLogger, "[DeInitialize] pending capture queue did not retire: " +
                                       std::to_string(waited.result));
                 }
             }
@@ -56,7 +56,7 @@ void VulkanGraphApplication::DeInitialize() {
     if (messageBus) {
         auto shutdownEvent = std::make_unique<Vixen::EventBus::ApplicationShuttingDownEvent>(0);
         messageBus->PublishImmediate(*shutdownEvent);  // Immediate - no queue processing
-        mainLogger->Info("Published ApplicationShuttingDownEvent");
+        VIXEN_LOG_INFO(mainLogger, "Published ApplicationShuttingDownEvent");
     }
 
     // Extract logs BEFORE destroying the render graph
@@ -77,7 +77,7 @@ void VulkanGraphApplication::DeInitialize() {
             if (logFile.is_open()) {
                 logFile << logs;
                 logFile.close();
-                mainLogger->Info("Logs written to " + logPath.string());
+                VIXEN_LOG_INFO(mainLogger, "Logs written to " + logPath.string());
             }
         } catch (...) {
             // Best-effort: don't throw during cleanup
@@ -138,7 +138,7 @@ void VulkanGraphApplication::DeInitialize() {
                         vkDestroyDescriptorSetLayout(device->device, cached.descriptorSetLayout, nullptr);
                     }
                 }
-                if (mainLogger) mainLogger->Info("[DeInitialize] Destroyed " +
+                if (mainLogger) VIXEN_LOG_INFO(mainLogger, "[DeInitialize] Destroyed " +
                     std::to_string(recipeSpecializedPipelineCache_.size()) +
                     " specialized recipe pipeline(s) and " +
                     std::to_string(bucketShadePipelineCache_.size()) +
@@ -185,7 +185,7 @@ void VulkanGraphApplication::DeInitialize() {
     }
 
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[DeInitialize] Destroying render graph...");
+        VIXEN_LOG_INFO(mainLogger, "[DeInitialize] Destroying render graph...");
     }
     // AR#7: one reset tears down the whole EngineContext in order — calibration -> graph
     // (node cleanup, while the base-class VkDevice below is still valid) -> bus -> registry.
@@ -194,21 +194,21 @@ void VulkanGraphApplication::DeInitialize() {
     messageBus = nullptr;
     renderGraph = nullptr;
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[DeInitialize] EngineContext (graph + registry + bus + calibration) destroyed");
+        VIXEN_LOG_INFO(mainLogger, "[DeInitialize] EngineContext (graph + registry + bus + calibration) destroyed");
     }
 
     // Graph nodes handle their own cleanup (including window)
 
     // Call base class cleanup (destroys device and instance)
     if (mainLogger) {
-        mainLogger->Info("[DeInitialize] Calling base class DeInitialize...");
+        VIXEN_LOG_INFO(mainLogger, "[DeInitialize] Calling base class DeInitialize...");
     }
     VulkanApplicationBase::DeInitialize();
     if (mainLogger) {
-        mainLogger->Info("[DeInitialize] Base class DeInitialize complete");
+        VIXEN_LOG_INFO(mainLogger, "[DeInitialize] Base class DeInitialize complete");
     }
 
     if (mainLogger) {
-        mainLogger->Info("VulkanGraphApplication deinitialized");
+        VIXEN_LOG_INFO(mainLogger, "VulkanGraphApplication deinitialized");
     }
 }

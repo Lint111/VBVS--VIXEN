@@ -36,12 +36,13 @@
 #include <windows.h>
 #endif
 
-// Logging macros for RenderGraph (uses mainLogger instead of nodeLogger)
-#define GRAPH_LOG_DEBUG(msg) do { if (mainLogger) mainLogger->Debug(msg); } while(0)
-#define GRAPH_LOG_INFO(msg) do { if (mainLogger) mainLogger->Info(msg); } while(0)
-#define GRAPH_LOG_WARNING(msg) do { if (mainLogger) mainLogger->Warning(msg); } while(0)
-#define GRAPH_LOG_ERROR(msg) do { if (mainLogger) mainLogger->Error(msg); } while(0)
-#define GRAPH_LOG_CRITICAL(msg) do { if (mainLogger) mainLogger->Error(msg); std::cerr << msg << std::endl; } while(0)
+// Logging macros for RenderGraph (uses mainLogger instead of nodeLogger). All message evaluation
+// is owned by the logger library's single compile-time seam.
+#define GRAPH_LOG_DEBUG(msg) VIXEN_LOG_DEBUG(mainLogger, msg)
+#define GRAPH_LOG_INFO(msg) VIXEN_LOG_INFO(mainLogger, msg)
+#define GRAPH_LOG_WARNING(msg) VIXEN_LOG_WARNING(mainLogger, msg)
+#define GRAPH_LOG_ERROR(msg) VIXEN_LOG_ERROR(mainLogger, msg)
+#define GRAPH_LOG_CRITICAL(msg) VIXEN_LOG_CRITICAL(mainLogger, msg)
 
 namespace Vixen::RenderGraph {
 

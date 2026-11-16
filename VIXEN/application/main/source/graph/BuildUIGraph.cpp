@@ -36,7 +36,7 @@ void VulkanGraphApplication::BuildUIGraph() {
     offscreenTargetNode_ = {};
     offscreenDeviceNode_ = {};
     windowNode_ = {};
-    mainLogger->Info(offscreen ? "Building offscreen UI render graph" : "Building windowed UI render graph");
+    VIXEN_LOG_INFO(mainLogger, offscreen ? "Building offscreen UI render graph" : "Building windowed UI render graph");
 
     NodeHandle instanceNode    = renderGraph->AddNode<InstanceNodeType>("ui_instance");
     NodeHandle deviceNode      = renderGraph->AddNode<DeviceNodeType>("ui_device");
@@ -147,5 +147,5 @@ void VulkanGraphApplication::BuildUIGraph() {
     }
 
     batch.RegisterAll();
-    mainLogger->Info(offscreen ? "Offscreen UI graph built" : "Windowed UI graph built");
+    VIXEN_LOG_INFO(mainLogger, offscreen ? "Offscreen UI graph built" : "Windowed UI graph built");
 }
