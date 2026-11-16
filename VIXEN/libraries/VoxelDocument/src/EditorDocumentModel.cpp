@@ -1697,6 +1697,13 @@ bool EditorDocumentModel::Rebuild(
         majorMaterialPercent_ = 0u;
     }
     layerIds_ = std::move(idsForWrite);
+    // The plan service memory is caller-owned and keyed by the previous instruction shape and
+    // set lineage.  A successful document rebuild may change SampleSurface/Instance operands
+    // while retaining the same layer names, so retaining that memory would make a later flatten
+    // depend on the edit history instead of the serialized VDC1 state. Recreate it at this
+    // boundary; incremental stale evaluation remains available between unchanged flattens.
+    planWorkspace_.reset();
+    planPreviewStats_ = {};
     serializationDirty_ = true;
     RefreshLayerGraphs();
     ++revision_;
@@ -2352,14 +2359,30 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
                       "generated graph diagnostic: " + GraphDiagnosticMessage(graphDiagnostic)};
         return false;
     };
-    if (graph->raw) return reject(graph->diagnostic);
-    if (nodeIndex >= graph->view.nodeCount) {
+    // A VDC1 authored set node has its external ports in the document wire table, not as
+    // explicit ReadPort instructions.  It is intentionally renderable and flattenable, but
+    // DeriveSdfGraph reports the one-instruction value stack as raw.  Keep the edit seam usable
+    // for this authored form by targeting its instruction directly; generated graph programs
+    // continue through the stricter graph path below.
+    const bool authoredSetNode = graph->raw &&
+        graph->diagnostic.code == Vixen::SVO::Recipe::SdfGraphDiagnosticCode::ValueStackLeftover &&
+        nodeIndex < view_.layers[layerIndex].header->instructionCount &&
+        (static_cast<SdfOpCode>(view_.layers[layerIndex].instructions[nodeIndex].opCode) ==
+             SdfOpCode::SampleSurface ||
+         static_cast<SdfOpCode>(view_.layers[layerIndex].instructions[nodeIndex].opCode) ==
+             SdfOpCode::Instance);
+    if (graph->raw && !authoredSetNode) return reject(graph->diagnostic);
+    if (!authoredSetNode && nodeIndex >= graph->view.nodeCount) {
         Vixen::SVO::Recipe::SdfGraphDiagnostic invalid{};
         Vixen::SVO::Recipe::SetSdfGraphDiagnostic(
             invalid, Vixen::SVO::Recipe::SdfGraphDiagnosticCode::InvalidEdit, nodeIndex);
         return reject(invalid);
     }
-    const auto& node = graph->view.nodes[nodeIndex];
+    const auto* opcodeInfo = authoredSetNode
+        ? Vixen::SVO::Recipe::FindSdfOpInfo(
+              static_cast<SdfOpCode>(view_.layers[layerIndex].instructions[nodeIndex].opCode))
+        : graph->view.nodes[nodeIndex].opcodeInfo;
+    const uint32_t instructionIndex = authoredSetNode ? nodeIndex : graph->view.nodes[nodeIndex].instructionIndex;
     std::string_view catalogueName = argumentName;
     uint32_t componentOnly = 4u;
     if (argumentName.size() > 2u && argumentName[argumentName.size() - 2u] == '.') {
@@ -2370,8 +2393,8 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
         }
     }
     const auto* argument = [&]() -> const Vixen::SVO::Recipe::SdfOpArgument* {
-        const auto* args = Vixen::SVO::Recipe::SdfOpArguments(*node.opcodeInfo);
-        for (uint32_t i = 0; i < node.opcodeInfo->argumentCount; ++i) {
+        const auto* args = Vixen::SVO::Recipe::SdfOpArguments(*opcodeInfo);
+        for (uint32_t i = 0; i < opcodeInfo->argumentCount; ++i) {
             if (args[i].source == Vixen::SVO::Recipe::SdfArgumentSource::InstructionData &&
                 catalogueName == args[i].name) {
                 return &args[i];
@@ -2400,7 +2423,6 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
 
     auto layers = CopyLayers();
     auto& program = layers[layerIndex].program;
-    const uint32_t instructionIndex = node.instructionIndex;
     if (instructionIndex >= program.size()) {
         Vixen::SVO::Recipe::SdfGraphDiagnostic invalid{};
         Vixen::SVO::Recipe::SetSdfGraphDiagnostic(
@@ -2414,10 +2436,12 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
             program[instructionIndex].data[argument->offset + static_cast<int16_t>(component)] = value[component];
         }
     }
-    Vixen::SVO::Recipe::SdfGraphDiagnostic graphDiagnostic{};
-    if (!Vixen::SVO::Recipe::ValidateSdfGraphProgram(
-            std::span<const SdfInstruction>(program.data(), program.size()), graphDiagnostic)) {
-        return reject(graphDiagnostic);
+    if (!authoredSetNode) {
+        Vixen::SVO::Recipe::SdfGraphDiagnostic graphDiagnostic{};
+        if (!Vixen::SVO::Recipe::ValidateSdfGraphProgram(
+                std::span<const SdfInstruction>(program.data(), program.size()), graphDiagnostic)) {
+            return reject(graphDiagnostic);
+        }
     }
     return Rebuild(std::move(layers), CopyParameters(), enabledMask_, diagnostic);
 }

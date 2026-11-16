@@ -2052,6 +2052,75 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
         return opcode == SdfOpCode::SampleSurface || opcode == SdfOpCode::Instance;
     }), 0);
 
+    // Authored VDC1 set nodes carry their ports in the layer-wire table and are intentionally
+    // one-instruction programs.  Their graph view is raw (ValueStackLeftover), but AppFlow's
+    // SetNodeArgument must still edit the catalogue data and preserve the flatten contract.
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "seed",
+                                      {8.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "seed",
+                                      {7.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(rivets, 0u, "size",
+                                      {1.5f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(rivets, 0u, "size",
+                                      {1.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+
+    // Exercise the exact edited state used by the live witness before restoring the authored
+    // values for the byte-parity checks below.  Save/reload must preserve the expanded tape, not
+    // merely the VDC1 fields.
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "seed",
+                                      {8.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
+                                      {20.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(rivets, 0u, "size",
+                                      {1.5f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    Vixen::SVO::RecipeRegistry::RecipeEntry editedEntry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(editedEntry, diagnostic)) << diagnostic.message;
+    Vixen::SVO::RecipeRegistry::RecipeEntry editedAgainEntry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(editedAgainEntry, diagnostic)) << diagnostic.message;
+    ASSERT_EQ(editedAgainEntry.bytecode.size(), editedEntry.bytecode.size());
+    EXPECT_EQ(std::memcmp(editedAgainEntry.bytecode.data(), editedEntry.bytecode.data(),
+                          editedEntry.bytecode.size() * sizeof(editedEntry.bytecode[0])), 0)
+        << "same model changed its edited flatten before save";
+    const auto editedPath = MakeTempDocumentPath("rivet-plate-edited-save-reopen");
+    ASSERT_TRUE(model.Save(editedPath.path, diagnostic)) << diagnostic.message;
+    EditorDocumentModel editedReopened;
+    ASSERT_TRUE(editedReopened.Load(editedPath.path, diagnostic)) << diagnostic.message;
+    ASSERT_EQ(editedReopened.LayerCount(), model.LayerCount());
+    for (uint32_t layerIndex = 0u; layerIndex < model.LayerCount(); ++layerIndex) {
+        Vixen::Editor::EditableDocumentLayer beforeLayer;
+        Vixen::Editor::EditableDocumentLayer afterLayer;
+        ASSERT_TRUE(model.GetLayer(layerIndex, beforeLayer, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(editedReopened.GetLayer(layerIndex, afterLayer, diagnostic)) << diagnostic.message;
+        ASSERT_EQ(afterLayer.program.size(), beforeLayer.program.size()) << "layer=" << layerIndex;
+        EXPECT_EQ(std::memcmp(afterLayer.program.data(), beforeLayer.program.data(),
+                              beforeLayer.program.size() * sizeof(beforeLayer.program[0])), 0)
+            << "raw program changed after save/reopen layer=" << layerIndex;
+    }
+    Vixen::SVO::RecipeRegistry::RecipeEntry editedReopenedEntry;
+    ASSERT_TRUE(editedReopened.FlattenToRecipeEntry(editedReopenedEntry, diagnostic))
+        << diagnostic.message;
+    ASSERT_EQ(editedReopenedEntry.bytecode.size(), editedEntry.bytecode.size());
+    EXPECT_EQ(std::memcmp(editedReopenedEntry.bytecode.data(), editedEntry.bytecode.data(),
+                          editedEntry.bytecode.size() * sizeof(editedEntry.bytecode[0])), 0)
+        << "edited rivet plate flatten changed across save/reopen";
+    for (size_t i = 0; i < editedEntry.bytecode.size(); ++i) {
+        if (std::memcmp(&editedReopenedEntry.bytecode[i], &editedEntry.bytecode[i],
+                        sizeof(editedEntry.bytecode[i])) == 0) continue;
+        ADD_FAILURE() << "first edited tape difference index=" << i
+                      << " op=" << static_cast<unsigned>(editedEntry.bytecode[i].opCode)
+                      << "/" << static_cast<unsigned>(editedReopenedEntry.bytecode[i].opCode)
+                      << " data0=" << editedEntry.bytecode[i].data[0]
+                      << "/" << editedReopenedEntry.bytecode[i].data[0];
+        break;
+    }
+
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
+                                      {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "seed",
+                                      {7.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(rivets, 0u, "size",
+                                      {1.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+
     Vixen::Editor::EditableDocumentLayer hullLayer;
     ASSERT_TRUE(model.GetLayer(hull, hullLayer, diagnostic)) << diagnostic.message;
     ASSERT_EQ(hullLayer.program.size(), 1u);
