@@ -577,7 +577,7 @@ void BodyOctreeSceneNode::SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables
     }
     recipeMeta_ = std::move(tables.meta);
     occupancyGrid_ = std::move(tables.occupancy);
-    if (GetDevice() != nullptr) {
+    if (GetDevice() != nullptr && nodesBuffer_ != VK_NULL_HANDLE) {
         RefreshRecipeTapeBuffer();
         RefreshRecipeMetaAndOccupancyBuffers();
         recipeTablesDirty_ = false;
