@@ -154,6 +154,9 @@ struct LayerSetState {
     bool offSpine = false;
     uint32_t produced = 0;
     uint32_t limit = 0;
+    uint32_t capacityClass = 0;
+    uint32_t producerEvaluations = 0;
+    double recomputeMs = 0.0;
     std::string status;
     std::string diagnostic;
 };
@@ -467,6 +470,14 @@ private:
     // because flattening is a const snapshot operation; the document state itself remains
     // immutable while a worker consumes the generated plan and caller-owned set bytes.
     mutable std::unique_ptr<Vixen::SVO::Recipe::RecipePlanWorkspace> planWorkspace_;
+    struct PlanPreviewStats {
+        uint32_t setLayerId = 0;
+        uint32_t capacityClass = 0;
+        uint32_t producerEvaluations = 0;
+        double recomputeMs = 0.0;
+        bool valid = false;
+    };
+    mutable PlanPreviewStats planPreviewStats_;
 };
 
 }  // namespace Vixen::Editor

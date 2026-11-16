@@ -943,6 +943,13 @@ LayerSetState EditorDocumentModel::GetLayerSetState(uint32_t index) const {
             ? std::min(state.limit, static_cast<uint32_t>(rawCount)) : 0u;
         state.status = "produced " + std::to_string(state.produced) + " of " +
                        std::to_string(state.limit);
+        if (planPreviewStats_.valid && planPreviewStats_.setLayerId == LayerId(index)) {
+            state.capacityClass = planPreviewStats_.capacityClass;
+            state.producerEvaluations = planPreviewStats_.producerEvaluations;
+            state.recomputeMs = planPreviewStats_.recomputeMs;
+            state.status += " · class " + std::to_string(state.capacityClass) +
+                            " · eval " + std::to_string(state.producerEvaluations);
+        }
         if (state.offSpine) state.status += " · off spine";
         for (const auto& diagnostic : plan.diagnostics) {
             if (diagnostic.severity == YK_RECIPE_PLAN_WARNING ||
@@ -2834,6 +2841,11 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
                           expanded.diagnostic.empty() ? "set consumer evaluation failed" : expanded.diagnostic};
             return false;
         }
+        planPreviewStats_.setLayerId = LayerId(setIndex);
+        planPreviewStats_.capacityClass = expanded.capacityClass;
+        planPreviewStats_.producerEvaluations = expanded.producerCount;
+        planPreviewStats_.recomputeMs = expanded.recomputeMs;
+        planPreviewStats_.valid = true;
         output = expanded.tape;
         return true;
     };

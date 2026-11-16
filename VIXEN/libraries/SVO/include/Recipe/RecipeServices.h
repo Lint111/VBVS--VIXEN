@@ -14,6 +14,7 @@
 
 #include <array>
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -159,6 +160,8 @@ struct RecipePlanEvaluationResult {
     std::vector<YkRecipePlanStepResult> steps;
     std::uint32_t pointCount = 0u;
     std::uint32_t producerCount = 0u;
+    std::uint32_t capacityClass = 0u;
+    double recomputeMs = 0.0;
     std::uint32_t status = YK_RECIPE_PLAN_INVALID_ARGUMENT;
     std::string diagnostic;
 
@@ -307,6 +310,7 @@ public:
         inputs.scalarSlots = scalarSlots_.empty() ? nullptr : scalarSlots_.data();
         inputs.scalarSlotCount = static_cast<std::uint32_t>(scalarSlots_.size());
 
+        const auto recomputeStart = std::chrono::steady_clock::now();
         YkRecipePlanDiagnostic failure{};
         output.status = services.plan.evaluateStale(
             reinterpret_cast<const YkRecipePlanStep*>(plan.steps.data()),
@@ -338,6 +342,7 @@ public:
         }
 
         const auto& set = plan.sets[placementSet];
+        output.capacityClass = set.capacityClassIndex;
         output.points.resize(std::max<std::uint32_t>(1u, set.capacityBucket));
         std::uint32_t pointCount = 0u;
         std::uint32_t outputCount = 0u;
@@ -373,6 +378,8 @@ public:
         }
         ReleaseEvaluator();
         SyncMemoryViews();
+        output.recomputeMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - recomputeStart).count();
         return output;
     }
 
