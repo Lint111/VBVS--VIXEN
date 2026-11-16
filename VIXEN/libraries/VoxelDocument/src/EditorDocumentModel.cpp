@@ -2744,6 +2744,100 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         return true;
     };
 
+    // A set consumer is authored as a layer-port graph, while the procedural GPU field only
+    // accepts ordinary value-stack records. Build the generated plan's consumer view from the
+    // wired source/element layers, evaluate it into the workspace's generated set layout, and
+    // replace the authored Instance layer with the service-produced tape. Missing/disabled ports
+    // deliberately become the neutral value so a document with "no surface" still evaluates.
+    auto expandSetConsumer = [&](uint32_t layerIndex, std::vector<SdfInstruction>& output) -> bool {
+        if (layerIndex >= LayerCount()) return true;
+        const auto& consumerLayer = view_.layers[layerIndex];
+        const std::span<const SdfInstruction> authored(
+            consumerLayer.instructions, consumerLayer.header->instructionCount);
+        auto instanceIt = std::find_if(authored.begin(), authored.end(), [](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Instance;
+        });
+        if (instanceIt == authored.end()) return true;
+
+        const auto findWireSource = [&](uint32_t readerLayerId, std::string_view input,
+                                        uint32_t& sourceIndex) -> bool {
+            for (const auto& wire : wires_) {
+                if (wire.readerLayerId != readerLayerId || wire.input != input) continue;
+                if (!LayerIndexForId(wire.sourceLayerId, sourceIndex)) return false;
+                return (enabledOverride[sourceIndex] != 0u);
+            }
+            return false;
+        };
+
+        uint32_t setIndex = 0u;
+        uint32_t surfaceIndex = 0u;
+        uint32_t elementIndex = 0u;
+        if (!findWireSource(LayerId(layerIndex), "at", setIndex) ||
+            !findWireSource(LayerId(layerIndex), "element", elementIndex) ||
+            !findWireSource(LayerId(setIndex), "surface", surfaceIndex)) {
+            SdfInstruction neutral{};
+            neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+            output.assign(1u, neutral);
+            return true;
+        }
+
+        std::vector<SdfInstruction> surfaceProgram;
+        std::vector<uint32_t> surfacePath;
+        if (!expandLayer(surfaceIndex, surfaceProgram, surfacePath)) return false;
+        std::vector<SdfInstruction> sampleProgram;
+        std::vector<uint32_t> samplePath;
+        if (!expandLayer(setIndex, sampleProgram, samplePath)) return false;
+
+        const auto sampleIt = std::find_if(sampleProgram.begin(), sampleProgram.end(), [](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
+        });
+        if (sampleIt == sampleProgram.end()) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "set consumer wire does not name a SampleSurface producer"};
+            return false;
+        }
+        std::vector<SdfInstruction> elementProgram;
+        std::vector<uint32_t> elementPath;
+        if (!expandLayer(elementIndex, elementProgram, elementPath)) return false;
+        if (elementProgram.empty()) {
+            SdfInstruction neutral{};
+            neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+            output.assign(1u, neutral);
+            return true;
+        }
+
+        SdfInstruction instance = *instanceIt;
+        instance.data[2] = static_cast<float>(surfaceProgram.size() + 1u);
+        instance.data[3] = static_cast<float>(elementProgram.size());
+        std::vector<SdfInstruction> consumer;
+        consumer.reserve(surfaceProgram.size() + 1u + elementProgram.size() + 1u);
+        consumer.insert(consumer.end(), surfaceProgram.begin(), surfaceProgram.end());
+        consumer.push_back(*sampleIt);
+        consumer.insert(consumer.end(), elementProgram.begin(), elementProgram.end());
+        consumer.push_back(instance);
+
+        std::array<float, 3> center{};
+        float radius = 0.0f;
+        DerivePreviewBounds(center, radius);
+        const std::array<float, 3> boundsMin{
+            center[0] - radius, center[1] - radius, center[2] - radius};
+        const std::array<float, 3> boundsMax{
+            center[0] + radius, center[1] + radius, center[2] + radius};
+        if (!planWorkspace_) planWorkspace_ = std::make_unique<Vixen::SVO::Recipe::RecipePlanWorkspace>();
+        const auto expanded = planWorkspace_->EvaluateAndExpand(
+            consumer, LayerName(setIndex), LayerName(elementIndex), consumerLayer.header->op,
+            consumerLayer.header->blendRadius, surfaceProgram,
+            std::span<const float>(snapshot.parameterValues.data(), snapshot.parameterValues.size()),
+            boundsMin, boundsMax);
+        if (!expanded.valid()) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          expanded.diagnostic.empty() ? "set consumer evaluation failed" : expanded.diagnostic};
+            return false;
+        }
+        output = expanded.tape;
+        return true;
+    };
+
     std::vector<SdfInstruction> instructions;
     int sp = 0;
     int psp = 0;
@@ -2758,6 +2852,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         std::vector<uint32_t> path;
         if (v5FeaturesUsed_ && !expandLayer(layerIndex, expandedProgram, path)) return false;
         if (v5FeaturesUsed_) layerProgram = std::move(expandedProgram);
+        if (v5FeaturesUsed_ && !expandSetConsumer(layerIndex, layerProgram)) return false;
         bool skipLayer = false;
         if (view_.header.formatVersion >= kVdc1ReferenceVersion) {
             for (uint32_t instructionIndex = 0; instructionIndex < layerProgram.size(); ++instructionIndex) {

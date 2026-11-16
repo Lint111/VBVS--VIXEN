@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <array>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include "Recipe/generated/VoxelDocument.g.h"
 #include "Recipe/SdfInstruction.h"
 #include "Recipe/RecipeRegistry.h"
+#include "Recipe/RecipeServices.h"
 
 namespace Vixen::Editor {
 
@@ -461,6 +463,10 @@ private:
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphNode>> layerGraphNodes_;
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphInputSocket>> layerGraphInputs_;
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphOutputSocket>> layerGraphOutputs_;
+    // The plan service owns the keyed producer memory across preview refreshes. It is mutable
+    // because flattening is a const snapshot operation; the document state itself remains
+    // immutable while a worker consumes the generated plan and caller-owned set bytes.
+    mutable std::unique_ptr<Vixen::SVO::Recipe::RecipePlanWorkspace> planWorkspace_;
 };
 
 }  // namespace Vixen::Editor

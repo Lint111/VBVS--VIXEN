@@ -26,6 +26,12 @@ SdfInstruction Combine(SdfOpCode opcode) {
     return instruction;
 }
 
+SdfInstruction SetInstruction(SdfOpCode opcode) {
+    SdfInstruction instruction{};
+    instruction.opCode = static_cast<std::uint8_t>(opcode);
+    return instruction;
+}
+
 std::uint64_t HashBytes(const void* data, std::size_t size) {
     auto hash = std::uint64_t{1469598103934665603ull};
     const auto* bytes = static_cast<const std::uint8_t*>(data);
@@ -91,6 +97,73 @@ TEST(RecipeServices, PlanDerivationUsesGeneratedSetLayout) {
         return diagnostic.severity == YK_RECIPE_PLAN_WARNING &&
                std::string_view(diagnostic.message).find("spots") != std::string_view::npos;
     }));
+}
+
+TEST(RecipeServices, PlanWorkspaceEvaluatesAndExpandsIntoCallerMemory) {
+    SdfInstruction hull = SetInstruction(SdfOpCode::RoundedBox);
+    hull.data[0] = 2.0f;
+    hull.data[1] = 0.35f;
+    hull.data[2] = 1.25f;
+    hull.data[3] = 0.2f;
+
+    SdfInstruction sample = SetInstruction(SdfOpCode::SampleSurface);
+    sample.data[1] = 1.0f;
+    sample.data[2] = 12.0f;
+    sample.data[3] = 7.0f;
+    sample.data[4] = 0.5f;
+    sample.data[5] = 8.0f;
+
+    SdfInstruction element = SetInstruction(SdfOpCode::Cylinder);
+    element.data[0] = 0.18f;
+    element.data[1] = 0.12f;
+
+    SdfInstruction instance = SetInstruction(SdfOpCode::Instance);
+    instance.data[2] = 2.0f;
+    instance.data[3] = 1.0f;
+    instance.data[4] = 1.0f;
+    instance.data[5] = 1.0f;
+
+    const std::array<SdfInstruction, 4> consumer = {hull, sample, element, instance};
+    const std::array<SdfInstruction, 1> surface = {hull};
+    RecipePlanWorkspace workspace;
+    const std::array<float, 3> minimum{-2.1f, -0.45f, -1.35f};
+    const std::array<float, 3> maximum{2.1f, 0.45f, 1.35f};
+
+    const auto first = workspace.EvaluateAndExpand(
+        consumer, "spots", "rivet", 5u, 0.5f, surface, {}, minimum, maximum);
+    ASSERT_TRUE(first.valid()) << first.diagnostic;
+    ASSERT_EQ(workspace.plan.sets.size(), 1u);
+    ASSERT_EQ(workspace.plan.sets.front().capacityClassIndex, 0u);
+    EXPECT_EQ(workspace.memories().front().abi.liveCount, 8u)
+        << "memory valid=" << static_cast<int>(workspace.memories().front().abi.valid)
+        << " producerValid=" << static_cast<int>(workspace.memories().front().abi.producerValid)
+        << " capped=" << static_cast<int>(workspace.memories().front().abi.capped)
+        << " capacity=" << workspace.memories().front().abi.capacity
+        << " steps=" << first.steps.size()
+        << " step0=" << (first.steps.empty() ? 0 : first.steps[0].liveCount)
+        << " step1=" << (first.steps.size() < 2 ? 0 : first.steps[1].liveCount)
+        << " step2=" << (first.steps.size() < 3 ? 0 : first.steps[2].liveCount)
+        << " diag=" << first.diagnostic;
+    for (std::size_t index = 0; index < first.steps.size() && index < workspace.plan.steps.size(); ++index) {
+        EXPECT_NE(first.steps[index].status, 0u)
+            << "step=" << index << " kind=" << static_cast<unsigned>(workspace.plan.steps[index].kind)
+            << " instruction=" << workspace.plan.steps[index].instructionIndex;
+    }
+    ASSERT_EQ(first.pointCount, 8u);
+    ASSERT_FALSE(first.tape.empty());
+    EXPECT_EQ(first.producerCount, 2u);
+    EXPECT_TRUE(std::none_of(first.tape.begin(), first.tape.end(), [](const auto& instruction) {
+        const auto opcode = static_cast<SdfOpCode>(instruction.opCode);
+        return opcode == SdfOpCode::SampleSurface || opcode == SdfOpCode::Instance;
+    }));
+
+    const auto second = workspace.EvaluateAndExpand(
+        consumer, "spots", "rivet", 5u, 0.5f, surface, {}, minimum, maximum);
+    ASSERT_TRUE(second.valid()) << second.diagnostic;
+    EXPECT_EQ(second.producerCount, 0u);
+    ASSERT_EQ(first.tape.size(), second.tape.size());
+    EXPECT_EQ(std::memcmp(first.tape.data(), second.tape.data(),
+                          first.tape.size() * sizeof(SdfInstruction)), 0);
 }
 
 TEST(RecipeServices, GlslFieldMatchesRecordedOldOracleForSphere) {
