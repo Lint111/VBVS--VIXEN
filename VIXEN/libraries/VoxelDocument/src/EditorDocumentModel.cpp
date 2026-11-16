@@ -865,17 +865,59 @@ bool EditorDocumentModel::LayerIndexForId(uint32_t id, uint32_t& index) const {
 
 std::vector<std::string> EditorDocumentModel::LayerWarnings(uint32_t layerId) const {
     std::vector<std::string> warnings;
+
+    const auto layerHasOp = [&](uint32_t index, SdfOpCode op) {
+        if (index >= LayerCount()) return false;
+        const auto& layer = view_.layers[index];
+        const std::span<const SdfInstruction> program(
+            layer.instructions, layer.header->instructionCount);
+        return std::any_of(program.begin(), program.end(), [op](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == op;
+        });
+    };
+
+    const auto sampleSurfaceHasNoSurface = [&](uint32_t sampleIndex) {
+        const uint32_t sampleId = LayerId(sampleIndex);
+        for (const auto& inputWire : wires_) {
+            if (inputWire.readerLayerId != sampleId || inputWire.input != "surface") continue;
+            uint32_t sourceIndex = 0u;
+            if (!LayerIndexForId(inputWire.sourceLayerId, sourceIndex)) return true;
+            return (enabledMask_ & (1u << sourceIndex)) == 0u;
+        }
+        return true;
+    };
+
+    uint32_t readerIndex = 0u;
+    const bool readerIsInstance = LayerIndexForId(layerId, readerIndex) &&
+                                  layerHasOp(readerIndex, SdfOpCode::Instance);
     for (const auto& wire : wires_) {
         if (wire.readerLayerId != layerId) continue;
         uint32_t sourceIndex = 0u;
         if (!LayerIndexForId(wire.sourceLayerId, sourceIndex)) {
-            warnings.push_back("input " + wire.input + " reads missing layer " +
-                               std::to_string(wire.sourceLayerId) + "; using default");
+            if (wire.input == "surface" && layerHasOp(readerIndex, SdfOpCode::SampleSurface)) {
+                warnings.push_back("no surface: input surface reads missing layer " +
+                                   std::to_string(wire.sourceLayerId));
+            } else {
+                warnings.push_back("input " + wire.input + " reads missing layer " +
+                                   std::to_string(wire.sourceLayerId) + "; using default");
+            }
             continue;
         }
         if ((enabledMask_ & (1u << sourceIndex)) == 0u) {
-            warnings.push_back("input " + wire.input + " reads disabled layer " +
-                               LayerName(sourceIndex) + "; using default");
+            if (wire.input == "surface" && layerHasOp(readerIndex, SdfOpCode::SampleSurface)) {
+                warnings.push_back("no surface: input surface reads disabled layer " +
+                                   LayerName(sourceIndex));
+            } else {
+                warnings.push_back("input " + wire.input + " reads disabled layer " +
+                                   LayerName(sourceIndex) + "; using default");
+            }
+        }
+
+        if (readerIsInstance && wire.input == "at" &&
+            layerHasOp(sourceIndex, SdfOpCode::SampleSurface) &&
+            sampleSurfaceHasNoSurface(sourceIndex)) {
+            warnings.push_back("rivets adds nothing: source set " + LayerName(sourceIndex) +
+                               " has no surface");
         }
     }
     return warnings;
