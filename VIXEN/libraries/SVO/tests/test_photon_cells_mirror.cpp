@@ -159,3 +159,44 @@ TEST(PhotonCellsMirror, FindSlotWalksTheClaimChainAndRejectsAbsentOrTransientKey
     table[slotA].keyHi = PackCellKeyHiBase(kAnchorId, a.level) | kTransientGeneration;
     EXPECT_EQ(FindSlot(table.data(), a), kCapacity);
 }
+
+TEST(PhotonCellsMirror, PostFoldCensusComparesKeySetsNotZeroedCounts) {
+    // The fold zeroes count/sums in the deposit's own frame; the diagnostic
+    // must still report a healthy table as fully matched (it used to report
+    // every key mismatched because it compared those zeroed counts).
+    std::vector<PhotonCellEntry> table(kCapacity);
+    const uint32_t generation = 10u;
+    const CellKey lit = MakeCellKey(glm::vec3(0.3f, 0.0f, 0.2f), 0.01f);
+    const CellKey later = MakeCellKey(glm::vec3(2.3f, 0.0f, 0.2f), 0.01f);
+    const CellKey stale = MakeCellKey(glm::vec3(-5.0f, 1.0f, 3.0f), 0.01f);
+    const CellKey absent = MakeCellKey(glm::vec3(9.0f, 9.0f, 9.0f), 0.01f);
+    const uint32_t litSlot = PlaceLikeClaim(table, lit, generation);
+    const uint32_t laterSlot = PlaceLikeClaim(table, later, generation + 1u);  // hit again next frame
+    PlaceLikeClaim(table, stale, generation - 3u);                            // not this frame
+    ASSERT_LT(litSlot, kCapacity);
+    ASSERT_LT(laterSlot, kCapacity);
+    for (uint32_t slot : {litSlot, laterSlot}) {
+        table[slot].count = 0u;  // post-fold state
+        table[slot].historyW = 1.0f;
+        table[slot].history[0] = 0.5f;
+    }
+    auto keyOf = [](const CellKey& key) {
+        return DiagnosticKey(PackCellKeyLo(key.cell), PackCellKeyHiBase(kAnchorId, key.level));
+    };
+
+    const GenerationKeyCensus healthy =
+        CensusGenerationKeys(table.data(), generation, {keyOf(lit), keyOf(later)});
+    EXPECT_EQ(healthy.tableKeys, 2u);
+    EXPECT_EQ(healthy.matched, 2u);
+    EXPECT_EQ(healthy.missing, 0u);
+    EXPECT_EQ(healthy.unexpected, 0u);
+    EXPECT_EQ(healthy.unfolded, 0u);
+
+    table[litSlot].historyW = 0.0f;  // deposited but never folded
+    const GenerationKeyCensus broken =
+        CensusGenerationKeys(table.data(), generation, {keyOf(lit), keyOf(absent)});
+    EXPECT_EQ(broken.matched, 1u);
+    EXPECT_EQ(broken.missing, 1u);
+    EXPECT_EQ(broken.unexpected, 1u);  // `later` is published but not predicted
+    EXPECT_EQ(broken.unfolded, 1u);
+}

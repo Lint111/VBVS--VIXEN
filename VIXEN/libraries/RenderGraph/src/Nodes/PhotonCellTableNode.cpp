@@ -12,10 +12,10 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
-#include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace Vixen::RenderGraph {
@@ -38,35 +38,17 @@ void PhotonCellTableNode::RunDiagnostic(StorageBufferNode& hitRecords,
     vkDeviceWaitIdle(device->device);
 
     const uint32_t generation = params.GenerationForDiagnostic(sampleFrame);
-    std::unordered_map<uint64_t, uint32_t> gpuCounts;
-    std::unordered_map<uint64_t, std::array<int32_t, 3>> gpuSums;
-    uint32_t gpuOccupied = 0;
-    uint32_t gpuTotal = 0;
-    if (void* mapped = MapForReadback(device)) {
-        const auto* words = reinterpret_cast<const uint32_t*>(mapped);
-        for (uint32_t slot = 0; slot < kCapacity; ++slot) {
-            const size_t base = static_cast<size_t>(slot) * kEntryWords;
-            const uint32_t keyLo = words[base + 0];
-            const uint32_t keyHi = words[base + 1];
-            const uint32_t storedGeneration = keyHi & kGenerationMask;
-            if ((keyLo & kKeyTagBit) == 0u || storedGeneration != generation ||
-                storedGeneration == kTransientGeneration) continue;
-            const uint64_t key = (static_cast<uint64_t>(keyHi & ~kGenerationMask) << 32u) | keyLo;
-            ++gpuOccupied;
-            gpuCounts[key] += words[base + 2];
-            gpuTotal += words[base + 2];
-            auto& sums = gpuSums[key];
-            for (uint32_t channel = 0; channel < 3; ++channel) {
-                int32_t value = 0;
-                std::memcpy(&value, &words[base + 3 + channel], sizeof(value));
-                sums[channel] += value;
-            }
-        }
-        UnmapReadback(device);
-    }
+    // The fold runs in the same frame as the deposit and zeroes the per-slot
+    // count and sums, so the readback compares key sets and folded history,
+    // not deposit counts (PhotonCells::CensusGenerationKeys).
+    std::vector<PhotonCellEntry> table(kCapacity);
+    void* mappedTable = MapForReadback(device);
+    if (!mappedTable) return;
+    std::memcpy(table.data(), mappedTable, static_cast<size_t>(kTableBytes));
+    UnmapReadback(device);
 
-    std::unordered_map<uint64_t, uint32_t> cpuCounts;
-    uint32_t cpuTotal = 0;
+    std::unordered_set<uint64_t> predicted;
+    uint32_t cpuDeposits = 0;
     constexpr size_t kHitRecordBytes = 64u;
     const float primaryCoef = params.PrimaryCoef();
     if (void* mapped = hitRecords.MapForReadback(device)) {
@@ -86,42 +68,26 @@ void PhotonCellTableNode::RunDiagnostic(StorageBufferNode& hitRecords,
                                                        params.PrimaryBias(),
                                               params.CellSize0());
             const uint32_t keyLo = PackCellKeyLo(cell.cell);
-            const uint32_t keyHiBase = PackCellKeyHiBase(kAnchorId, cell.level);
             if (keyLo == 0u) continue;
-            const uint64_t key = (static_cast<uint64_t>(keyHiBase) << 32u) | keyLo;
-            ++cpuCounts[key];
-            ++cpuTotal;
+            predicted.insert(DiagnosticKey(keyLo, PackCellKeyHiBase(kAnchorId, cell.level)));
+            ++cpuDeposits;
         }
         hitRecords.UnmapReadback(device);
     }
 
-    uint32_t mismatchedKeys = 0;
-    for (const auto& [key, expected] : cpuCounts) {
-        const auto it = gpuCounts.find(key);
-        if (it == gpuCounts.end() || it->second != expected) ++mismatchedKeys;
-    }
-    for (const auto& [key, actual] : gpuCounts) {
-        if (!cpuCounts.contains(key) && actual != 0u) ++mismatchedKeys;
-    }
+    const GenerationKeyCensus census = CensusGenerationKeys(table.data(), generation, predicted);
     logger->Info("[PhotonCellDiag]" +
                  std::string(sampleFrame == 0 ? " frame=shutdown" :
                              " frame=" + std::to_string(sampleFrame)) +
                  " generation=" + std::to_string(generation) +
-                 " GPU: occupied=" + std::to_string(gpuOccupied) +
-                 " deposits=" + std::to_string(gpuTotal) +
-                 " CPU: keys=" + std::to_string(cpuCounts.size()) +
-                 " deposits=" + std::to_string(cpuTotal) +
-                 " mismatchedKeys=" + std::to_string(mismatchedKeys));
-    for (const auto& [key, sums] : gpuSums) {
-        const uint32_t count = gpuCounts[key];
-        if (count == 0u) continue;
-        char keyText[9]{};
-        std::snprintf(keyText, sizeof(keyText), "%08X", static_cast<uint32_t>(key));
-        logger->Info("[PhotonCellDiag] keyLo=0x" + std::string(keyText) +
-                     " count=" + std::to_string(count) +
-                     " sumFlux=" + std::to_string(sums[0]) + "," +
-                     std::to_string(sums[1]) + "," + std::to_string(sums[2]));
-    }
+                 " GPU: keys=" + std::to_string(census.tableKeys) +
+                 " CPU: keys=" + std::to_string(predicted.size()) +
+                 " deposits=" + std::to_string(cpuDeposits) +
+                 " matched=" + std::to_string(census.matched) +
+                 " missing=" + std::to_string(census.missing) +
+                 " unexpected=" + std::to_string(census.unexpected) +
+                 " unfolded=" + std::to_string(census.unfolded) +
+                 " mismatchedKeys=" + std::to_string(census.missing + census.unfolded));
 }
 
 namespace {
