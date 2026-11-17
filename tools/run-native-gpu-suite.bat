@@ -35,16 +35,28 @@ set "CASE_TIMEOUT=%VIXEN_GPU_CASE_TIMEOUT%"
 if not defined CASE_TIMEOUT set "CASE_TIMEOUT=600"
 set "STOP_ARG=--stop-on-failure"
 if "%VIXEN_GPU_STOP_ON_FAILURE%"=="0" set "STOP_ARG="
+REM R884: GPU cases share the device. --parallel is the CTest process width (logical cores); the build's GPU
+REM resource spec (vixen-gpu-resources.json: VIXEN_GPU_TEST_SLOTS slots, RESOURCE_GROUPS gpu:1 per GPU case)
+REM bounds how many GPU cases run at once. The queue CPU grant (VIXEN_MAX_BUILD_JOBS) is a build width: for a
+REM GPU job it is 1-2, which ran the suite one case at a time while each case spent most of its wall in
+REM single-threaded driver pipeline compiles (opus-gputest1).
+set "TEST_JOBS=%NUMBER_OF_PROCESSORS%"
+if not defined TEST_JOBS set "TEST_JOBS=1"
+set "SPEC_FILE=%BUILD_DIR%\vixen-gpu-resources.json"
+if not exist "%SPEC_FILE%" (
+    echo [native-gpu-suite] ERROR: GPU resource spec missing: "%SPEC_FILE%" ^(reconfigure the build tree^)
+    exit /b 2
+)
+echo [native-gpu-suite] test jobs: !TEST_JOBS! ^(GPU cases bounded by the slots in %SPEC_FILE%^)
 if /i "%~1"=="lookdev-hud" goto :lookdev_hud
 if defined VIXEN_NATIVE_ARGS (
-    set VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !VIXEN_MAX_BUILD_JOBS! --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure !VIXEN_NATIVE_ARGS!
+    set VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure !VIXEN_NATIVE_ARGS!
 ) else (
-    set VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !VIXEN_MAX_BUILD_JOBS! --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure %*
+    set VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure %*
 )
-echo [native-gpu-suite] test jobs: %VIXEN_MAX_BUILD_JOBS% (source=queue grant)
 goto :run_phase
 :lookdev_hud
-set "VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L gpu --parallel !VIXEN_MAX_BUILD_JOBS! --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure --tests-from-file "%ROOT%\tools\native-lookdev-hud.tests""
+set "VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L gpu --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure --tests-from-file "%ROOT%\tools\native-lookdev-hud.tests""
 :run_phase
 REM The phase wrapper prints "[phase:native-gpu-suite] alive ..." while the ctest tree uses CPU, so the
 REM WSL queue watchdog does not mistake a long silent device test for a dead payload (and still
