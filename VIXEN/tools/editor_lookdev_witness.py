@@ -299,7 +299,18 @@ def main() -> int:
         report["1920x1080"] = run_session(args, 1920, 1080, corners_only=True)
     (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
-    return 0
+    checks = []
+    for resolution, session in report.items():
+        grid = session["grid"]
+        checks.extend([
+            grid["compileDelta"] == 0,
+            grid["undoDepthBefore"] == grid["undoDepthAfter"],
+            grid["repeatByteIdentical"],
+            all(row["statusMatches"] for row in session["rows"]),
+        ])
+        if resolution == "1280x720":
+            checks.append(session["keyboardRow"] is not None and session["keyboardRow"]["allStatusMatches"])
+    return 0 if all(checks) else 1
 
 
 if __name__ == "__main__":
