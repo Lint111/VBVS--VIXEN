@@ -857,9 +857,16 @@ void EditorApplication::RefreshLayersView() {
                                         existing->output == portName});
                             }
                             if (existing != nullptr && !hasChoice) {
+                                uint32_t existingSourceIndex = 0u;
+                                const auto existingState = doc_.LayerIndexForId(existing->sourceLayerId, existingSourceIndex)
+                                    ? doc_.GetLayerSetState(existingSourceIndex) : Vixen::Editor::LayerSetState{};
+                                const std::string existingKind = existingState.producer
+                                    ? "points" : (existingSourceIndex < doc_.LayerCount() &&
+                                                   doc_.View().layers[existingSourceIndex].header->op == 4u
+                                                       ? "field" : "unavailable");
                                 graphData.portChoices.push_back({
                                     static_cast<int>(nodeIndex), argument.name,
-                                    layerNameForId(existing->sourceLayerId) + "." + existing->output,
+                                    layerNameForId(existing->sourceLayerId) + " · " + existingKind,
                                     {},
                                     "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-wire-" +
                                         argument.name + "-remove",
