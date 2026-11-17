@@ -170,13 +170,13 @@ constexpr uint32_t kDefaultFramesPerScenario = 2 * kRingSlotCount;
 constexpr double kDefaultProcessBudgetMs = 300000.0; // Cold-driver dzn compile is ~100 s; see reports/capturespeed.md.
 constexpr double kBudgetReferencePixels = 500.0 * 500.0; // The default window the 300 s budget was measured at.
 constexpr double kMaxScaledProcessBudgetMs = 900000.0;   // Same ceiling the registered high-resolution CTests set.
-constexpr float kPitchRadians = 0.45f;
+constexpr float kPitchRadians = Vixen::App::Lookdev::kReviewPitchRadians;
 constexpr uint32_t kGlyphSdfRecipeId = 0x47594c50u; // GLYP
 constexpr uint32_t kGlyphSdfRtlPairRecipeId = kGlyphSdfRecipeId + 1U;
 constexpr uint32_t kSdfFilterNonTextRecipeId = 0x5344464eu; // SDFN
 constexpr uint32_t kExposureRoomRecipeId = 0x524f4f4du; // ROOM
 constexpr uint32_t kExposureRoomPadRecipeId = 0x524f4f50u; // ROOP
-constexpr float kCaptureFovDegrees = 45.0f;
+constexpr float kCaptureFovDegrees = Vixen::App::Lookdev::kReviewVerticalFovDegrees;
 // World scale of an analytic recipe instance; the stored twin is derived from it, never hand-tuned.
 constexpr float kAnalyticInstanceScale = 0.30f;
 constexpr float kFrameMargin = 1.25f;            // framing slack around the content bounds
@@ -395,7 +395,7 @@ std::vector<CaptureScenario> BuildExposureRoomScenarios(ExposureRoomMode mode) {
 }
 
 std::vector<CaptureScenario> BuildScenarios() {
-    constexpr std::array<float, 4> yaws{{0.0f, 1.57079632679f, 3.14159265359f, 4.71238898038f}};
+    const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
     const auto& presets = Vixen::App::Lookdev::LightingPresets();
     const char* requestedState = std::getenv("VIXEN_LOOKDEV_CAPTURE_STATE");
     const char* requestedAngleText = std::getenv("VIXEN_LOOKDEV_CAPTURE_ANGLE");
@@ -437,7 +437,7 @@ std::vector<CaptureScenario> BuildScenarios() {
 
     const bool slowPan = std::getenv("VIXEN_LOOKDEV_CAPTURE_PAN") != nullptr;
     constexpr size_t kPanAngles = 24;
-    const size_t angleCount = slowPan ? kPanAngles : yaws.size();
+    const size_t angleCount = slowPan ? kPanAngles : reviewAngles.size();
     // VIXEN_LOOKDEV_CAPTURE_STATE selects one state, or an ordered comma list
     // (e.g. "night-service,midday") so one process witnesses exposure adaptation
     // across a lighting switch.
@@ -459,7 +459,7 @@ std::vector<CaptureScenario> BuildScenarios() {
                 continue;
             float yaw = slowPan
                 ? 6.28318530718f * static_cast<float>(angle) / static_cast<float>(kPanAngles)
-                : yaws[angle];
+                : reviewAngles[angle].yawRadians;
             if (const char* offsetText = std::getenv("VIXEN_LOOKDEV_CAPTURE_YAW_OFFSET_DEGREES"))
                 yaw += std::strtof(offsetText, nullptr) * 0.017453292519943295f;
             std::ostringstream filename;
@@ -2110,8 +2110,7 @@ public:
 
 private:
     static Vixen::RenderGraph::LookLightSet LightSetFor(const Vixen::App::Lookdev::LightingPreset& preset) {
-        return Vixen::RenderGraph::LookLightSet::From(Vixen::App::Lookdev::Lights(preset), preset.ambient,
-                                                      Vixen::App::Lookdev::CelSpillPurposeScales(preset));
+        return Vixen::App::Lookdev::LookLightSetFor(preset);
     }
 
     bool ReadTargetBytesNow(Vixen::Vulkan::Resources::VulkanDevice* device,

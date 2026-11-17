@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -85,6 +86,27 @@ struct LightingPreset {
     glm::vec3 floodColorSrgb;
     float floodIntensity;
 };
+
+// The editor and the capture harness share the same review pose. Keeping the angle labels beside
+// LightingPresets() makes the look-dev stage one declaration rather than two independently-tuned
+// camera lists.
+struct ReviewAngle {
+    const char* name;
+    float yawRadians;
+};
+
+inline constexpr float kReviewPitchRadians = 0.45f;
+inline constexpr float kReviewVerticalFovDegrees = 45.0f;
+
+inline const std::array<ReviewAngle, 4>& ReviewAngles() {
+    static const std::array<ReviewAngle, 4> angles{{
+        {"three-quarter", 0.0f},
+        {"profile", 1.57079632679f},
+        {"rear", 3.14159265359f},
+        {"reverse-profile", 4.71238898038f},
+    }};
+    return angles;
+}
 
 inline constexpr int kResolution = 64;
 inline constexpr int kBrickDepth = 3;
@@ -590,6 +612,24 @@ inline std::vector<float> CelSpillPurposeScales(const LightingPreset& preset) {
     return ServiceLightsEnabled(preset)
         ? std::vector<float>{1.0f, 4.0f, 4.0f, 4.0f}
         : std::vector<float>{1.0f, 1.0f};
+}
+
+inline const LightingPreset* FindLightingPreset(std::string_view name) {
+    for (const auto& preset : LightingPresets()) {
+        if (name == preset.name) return &preset;
+    }
+    return nullptr;
+}
+
+inline Vixen::RenderGraph::LookLightSet LookLightSetFor(const LightingPreset& preset) {
+    return Vixen::RenderGraph::LookLightSet::From(Lights(preset), preset.ambient,
+                                                    CelSpillPurposeScales(preset));
+}
+
+inline SceneLook SceneLookFor(const LightingPreset& preset) {
+    SceneLook look = SceneLookDeclaration();
+    look.exposure.compensationEV = preset.exposureCompensationEV;
+    return look;
 }
 
 } // namespace Vixen::App::Lookdev
