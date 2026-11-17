@@ -185,6 +185,14 @@ RuntimeMaterialTable RuntimeMaterialTable::LoadFromPackRoot(const std::string& p
         }
         break;
     }
+    if (result.globalRefs_.empty()) {
+        // Standalone editor witness packs may intentionally contain only their material table.
+        // Their authored names are already pack-local, so declaration order is the only valid
+        // global handle until a frozen content-id table is supplied.
+        result.globalRefs_.reserve(result.ids_.size());
+        for (std::size_t i = 0; i < result.ids_.size(); ++i)
+            result.globalRefs_.push_back(static_cast<std::uint32_t>(i + 1u));
+    }
     result.loaded_ = true;
     return result;
 }
