@@ -2073,7 +2073,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                     rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
                     ForceProceduralMaterialVariant() ||
-                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
+                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                    proceduralEditMode_);
             } catch (const std::exception& e) {
                 if (mainLogger && mainLogger->IsEnabled()) {
                     mainLogger->Error(std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
@@ -2082,16 +2083,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
             }
             if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
                     renderGraph->GetInstance(bodyOctreeSceneNode_))) {
-                bodyScene->SetOccupancyGrid(std::move(occupancyGridBlob));
+                auto tableBuffered = proceduralEditMode_;
+                if (ForceProceduralMaterialVariant() ||
+                    Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
+                    for (const uint32_t id : proceduralRecipes_.Ids()) tableBuffered.insert(id);
+                }
+                auto recipeTables = Vixen::SVO::Recipe::BuildRecipeGpuTables(
+                    proceduralRecipes_, tableBuffered);
+                recipeTables.operands.resize(recipeTapeBlob.size());
+                if (!recipeTapeBlob.empty()) {
+                    static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) ==
+                                  sizeof(YkRecipeGpuTapeInstruction));
+                    std::memcpy(recipeTables.operands.data(), recipeTapeBlob.data(),
+                                recipeTapeBlob.size() * sizeof(YkRecipeGpuTapeInstruction));
+                }
+                bodyScene->SetRecipeGpuTables(std::move(recipeTables));
                 bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
                     ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
                     : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
                 bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob));
-                if (IsProceduralShaderPrecompileBuilding()) {
-                    bodyScene->StageRecipeTape(std::move(recipeTapeBlob));
-                } else {
-                    bodyScene->SetRecipeTape(std::move(recipeTapeBlob));
-                }
                 bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
                 // GB1: the tile scatter bins each body by the bound sphere this splice bakes.
                 bodyScene->SetRecipeBoundSpheres(
@@ -2546,7 +2556,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     // Every traversal consumer compiles the registry's same emitted
                     // fields and grid offsets. The march owns the shared grid upload.
                     source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                        source, proceduralRecipes_, nullptr);
+                        source, proceduralRecipes_, nullptr, nullptr, nullptr,
+                        ForceProceduralMaterialVariant() ||
+                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                        proceduralEditMode_);
                 }
                 return source;
             });
@@ -4563,6 +4576,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeTapeBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, kSceneRoles);
+    sceneProviders.Provide("RecipeMetaBuffer", bodyOctreeSceneNode,
+                           BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, kSceneRoles);
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
@@ -4735,17 +4750,20 @@ void VulkanGraphApplication::BuildRenderGraph() {
         /*pushGatherer (unused in this scope)*/ descriptorGatherer,
         marchFeatures, SdiWireSet::DescriptorsOnly);
 
-    // The material-capable recipe tape is injected after static SDI generation, so binding 53
-    // is not present in MarchSdi::MEMBERS. Keep the provider declarative through the gatherer's
-    // variadic binding seam; either the editor override or a registered MaterialId output makes
-    // this binding present from the initial graph build onward.
-    if (ForceProceduralMaterialVariant() ||
-        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
-        constexpr uint32_t kRecipeTapeBinding = 53u;
-        batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER,
-                      descriptorGatherer, kRecipeTapeBinding,
-                      ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
-    }
+    // Recipe edit mode can start after graph construction (the editor and the benchmark both
+    // register their recipes before BuildRenderGraph, then enter edit mode on a later frame).
+    // Keep both dynamically-emitted SSBOs wired from the initial graph so a later shader swap
+    // never introduces a descriptor binding without a provider connection. Extra descriptor
+    // layout bindings are valid when the initial baked shader does not read them; the staged
+    // buffers are descriptor-valid placeholders until an edit publishes their first generation.
+    constexpr uint32_t kRecipeTapeBinding = 53u;
+    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER,
+                  descriptorGatherer, kRecipeTapeBinding,
+                  ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
+    constexpr uint32_t kRecipeMetaBinding = 54u;
+    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER,
+                  descriptorGatherer, kRecipeMetaBinding,
+                  ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
 
     if (mainLogger && mainLogger->IsEnabled()) {
         mainLogger->Info("[BuildRenderGraph] March descriptors wired from merged SDI (sceneProviders registry)");
