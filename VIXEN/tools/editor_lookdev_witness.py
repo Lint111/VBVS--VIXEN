@@ -283,12 +283,15 @@ def main() -> int:
     parser.add_argument("--editor", required=True, type=Path)
     parser.add_argument("--document", required=True, type=Path)
     parser.add_argument("--out", required=True, type=Path)
+    parser.add_argument("--resolution", choices=("all", "1280x720", "1920x1080"), default="all",
+                        help="run one fresh-process resolution, or both (default)")
     args = parser.parse_args()
     args.out.mkdir(parents=True, exist_ok=True)
-    report = {
-        "1280x720": run_session(args, 1280, 720, corners_only=False),
-        "1920x1080": run_session(args, 1920, 1080, corners_only=True),
-    }
+    report = {}
+    if args.resolution in ("all", "1280x720"):
+        report["1280x720"] = run_session(args, 1280, 720, corners_only=False)
+    if args.resolution in ("all", "1920x1080"):
+        report["1920x1080"] = run_session(args, 1920, 1080, corners_only=True)
     (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report, indent=2))
     return 0
