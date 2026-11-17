@@ -9,6 +9,7 @@
 #include <string>
 #include <vector>
 #include <memory>
+#include <mutex>
 
 namespace CashSystem {
 
@@ -139,6 +140,21 @@ private:
     // lock (P4 removed TypedCacher's shared lock it used to borrow).
     std::atomic<VkPipelineCache> m_globalCache{VK_NULL_HANDLE};
     std::atomic<bool> m_warmCacheLoaded{false};
+
+    // The driver's current blob, read with vkGetPipelineCacheData. Empty when there is no cache.
+    std::vector<uint8_t> ReadPipelineCacheBlob() const;
+    // Write `blob` to the shared store unless the store already holds exactly these bytes.
+    void PersistBlobToSharedStore(const std::vector<uint8_t>& blob) const;
+
+    // Skip-unchanged persistence (opus-gputest1). The AMD compute blob is ~300 MB; a warm run that
+    // compiles nothing new used to rewrite it three times (mid-run shared store, exit tree file,
+    // exit shared store), 4-6 s of every capture process. m_knownBlob is the last blob this
+    // process loaded or wrote; the two flags say which destination holds exactly those bytes.
+    // Persistence runs at compile end and teardown only, never on the frame path.
+    mutable std::mutex m_persistMutex;
+    mutable std::vector<uint8_t> m_knownBlob;
+    mutable bool m_treeFileHoldsKnownBlob = false;
+    mutable bool m_sharedStoreHoldsKnownBlob = false;
 };
 
 } // namespace CashSystem

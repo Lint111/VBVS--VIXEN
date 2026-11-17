@@ -261,9 +261,22 @@ VkPipelineCache ComputePipelineCacher::SharedPipelineCache() {
         return VK_NULL_HANDLE;
     }
     // Seed from the device/driver-keyed shared store before falling back to an empty cache.
+    // Loaded here rather than through CreatePipelineCacheFromSharedStore so the seed bytes are kept:
+    // a run that compiles nothing new then does not rewrite the same blob to the store.
     std::string seedReason;
-    VkPipelineCache created = CreatePipelineCacheFromSharedStore(
-        m_device->device, m_device->gpuProperties, kSharedCacheKind, &seedReason);
+    std::vector<uint8_t> seedBlob;
+    VkPipelineCache created = VK_NULL_HANDLE;
+    if (LoadSharedPipelineCacheBlob(SharedPipelineCachePath(m_device->gpuProperties, kSharedCacheKind),
+                                    m_device->gpuProperties, kSharedCacheKind, seedBlob, &seedReason) ==
+        CacheFileStatus::Loaded) {
+        VkPipelineCacheCreateInfo seedInfo{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        seedInfo.initialDataSize = seedBlob.size();
+        seedInfo.pInitialData = seedBlob.data();
+        if (vkCreatePipelineCache(m_device->device, &seedInfo, nullptr, &created) != VK_SUCCESS) {
+            created = VK_NULL_HANDLE;
+            seedReason = "vkCreatePipelineCache rejected the stored blob";
+        }
+    }
     const bool seeded = created != VK_NULL_HANDLE;
     if (!seeded) {
         LOG_INFO("[ComputePipelineCacher] Shared pipeline cache not used: " + seedReason);
@@ -276,6 +289,12 @@ VkPipelineCache ComputePipelineCacher::SharedPipelineCache() {
     if (m_globalCache.compare_exchange_strong(expected, created, std::memory_order_acq_rel)) {
         if (seeded) {
             m_warmCacheLoaded.store(true, std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> lock(m_persistMutex);
+                m_knownBlob = std::move(seedBlob);
+                m_sharedStoreHoldsKnownBlob = true;
+                m_treeFileHoldsKnownBlob = false;
+            }
             LOG_INFO("[ComputePipelineCacher] Seeded pipeline cache from the shared store");
         }
         return created;
@@ -370,50 +389,85 @@ void ComputePipelineCacher::LogPipelineExecutableStatistics(const std::string& s
 // SERIALIZATION: the VkPipelineCache blob (driver-compiled pipelines) is what is worth persisting
 // ============================================================================
 
+std::vector<uint8_t> ComputePipelineCacher::ReadPipelineCacheBlob() const {
+    const VkPipelineCache cache = m_globalCache.load(std::memory_order_acquire);
+    if (!m_device || cache == VK_NULL_HANDLE) return {};
+    size_t cacheSize = 0;
+    if (vkGetPipelineCacheData(m_device->device, cache, &cacheSize, nullptr) != VK_SUCCESS || cacheSize == 0) {
+        return {};
+    }
+    std::vector<uint8_t> blob(cacheSize);
+    if (vkGetPipelineCacheData(m_device->device, cache, &cacheSize, blob.data()) != VK_SUCCESS) {
+        return {};
+    }
+    blob.resize(cacheSize);
+    return blob;
+}
+
 bool ComputePipelineCacher::SerializePayloadToFile(const std::filesystem::path& path) const {
     const VkPipelineCache cache = m_globalCache.load(std::memory_order_acquire);
     if (!m_device || cache == VK_NULL_HANDLE) return true;
 
-    size_t cacheSize = 0;
-    if (vkGetPipelineCacheData(m_device->device, cache, &cacheSize, nullptr) != VK_SUCCESS || cacheSize == 0) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to size pipeline cache data");
-        return false;
-    }
-    std::vector<uint8_t> cacheData(cacheSize);
-    if (vkGetPipelineCacheData(m_device->device, cache, &cacheSize, cacheData.data()) != VK_SUCCESS) {
+    const std::vector<uint8_t> cacheData = ReadPipelineCacheBlob();
+    if (cacheData.empty()) {
         LOG_ERROR("[ComputePipelineCacher] Failed to read pipeline cache data");
         return false;
     }
-    cacheData.resize(cacheSize);
-
-    std::ofstream file(path, std::ios::binary);
-    if (!file) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to open cache file for writing: " + path.string());
-        return false;
+    {
+        std::lock_guard<std::mutex> lock(m_persistMutex);
+        if (m_treeFileHoldsKnownBlob && cacheData == m_knownBlob) {
+            // No payload file: SerializeCacheFileAtomically keeps the existing, identical cache file.
+            LOG_INFO("[ComputePipelineCacher] Pipeline cache unchanged since load; keeping " + path.string());
+        } else {
+            std::ofstream file(path, std::ios::binary);
+            if (!file) {
+                LOG_ERROR("[ComputePipelineCacher] Failed to open cache file for writing: " + path.string());
+                return false;
+            }
+            CacheWriter writer(file);
+            const uint32_t version = 1;
+            writer.WritePod(version);
+            writer.WriteVector(cacheData);
+            if (!writer.Ok()) {
+                LOG_ERROR("[ComputePipelineCacher] Failed to write pipeline cache file");
+                return false;
+            }
+            if (cacheData != m_knownBlob) {
+                m_knownBlob = cacheData;
+                m_sharedStoreHoldsKnownBlob = false;
+            }
+            m_treeFileHoldsKnownBlob = true;
+            LOG_INFO("[ComputePipelineCacher] Serialized compute pipeline cache (" + std::to_string(cacheData.size()) +
+                     " bytes) to " + path.string());
+        }
     }
-    CacheWriter writer(file);
-    const uint32_t version = 1;
-    writer.WritePod(version);
-    writer.WriteVector(cacheData);
-    if (!writer.Ok()) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to write pipeline cache file");
-        return false;
-    }
-    LOG_INFO("[ComputePipelineCacher] Serialized compute pipeline cache (" + std::to_string(cacheSize) +
-             " bytes) to " + path.string());
-    PersistWarmState();
+    PersistBlobToSharedStore(cacheData);
     return true;
 }
 
-void ComputePipelineCacher::PersistWarmState() const {
-    const VkPipelineCache cache = m_globalCache.load(std::memory_order_acquire);
-    if (!m_device || cache == VK_NULL_HANDLE) return;
+void ComputePipelineCacher::PersistBlobToSharedStore(const std::vector<uint8_t>& blob) const {
+    if (!m_device || blob.empty()) return;
+    std::lock_guard<std::mutex> lock(m_persistMutex);
+    if (m_sharedStoreHoldsKnownBlob && blob == m_knownBlob) {
+        LOG_INFO("[ComputePipelineCacher] Shared pipeline cache already holds this blob; not rewritten");
+        return;
+    }
     std::string reason;
-    if (PersistPipelineCacheToSharedStore(m_device->device, cache, m_device->gpuProperties, kSharedCacheKind, &reason)) {
+    if (SaveSharedPipelineCacheBlob(SharedPipelineCachePath(m_device->gpuProperties, kSharedCacheKind),
+                                    m_device->gpuProperties, kSharedCacheKind, blob, &reason)) {
+        if (blob != m_knownBlob) {
+            m_knownBlob = blob;
+            m_treeFileHoldsKnownBlob = false;
+        }
+        m_sharedStoreHoldsKnownBlob = true;
         LOG_INFO("[ComputePipelineCacher] Persisted pipeline cache to the shared store");
     } else {
         LOG_INFO("[ComputePipelineCacher] Shared pipeline cache not persisted: " + reason);
     }
+}
+
+void ComputePipelineCacher::PersistWarmState() const {
+    PersistBlobToSharedStore(ReadPipelineCacheBlob());
 }
 
 bool ComputePipelineCacher::DeserializePayloadFromFile(const std::filesystem::path& path, void* /*device*/) {
@@ -461,6 +515,12 @@ bool ComputePipelineCacher::DeserializePayloadFromFile(const std::filesystem::pa
     m_warmCacheLoaded.store(true, std::memory_order_release);
     LOG_INFO("[ComputePipelineCacher] Loaded compute pipeline cache from " + path.string() + " (" +
              std::to_string(cacheData.size()) + " bytes)");
+    {
+        std::lock_guard<std::mutex> lock(m_persistMutex);
+        m_knownBlob = std::move(cacheData);
+        m_treeFileHoldsKnownBlob = true;
+        m_sharedStoreHoldsKnownBlob = false;
+    }
     return true;
 }
 
