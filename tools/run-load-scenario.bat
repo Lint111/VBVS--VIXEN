@@ -7,6 +7,9 @@ REM   Runs vixen_load_scenario (deterministic heavy dynamic load timeline) with 
 REM   frame trace and phase timing written into ROOT\NAME\. ROOT\NAME must not exist (earlier
 REM   evidence is never overwritten). KEY:VALUE pairs become environment variables for the run
 REM   (resolution VIXEN_WINDOW_WIDTH/HEIGHT and the illumination feature settings).
+REM   PHOTON_CONFIG:<name> selects the named matrix row (base, hit-accum,
+REM       hit-accum+resolve, +lean, +premerge, +temporal, +detail,
+REM       photon-cells, or full). Unset defaults to base.
 REM   LOAD_SCENARIO_ARGS:--lockstep makes recipe recompiles swap on a fixed frame (deterministic hashes).
 REM   SCENARIO_EXE:vixen_recipe_edit_bench runs the recipe edit-latency bench instead (same outputs and
 REM   output convention; its options are RECIPE_EDIT_TIER, RECIPE_EDIT_EXTRA_RECIPES, RECIPE_EDIT_REPEATS).
@@ -30,13 +33,14 @@ mkdir "%OUT%"
 set VIXEN_HIDDEN_WINDOW=1
 set VIXEN_HDR_EXPOSURE=1
 set VIXEN_HUD_SUPPRESS=1
+set "PHOTON_BENCH_CONFIG=base"
 set "VIXEN_PERF_CSV=%OUT%\perf.csv"
 set "VIXEN_FRAME_TRACE=%OUT%\frame-trace.csv"
 set "VIXEN_PHASE_TIMING=1"
 shift
 :args
 if "%~1"=="" goto run
-for /f "tokens=1,* delims=:" %%A in ("%~1") do set "%%A=%%B"
+for /f "tokens=1,* delims=:" %%A in ("%~1") do if /i "%%A"=="PHOTON_CONFIG" (set "PHOTON_BENCH_CONFIG=%%B") else (set "%%A=%%B")
 shift
 goto args
 :run
@@ -52,6 +56,22 @@ if defined VIXEN_GPU_LEDGER (
 )
 if not defined SCENARIO_EXE set "SCENARIO_EXE=vixen_load_scenario"
 set "EXE=%ROOT%\build\ninja-release\application\main\%SCENARIO_EXE%.exe"
+call "%ROOT%\tools\configure-photon-bench.bat" "%PHOTON_BENCH_CONFIG%"
+if errorlevel 1 exit /b 2
+(
+    echo config=%VIXEN_BENCH_CONFIG%
+    echo VIXEN_HIT_ACCUM=%VIXEN_HIT_ACCUM%
+    echo VIXEN_HIT_ACCUM_RESOLVE=%VIXEN_HIT_ACCUM_RESOLVE%
+    echo VIXEN_HIT_ACCUM_LEAN=%VIXEN_HIT_ACCUM_LEAN%
+    echo VIXEN_HIT_ACCUM_PREMERGE=%VIXEN_HIT_ACCUM_PREMERGE%
+    echo VIXEN_HIT_ACCUM_TEMPORAL=%VIXEN_HIT_ACCUM_TEMPORAL%
+    echo VIXEN_HIT_ACCUM_DETAIL=%VIXEN_HIT_ACCUM_DETAIL%
+    echo VIXEN_PHOTON_CELLS=%VIXEN_PHOTON_CELLS%
+    echo VIXEN_PHOTON_CELL_SIZE=%VIXEN_PHOTON_CELL_SIZE%
+    echo VIXEN_PHOTON_CELL_ALPHA=%VIXEN_PHOTON_CELL_ALPHA%
+    echo VIXEN_PHOTON_CELL_MAX_AGE=%VIXEN_PHOTON_CELL_MAX_AGE%
+    echo VIXEN_PHOTON_RADIANCE_CLAMP=%VIXEN_PHOTON_RADIANCE_CLAMP%
+) > "%OUT%\photon-config.txt"
 cd /d "%ROOT%\build\ninja-release\application\main"
 "%EXE%" --out "%OUT%" %LOAD_SCENARIO_ARGS% > "%OUT%\run.log" 2>&1
 set RC=%errorlevel%
