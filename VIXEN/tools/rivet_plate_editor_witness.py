@@ -64,7 +64,7 @@ class Channel:
 
 
 def run_one(args: argparse.Namespace, width: int, height: int) -> dict:
-    out = args.out / f"{width}x{height}"
+    out = args.out / f"{width}x{height}" / args.camera
     out.mkdir(parents=True, exist_ok=True)
     document = out / "rivet_plate-editor.vxd"
     shutil.copy2(args.document, document)
@@ -75,12 +75,15 @@ def run_one(args: argparse.Namespace, width: int, height: int) -> dict:
     environment.update({
         "DISPLAY": ":0",
         "VIXEN_APPFLOW_DESCRIPTOR": str(descriptor),
-        "VIXEN_EDITOR_TEST_CAMERA": "top-down",
         "VIXEN_HIDDEN_WINDOW": "0",
         "VIXEN_WINDOW_WIDTH": str(width),
         "VIXEN_WINDOW_HEIGHT": str(height),
         "VIXEN_EXIT_AFTER_FRAMES": "10000000",
     })
+    if args.camera == "top-down":
+        environment["VIXEN_EDITOR_TEST_CAMERA"] = "top-down"
+    else:
+        environment.pop("VIXEN_EDITOR_TEST_CAMERA", None)
     environment.pop("WAYLAND_DISPLAY", None)
     with log_path.open("w", encoding="utf-8") as log:
         editor = subprocess.Popen([str(args.editor), str(document)], stdout=log,
@@ -108,13 +111,11 @@ def run_one(args: argparse.Namespace, width: int, height: int) -> dict:
             graph_route.append(channel.dispatch("SetLayerProvide", layer=5, provide=1))
             graph_route.append(channel.dispatch("AddWire", readerLayer=5, input="surface", sourceLayer=1, port="field"))
             graph_route.append(channel.dispatch("DeleteLayer", layerIndex=4))
-            # The editor's persisted default camera is intentionally conservative.  Frame the
-            # authored document through the same channel before taking the human-verifiable plate shot.
-            # The current editor bound transfer conservatively clamps this set tape to the bake
-            # envelope, so apply a bounded channel zoom after FrameAsset to make individual rivets
-            # countable without changing the document or its undo depth.
+            # Frame the authored document through the same channel before taking the
+            # human-verifiable plate shot. The frame is derived from the expanded tape, so the
+            # witness does not apply a manual zoom that could hide a framing regression.
             camera_frame = channel.dispatch("FrameAsset")
-            camera_zoom = channel.dispatch("ZoomCamera", delta=100.0)
+            camera_angle = channel.dispatch("SetViewAngle", index=0 if args.camera == "top-down" else 1)
             images = [channel.shot("00-plate")]
 
             # These are the generated graph-route edits used by the AppFlow actions.  The author
@@ -126,15 +127,19 @@ def run_one(args: argparse.Namespace, width: int, height: int) -> dict:
             images.append(channel.shot("02-size-1.5"))
             channel.dispatch("SetNodeArgument", layerIndex=2, node=0, field="count", x=20, y=0, z=0, w=0)
             images.append(channel.shot("03-count-20"))
+            channel.dispatch("SetNodeArgument", layerIndex=2, node=0, field="limit", x=0, y=0, z=0, w=0)
+            images.append(channel.shot("04-count-20-unlimited"))
+            channel.dispatch("SetNodeArgument", layerIndex=2, node=0, field="limit", x=8, y=0, z=0, w=0)
+            images.append(channel.shot("05-limit-8"))
 
             channel.dispatch("ToggleLayer", layerIndex=0)
-            images.append(channel.shot("04-hull-disabled"))
+            images.append(channel.shot("06-hull-disabled"))
             channel.dispatch("Undo")
-            images.append(channel.shot("05-undo-hull"))
+            images.append(channel.shot("07-undo-hull"))
             channel.dispatch("Redo")
-            images.append(channel.shot("06-redo-hull"))
+            images.append(channel.shot("08-redo-hull"))
             channel.dispatch("ToggleLayer", layerIndex=0)
-            images.append(channel.shot("07-hull-restored"))
+            images.append(channel.shot("09-hull-restored"))
 
             before_save = channel.client.read()
             channel.dispatch("Save")
@@ -158,7 +163,7 @@ def run_one(args: argparse.Namespace, width: int, height: int) -> dict:
                 "images": images,
                 "graphRoute": graph_route,
                 "cameraFrame": camera_frame,
-                "cameraZoom": camera_zoom,
+                "cameraAngle": camera_angle,
                 "events": channel.events,
                 "undoDepthBeforeSave": before_save.get("undoDepth"),
                 "savedSha256": saved_sha,
@@ -190,6 +195,7 @@ def main() -> int:
     parser.add_argument("--startup-timeout", type=int, default=600)
     parser.add_argument("--width", type=int, action="append", required=True)
     parser.add_argument("--height", type=int, action="append", required=True)
+    parser.add_argument("--camera", choices=("top-down", "three-quarter"), default="three-quarter")
     args = parser.parse_args()
     if len(args.width) != len(args.height):
         parser.error("--width and --height must be supplied in pairs")
