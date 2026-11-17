@@ -538,6 +538,7 @@ private:
     uint64_t recipeEditCoveredSerial_ = 0;
     uint64_t recipeCompilePendingSerial_ = 0;
     bool recipeCompileFailureForced_ = false;
+    bool proceduralShaderPrecompileBuilding_ = false;
     std::vector<PendingRecipePreviewFrame> pendingRecipePreviewFrames_;
     RecipePreviewFence recipePreviewFence_;
     std::atomic<uint64_t> recipePreviewFrame_{0};
@@ -561,6 +562,7 @@ private:
     void RegisterRecipeContent(uint32_t recipeId, const Vixen::SVO::RecipeRegistry::RecipeEntry& entry);
     void PublishReadyRecipeAnalyses(bool wait);      // frame thread: apply finished analyses
     void StartProceduralPrecompile();
+    void SetProceduralRecipeOperands(bool stage);
 
     // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: live orchestration state for the opt-in
     // VIXEN_RECIPE_BUCKETED_DISPATCH gate. Node handles are default-constructed/invalid when
@@ -830,6 +832,7 @@ public:
     // Refreshes the generated recipe tape SSBO after a material-only edit. This path deliberately
     // does not mark any shader library dirty: MaterialRef data is runtime operand data.
     void RefreshProceduralRecipeOperands();
+    void StageProceduralRecipeOperands();
     // Forces BodyInstanceRayMarch.comp to be re-spliced from the CURRENT proceduralRecipes_
     // contents and recompiled (MarkNodeNeedsRecompile on the stored compute_shader_lib node
     // handle). No-op (logs a warning) if the graph hasn't been compiled yet -- there is
@@ -849,6 +852,9 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
+        return proceduralShaderPrecompileBuilding_;
+    }
     // Ready-fence channel API. Wait is bounded and may be called by non-frame hosts; the editor
     // channel itself uses the same serial as a non-blocking request so it never stalls rendering.
     [[nodiscard]] uint64_t RecipeEditSerial() const noexcept { return recipeEditSerial_; }

@@ -233,6 +233,11 @@ public:
     // this SSBO and leaves the generated shader/pipeline untouched.
     void SetRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
 
+    // A procedural shader precompile may emit the next tape before its matching pipeline is
+    // installed. Keep the currently presented tape live until the frame-boundary swap.
+    void StageRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
+    void CommitStagedRecipeTape();
+
     /**
      * @brief R502.2 (count-agnostic lighting S0) — per-recipe surface-cell lists and areas the
      * emitter table needs, built from the RecipeRegistry by BuildRecipeEmitterShapes. Called
@@ -614,6 +619,7 @@ private:
     uint32_t       recipeChunkCount_    = 0;
     std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> recipeChunkBoxes_;
     std::vector<YkRecipeGpuTapeInstruction> recipeTape_;
+    std::optional<std::vector<YkRecipeGpuTapeInstruction>> stagedRecipeTape_;
     VkBuffer       recipeTapeBuffer_     = VK_NULL_HANDLE;
     VkDeviceMemory recipeTapeMemory_     = VK_NULL_HANDLE;
     VkDeviceSize    recipeTapeCapacity_  = 0;

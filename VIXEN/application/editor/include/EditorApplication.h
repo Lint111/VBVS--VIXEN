@@ -276,6 +276,9 @@ private:
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralProgram_;
     uint32_t lastProceduralMaterialDefault_ = 0;
     bool proceduralPreviewRegistered_ = false;
+    uint64_t previewRevisionRequested_ = 0;
+    uint64_t previewRevisionSerial_ = 0;
+    uint64_t previewRevisionPresented_ = 0;
     struct MaterialRow {
         uint32_t slot = 0;
         std::string name;

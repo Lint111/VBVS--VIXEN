@@ -903,7 +903,7 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProced
     return result;
 }
 
-void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
+void VulkanGraphApplication::SetProceduralRecipeOperands(bool stage) {
     if (!renderGraph || !bodyOctreeSceneNode_.IsValid()) return;
     auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
         renderGraph->GetInstance(bodyOctreeSceneNode_));
@@ -924,7 +924,16 @@ void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
         }
         tape.insert(tape.end(), lowered.instructions.begin(), lowered.instructions.end());
     }
-    bodyScene->SetRecipeTape(std::move(tape));
+    if (stage) bodyScene->StageRecipeTape(std::move(tape));
+    else bodyScene->SetRecipeTape(std::move(tape));
+}
+
+void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
+    SetProceduralRecipeOperands(/*stage=*/false);
+}
+
+void VulkanGraphApplication::StageProceduralRecipeOperands() {
+    SetProceduralRecipeOperands(/*stage=*/true);
 }
 
 void VulkanGraphApplication::StartProceduralPrecompile() {
@@ -934,6 +943,7 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
     // R864.4: the precompile workers also create every downstream compute pipeline through its
     // cacher key, so the swap's RecompileDirtyNodes finds them instead of compiling on the frame thread.
     const auto pipelineNodes = renderGraph->GetInstancesOfType<Vixen::RenderGraph::ComputePipelineNodeType>();
+    proceduralShaderPrecompileBuilding_ = true;
     for (const auto handle : proceduralShaderLibNodes_) {
         auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
         if (!lib) continue;
@@ -946,6 +956,7 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
         }
         lib->BeginPrecompile(std::move(warmers));
     }
+    proceduralShaderPrecompileBuilding_ = false;
     proceduralSwapPending_ = true;
 }
 
@@ -1048,6 +1059,12 @@ void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
                 return;
             }
         }
+    }
+    if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+            renderGraph->GetInstance(bodyOctreeSceneNode_))) {
+        // BeginPrecompile has already built the replacement source. Publish its tape in the
+        // same update tick as the dirty graph, never while the old pipeline is still rendering.
+        bodyScene->CommitStagedRecipeTape();
     }
     for (const auto handle : proceduralShaderLibNodes_)
         renderGraph->MarkNodeNeedsRecompile(handle);

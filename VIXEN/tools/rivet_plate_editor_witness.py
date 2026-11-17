@@ -49,9 +49,20 @@ class Channel:
             raise RuntimeError(f"{name} rejected: {result['dispatchResult']}")
         return event
 
-    def wait_settle(self, frames: int = 45) -> None:
+    def wait_settle(self, max_frames: int = 240) -> None:
+        """Wait until the renderer has presented the document revision being captured."""
         state = self.client.read()
-        self.client.await_frame(after_frame=int(state["frame"]) + frames)
+        editor = state.get("editor", {})
+        expected = int(editor.get("previewRevisionRequested", editor.get("documentRevision", 0)))
+        for _ in range(max_frames):
+            if expected == 0 or int(editor.get("previewRevisionPresented", 0)) >= expected:
+                return
+            self.client.await_frame(after_frame=int(state["frame"]))
+            state = self.client.read()
+            editor = state.get("editor", {})
+        raise RuntimeError(
+            f"preview revision {expected} was not presented after {max_frames} frames: {editor}"
+        )
 
     def shot(self, label: str) -> dict:
         self.wait_settle()
@@ -148,7 +159,7 @@ def run_one(args: argparse.Namespace, width: int, height: int) -> dict:
                 raise RuntimeError(f"editor did not write expected saved document: {saved_path}")
             saved_sha = sha256(saved_path)
             channel.dispatch("ReopenSaved")
-            channel.wait_settle(12)
+            channel.wait_settle()
             reopened_sha = sha256(saved_path)
             after_reopen = channel.client.read()
             (out / "state-after-reopen.json").write_text(json.dumps(after_reopen, indent=2) + "\n")

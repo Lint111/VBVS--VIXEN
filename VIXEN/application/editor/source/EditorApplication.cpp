@@ -665,9 +665,14 @@ void EditorApplication::RefreshLayersView() {
         row.setStatusStale = setState.producer && setState.stale;
         if (setState.offSpine) {
             if (!row.readByMark.empty()) row.readByMark += " · ";
-            row.readByMark += "off spine";
+            row.readByMark += "not drawn by itself";
         }
         if (setState.producer) {
+            // A set producer is represented by the Points kind chip below. Its
+            // graph op is not a user-facing combine/provide operation, so don't
+            // render a second "Provide" chip beside that kind.
+            row.op.clear();
+            row.opTitle = "Points";
             std::ostringstream setTitle;
             setTitle << "Points · class " << setState.capacityClass
                      << " · eval " << setState.producerEvaluations
@@ -2912,11 +2917,12 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
             RefreshProceduralRecipeOperands();
             logger_->Info("[EditorApplication] material edit refreshed procedural tape without shader compile");
         } else {
-            // A first material (or clearing the last one) changes the instruction shape. Refresh
-            // the live tape before the asynchronous shader swap so BodyOctreeSceneNode can grow
-            // or recreate its operand allocation while the old pipeline keeps rendering.
-            RefreshProceduralRecipeOperands();
-            logger_->Info("[EditorApplication] structural recipe edit refreshed procedural tape before shader compile");
+            // A first material (or clearing the last one) changes the instruction shape. Keep
+            // the old tape live until the replacement shader is installed; publishing the new
+            // tape while the old source is still bound can make the viewport read mismatched
+            // instruction/register layout and expose the cleared grey target.
+            StageProceduralRecipeOperands();
+            logger_->Info("[EditorApplication] structural recipe edit staged procedural tape for shader swap");
             TraceEditorLatency("shader_request", "begin", updateTick_);
             RecompileProceduralShader();
             TraceEditorLatency("shader_request", "end", updateTick_);
@@ -3106,6 +3112,8 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         SetBodyInstances({});
         logger_->Info("[EditorApplication] preview has no drawable surface; showing empty scene");
     }
+    previewRevisionRequested_ = snapshot.revision;
+    previewRevisionSerial_ = RecipeEditSerial();
     TraceEditorLatency("publish", "end", updateTick_);
 
     if (entry.parameterValues.size() != snapshot.parameterValues.size() ||
@@ -4587,6 +4595,9 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
         const uint64_t coverageRevision = materialCoverage != nullptr ? materialCoverage->revision : 0u;
         const bool coverageReady = materialCoverage != nullptr && !materialCoverage->stale &&
                                    coverageRevision == documentRevision;
+        if (previewRevisionSerial_ != 0 && RecipePreviewSucceeded(previewRevisionSerial_)) {
+            previewRevisionPresented_ = std::max(previewRevisionPresented_, previewRevisionRequested_);
+        }
         return nlohmann::json{
             {"flowState", EnumRecord(rt_.Current())},
             {"undoDepth", rt_.Stack().UndoDepth()},
@@ -4599,7 +4610,10 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
             {"diagnostic", {{"code", lastEditorDiagnosticCode_}, {"message", lastEditorError_}}},
             {"editor", {{"documentRevision", documentRevision},
                          {"coverageRevision", coverageRevision},
-                         {"coverageReady", coverageReady}}},
+                         {"coverageReady", coverageReady},
+                         {"previewRevisionRequested", previewRevisionRequested_},
+                         {"previewRevisionPresented", previewRevisionPresented_},
+                         {"previewRevisionFrame", RecipePreviewFrame()}}},
             {"group", {{"open", channelGroupOpen_}, {"label", channelGroupLabel_}}},
             {"frame", channelPresentedFrame_}
         }.dump();

@@ -563,6 +563,20 @@ void BodyOctreeSceneNode::SetRecipeTape(std::vector<YkRecipeGpuTapeInstruction> 
                   std::to_string(recipeTape_.size()) + " instructions staged");
 }
 
+void BodyOctreeSceneNode::StageRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape) {
+    stagedRecipeTape_ = std::move(tape);
+    NODE_LOG_INFO("[BodyOctreeSceneNode] staged recipe tape for shader swap (" +
+                  std::to_string(stagedRecipeTape_->size()) + " instructions)");
+}
+
+void BodyOctreeSceneNode::CommitStagedRecipeTape() {
+    if (!stagedRecipeTape_) return;
+    auto tape = std::move(*stagedRecipeTape_);
+    stagedRecipeTape_.reset();
+    SetRecipeTape(std::move(tape));
+    NODE_LOG_INFO("[BodyOctreeSceneNode] committed recipe tape at shader swap");
+}
+
 void BodyOctreeSceneNode::RefreshRecipeTapeBuffer() {
     VulkanDevice* device = GetDevice();
     if (!device) return;

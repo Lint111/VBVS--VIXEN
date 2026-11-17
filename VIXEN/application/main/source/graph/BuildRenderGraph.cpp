@@ -2087,7 +2087,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
                     : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
                 bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob));
-                bodyScene->SetRecipeTape(std::move(recipeTapeBlob));
+                if (IsProceduralShaderPrecompileBuilding()) {
+                    bodyScene->StageRecipeTape(std::move(recipeTapeBlob));
+                } else {
+                    bodyScene->SetRecipeTape(std::move(recipeTapeBlob));
+                }
                 bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
                 // GB1: the tile scatter bins each body by the bound sphere this splice bakes.
                 bodyScene->SetRecipeBoundSpheres(

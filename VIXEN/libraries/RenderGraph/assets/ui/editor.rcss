@@ -53,6 +53,10 @@ body {
 body.layers {
     overflow: hidden;
 }
+body.layers > .ut-panel {
+    padding-top: 4px;
+    padding-bottom: 4px;
+}
 
 /* The two document summaries are pinned, single-line rows. Their detail is available while the
    row has focus (or is hovered) without turning the layer list into an eight-row material menu. */
@@ -329,8 +333,8 @@ scrollbarvertical sliderarrowdec, scrollbarvertical sliderarrowinc {
 
 body.layers .ut-row {
     display: block;
-    min-height: 43px;
-    margin-top: 3px;
+    min-height: 0;
+    margin-top: 1px;
     overflow: hidden;
 }
 body.layers .layer-row-main {
@@ -339,7 +343,7 @@ body.layers .layer-row-main {
     flex-wrap: nowrap;
     align-items: center;
     min-width: 0;
-    min-height: 27px;
+    min-height: 24px;
 }
 body.layers .layer-row-main > ut-toggle { flex: 0 0 auto; }
 body.layers .layer-row-main > ut-button.name { flex: 1 1 auto; width: auto; min-width: 34px; overflow: hidden; white-space: nowrap; }
