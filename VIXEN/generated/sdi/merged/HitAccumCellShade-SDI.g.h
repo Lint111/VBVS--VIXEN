@@ -197,8 +197,8 @@ namespace Set0 {
         static constexpr uint32_t BINDING = 22;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 2;
-        static constexpr const char* FEATURES[2] = {"VIXEN_UBER_RECIPE_MATERIAL", "VIXEN_UBER_RECIPE_TAPE"};
+        static constexpr uint32_t FEATURE_COUNT = 1;
+        static constexpr const char* FEATURES[1] = {"VIXEN_UBER_RECIPE_TAPE"};
     };
 
     struct Binding26 {
@@ -376,7 +376,7 @@ struct MemberInfo {
 };
 
 inline constexpr const char* const kFeatures_Set0_Binding11[] = {"VIXEN_GPU_TRACE_HOOKS"};
-inline constexpr const char* const kFeatures_Set0_Binding22[] = {"VIXEN_UBER_RECIPE_MATERIAL", "VIXEN_UBER_RECIPE_TAPE"};
+inline constexpr const char* const kFeatures_Set0_Binding22[] = {"VIXEN_UBER_RECIPE_TAPE"};
 
 inline constexpr MemberInfo MEMBERS[] = {
     {"BodyInstanceBuffer", false, 0, 0, 0, Access::ReadOnly, 0, nullptr},
@@ -398,7 +398,7 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"OccupancyGridBuffer", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
     {"OctreeConfigsSSBO", false, 0, 17, 0, Access::ReadOnly, 0, nullptr},
     {"RayTraceBuffer", false, 0, 19, 0, Access::ReadWrite, 0, nullptr},
-    {"RecipeTapeBuffer", false, 0, 22, 0, Access::ReadOnly, 2, kFeatures_Set0_Binding22},
+    {"RecipeTapeBuffer", false, 0, 22, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding22},
     {"ShadowConfigSSBO", false, 0, 26, 0, Access::ReadOnly, 0, nullptr},
     {"TierRefTableBuffer", false, 0, 27, 0, Access::ReadOnly, 0, nullptr},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
