@@ -138,6 +138,15 @@ void DescriptorResourceGathererNode::VariadicCompileImpl(VariadicCompileContext&
     for (const auto& binding : layoutSpec->bindings) {
         maxBinding = std::max(maxBinding, binding.binding);
     }
+    // Variadic slots may be pre-registered for a shader variant that is not
+    // active during this compile (for example, recipe-edit SSBOs introduced by
+    // a later shader swap).  They still execute against this gatherer and must
+    // have a stable placeholder entry until that variant becomes active.
+    for (const auto& slot : descriptorSlots_) {
+        if (slot.binding != UINT32_MAX) {
+            maxBinding = std::max(maxBinding, slot.binding);
+        }
+    }
     resourceArray_.resize(maxBinding + 1);  // Each entry: handle + slotRole + debugCapture
 
     NODE_LOG_DEBUG("[DescriptorResourceGathererNode::Compile] Validation complete. Gathering " + std::to_string(GetVariadicInputCount()) + " resources");
@@ -322,11 +331,14 @@ void DescriptorResourceGathererNode::ValidateTentativeSlotsAgainstShader(Variadi
         return;
     }
 
-    // Validate and update all tentative slots against shader requirements
+    // Validate every connected slot against THIS shader's layout. A slot wired for a variant
+    // that is not active yet (recipe tape/metadata before the material or edit variant compiles)
+    // is Invalid against the first layout and must become Validated when a recompiled shader
+    // declares its binding; otherwise the descriptor is never written (VUID-...-08114).
     for (size_t i = 0; i < variadicCount; ++i) {
         const auto* slotInfo = ctx.InVariadicSlot(i);
-        if (!slotInfo || slotInfo->binding == UINT32_MAX || slotInfo->state != SlotState::Tentative) {
-            continue;  // Skip null, uninitialized, or non-tentative slots
+        if (!slotInfo || slotInfo->binding == UINT32_MAX) {
+            continue;  // Skip null or uninitialized slots
         }
 
         ValidateSingleSlotAgainstShader(ctx, i, slotInfo, layoutSpec);

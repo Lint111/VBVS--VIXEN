@@ -439,6 +439,8 @@ int main(int argc, char** argv) {
 }
 
 TEST(UberShaderSplice, BoundsAndOccupancyMetadataKeepAuthoredBits) {
+    // R864.1 fallback: edit-mode recipes read bounds, relaxation and grid placement from the
+    // metadata row; baked recipes retain the literal pre-R864 representation.
     RecipeRegistry registry;
     RecipeRegistry::RecipeEntry entry{};
     entry.bytecode = {sphere(glm::vec3(0.0f), 0.5f)};
@@ -450,12 +452,64 @@ TEST(UberShaderSplice, BoundsAndOccupancyMetadataKeepAuthoredBits) {
     entry.occupancyGridAabbMin = entry.boundCenter;
     entry.occupancyGridCellSize = 1.23456789e-12f;
     ASSERT_EQ(registry.Register(2, entry), RecipeRegistry::RegisterResult::Ok);
-    const auto spliced = SpliceProceduralRecipesIntoSource("// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry);
+    const RecipeEditSet editing{2u};
+    const auto spliced = SpliceProceduralRecipesIntoSource(
+        "// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry, nullptr, nullptr, editing);
+    const auto baked = SpliceProceduralRecipesIntoSource(
+        "// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry);
     for (const auto value : {entry.boundCenter.x, entry.boundCenter.y, entry.boundCenter.z,
             entry.boundRadius, entry.stepRelaxation, entry.occupancyGridCellSize}) {
         const std::string expected = "uintBitsToFloat(" + std::to_string(std::bit_cast<std::uint32_t>(value)) + "u)";
-        EXPECT_NE(spliced.find(expected), std::string::npos) << expected << "\n" << spliced;
+        EXPECT_EQ(spliced.find(expected), std::string::npos) << expected << "\n" << spliced;
+        EXPECT_NE(baked.find(expected), std::string::npos) << expected << "\n" << baked;
     }
+    EXPECT_TRUE(BuildRecipeGpuTables(registry).operands.empty());
+}
+
+TEST(UberShaderSplice, LiteralEditKeepsBufferedSourceAndChangesOnlyTables) {
+    const std::string raw = ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH);
+    ASSERT_FALSE(raw.empty());
+    RecipeRegistry before;
+    RecipeRegistry changed;
+    RecipeRegistry::RecipeEntry first{};
+    first.bytecode = {sphere({0.f, 0.f, 0.f}, 1.f)};
+    ASSERT_EQ(before.Register(9u, first), RecipeRegistry::RegisterResult::Ok);
+    auto second = first;
+    second.bytecode.front().data[0] = 4.0f;
+    ASSERT_EQ(changed.Register(9u, second), RecipeRegistry::RegisterResult::Ok);
+    const RecipeEditSet editing{9u};
+    const auto sourceBefore = SpliceProceduralRecipesIntoSource(raw, before, nullptr, nullptr, editing);
+    const auto sourceChanged = SpliceProceduralRecipesIntoSource(raw, changed, nullptr, nullptr, editing);
+    EXPECT_EQ(sourceBefore, sourceChanged);
+    const auto tablesBefore = BuildRecipeGpuTables(before, editing);
+    const auto tablesChanged = BuildRecipeGpuTables(changed, editing);
+    ASSERT_EQ(tablesBefore.operands.size(), tablesChanged.operands.size());
+    EXPECT_NE(tablesBefore.operands.front().data[0], tablesChanged.operands.front().data[0]);
+    EXPECT_NE(SpliceProceduralRecipesIntoSource(raw, before),
+              SpliceProceduralRecipesIntoSource(raw, changed));
+}
+
+TEST(UberShaderSplice, EditedRecipeGridMovesToBlobTail) {
+    RecipeRegistry registry;
+    for (uint32_t id : {2u, 3u, 4u}) {
+        RecipeRegistry::RecipeEntry entry{};
+        entry.bytecode = {sphere(glm::vec3(0.0f), 0.5f + 0.1f * static_cast<float>(id))};
+        entry.occupancyGridDim = 1;
+        entry.occupancyGridValues = {static_cast<float>(id)};
+        entry.occupancyGridCellSize = 1.0f;
+        ASSERT_EQ(registry.Register(id, entry), RecipeRegistry::RegisterResult::Ok);
+    }
+    const RecipeEditSet editing{3u};
+    const auto tables = BuildRecipeGpuTables(registry, editing);
+    ASSERT_EQ(tables.occupancy.size(), 3u);
+    EXPECT_EQ(tables.occupancy[0], 2.0f);
+    EXPECT_EQ(tables.occupancy[1], 4.0f);
+    EXPECT_EQ(tables.occupancy[2], 3.0f);
+    EXPECT_EQ(tables.meta[1].gridOffset, 2u);
+    const auto spliced = SpliceProceduralRecipesIntoSource(
+        "// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry, nullptr, nullptr, editing);
+    EXPECT_NE(spliced.find("case 4u: gridOffset = 1u;"), std::string::npos);
+    EXPECT_NE(spliced.find("case 3u: gridOffset = recipeMeta[1u].words.y;"), std::string::npos);
 }
 
 // R485: validate the compiled representation, rather than parsing text with a CPU parser.

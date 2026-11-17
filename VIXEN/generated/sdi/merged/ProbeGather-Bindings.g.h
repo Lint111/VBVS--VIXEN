@@ -28,18 +28,19 @@ inline constexpr uint32_t ProbeGridConfigSSBO = 16u;
 inline constexpr uint32_t ProbeRayPayloadBuffer = 17u;
 inline constexpr uint32_t RayTraceBuffer = 18u;
 inline constexpr uint32_t RecipeChunkAabbBuffer = 19u;
-inline constexpr uint32_t RecipeTapeBuffer = 20u;
-inline constexpr uint32_t RtQueryProxyAabbBuffer = 21u;
-inline constexpr uint32_t SdfTraceProbeBuffer = 22u;
-inline constexpr uint32_t ShaderCountersBuffer = 23u;
-inline constexpr uint32_t ShadowRayRequestBuffer = 24u;
-inline constexpr uint32_t TierRefTableBuffer = 25u;
-inline constexpr uint32_t TileHeaderBuffer = 26u;
-inline constexpr uint32_t TileSortedCandidateBuffer = 27u;
-inline constexpr uint32_t rtQueryTlas = 28u;
+inline constexpr uint32_t RecipeMetaBuffer = 20u;
+inline constexpr uint32_t RecipeTapeBuffer = 21u;
+inline constexpr uint32_t RtQueryProxyAabbBuffer = 22u;
+inline constexpr uint32_t SdfTraceProbeBuffer = 23u;
+inline constexpr uint32_t ShaderCountersBuffer = 24u;
+inline constexpr uint32_t ShadowRayRequestBuffer = 25u;
+inline constexpr uint32_t TierRefTableBuffer = 26u;
+inline constexpr uint32_t TileHeaderBuffer = 27u;
+inline constexpr uint32_t TileSortedCandidateBuffer = 28u;
+inline constexpr uint32_t rtQueryTlas = 29u;
 
-inline constexpr uint32_t COUNT = 29u;
-inline constexpr const char* NAMES[] = {"BodyInstanceBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "InstanceIterDebugBuffer", "InstanceSkipMaskBuffer", "LightTreeBufferSSBO", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "ProbeGridConfigSSBO", "ProbeRayPayloadBuffer", "RayTraceBuffer", "RecipeChunkAabbBuffer", "RecipeTapeBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowRayRequestBuffer", "TierRefTableBuffer", "TileHeaderBuffer", "TileSortedCandidateBuffer", "rtQueryTlas"};
+inline constexpr uint32_t COUNT = 30u;
+inline constexpr const char* NAMES[] = {"BodyInstanceBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "InstanceIterDebugBuffer", "InstanceSkipMaskBuffer", "LightTreeBufferSSBO", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "ProbeGridConfigSSBO", "ProbeRayPayloadBuffer", "RayTraceBuffer", "RecipeChunkAabbBuffer", "RecipeMetaBuffer", "RecipeTapeBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowRayRequestBuffer", "TierRefTableBuffer", "TileHeaderBuffer", "TileSortedCandidateBuffer", "rtQueryTlas"};
 
 } // namespace Bindings
 } // namespace ProbeGather
