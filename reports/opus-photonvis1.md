@@ -1,6 +1,6 @@
 # opus-photonvis1: do the photon passes reach the screen?
 
-Status: **STOPPED at a design question** (no wiring defect to fix). Debug view landed on the lane branch; review sheet ready.
+Status: **DONE** (round 2, after owner ruling R897.7). Round 1 stopped at a design question because there was no wiring defect to fix; the owner chose A7. Debug views, the diagnostic fix and the bench-row removal are on the lane branch; the review sheet is ready.
 
 VIXEN lane branch `lane-photonvis1` (base `origin/wave/authoring-convergence` 8c0bf73c3), tip **b86924a88**. Native tree `C:\vixen-native\photonvis1`, Release (`vixen-ninja-release`).
 
@@ -109,7 +109,7 @@ A good A/B scene for whichever option is chosen is look-dev midday, which is lit
 
 ## Defects found (pre-existing)
 
-- `[PhotonCellDiag]` always prints `deposits=0 … mismatchedKeys=<all keys>`. It reads the table after the fold has zeroed the counts, so its GPU-vs-CPU count comparison cannot pass (`PhotonCellTableNode.cpp` RunDiagnostic). Measured: `occupied=464 deposits=0 CPU: keys=464 deposits=485289 mismatchedKeys=464`.
+- FIXED in round 2 (`17a125052`): `[PhotonCellDiag]` always printed `deposits=0 … mismatchedKeys=<all keys>`. It reads the table after the fold has zeroed the counts, so its GPU-vs-CPU count comparison cannot pass (`PhotonCellTableNode.cpp` RunDiagnostic). Measured: `occupied=464 deposits=0 CPU: keys=464 deposits=485289 mismatchedKeys=464`.
 - The hit-accum detail gate is vacuous at look-dev distances even at 0.02 (above). Any perf matrix that counts it as "enabled" measures a no-op resolve.
 
 ## CONSOLIDATION ISSUES
@@ -126,6 +126,98 @@ No SPT task assigned. T-8417: extended with a note in this report (OPEN).
 
 - VIXEN `b86924a88` (debug views + `FindSlot` + test). It is green on its targeted native build and unit tests, and the default path is unchanged.
 
-## PREFLIGHT
+## Round 2 (after owner ruling R897.7): DONE
+
+The owner chose option 1 (R897.7): photon light reaches the image through A7. There is no interim gather and no DDGI feed. `VIXEN_PHOTON_CELLS` stays default-off, and the photon-cell and hit-accum resolve rows leave the bench matrix until A7. The "STOP" and "Open questions" sections above are answered by this ruling. Round 2 has three items.
+
+### (a) PhotonCellDiag defect fixed: `17a125052`
+
+**The bug.** `PhotonCellFold` runs in the same frame as the deposit and zeroes each slot's `count` and sums. The readback compared those zeroed counts with the CPU prediction, so it always printed `deposits=0 … mismatchedKeys=<all>`.
+
+**The fix.** The diagnostic now runs `PhotonCells::CensusGenerationKeys`, which compares key sets instead of counts:
+- every cell the CPU mirror predicts must be published at the sampled generation, or a later one (a cache hit raises `keyHi` with atomicMax);
+- each such cell must carry folded history.
+
+It logs `matched / missing / unexpected / unfolded`, and `mismatchedKeys` is now `missing + unfolded`. The per-key sum lines are gone, because they were always zero after the fold.
+
+**Test.** `PhotonCellsMirror.PostFoldCensusComparesKeySetsNotZeroedCounts` covers:
+- the post-fold healthy table, which must report fully matched;
+- a key raised to a later generation;
+- a stale key;
+- an absent key;
+- an unfolded slot.
+
+**Measured (look-dev midday, frame 10).**
+- Before: `occupied=464 deposits=0 CPU: keys=464 deposits=485289 mismatchedKeys=464`.
+- After: `GPU: keys=464 CPU: keys=464 deposits=485289 matched=464 missing=0 unexpected=0 unfolded=0 mismatchedKeys=0`.
+
+### (b) Bench matrix rows removed: `b4dd0439c` + `732fa3172`
+
+- `b4dd0439c` is a `cherry-pick -x` of cx-photonbench1's `ee571bc86` (lane-photonbench1). It brings the harness unchanged.
+- `732fa3172` is a separate commit that removes the rows:
+  - removed from `tools/configure-photon-bench.bat`: `hit-accum+resolve`, `+lean`, `+premerge`, `+temporal`, `+detail`, `photon-cells` and `full` (plus their aliases);
+  - kept: `base` and `hit-accum`;
+  - a removed name now fails with the existing exit 2 for an unknown configuration;
+  - the usage lines in `run-capture.bat` and `run-load-scenario.bat` say so.
+- Native check (cmd.exe on the synced tree): `base` ok, `hit-accum` ok; `photon-cells`, `full` and `+detail` refused.
+- The cost baseline A7 measures against stays in `reports/cx-photonbench1.md` (on lane-photonbench1) and in the cost table above. Neither commit touches the diagnostic variables the harness clears.
+
+### (c) A7 reuse note
+
+**Keeps.**
+- **`PhotonCellTableNode` as the storage contract:**
+  - the 64 B entry and the fixed 131,072-slot table, owned by its own resource node;
+  - the generation word and the transient-publish protocol;
+  - lazy stale reclaim and max age;
+  - the EWMA fold (`PhotonCellFoldNode`, α 0.25, weight cap 4);
+  - the clear node and the params ring (`PhotonCellParamsConfigNode`).
+- **The planet volume cells** that fable-planet1 §2.4 plans: a second cell kind on the same structure, keyed planet-local, with K-band sums in place of RGB. The surface kind keeps the world key.
+- **`FindSlot`:** the read path of the one-lookup consumer in SpatialReuseShade. A7 writes its GLSL twin next to `PhotonCellClaim`, and the CPU version stays the parity oracle (R619.1).
+- **The debug views and the fixed census diagnostic:** they work unchanged on a light-side table. The radiance view shows whatever `history` holds. The census compares "cells the eye pass predicts" with "cells photons reached", which also measures how well the R897.5 importance weighting hits the visible set.
+
+**Changes.**
+- What is deposited: `PhotonCellClampedDiffuseFlux` (camera-side exitant radiance) is replaced by photon power = flux / mixture pdf, landed at photon hits.
+- The meaning of `history`: incident flux per cell area per frame (irradiance), instead of exitant radiance.
+- The level rule: the camera-footprint level is replaced by a photon-density or distance rule.
+- The consumer: `E(x) × albedo/π` replaces `ambientIntensity` (R877.3).
+- Bindings for the SpatialReuseShade read come from the R896 allocator.
+
+**Per-key premerge for the same-address atomics.**
+
+*The cost today:*
+- each deposit makes 7 same-address atomics: a CAS on `keyLo`, a read and an atomicMax on `keyHi`, and 4 atomicAdds;
+- up to 4,024 primary hits land in one cell per frame in look-dev, and the deposit costs 2.4-3.8 ms there and 17-60 ms in Cornell.
+
+*The recommendation:* merge by **cell key before the claim**, not only before the adds.
+- Each 64-thread workgroup writes `(keyLo, keyHiBase, quantized RGB, 1)` to shared memory.
+- A leader scan sums every lane with the same key, using the same O(n) shape as HitAccum's B2 premerge (`shaders/HitAccumulate.comp:138-240`).
+- Only the leader calls `PhotonCellClaim` and issues the 4 payload atomics.
+- Integer fixed-point sums are order-free, so the totals are bit-identical to the per-thread path.
+
+HitAccum's B2 merges only the payload adds after a per-thread claim. Here the claim itself is the contended part: 3 of the 7 atomics hit the key words. So the merge has to come before the claim.
+
+*Expected effect (INFERRED; A7 measures it):* the eye-pass and primary-hit deposits are row-coherent, so one 0.5 m cell covers whole 64-pixel runs. The atomics per cell then drop from about 7 per hit to about 7 per workgroup, roughly 64×.
+
+*Light-side photons are incoherent*, so a workgroup rarely shares a key. There, A7 should bin photon hits by key first: a keyed reduction pass (R893-style Sum/Count grouped by key), or a sort by the hashed slot, followed by the same leader merge. Plain per-photon atomics into the table are not acceptable.
+
+The Cornell 17-60 ms is not explained by density (at most 380 hits per cell). A7's first measurement should profile probe-chain length there, because the cell grid's keys may cluster under `HashSlot`.
+
+### Round 2 checks
+
+- **Native build:** `opus-photonvis1:focused:native-build-diagfix` built `vixen_lookdev_capture`, `test_photon_cells_mirror` and `test_photon_cell_nodes`. Zero `warning C` lines in `build3.log`.
+- **GPU witness:** `opus-photonvis1:focused:diagfix-witness` (`witness2.log`, run `C:\vixen-native\photonvis1-scratch\runs\r2\lookdev-photon`):
+  - mirror tests 10/10 and node tests 2/2 passed;
+  - the look-dev photon capture passed with `device_lost=False`;
+  - the final image is unchanged: `d2c21ee0…87f2`, the same as round 1's base. No reference images changed.
+
+### LANDABLE NOW (final)
+
+VIXEN `lane-photonvis1`: `b86924a88`, `662a1aa55`, `17a125052`, `b4dd0439c`, `732fa3172`, plus the report commit on top. Never pushed.
+
+## PREFLIGHT (round 1)
 
 `PREFLIGHT lane-preflight-248f655d626c 248f655d626ca08f556385fc70f7f1dbf02b740a: green all-gates` (kernel 5640985e2268, undertow 248f655d626c, launcher e994efb6a706; landed tips, none changed by this lane)
+
+## PREFLIGHT (round 2, tip 732fa3172)
+
+`PREFLIGHT lane-preflight-248f655d626c 248f655d626ca08f556385fc70f7f1dbf02b740a: green all-gates` (kernel 5640985e2268, undertow 248f655d626c, launcher e994efb6a706)
