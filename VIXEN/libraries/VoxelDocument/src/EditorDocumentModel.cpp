@@ -2908,6 +2908,19 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         if (v5FeaturesUsed_ && !expandLayer(layerIndex, expandedProgram, path)) return false;
         if (v5FeaturesUsed_) layerProgram = std::move(expandedProgram);
         if (v5FeaturesUsed_ && !expandSetConsumer(layerIndex, layerProgram)) return false;
+        // SampleSurface is a set producer, not a field-spine instruction. During graph authoring
+        // the node can exist for a few dispatches before Provide is toggled; keep that located
+        // incomplete state evaluable instead of leaking SampleSurface into the GLSL field splice.
+        // A neutral value lets the author finish wiring the node without a shader/compiler error.
+        if (std::any_of(layerProgram.begin(), layerProgram.end(), [](const auto& instruction) {
+                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
+            })) {
+            if (layer.header->op != 4u) {
+                SdfInstruction neutral{};
+                neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+                layerProgram.assign(1u, neutral);
+            }
+        }
         bool skipLayer = false;
         if (view_.header.formatVersion >= kVdc1ReferenceVersion) {
             for (uint32_t instructionIndex = 0; instructionIndex < layerProgram.size(); ++instructionIndex) {

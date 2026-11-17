@@ -2014,6 +2014,19 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     ASSERT_TRUE(model.AddWire(model.LayerId(spots), "surface", model.LayerId(hull), "field",
                               diagnostic)) << diagnostic.message;
 
+    // A graph editor can dispatch the SampleSurface insertion before the Provide toggle. That
+    // transient, located authoring state must stay a neutral field in the preview rather than
+    // reaching the GLSL field splice as an unexpanded set operand.
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(spots), false, diagnostic)) << diagnostic.message;
+    Vixen::SVO::RecipeRegistry::RecipeEntry incompleteProducerEntry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(incompleteProducerEntry, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(std::count_if(incompleteProducerEntry.bytecode.begin(), incompleteProducerEntry.bytecode.end(),
+                            [](const auto& instruction) {
+                                const auto opcode = static_cast<SdfOpCode>(instruction.opCode);
+                                return opcode == SdfOpCode::SampleSurface || opcode == SdfOpCode::Instance;
+                            }), 0);
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(spots), true, diagnostic)) << diagnostic.message;
+
     const uint32_t rivets = AddBarePrimitive(model, SdfOpCode::Sphere, "rivets", diagnostic);
     // Instance is a set-producing input with no scalar primitive predecessor. The current
     // graph edit seam cannot make that one-node program through InsertNodeAfter without first
