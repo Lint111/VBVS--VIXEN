@@ -1958,6 +1958,67 @@ uint32_t FindGraphNode(const EditorDocumentModel& model, uint32_t layerIndex,
 
 } // namespace
 
+TEST(EditorDocumentModelServices, RivetPlateOpensWithMissingAnalysisAndPlanServices) {
+    using Vixen::SVO::Recipe::RecipeServiceApis;
+    using Vixen::SVO::Recipe::SdfInstruction;
+    using Vixen::SVO::Recipe::SdfOpCode;
+
+    RecipeServiceApis unavailable{};
+    EditorDocumentModel model(&unavailable);
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    while (model.LayerCount() != 0u) {
+        ASSERT_TRUE(model.DeleteLayer(model.LayerCount() - 1u, nullptr, diagnostic))
+            << diagnostic.message;
+    }
+
+    const uint32_t hull = AddBarePrimitive(model, SdfOpCode::RoundedBox, "hull", diagnostic);
+    const uint32_t spots = AddBarePrimitive(model, SdfOpCode::Sphere, "spots", diagnostic);
+    ASSERT_TRUE(model.InsertPortRead(model.LayerId(spots), 0u,
+                                     model.LayerName(hull) + ".field", diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.InsertNodeAfter(spots, 0u, "SampleSurface", diagnostic))
+        << diagnostic.message;
+    const uint32_t sampleNode = FindGraphNode(model, spots, SdfOpCode::SampleSurface, diagnostic);
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
+                                      {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(spots), true, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(spots), "surface", model.LayerId(hull), "field",
+                              diagnostic)) << diagnostic.message;
+
+    const uint32_t rivet = AddBarePrimitive(model, SdfOpCode::Cylinder, "rivet", diagnostic);
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(rivet), true, diagnostic)) << diagnostic.message;
+    const uint32_t rivets = AddBarePrimitive(model, SdfOpCode::Sphere, "rivets", diagnostic);
+    SdfInstruction instance{};
+    instance.opCode = static_cast<uint8_t>(SdfOpCode::Instance);
+    ASSERT_TRUE(model.SetLayerProgram(rivets, {instance}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerOp(rivets, 1u, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(rivets), "at", model.LayerId(spots), "points",
+                              diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(rivets), "element", model.LayerId(rivet), "field",
+                              diagnostic)) << diagnostic.message;
+
+    const auto setState = model.GetLayerSetState(spots);
+    EXPECT_TRUE(setState.producer);
+    EXPECT_EQ(setState.status, "set points unavailable");
+    EXPECT_NE(setState.diagnostic.find("kernel analysis and plan services are unavailable"),
+              std::string::npos);
+    EXPECT_NE(setState.diagnostic.find("set layers show no points"), std::string::npos);
+    EXPECT_NE(setState.diagnostic.find("rebuild the pinned kernel provider"), std::string::npos);
+
+    std::array<float, 3> center{};
+    float radius = 0.0f;
+    model.DerivePreviewBounds(center, radius);
+    EXPECT_TRUE(std::isfinite(radius));
+    EXPECT_GT(radius, 0.0f);
+
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    EXPECT_FALSE(model.FlattenToRecipeEntry(entry, diagnostic));
+    EXPECT_NE(diagnostic.message.find("kernel analysis and plan services are unavailable"),
+              std::string::npos);
+}
+
 TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     using Vixen::SVO::Recipe::SdfInstruction;
     using Vixen::SVO::Recipe::SdfOpCode;

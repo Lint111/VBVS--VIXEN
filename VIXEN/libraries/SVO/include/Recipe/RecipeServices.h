@@ -37,6 +37,44 @@ struct RecipeServiceApis {
     bool planAvailable = false;
 };
 
+[[nodiscard]] inline bool RecipeAnalysisAvailable(const RecipeServiceApis& services) noexcept {
+    return services.analysis.analyze != nullptr && services.analysis.bound != nullptr &&
+           services.analysis.occupancy != nullptr && services.analysis.variant != nullptr &&
+           services.analysis.release != nullptr;
+}
+
+[[nodiscard]] inline bool RecipePlanAvailable(const RecipeServiceApis& services) noexcept {
+    return services.plan.deriveForBackend != nullptr && services.plan.evaluateStale != nullptr &&
+           services.plan.expandMemoryForTape != nullptr;
+}
+
+// This message is deliberately shared by the row model and startup registration. It tells the
+// author what is degraded and how to repair the provider instead of reducing an absent optional
+// service to a null dereference or an unexplained empty row.
+[[nodiscard]] inline std::string RecipeServiceAvailabilityMessage(
+    const RecipeServiceApis& services) {
+    const bool analysisMissing = !services.available || !RecipeAnalysisAvailable(services);
+    const bool planMissing = !services.planAvailable || !RecipePlanAvailable(services);
+    if (!analysisMissing && !planMissing) return {};
+
+    std::string message = "kernel ";
+    if (analysisMissing && planMissing) message += "analysis and plan services are unavailable";
+    else if (analysisMissing) message += "analysis service is unavailable";
+    else message += "plan service is unavailable";
+    message += ": ";
+    bool hasDegradation = false;
+    if (analysisMissing) {
+        message += "bounds/occupancy fall back to the conservative hull/default";
+        hasDegradation = true;
+    }
+    if (planMissing) {
+        if (hasDegradation) message += "; ";
+        message += "set layers show no points and plan-driven preview expansion is disabled";
+    }
+    message += "; rebuild the pinned kernel provider with these services and restart the editor";
+    return message;
+}
+
 struct RecipeCpuEvaluation4 {
     std::array<float, 4> distances{};
     std::array<float, 12> declaredPositions{};
@@ -64,11 +102,17 @@ struct RecipeGpuTapeResult {
         const auto planStatus = ykRecipePlanGetApi(
             YK_RECIPE_PLAN_ABI_VERSION, &value.plan, sizeof(value.plan));
         value.available = cpuStatus == YK_RECIPE_OK && gpuStatus == YK_RECIPE_GPU_OK &&
-                          analysisStatus == YK_RECIPE_ANALYSIS_OK;
-        value.planAvailable = planStatus == YK_RECIPE_PLAN_OK;
+                          analysisStatus == YK_RECIPE_ANALYSIS_OK &&
+                          RecipeAnalysisAvailable(value);
+        value.planAvailable = planStatus == YK_RECIPE_PLAN_OK && RecipePlanAvailable(value);
         return value;
     }();
     return apis;
+}
+
+[[nodiscard]] inline const RecipeServiceApis& ResolveRecipeServiceApis(
+    const RecipeServiceApis* services) noexcept {
+    return services != nullptr ? *services : GetRecipeServiceApis();
 }
 
 // Plan derivation is a caller-owned query.  The generated service reports the required
@@ -91,10 +135,14 @@ struct RecipePlanDerivation {
 [[nodiscard]] inline RecipePlanDerivation DeriveRecipePlan(
     std::span<const SdfInstruction> instructions,
     std::string_view layerName,
-    YkRecipePlanBackendProfile backend = YK_RECIPE_PLAN_BACKEND_STORED) {
+    YkRecipePlanBackendProfile backend = YK_RECIPE_PLAN_BACKEND_STORED,
+    const RecipeServiceApis* serviceApis = nullptr) {
     RecipePlanDerivation output;
-    const auto& services = GetRecipeServiceApis();
-    if (!services.planAvailable || services.plan.deriveForBackend == nullptr) return output;
+    const auto& services = ResolveRecipeServiceApis(serviceApis);
+    if (!services.planAvailable || !RecipePlanAvailable(services)) {
+        output.diagnostic = RecipeServiceAvailabilityMessage(services);
+        return output;
+    }
 
     const auto* planInstructions = reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data());
     const auto layer = std::string(layerName);
@@ -176,7 +224,8 @@ struct RecipePlanEvaluationResult {
 // interpreter as the rest of VIXEN's recipe path; no SDF opcode is duplicated here.
 class RecipePlanWorkspace {
 public:
-    RecipePlanWorkspace() = default;
+    explicit RecipePlanWorkspace(const RecipeServiceApis* serviceApis = nullptr)
+        : serviceApis_(serviceApis) {}
     ~RecipePlanWorkspace() { ReleaseEvaluator(); }
 
     RecipePlanWorkspace(const RecipePlanWorkspace&) = delete;
@@ -186,7 +235,7 @@ public:
         : plan(std::move(other.plan)), memories_(std::move(other.memories_)),
           memoryApis_(std::move(other.memoryApis_)), caches_(std::move(other.caches_)), results_(std::move(other.results_)),
           scalarSlots_(std::move(other.scalarSlots_)), evaluator_(other.evaluator_),
-          evaluatorStatus_(other.evaluatorStatus_) {
+          evaluatorStatus_(other.evaluatorStatus_), serviceApis_(other.serviceApis_) {
         other.evaluator_ = nullptr;
         RebindMemoryPointers();
     }
@@ -202,6 +251,7 @@ public:
         scalarSlots_ = std::move(other.scalarSlots_);
         evaluator_ = other.evaluator_;
         evaluatorStatus_ = other.evaluatorStatus_;
+        serviceApis_ = other.serviceApis_;
         other.evaluator_ = nullptr;
         RebindMemoryPointers();
         return *this;
@@ -212,7 +262,7 @@ public:
     [[nodiscard]] bool Prepare(std::span<const SdfInstruction> instructions,
                                std::string_view layerName,
                                YkRecipePlanBackendProfile backend = YK_RECIPE_PLAN_BACKEND_STORED) {
-        auto next = DeriveRecipePlan(instructions, layerName, backend);
+        auto next = DeriveRecipePlan(instructions, layerName, backend, serviceApis_);
         if (!next.valid()) {
             plan = std::move(next);
             memories_.clear();
@@ -271,7 +321,7 @@ public:
             output.diagnostic = plan.diagnostic;
             return output;
         }
-        const auto& services = GetRecipeServiceApis();
+        const auto& services = ResolveRecipeServiceApis(serviceApis_);
         if (!services.planAvailable || services.plan.evaluateStale == nullptr ||
             services.plan.expandMemoryForTape == nullptr || services.cpu.lower == nullptr ||
             services.cpu.evaluate4 == nullptr) {
@@ -395,7 +445,7 @@ private:
     static int EvaluatePosition(const float position[3], float* distance, float gradient[3], void* user) {
         auto* workspace = static_cast<RecipePlanWorkspace*>(user);
         if (!workspace || !workspace->evaluator_) return 1;
-        const auto& services = GetRecipeServiceApis();
+        const auto& services = ResolveRecipeServiceApis(workspace->serviceApis_);
         std::array<float, 12> positions{};
         for (std::size_t lane = 0; lane < 4u; ++lane) {
             positions[lane * 3u + 0u] = position[0];
@@ -440,7 +490,7 @@ private:
 
     void ReleaseEvaluator() {
         if (evaluator_ == nullptr) return;
-        const auto& services = GetRecipeServiceApis();
+        const auto& services = ResolveRecipeServiceApis(serviceApis_);
         if (services.cpu.release != nullptr) services.cpu.release(evaluator_);
         evaluator_ = nullptr;
     }
@@ -452,6 +502,7 @@ private:
     std::vector<std::uint32_t> scalarSlots_;
     YkRecipeProgram* evaluator_ = nullptr;
     std::uint32_t evaluatorStatus_ = YK_RECIPE_INVALID_ARGUMENT;
+    const RecipeServiceApis* serviceApis_ = nullptr;
 };
 
 [[nodiscard]] inline std::string RecipeContentDigest(
@@ -544,7 +595,9 @@ struct RecipeRegistrationOptions {
     RecipeRegistrationOptions options = {}) {
     RecipeRegistrationAnalysis summary;
     const auto& services = GetRecipeServiceApis();
-    if (!services.available || services.analysis.analyze == nullptr) {
+    if (!services.available || !RecipeAnalysisAvailable(services)) {
+        summary.status = YK_RECIPE_ANALYSIS_UNAVAILABLE;
+        summary.diagnostic = RecipeServiceAvailabilityMessage(services);
         entry.boundCenter = glm::vec3(0.0f);
         entry.boundRadius = defaultBoundRadius;
         entry.stepRelaxation = defaultStepRelaxation;
@@ -687,7 +740,7 @@ struct RecipeSceneAnalysis {
     std::uint64_t sourceRevision) {
     RecipeSceneAnalysis output;
     const auto& services = GetRecipeServiceApis();
-    if (!services.available || services.analysis.analyze == nullptr) return output;
+    if (!services.available || !RecipeAnalysisAvailable(services)) return output;
 
     YkRecipeAnalysisRequest request{};
     request.structSize = sizeof(request);
@@ -746,7 +799,8 @@ struct RecipeSceneAnalysis {
     bool carryMaterialId = false,
     std::uint32_t materialDefault = 0u) {
     const auto& services = GetRecipeServiceApis();
-    if (!services.available || services.gpu.lower == nullptr || services.gpu.text == nullptr) return {};
+    if (!services.available || services.gpu.lower == nullptr || services.gpu.text == nullptr ||
+        services.gpu.release == nullptr) return {};
 
     YkRecipeGpuRequest request{};
     request.structSize = sizeof(request);
@@ -797,7 +851,8 @@ struct RecipeRowWalkingLeaves {
     std::span<const Yeroket::Sdf::Kernels::PathInstance> pathRows = {}) {
     RecipeRowWalkingLeaves leaves;
     const auto& services = GetRecipeServiceApis();
-    if (!services.available || services.gpu.lower == nullptr || services.gpu.text == nullptr) return leaves;
+    if (!services.available || services.gpu.lower == nullptr || services.gpu.text == nullptr ||
+        services.gpu.release == nullptr) return leaves;
     YkRecipeGpuRequest request{};
     request.structSize = sizeof(request);
     request.backend = YK_RECIPE_GPU_BACKEND_GLSL_FIELD;
@@ -847,7 +902,8 @@ struct RecipeRowWalkingLeaves {
     std::span<const SdfInstruction> instructions) {
     RecipeGpuTapeResult output;
     const auto& services = GetRecipeServiceApis();
-    if (!services.available || services.gpu.lower == nullptr || services.gpu.tape == nullptr) return output;
+    if (!services.available || services.gpu.lower == nullptr || services.gpu.tape == nullptr ||
+        services.gpu.release == nullptr) return output;
 
     YkRecipeGpuRequest request{};
     request.structSize = sizeof(request);

@@ -932,7 +932,14 @@ LayerSetState EditorDocumentModel::GetLayerSetState(uint32_t index) const {
         if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::SampleSurface) continue;
         state.producer = true;
         state.offSpine = layer.header->op == 4u;
-        const auto plan = Vixen::SVO::Recipe::DeriveRecipePlan(program, LayerName(index));
+        const auto& services = Vixen::SVO::Recipe::ResolveRecipeServiceApis(serviceApis_);
+        if (!services.planAvailable || !Vixen::SVO::Recipe::RecipePlanAvailable(services)) {
+            state.status = "set points unavailable";
+            state.diagnostic = Vixen::SVO::Recipe::RecipeServiceAvailabilityMessage(services);
+            return state;
+        }
+        const auto plan = Vixen::SVO::Recipe::DeriveRecipePlan(
+            program, LayerName(index), YK_RECIPE_PLAN_BACKEND_STORED, serviceApis_);
         if (!plan.valid() || plan.sets.empty()) {
             state.diagnostic = plan.diagnostic.empty() ? "set plan unavailable" : plan.diagnostic;
             return state;
@@ -2872,7 +2879,9 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
             center[0] - radius, center[1] - radius, center[2] - radius};
         const std::array<float, 3> boundsMax{
             center[0] + radius, center[1] + radius, center[2] + radius};
-        if (!planWorkspace_) planWorkspace_ = std::make_unique<Vixen::SVO::Recipe::RecipePlanWorkspace>();
+        if (!planWorkspace_) {
+            planWorkspace_ = std::make_unique<Vixen::SVO::Recipe::RecipePlanWorkspace>(serviceApis_);
+        }
         const auto expanded = planWorkspace_->EvaluateAndExpand(
             consumer, LayerName(setIndex), LayerName(elementIndex), consumerLayer.header->op,
             consumerLayer.header->blendRadius, surfaceProgram,

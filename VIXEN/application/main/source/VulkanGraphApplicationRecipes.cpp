@@ -863,6 +863,14 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::RegisterProce
 
     const auto analysis = AnalyzeEntry(entry);
     if (mainLogger && mainLogger->IsEnabled()) {
+        if (analysis.status == YK_RECIPE_ANALYSIS_UNAVAILABLE) {
+            mainLogger->Warning("[VulkanGraphApplication::RegisterProceduralRecipe] " +
+                                (analysis.diagnostic.empty()
+                                     ? std::string("kernel analysis service unavailable: bounds/occupancy "
+                                                   "fall back to the conservative hull/default; rebuild the pinned "
+                                                   "kernel provider with this service and restart the editor")
+                                     : analysis.diagnostic));
+        }
         auto sourceName = [](Vixen::SVO::Recipe::RecipeRegistrationAnalysis::BoundSource s) {
             switch (s) {
                 case Vixen::SVO::Recipe::RecipeRegistrationAnalysis::BoundSource::Authored: return "authored";

@@ -176,6 +176,13 @@ public:
     static constexpr uint32_t kMaximumLayerCount = 32;
     static constexpr size_t kMaximumLayerNameBytes = 31;
 
+    // Production uses the pinned process services. Tests and headless callers may supply an
+    // explicitly owned service table to prove the editor's loud degradation when optional
+    // analysis/plan services are absent; the pointer must outlive this model.
+    explicit EditorDocumentModel(
+        const Vixen::SVO::Recipe::RecipeServiceApis* serviceApis = nullptr)
+        : serviceApis_(serviceApis) {}
+
     bool Load(const std::string& path, DocumentDiagnostic& diagnostic);
 
     const Yeroket::Sdf::Generated::VoxelDocumentView& View() const;
@@ -468,6 +475,7 @@ private:
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphNode>> layerGraphNodes_;
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphInputSocket>> layerGraphInputs_;
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphOutputSocket>> layerGraphOutputs_;
+    const Vixen::SVO::Recipe::RecipeServiceApis* serviceApis_ = nullptr;
     // The plan service owns the keyed producer memory across preview refreshes. It is mutable
     // because flattening is a const snapshot operation; the document state itself remains
     // immutable while a worker consumes the generated plan and caller-owned set bytes.
