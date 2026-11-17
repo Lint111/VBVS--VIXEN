@@ -209,8 +209,8 @@ namespace Set0 {
         static constexpr uint32_t BINDING = 21;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 2;
-        static constexpr const char* FEATURES[2] = {"VIXEN_UBER_RECIPE_MATERIAL", "VIXEN_UBER_RECIPE_TAPE"};
+        static constexpr uint32_t FEATURE_COUNT = 1;
+        static constexpr const char* FEATURES[1] = {"VIXEN_UBER_RECIPE_TAPE"};
     };
 
     struct Binding22 {
@@ -425,7 +425,7 @@ inline constexpr const char* const kFeatures_Set0_Binding9[] = {"VIXEN_GPU_TRACE
 inline constexpr const char* const kFeatures_Set0_Binding11[] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
 inline constexpr const char* const kFeatures_Set0_Binding17[] = {"VIXEN_POLICY_STENCIL", "VIXEN_POLICY_STENCIL_TILES"};
 inline constexpr const char* const kFeatures_Set0_Binding19[] = {"VIXEN_RECIPE_CHUNK_CULL"};
-inline constexpr const char* const kFeatures_Set0_Binding21[] = {"VIXEN_UBER_RECIPE_MATERIAL", "VIXEN_UBER_RECIPE_TAPE"};
+inline constexpr const char* const kFeatures_Set0_Binding21[] = {"VIXEN_UBER_RECIPE_TAPE"};
 inline constexpr const char* const kFeatures_Set0_Binding22[] = {"VIXEN_RTQUERY_TRAVERSAL"};
 inline constexpr const char* const kFeatures_Set0_Binding26[] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
 inline constexpr const char* const kFeatures_Set0_Binding30[] = {"VIXEN_RTQUERY_TRAVERSAL"};
@@ -451,7 +451,7 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"PolicyStencilTileBuffer", false, 0, 17, 0, Access::ReadWrite, 2, kFeatures_Set0_Binding17},
     {"RayTraceBuffer", false, 0, 18, 0, Access::ReadWrite, 0, nullptr},
     {"RecipeChunkAabbBuffer", false, 0, 19, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding19},
-    {"RecipeTapeBuffer", false, 0, 21, 0, Access::ReadOnly, 2, kFeatures_Set0_Binding21},
+    {"RecipeTapeBuffer", false, 0, 21, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding21},
     {"RtQueryProxyAabbBuffer", false, 0, 22, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding22},
     {"ShadowConfigSSBO", false, 0, 25, 0, Access::ReadOnly, 0, nullptr},
     {"SpatialReservoirDebugBuffer", false, 0, 26, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding26},
