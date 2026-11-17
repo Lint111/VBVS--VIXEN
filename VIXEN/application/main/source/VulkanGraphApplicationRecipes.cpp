@@ -981,10 +981,20 @@ void VulkanGraphApplication::PublishProceduralRecipeTables() {
                     loweredTape.size() * sizeof(YkRecipeGpuTapeInstruction));
     }
     if (deferProceduralRecipeTables_ || proceduralSwapPending_) {
-        stagedProceduralRecipeTables_ = std::move(tables);
+        bodyScene->StageRecipeGpuTables(std::move(tables));
         return;
     }
     bodyScene->SetRecipeGpuTables(std::move(tables));
+}
+
+void VulkanGraphApplication::StageProceduralRecipeOperands() {
+    // The BodyOctreeSceneNode is the sole owner of the staged generation. The transient app
+    // flag only selects the node's staging entry point; commit still happens at the device-idle
+    // shader swap boundary below.
+    const bool wasDeferred = deferProceduralRecipeTables_;
+    deferProceduralRecipeTables_ = true;
+    PublishProceduralRecipeTables();
+    deferProceduralRecipeTables_ = wasDeferred;
 }
 
 void VulkanGraphApplication::ExpireProceduralRecipeEdits() {
@@ -1023,6 +1033,7 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
     // R864.4: the precompile workers also create every downstream compute pipeline through its
     // cacher key, so the swap's RecompileDirtyNodes finds them instead of compiling on the frame thread.
     const auto pipelineNodes = renderGraph->GetInstancesOfType<Vixen::RenderGraph::ComputePipelineNodeType>();
+    proceduralShaderPrecompileBuilding_ = true;
     deferProceduralRecipeTables_ = true;
     pendingProceduralEditMode_ = proceduralEditMode_;
     for (const auto handle : proceduralShaderLibNodes_) {
@@ -1037,6 +1048,7 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
         }
         lib->BeginPrecompile(std::move(warmers));
     }
+    proceduralShaderPrecompileBuilding_ = false;
     deferProceduralRecipeTables_ = false;
     proceduralShapeDirty_ = false;
     proceduralSwapPending_ = true;
@@ -1156,12 +1168,11 @@ void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
         }
     }
     liveProceduralEditMode_ = pendingProceduralEditMode_;
-    if (stagedProceduralRecipeTables_) {
-        if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
-                renderGraph->GetInstance(bodyOctreeSceneNode_))) {
-            bodyScene->SetRecipeGpuTables(std::move(*stagedProceduralRecipeTables_));
-        }
-        stagedProceduralRecipeTables_.reset();
+    if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+            renderGraph->GetInstance(bodyOctreeSceneNode_))) {
+        // The node owns the complete staged tape/meta/occupancy generation. Commit only after
+        // the existing device-idle boundary, before the matching shader graph is dirtied.
+        bodyScene->CommitStagedRecipeGpuTables();
     }
     for (const auto handle : proceduralShaderLibNodes_)
         renderGraph->MarkNodeNeedsRecompile(handle);

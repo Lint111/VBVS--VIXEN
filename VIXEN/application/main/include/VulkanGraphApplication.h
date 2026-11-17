@@ -526,7 +526,6 @@ private:
     bool proceduralShapeDirty_ = false;
     bool refreshRecipeTablesAfterAnalysis_ = false;
     bool deferProceduralRecipeTables_ = false;
-    std::optional<Vixen::SVO::Recipe::RecipeGpuTables> stagedProceduralRecipeTables_;
     Vixen::SVO::Recipe::RecipeEditSet proceduralEditMode_;
     std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> proceduralLastEdit_;
     double proceduralEditIdleSeconds_ = 10.0;
@@ -550,6 +549,7 @@ private:
     uint64_t recipeEditCoveredSerial_ = 0;
     uint64_t recipeCompilePendingSerial_ = 0;
     bool recipeCompileFailureForced_ = false;
+    bool proceduralShaderPrecompileBuilding_ = false;
     std::vector<PendingRecipePreviewFrame> pendingRecipePreviewFrames_;
     RecipePreviewFence recipePreviewFence_;
     std::atomic<uint64_t> recipePreviewFrame_{0};
@@ -842,6 +842,7 @@ public:
     // Refreshes the generated recipe tape SSBO after a material-only edit. This path deliberately
     // does not mark any shader library dirty: MaterialRef data is runtime operand data.
     void RefreshProceduralRecipeOperands();
+    void StageProceduralRecipeOperands();
     // Forces BodyInstanceRayMarch.comp to be re-spliced from the CURRENT proceduralRecipes_
     // contents and recompiled (MarkNodeNeedsRecompile on the stored compute_shader_lib node
     // handle). No-op (logs a warning) if the graph hasn't been compiled yet -- there is
@@ -861,6 +862,9 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
+        return proceduralShaderPrecompileBuilding_;
+    }
     void EndProceduralRecipeEdits();
     void SetProceduralEditIdleSeconds(double seconds) { proceduralEditIdleSeconds_ = seconds; }
     [[nodiscard]] bool IsProceduralRecipeInEditMode(uint32_t recipeId) const {

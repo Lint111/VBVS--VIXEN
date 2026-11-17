@@ -5,6 +5,7 @@
 // the pinned kernel provider targets.
 #include "YkRecipeAnalysis.h"
 #include "YkRecipeGpuLowering.h"
+#include "YkRecipePlan.h"
 #include "YkRecipeRuntime.h"
 
 #include "Recipe/RecipeRegistry.h"
@@ -12,10 +13,13 @@
 #include "VoxelChannelFormat.h"
 
 #include <array>
+#include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <span>
 #include <string>
 #include <string_view>
@@ -28,7 +32,9 @@ struct RecipeServiceApis {
     YkRecipeRuntimeApi cpu{};
     YkRecipeGpuApi gpu{};
     YkRecipeAnalysisApi analysis{};
+    YkRecipePlanApi plan{};
     bool available = false;
+    bool planAvailable = false;
 };
 
 struct RecipeCpuEvaluation4 {
@@ -55,12 +61,398 @@ struct RecipeGpuTapeResult {
             YK_RECIPE_GPU_ABI_VERSION, &value.gpu, sizeof(value.gpu));
         const auto analysisStatus = ykRecipeAnalysisGetApi(
             YK_RECIPE_ANALYSIS_ABI_VERSION, &value.analysis, sizeof(value.analysis));
+        const auto planStatus = ykRecipePlanGetApi(
+            YK_RECIPE_PLAN_ABI_VERSION, &value.plan, sizeof(value.plan));
         value.available = cpuStatus == YK_RECIPE_OK && gpuStatus == YK_RECIPE_GPU_OK &&
                           analysisStatus == YK_RECIPE_ANALYSIS_OK;
+        value.planAvailable = planStatus == YK_RECIPE_PLAN_OK;
         return value;
     }();
     return apis;
 }
+
+// Plan derivation is a caller-owned query.  The generated service reports the required
+// capacities first; this wrapper keeps the two-pass contract in the consumer seam and never
+// exposes generated vector/allocator types to the editor.
+struct RecipePlanDerivation {
+    YkRecipePlanInfo info{};
+    std::vector<YkRecipePlanStep> steps;
+    std::vector<YkRecipePlanSet> sets;
+    std::vector<YkRecipePlanSlot> slots;
+    std::vector<YkRecipePlanDiagnostic> diagnostics;
+    std::string diagnostic;
+    std::uint32_t status = YK_RECIPE_PLAN_INVALID_ARGUMENT;
+
+    [[nodiscard]] bool valid() const noexcept {
+        return status == YK_RECIPE_PLAN_OK && info.valid != 0u;
+    }
+};
+
+[[nodiscard]] inline RecipePlanDerivation DeriveRecipePlan(
+    std::span<const SdfInstruction> instructions,
+    std::string_view layerName,
+    YkRecipePlanBackendProfile backend = YK_RECIPE_PLAN_BACKEND_STORED) {
+    RecipePlanDerivation output;
+    const auto& services = GetRecipeServiceApis();
+    if (!services.planAvailable || services.plan.deriveForBackend == nullptr) return output;
+
+    const auto* planInstructions = reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data());
+    const auto layer = std::string(layerName);
+    YkRecipePlanInfo sizes{};
+    YkRecipePlanDiagnostic failure{};
+    output.status = services.plan.deriveForBackend(
+        planInstructions, static_cast<std::uint32_t>(instructions.size()), nullptr, 0u, nullptr, 0u,
+        layer.c_str(), static_cast<std::uint8_t>(backend), nullptr, 0u, nullptr, 0u, nullptr, 0u,
+        nullptr, 0u, &sizes, &failure);
+    if (output.status != YK_RECIPE_PLAN_OK && output.status != YK_RECIPE_PLAN_BUFFER_TOO_SMALL) {
+        output.diagnostic = failure.message;
+        return output;
+    }
+
+    output.info = sizes;
+    output.steps.resize(sizes.stepCount);
+    output.sets.resize(sizes.setCount);
+    output.slots.resize(sizes.slotCount);
+    output.diagnostics.resize(sizes.diagnosticCount);
+    output.status = services.plan.deriveForBackend(
+        planInstructions, static_cast<std::uint32_t>(instructions.size()), nullptr, 0u, nullptr, 0u,
+        layer.c_str(), static_cast<std::uint8_t>(backend), output.steps.data(),
+        static_cast<std::uint32_t>(output.steps.size()), output.sets.data(),
+        static_cast<std::uint32_t>(output.sets.size()), output.slots.data(),
+        static_cast<std::uint32_t>(output.slots.size()), output.diagnostics.data(),
+        static_cast<std::uint32_t>(output.diagnostics.size()), &output.info, &failure);
+    if (output.status != YK_RECIPE_PLAN_OK) output.diagnostic = failure.message;
+    return output;
+}
+
+// Caller-owned storage for the plan service.  The generated service never allocates the set
+// rows, their element bytes, or the step cache; keeping those objects together here makes the
+// editor's worker boundary explicit and lets a second identical open reuse the keyed producer
+// memory.  The ABI pointers are rebound after a move because the vectors own the backing bytes.
+struct RecipePlanOwnedMemory {
+    std::vector<std::uint8_t> bytes;
+    std::vector<std::uint8_t> mask;
+    YkRecipePlanMemory abi{};
+
+    void SizeFor(const YkRecipePlanSet& set, bool clear, bool maskRequired) {
+        if (clear || bytes.size() != set.totalBytes) bytes.assign(set.totalBytes, 0u);
+        if (clear || mask.size() != set.capacityBucket) mask.assign(set.capacityBucket, 0u);
+        abi.bytes = bytes.empty() ? nullptr : bytes.data();
+        abi.byteCapacity = static_cast<std::uint32_t>(bytes.size());
+        abi.capacity = set.capacityBucket;
+        abi.maskBytes = maskRequired && !mask.empty() ? mask.data() : nullptr;
+        abi.maskCapacity = maskRequired ? static_cast<std::uint32_t>(mask.size()) : 0u;
+        if (clear) {
+            abi.liveCount = 0u;
+            abi.capped = 0u;
+            abi.valid = 0u;
+            abi.producerValid = 0u;
+            abi.referenceCount = 0u;
+            abi.key = {};
+            abi.producerKey = {};
+            abi.maskValid = 0u;
+        }
+    }
+};
+
+struct RecipePlanEvaluationResult {
+    std::vector<SdfInstruction> tape;
+    std::vector<YkRecipePlanPoint> points;
+    std::vector<YkRecipePlanStepResult> steps;
+    std::uint32_t pointCount = 0u;
+    std::uint32_t producerCount = 0u;
+    std::uint32_t capacityClass = 0u;
+    double recomputeMs = 0.0;
+    std::uint32_t status = YK_RECIPE_PLAN_INVALID_ARGUMENT;
+    std::string diagnostic;
+
+    [[nodiscard]] bool valid() const noexcept {
+        return status == YK_RECIPE_PLAN_OK;
+    }
+};
+
+// The only non-generated code in this seam is the scalar callback adapter.  It uses the fixed
+// runtime ABI in four replicated lanes so surface sampling is evaluated by the same kernel CPU
+// interpreter as the rest of VIXEN's recipe path; no SDF opcode is duplicated here.
+class RecipePlanWorkspace {
+public:
+    RecipePlanWorkspace() = default;
+    ~RecipePlanWorkspace() { ReleaseEvaluator(); }
+
+    RecipePlanWorkspace(const RecipePlanWorkspace&) = delete;
+    RecipePlanWorkspace& operator=(const RecipePlanWorkspace&) = delete;
+
+    RecipePlanWorkspace(RecipePlanWorkspace&& other) noexcept
+        : plan(std::move(other.plan)), memories_(std::move(other.memories_)),
+          memoryApis_(std::move(other.memoryApis_)), caches_(std::move(other.caches_)), results_(std::move(other.results_)),
+          scalarSlots_(std::move(other.scalarSlots_)), evaluator_(other.evaluator_),
+          evaluatorStatus_(other.evaluatorStatus_) {
+        other.evaluator_ = nullptr;
+        RebindMemoryPointers();
+    }
+
+    RecipePlanWorkspace& operator=(RecipePlanWorkspace&& other) noexcept {
+        if (this == &other) return *this;
+        ReleaseEvaluator();
+        plan = std::move(other.plan);
+        memories_ = std::move(other.memories_);
+        memoryApis_ = std::move(other.memoryApis_);
+        caches_ = std::move(other.caches_);
+        results_ = std::move(other.results_);
+        scalarSlots_ = std::move(other.scalarSlots_);
+        evaluator_ = other.evaluator_;
+        evaluatorStatus_ = other.evaluatorStatus_;
+        other.evaluator_ = nullptr;
+        RebindMemoryPointers();
+        return *this;
+    }
+
+    RecipePlanDerivation plan;
+
+    [[nodiscard]] bool Prepare(std::span<const SdfInstruction> instructions,
+                               std::string_view layerName,
+                               YkRecipePlanBackendProfile backend = YK_RECIPE_PLAN_BACKEND_STORED) {
+        auto next = DeriveRecipePlan(instructions, layerName, backend);
+        if (!next.valid()) {
+            plan = std::move(next);
+            memories_.clear();
+            caches_.clear();
+            results_.clear();
+            scalarSlots_.clear();
+            return false;
+        }
+
+        const bool sameShape = plan.valid() && plan.steps.size() == next.steps.size() &&
+            plan.sets.size() == next.sets.size() && plan.slots.size() == next.slots.size() &&
+            std::equal(plan.steps.begin(), plan.steps.end(), next.steps.begin(),
+                       [](const auto& a, const auto& b) {
+                           return std::memcmp(&a, &b, sizeof(a)) == 0;
+                       }) &&
+            std::equal(plan.sets.begin(), plan.sets.end(), next.sets.begin(),
+                       [](const auto& a, const auto& b) {
+                           return std::memcmp(&a, &b, sizeof(a)) == 0;
+                       });
+        plan = std::move(next);
+        if (!sameShape) {
+            memories_.clear();
+            caches_.clear();
+            results_.clear();
+            scalarSlots_.clear();
+        }
+
+        memories_.resize(plan.sets.size());
+        memoryApis_.resize(plan.sets.size());
+        const bool maskRequired = std::any_of(plan.steps.begin(), plan.steps.end(), [](const auto& step) {
+            return step.kind == YK_RECIPE_PLAN_ELEMENT_FILTER;
+        });
+        for (std::size_t i = 0; i < plan.sets.size(); ++i)
+            memories_[i].SizeFor(plan.sets[i], !sameShape, maskRequired);
+        caches_.resize(plan.steps.size());
+        results_.resize(plan.steps.size());
+        scalarSlots_.resize(plan.slots.size());
+        RebindMemoryPointers();
+        return true;
+    }
+
+    [[nodiscard]] RecipePlanEvaluationResult EvaluateAndExpand(
+        std::span<const SdfInstruction> instructions,
+        std::string_view layerName,
+        std::string_view elementName,
+        std::uint8_t layerOp,
+        float blendRadius,
+        std::span<const SdfInstruction> surfaceProgram,
+        std::span<const float> surfaceParameters,
+        const std::array<float, 3>& boundsMin,
+        const std::array<float, 3>& boundsMax,
+        std::uint64_t seedLineage = 0u) {
+        RecipePlanEvaluationResult output;
+        if (!Prepare(instructions, layerName) || plan.sets.empty()) {
+            output.status = plan.status;
+            output.diagnostic = plan.diagnostic;
+            return output;
+        }
+        const auto& services = GetRecipeServiceApis();
+        if (!services.planAvailable || services.plan.evaluateStale == nullptr ||
+            services.plan.expandMemoryForTape == nullptr || services.cpu.lower == nullptr ||
+            services.cpu.evaluate4 == nullptr) {
+            output.status = YK_RECIPE_PLAN_INVALID_ARGUMENT;
+            output.diagnostic = "recipe plan/runtime service unavailable";
+            return output;
+        }
+
+        ReleaseEvaluator();
+        YkRecipeDiagnostic runtimeDiagnostic{};
+        evaluatorStatus_ = services.cpu.lower(
+            YK_RECIPE_PROFILE_CPU_SIMD4_STRICT,
+            reinterpret_cast<const YkRecipeInstruction*>(surfaceProgram.data()),
+            static_cast<std::uint32_t>(surfaceProgram.size()),
+            surfaceParameters.empty() ? nullptr : surfaceParameters.data(),
+            static_cast<std::uint32_t>(surfaceParameters.size()), &evaluator_, &runtimeDiagnostic);
+        if (evaluatorStatus_ != YK_RECIPE_OK || evaluator_ == nullptr) {
+            output.status = YK_RECIPE_PLAN_INVALID_ARGUMENT;
+            output.diagnostic = runtimeDiagnostic.message;
+            return output;
+        }
+
+        const auto layer = std::string(layerName);
+        const auto element = std::string(elementName);
+        YkRecipePlanEvaluationInputs inputs{};
+        inputs.instructions = reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data());
+        inputs.instructionCount = static_cast<std::uint32_t>(instructions.size());
+        inputs.layerName = layer.c_str();
+        inputs.elementName = element.c_str();
+        inputs.layerOp = layerOp;
+        inputs.blendRadius = blendRadius;
+        inputs.evaluate = &EvaluatePosition;
+        inputs.user = this;
+        std::copy(boundsMin.begin(), boundsMin.end(), inputs.boundsMin);
+        std::copy(boundsMax.begin(), boundsMax.end(), inputs.boundsMax);
+        inputs.seedLineage = seedLineage;
+        inputs.scalarSlots = scalarSlots_.empty() ? nullptr : scalarSlots_.data();
+        inputs.scalarSlotCount = static_cast<std::uint32_t>(scalarSlots_.size());
+
+        const auto recomputeStart = std::chrono::steady_clock::now();
+        YkRecipePlanDiagnostic failure{};
+        output.status = services.plan.evaluateStale(
+            reinterpret_cast<const YkRecipePlanStep*>(plan.steps.data()),
+            static_cast<std::uint32_t>(plan.steps.size()), plan.sets.data(),
+            static_cast<std::uint32_t>(plan.sets.size()), &inputs,
+            memoryApis_.data(), static_cast<std::uint32_t>(memoryApis_.size()), caches_.data(),
+            static_cast<std::uint32_t>(caches_.size()), results_.data(),
+            static_cast<std::uint32_t>(results_.size()), &failure);
+        output.diagnostic = failure.message;
+        output.steps = results_;
+        SyncMemoryViews();
+        if (output.status != YK_RECIPE_PLAN_OK) return output;
+
+        std::size_t placementSet = 0u;
+        for (std::size_t i = 0; i < plan.steps.size(); ++i) {
+            if (results_[i].status == YK_RECIPE_PLAN_STEP_RECOMPUTED &&
+                (plan.steps[i].kind == YK_RECIPE_PLAN_CANDIDATES_TO_POINTS ||
+                 plan.steps[i].kind == YK_RECIPE_PLAN_ORDERED_SPACING_FILTER ||
+                 plan.steps[i].kind == YK_RECIPE_PLAN_PATH_PRODUCER)) {
+                ++output.producerCount;
+            }
+            if (plan.steps[i].kind == YK_RECIPE_PLAN_PLACEMENT)
+                placementSet = plan.steps[i].setIndex;
+        }
+        if (placementSet >= memories_.size()) {
+            output.status = YK_RECIPE_PLAN_INVALID_ARGUMENT;
+            output.diagnostic = "plan placement refers to an unavailable set memory";
+            return output;
+        }
+
+        const auto& set = plan.sets[placementSet];
+        // The editor exposes the concrete capacity class (32/64/...) rather than the
+        // generator's zero-based class ordinal.  This is the value that tells an author
+        // whether a count edit stays in the same upload bucket.
+        output.capacityClass = set.capacityBucket;
+        output.points.resize(std::max<std::uint32_t>(1u, set.capacityBucket));
+        std::uint32_t pointCount = 0u;
+        std::uint32_t outputCount = 0u;
+        std::uint32_t outputCapacity = std::max<std::uint32_t>(64u,
+            set.capacityBucket * std::max<std::uint32_t>(32u,
+                static_cast<std::uint32_t>(instructions.size() + 8u)));
+        YkRecipePlanExpansionInfo expansion{};
+        YkRecipePlanDiagnostic expansionDiagnostic{};
+        for (;;) {
+            output.tape.resize(outputCapacity);
+            const auto expansionStatus = services.plan.expandMemoryForTape(
+                reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data()),
+                static_cast<std::uint32_t>(instructions.size()), layer.c_str(), element.c_str(),
+                layerOp, blendRadius, &memoryApis_[placementSet], &set, output.points.data(),
+                static_cast<std::uint32_t>(output.points.size()), &pointCount,
+                reinterpret_cast<YkRecipePlanInstruction*>(output.tape.data()), outputCapacity,
+                &outputCount, &expansion, &expansionDiagnostic);
+            if (expansionStatus != YK_RECIPE_PLAN_BUFFER_TOO_SMALL) {
+                output.status = expansionStatus;
+                output.diagnostic = expansionDiagnostic.message;
+                if (output.status == YK_RECIPE_PLAN_OK) {
+                    output.pointCount = pointCount;
+                    output.tape.resize(outputCount);
+                }
+                break;
+            }
+            if (outputCapacity >= (1u << 20u)) {
+                output.status = expansionStatus;
+                output.diagnostic = "expanded tape exceeds the caller-owned capacity bound";
+                break;
+            }
+            outputCapacity *= 2u;
+        }
+        ReleaseEvaluator();
+        SyncMemoryViews();
+        output.recomputeMs = std::chrono::duration<double, std::milli>(
+            std::chrono::steady_clock::now() - recomputeStart).count();
+        return output;
+    }
+
+    [[nodiscard]] const std::vector<RecipePlanOwnedMemory>& memories() const noexcept {
+        return memories_;
+    }
+
+private:
+    static int EvaluatePosition(const float position[3], float* distance, float gradient[3], void* user) {
+        auto* workspace = static_cast<RecipePlanWorkspace*>(user);
+        if (!workspace || !workspace->evaluator_) return 1;
+        const auto& services = GetRecipeServiceApis();
+        std::array<float, 12> positions{};
+        for (std::size_t lane = 0; lane < 4u; ++lane) {
+            positions[lane * 3u + 0u] = position[0];
+            positions[lane * 3u + 1u] = position[1];
+            positions[lane * 3u + 2u] = position[2];
+        }
+        std::array<float, 4> distances{};
+        std::array<float, 12> gradients{};
+        YkRecipeDiagnostic diagnostic{};
+        const auto status = gradient != nullptr && services.cpu.evaluateGradient4 != nullptr
+            ? services.cpu.evaluateGradient4(workspace->evaluator_, positions.data(), distances.data(),
+                                             gradients.data(), &diagnostic)
+            : services.cpu.evaluate4(workspace->evaluator_, positions.data(), distances.data(),
+                                     nullptr, &diagnostic);
+        if (status != YK_RECIPE_OK) return 0;
+        *distance = distances[0];
+        if (gradient != nullptr) {
+            gradient[0] = gradients[0];
+            gradient[1] = gradients[1];
+            gradient[2] = gradients[2];
+        }
+        return 1;
+    }
+
+    void RebindMemoryPointers() {
+        memoryApis_.resize(memories_.size());
+        const bool maskRequired = std::any_of(plan.steps.begin(), plan.steps.end(), [](const auto& step) {
+            return step.kind == YK_RECIPE_PLAN_ELEMENT_FILTER;
+        });
+        for (std::size_t i = 0; i < memories_.size() && i < plan.sets.size(); ++i)
+        {
+            memories_[i].SizeFor(plan.sets[i], false, maskRequired);
+            memoryApis_[i] = memories_[i].abi;
+        }
+    }
+
+    void SyncMemoryViews() {
+        for (std::size_t i = 0; i < memories_.size() && i < memoryApis_.size(); ++i)
+            memories_[i].abi = memoryApis_[i];
+        RebindMemoryPointers();
+    }
+
+    void ReleaseEvaluator() {
+        if (evaluator_ == nullptr) return;
+        const auto& services = GetRecipeServiceApis();
+        if (services.cpu.release != nullptr) services.cpu.release(evaluator_);
+        evaluator_ = nullptr;
+    }
+
+    std::vector<RecipePlanOwnedMemory> memories_;
+    std::vector<YkRecipePlanMemory> memoryApis_;
+    std::vector<YkRecipePlanStepCache> caches_;
+    std::vector<YkRecipePlanStepResult> results_;
+    std::vector<std::uint32_t> scalarSlots_;
+    YkRecipeProgram* evaluator_ = nullptr;
+    std::uint32_t evaluatorStatus_ = YK_RECIPE_INVALID_ARGUMENT;
+};
 
 [[nodiscard]] inline std::string RecipeContentDigest(
     std::span<const SdfInstruction> instructions,

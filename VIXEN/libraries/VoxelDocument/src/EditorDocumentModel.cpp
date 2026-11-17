@@ -14,6 +14,7 @@
 #include <utility>
 
 #include "Recipe/RecipeBounds.h"
+#include "Recipe/RecipeServices.h"
 #include "Recipe/generated/RecipeContainer.g.h"
 #include "Recipe/generated/GlyphOutlineInstance.g.hpp"
 #include "Recipe/generated/PathInstance.g.hpp"
@@ -864,20 +865,114 @@ bool EditorDocumentModel::LayerIndexForId(uint32_t id, uint32_t& index) const {
 
 std::vector<std::string> EditorDocumentModel::LayerWarnings(uint32_t layerId) const {
     std::vector<std::string> warnings;
+
+    const auto layerHasOp = [&](uint32_t index, SdfOpCode op) {
+        if (index >= LayerCount()) return false;
+        const auto& layer = view_.layers[index];
+        const std::span<const SdfInstruction> program(
+            layer.instructions, layer.header->instructionCount);
+        return std::any_of(program.begin(), program.end(), [op](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == op;
+        });
+    };
+
+    const auto sampleSurfaceHasNoSurface = [&](uint32_t sampleIndex) {
+        const uint32_t sampleId = LayerId(sampleIndex);
+        for (const auto& inputWire : wires_) {
+            if (inputWire.readerLayerId != sampleId || inputWire.input != "surface") continue;
+            uint32_t sourceIndex = 0u;
+            if (!LayerIndexForId(inputWire.sourceLayerId, sourceIndex)) return true;
+            return (enabledMask_ & (1u << sourceIndex)) == 0u;
+        }
+        return true;
+    };
+
+    uint32_t readerIndex = 0u;
+    const bool readerIsInstance = LayerIndexForId(layerId, readerIndex) &&
+                                  layerHasOp(readerIndex, SdfOpCode::Instance);
     for (const auto& wire : wires_) {
         if (wire.readerLayerId != layerId) continue;
         uint32_t sourceIndex = 0u;
         if (!LayerIndexForId(wire.sourceLayerId, sourceIndex)) {
-            warnings.push_back("input " + wire.input + " reads missing layer " +
-                               std::to_string(wire.sourceLayerId) + "; using default");
+            if (wire.input == "surface" && layerHasOp(readerIndex, SdfOpCode::SampleSurface)) {
+                warnings.push_back("no surface: input surface reads missing layer " +
+                                   std::to_string(wire.sourceLayerId));
+            } else {
+                warnings.push_back("input " + wire.input + " reads missing layer " +
+                                   std::to_string(wire.sourceLayerId) + "; using default");
+            }
             continue;
         }
         if ((enabledMask_ & (1u << sourceIndex)) == 0u) {
-            warnings.push_back("input " + wire.input + " reads disabled layer " +
-                               LayerName(sourceIndex) + "; using default");
+            if (wire.input == "surface" && layerHasOp(readerIndex, SdfOpCode::SampleSurface)) {
+                warnings.push_back("no surface: input surface reads disabled layer " +
+                                   LayerName(sourceIndex));
+            } else {
+                warnings.push_back("input " + wire.input + " reads disabled layer " +
+                                   LayerName(sourceIndex) + "; using default");
+            }
+        }
+
+        if (readerIsInstance && wire.input == "at" &&
+            layerHasOp(sourceIndex, SdfOpCode::SampleSurface) &&
+            sampleSurfaceHasNoSurface(sourceIndex)) {
+            warnings.push_back("rivets adds nothing: source set " + LayerName(sourceIndex) +
+                               " has no surface");
         }
     }
     return warnings;
+}
+
+LayerSetState EditorDocumentModel::GetLayerSetState(uint32_t index) const {
+    LayerSetState state;
+    if (index >= LayerCount()) return state;
+    const auto& layer = view_.layers[index];
+    const std::span<const SdfInstruction> program(layer.instructions, layer.header->instructionCount);
+    for (const auto& instruction : program) {
+        if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::SampleSurface) continue;
+        state.producer = true;
+        state.offSpine = layer.header->op == 4u;
+        const auto plan = Vixen::SVO::Recipe::DeriveRecipePlan(program, LayerName(index));
+        if (!plan.valid() || plan.sets.empty()) {
+            state.diagnostic = plan.diagnostic.empty() ? "set plan unavailable" : plan.diagnostic;
+            return state;
+        }
+        const float rawCount = instruction.data[2];
+        const uint32_t authoredCount = std::isfinite(rawCount) && rawCount > 0.0f
+            ? static_cast<uint32_t>(rawCount) : 0u;
+        state.requested = authoredCount;
+        // A zero limit is the generated representation of an unbounded set.  Project it to
+        // the authored count so the row remains truthful after an author removes the limit.
+        state.limit = plan.sets.front().limit == 0u ? authoredCount : plan.sets.front().limit;
+        state.produced = std::min(state.limit, authoredCount);
+        state.stale = !planPreviewStats_.valid || planPreviewStats_.revision != revision_;
+        for (const auto& warning : LayerWarnings(LayerId(index))) {
+            if (warning.rfind("no surface:", 0u) == 0u) {
+                state.produced = 0u;
+                state.status = "no surface";
+                state.diagnostic = warning;
+                return state;
+            }
+        }
+        const bool limited = state.produced < state.requested;
+        state.status = limited
+            ? std::to_string(state.produced) + " of " + std::to_string(state.requested) + " points (limit)"
+            : std::to_string(state.produced) + " points";
+        if (planPreviewStats_.valid && planPreviewStats_.setLayerId == LayerId(index)) {
+            state.capacityClass = planPreviewStats_.capacityClass;
+            state.producerEvaluations = planPreviewStats_.producerEvaluations;
+            state.recomputeMs = planPreviewStats_.recomputeMs;
+        }
+        for (const auto& diagnostic : plan.diagnostics) {
+            if (diagnostic.severity == YK_RECIPE_PLAN_WARNING ||
+                diagnostic.severity == YK_RECIPE_PLAN_ERROR) {
+                state.diagnostic = diagnostic.message;
+                break;
+            }
+        }
+        return state;
+    }
+    return state;
 }
 
 uint32_t EditorDocumentModel::ParameterCount() const {
@@ -1603,6 +1698,13 @@ bool EditorDocumentModel::Rebuild(
         majorMaterialPercent_ = 0u;
     }
     layerIds_ = std::move(idsForWrite);
+    // The plan service memory is caller-owned and keyed by the previous instruction shape and
+    // set lineage.  A successful document rebuild may change SampleSurface/Instance operands
+    // while retaining the same layer names, so retaining that memory would make a later flatten
+    // depend on the edit history instead of the serialized VDC1 state. Recreate it at this
+    // boundary; incremental stale evaluation remains available between unchanged flattens.
+    planWorkspace_.reset();
+    planPreviewStats_ = {};
     serializationDirty_ = true;
     RefreshLayerGraphs();
     ++revision_;
@@ -2258,14 +2360,30 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
                       "generated graph diagnostic: " + GraphDiagnosticMessage(graphDiagnostic)};
         return false;
     };
-    if (graph->raw) return reject(graph->diagnostic);
-    if (nodeIndex >= graph->view.nodeCount) {
+    // A VDC1 authored set node has its external ports in the document wire table, not as
+    // explicit ReadPort instructions.  It is intentionally renderable and flattenable, but
+    // DeriveSdfGraph reports the one-instruction value stack as raw.  Keep the edit seam usable
+    // for this authored form by targeting its instruction directly; generated graph programs
+    // continue through the stricter graph path below.
+    const bool authoredSetNode = graph->raw &&
+        graph->diagnostic.code == Vixen::SVO::Recipe::SdfGraphDiagnosticCode::ValueStackLeftover &&
+        nodeIndex < view_.layers[layerIndex].header->instructionCount &&
+        (static_cast<SdfOpCode>(view_.layers[layerIndex].instructions[nodeIndex].opCode) ==
+             SdfOpCode::SampleSurface ||
+         static_cast<SdfOpCode>(view_.layers[layerIndex].instructions[nodeIndex].opCode) ==
+             SdfOpCode::Instance);
+    if (graph->raw && !authoredSetNode) return reject(graph->diagnostic);
+    if (!authoredSetNode && nodeIndex >= graph->view.nodeCount) {
         Vixen::SVO::Recipe::SdfGraphDiagnostic invalid{};
         Vixen::SVO::Recipe::SetSdfGraphDiagnostic(
             invalid, Vixen::SVO::Recipe::SdfGraphDiagnosticCode::InvalidEdit, nodeIndex);
         return reject(invalid);
     }
-    const auto& node = graph->view.nodes[nodeIndex];
+    const auto* opcodeInfo = authoredSetNode
+        ? Vixen::SVO::Recipe::FindSdfOpInfo(
+              static_cast<SdfOpCode>(view_.layers[layerIndex].instructions[nodeIndex].opCode))
+        : graph->view.nodes[nodeIndex].opcodeInfo;
+    const uint32_t instructionIndex = authoredSetNode ? nodeIndex : graph->view.nodes[nodeIndex].instructionIndex;
     std::string_view catalogueName = argumentName;
     uint32_t componentOnly = 4u;
     if (argumentName.size() > 2u && argumentName[argumentName.size() - 2u] == '.') {
@@ -2276,8 +2394,8 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
         }
     }
     const auto* argument = [&]() -> const Vixen::SVO::Recipe::SdfOpArgument* {
-        const auto* args = Vixen::SVO::Recipe::SdfOpArguments(*node.opcodeInfo);
-        for (uint32_t i = 0; i < node.opcodeInfo->argumentCount; ++i) {
+        const auto* args = Vixen::SVO::Recipe::SdfOpArguments(*opcodeInfo);
+        for (uint32_t i = 0; i < opcodeInfo->argumentCount; ++i) {
             if (args[i].source == Vixen::SVO::Recipe::SdfArgumentSource::InstructionData &&
                 catalogueName == args[i].name) {
                 return &args[i];
@@ -2306,7 +2424,6 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
 
     auto layers = CopyLayers();
     auto& program = layers[layerIndex].program;
-    const uint32_t instructionIndex = node.instructionIndex;
     if (instructionIndex >= program.size()) {
         Vixen::SVO::Recipe::SdfGraphDiagnostic invalid{};
         Vixen::SVO::Recipe::SetSdfGraphDiagnostic(
@@ -2320,10 +2437,12 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
             program[instructionIndex].data[argument->offset + static_cast<int16_t>(component)] = value[component];
         }
     }
-    Vixen::SVO::Recipe::SdfGraphDiagnostic graphDiagnostic{};
-    if (!Vixen::SVO::Recipe::ValidateSdfGraphProgram(
-            std::span<const SdfInstruction>(program.data(), program.size()), graphDiagnostic)) {
-        return reject(graphDiagnostic);
+    if (!authoredSetNode) {
+        Vixen::SVO::Recipe::SdfGraphDiagnostic graphDiagnostic{};
+        if (!Vixen::SVO::Recipe::ValidateSdfGraphProgram(
+                std::span<const SdfInstruction>(program.data(), program.size()), graphDiagnostic)) {
+            return reject(graphDiagnostic);
+        }
     }
     return Rebuild(std::move(layers), CopyParameters(), enabledMask_, diagnostic);
 }
@@ -2668,6 +2787,112 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         return true;
     };
 
+    // A set consumer is authored as a layer-port graph, while the procedural GPU field only
+    // accepts ordinary value-stack records. Build the generated plan's consumer view from the
+    // wired source/element layers, evaluate it into the workspace's generated set layout, and
+    // replace the authored Instance layer with the service-produced tape. Missing/disabled ports
+    // deliberately become the neutral value so a document with "no surface" still evaluates.
+    auto expandSetConsumer = [&](uint32_t layerIndex, std::vector<SdfInstruction>& output) -> bool {
+        if (layerIndex >= LayerCount()) return true;
+        const auto& consumerLayer = view_.layers[layerIndex];
+        const std::span<const SdfInstruction> authored(
+            consumerLayer.instructions, consumerLayer.header->instructionCount);
+        auto instanceIt = std::find_if(authored.begin(), authored.end(), [](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Instance;
+        });
+        if (instanceIt == authored.end()) return true;
+
+        const auto findWireSource = [&](uint32_t readerLayerId, std::string_view input,
+                                        uint32_t& sourceIndex) -> bool {
+            for (const auto& wire : wires_) {
+                if (wire.readerLayerId != readerLayerId || wire.input != input) continue;
+                if (!LayerIndexForId(wire.sourceLayerId, sourceIndex)) return false;
+                return (enabledOverride[sourceIndex] != 0u);
+            }
+            return false;
+        };
+
+        uint32_t setIndex = 0u;
+        uint32_t surfaceIndex = 0u;
+        uint32_t elementIndex = 0u;
+        if (!findWireSource(LayerId(layerIndex), "at", setIndex) ||
+            !findWireSource(LayerId(layerIndex), "element", elementIndex) ||
+            !findWireSource(LayerId(setIndex), "surface", surfaceIndex)) {
+            SdfInstruction neutral{};
+            neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+            output.assign(1u, neutral);
+            return true;
+        }
+
+        std::vector<SdfInstruction> surfaceProgram;
+        std::vector<uint32_t> surfacePath;
+        if (!expandLayer(surfaceIndex, surfaceProgram, surfacePath)) return false;
+        std::vector<SdfInstruction> sampleProgram;
+        std::vector<uint32_t> samplePath;
+        if (!expandLayer(setIndex, sampleProgram, samplePath)) return false;
+
+        const auto sampleIt = std::find_if(sampleProgram.begin(), sampleProgram.end(), [](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
+        });
+        if (sampleIt == sampleProgram.end()) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "set consumer wire does not name a SampleSurface producer"};
+            return false;
+        }
+        std::vector<SdfInstruction> elementProgram;
+        std::vector<uint32_t> elementPath;
+        if (!expandLayer(elementIndex, elementProgram, elementPath)) return false;
+        if (elementProgram.empty()) {
+            SdfInstruction neutral{};
+            neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+            output.assign(1u, neutral);
+            return true;
+        }
+
+        SdfInstruction instance = *instanceIt;
+        instance.data[2] = static_cast<float>(surfaceProgram.size() + 1u);
+        instance.data[3] = static_cast<float>(elementProgram.size());
+        std::vector<SdfInstruction> consumer;
+        consumer.reserve(surfaceProgram.size() + 1u + elementProgram.size() + 1u);
+        consumer.insert(consumer.end(), surfaceProgram.begin(), surfaceProgram.end());
+        consumer.push_back(*sampleIt);
+        consumer.insert(consumer.end(), elementProgram.begin(), elementProgram.end());
+        consumer.push_back(instance);
+
+        // The set producer is flattened while the document preview bounds are being derived.
+        // Calling DerivePreviewBounds here would re-enter FlattenToRecipeEntry through the same
+        // Instance layer and recurse until the stack is exhausted. The surface program is already
+        // expanded above, so derive the sampling envelope directly from that source instead.
+        std::array<float, 3> center{};
+        float radius = 0.0f;
+        Vixen::SVO::RecipeRegistry::RecipeEntry surfaceEntry;
+        surfaceEntry.bytecode = surfaceProgram;
+        DeriveBoundsOf(surfaceEntry, center, radius);
+        const std::array<float, 3> boundsMin{
+            center[0] - radius, center[1] - radius, center[2] - radius};
+        const std::array<float, 3> boundsMax{
+            center[0] + radius, center[1] + radius, center[2] + radius};
+        if (!planWorkspace_) planWorkspace_ = std::make_unique<Vixen::SVO::Recipe::RecipePlanWorkspace>();
+        const auto expanded = planWorkspace_->EvaluateAndExpand(
+            consumer, LayerName(setIndex), LayerName(elementIndex), consumerLayer.header->op,
+            consumerLayer.header->blendRadius, surfaceProgram,
+            std::span<const float>(snapshot.parameterValues.data(), snapshot.parameterValues.size()),
+            boundsMin, boundsMax);
+        if (!expanded.valid()) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          expanded.diagnostic.empty() ? "set consumer evaluation failed" : expanded.diagnostic};
+            return false;
+        }
+        planPreviewStats_.setLayerId = LayerId(setIndex);
+        planPreviewStats_.capacityClass = expanded.capacityClass;
+        planPreviewStats_.producerEvaluations = expanded.producerCount;
+        planPreviewStats_.recomputeMs = expanded.recomputeMs;
+        planPreviewStats_.revision = snapshot.revision;
+        planPreviewStats_.valid = true;
+        output = expanded.tape;
+        return true;
+    };
+
     std::vector<SdfInstruction> instructions;
     int sp = 0;
     int psp = 0;
@@ -2682,6 +2907,20 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         std::vector<uint32_t> path;
         if (v5FeaturesUsed_ && !expandLayer(layerIndex, expandedProgram, path)) return false;
         if (v5FeaturesUsed_) layerProgram = std::move(expandedProgram);
+        if (v5FeaturesUsed_ && !expandSetConsumer(layerIndex, layerProgram)) return false;
+        // SampleSurface is a set producer, not a field-spine instruction. During graph authoring
+        // the node can exist for a few dispatches before Provide is toggled; keep that located
+        // incomplete state evaluable instead of leaking SampleSurface into the GLSL field splice.
+        // A neutral value lets the author finish wiring the node without a shader/compiler error.
+        if (std::any_of(layerProgram.begin(), layerProgram.end(), [](const auto& instruction) {
+                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
+            })) {
+            if (layer.header->op != 4u) {
+                SdfInstruction neutral{};
+                neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+                layerProgram.assign(1u, neutral);
+            }
+        }
         bool skipLayer = false;
         if (view_.header.formatVersion >= kVdc1ReferenceVersion) {
             for (uint32_t instructionIndex = 0; instructionIndex < layerProgram.size(); ++instructionIndex) {

@@ -563,6 +563,24 @@ void BodyOctreeSceneNode::SetRecipeTape(std::vector<YkRecipeGpuTapeInstruction> 
                   std::to_string(recipeTape_.size()) + " instructions staged");
 }
 
+void BodyOctreeSceneNode::StageRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape) {
+    Vixen::SVO::Recipe::RecipeGpuTables tables;
+    static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
+                  "recipe table operands and the GLSL tape must share one record ABI");
+    tables.operands.resize(tape.size());
+    if (!tape.empty()) {
+        std::memcpy(tables.operands.data(), tape.data(),
+                    tape.size() * sizeof(YkRecipeGpuTapeInstruction));
+    }
+    tables.meta = recipeMeta_;
+    tables.occupancy = occupancyGrid_;
+    StageRecipeGpuTables(std::move(tables));
+}
+
+void BodyOctreeSceneNode::CommitStagedRecipeTape() {
+    CommitStagedRecipeGpuTables();
+}
+
 void BodyOctreeSceneNode::SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables) {
     static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
                   "recipe table operands and the GLSL tape must share one record ABI");
@@ -582,6 +600,21 @@ void BodyOctreeSceneNode::SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables
         // these staged vectors during the first Compile and publishes the same generation.
         recipeTablesDirty_ = true;
     }
+}
+
+void BodyOctreeSceneNode::StageRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables) {
+    stagedRecipeGpuTables_ = std::move(tables);
+    NODE_LOG_INFO("[BodyOctreeSceneNode] staged recipe GPU generation (" +
+                  std::to_string(stagedRecipeGpuTables_->operands.size()) + " tape instructions, " +
+                  std::to_string(stagedRecipeGpuTables_->meta.size()) + " metadata rows)");
+}
+
+void BodyOctreeSceneNode::CommitStagedRecipeGpuTables() {
+    if (!stagedRecipeGpuTables_) return;
+    auto tables = std::move(*stagedRecipeGpuTables_);
+    stagedRecipeGpuTables_.reset();
+    SetRecipeGpuTables(std::move(tables));
+    NODE_LOG_INFO("[BodyOctreeSceneNode] committed recipe GPU generation at shader swap");
 }
 
 void BodyOctreeSceneNode::RefreshRecipeMetaAndOccupancyBuffers() {
