@@ -4458,6 +4458,14 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
                                    coverageRevision == documentRevision;
         const auto& lookdevStates = Vixen::App::Lookdev::LightingPresets();
         const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
+        const uint64_t previewFrame = RecipePreviewFrame();
+        const bool previewWasPresented = previewRevisionSerial_ != 0 &&
+            RecipePreviewSerial() >= previewRevisionSerial_ &&
+            RecipePreviewSucceeded(previewRevisionSerial_) &&
+            previewFrame != 0 && previewFrame <= channelPresentedFrame_;
+        if (previewWasPresented) {
+            previewRevisionPresented_ = std::max(previewRevisionPresented_, previewRevisionRequested_);
+        }
         return nlohmann::json{
             {"flowState", EnumRecord(rt_.Current())},
             {"undoDepth", rt_.Stack().UndoDepth()},
