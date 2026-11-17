@@ -114,3 +114,48 @@ TEST(PhotonCellsMirror, DisabledPathDoesNotTouchExistingHitRecordBytes) {
     const auto after = before;
     EXPECT_EQ(std::memcmp(before.data(), after.data(), before.size()), 0);
 }
+
+// Places a key the way PhotonCellClaim does (hash slot, then the key's probe
+// stride past occupied slots) so FindSlot can be checked against the writer's
+// chain without a GPU.
+static uint32_t PlaceLikeClaim(std::vector<PhotonCellEntry>& table, const CellKey& key,
+                               uint32_t generation) {
+    const uint32_t keyLo = PackCellKeyLo(key.cell);
+    const uint32_t keyHiBase = PackCellKeyHiBase(kAnchorId, key.level);
+    uint32_t slot = HashSlot(keyLo, keyHiBase);
+    const uint32_t stride = ProbeStride(keyLo);
+    for (uint32_t probe = 0; probe < kProbeLimit; ++probe) {
+        if (table[slot].keyLo == 0u) {
+            table[slot].keyLo = keyLo;
+            table[slot].keyHi = keyHiBase | generation;
+            return slot;
+        }
+        slot = (slot + stride) & (kCapacity - 1u);
+    }
+    return kCapacity;
+}
+
+TEST(PhotonCellsMirror, FindSlotWalksTheClaimChainAndRejectsAbsentOrTransientKeys) {
+    std::vector<PhotonCellEntry> table(kCapacity);
+    const CellKey a = MakeCellKey(glm::vec3(1.2f, 0.1f, -3.7f), 0.1f);
+    const CellKey b = MakeCellKey(glm::vec3(-40.0f, 2.0f, 9.0f), 6.0f);
+    const uint32_t slotA = PlaceLikeClaim(table, a, 7u);
+    ASSERT_LT(slotA, kCapacity);
+    EXPECT_EQ(FindSlot(table.data(), a), slotA);
+    EXPECT_EQ(FindSlot(table.data(), b), kCapacity);
+
+    // Force a collision chain: occupy b's home slot with a foreign key first.
+    const uint32_t homeB = HashSlot(PackCellKeyLo(b.cell), PackCellKeyHiBase(kAnchorId, b.level));
+    if (table[homeB].keyLo == 0u) {
+        table[homeB].keyLo = kKeyTagBit | 0x2u;
+        table[homeB].keyHi = 3u;
+    }
+    const uint32_t slotB = PlaceLikeClaim(table, b, 7u);
+    ASSERT_LT(slotB, kCapacity);
+    EXPECT_NE(slotB, homeB);
+    EXPECT_EQ(FindSlot(table.data(), b), slotB);
+
+    // A slot mid-publication (transient generation) is not readable.
+    table[slotA].keyHi = PackCellKeyHiBase(kAnchorId, a.level) | kTransientGeneration;
+    EXPECT_EQ(FindSlot(table.data(), a), kCapacity);
+}

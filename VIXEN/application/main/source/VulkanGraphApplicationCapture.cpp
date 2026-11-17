@@ -12,12 +12,15 @@
 #include "Debug/RenderTargetReadback.h"
 #include "HitAccumulation.h"
 
+#include <stb_image_write.h>
+
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <string>
+#include <vector>
 
 // W3b diag readback (VIXEN_HIT_ACCUM_PROBE_LOG): runs at SHUTDOWN, after the
 // last frame completed — an in-loop readback races the flight ring (waitIdle
@@ -222,6 +225,60 @@ void VulkanGraphApplication::RunPhotonCellDiagReadback(uint64_t sampleFrame) {
     tableNode->RunDiagnostic(*hitRecordNode, *paramsNode,
                              deviceNode->GetVulkanDevice(), mainLogger.get(),
                              sampleFrame);
+    if (sampleFrame != 0) WritePhotonCellDebugViews(sampleFrame);
+}
+
+// VIXEN_PHOTON_CELLS_DIAG_FRAME=<n> also writes the cache's debug views at frame n:
+// photon-cells-radiance-f<n>.png (each pixel shows its cell's folded radiance; magenta = a hit
+// whose cell the table does not hold) and photon-cells-density-f<n>.png (primary hits depositing
+// into the pixel's cell). Written beside the look-dev capture when VIXEN_LOOKDEV_CAPTURE_DIR is
+// set, else into the working directory.
+void VulkanGraphApplication::WritePhotonCellDebugViews(uint64_t sampleFrame) {
+    auto* tableNode = static_cast<PhotonCellTableNode*>(
+        renderGraph->GetInstance(photonCellTableBuffer_));
+    auto* paramsNode = static_cast<PhotonCellParamsConfigNode*>(
+        renderGraph->GetInstance(photonCellParamsBuffer_));
+    auto* hitRecordNode = static_cast<StorageBufferNode*>(
+        renderGraph->GetInstanceByName("hit_record_buffer"));
+    auto* deviceNode = static_cast<DeviceNode*>(
+        renderGraph->GetInstanceByName("main_device"));
+    auto* targetNode = static_cast<RenderTargetNode*>(
+        renderGraph->GetInstanceByName("compute_render_target"));
+    if (!tableNode || !paramsNode || !hitRecordNode || !deviceNode || !targetNode) return;
+    const VkExtent2D extent = targetNode->Extent();
+    PhotonCellTableNode::DebugViews views;
+    if (!tableNode->BuildDebugViews(*hitRecordNode, *paramsNode, deviceNode->GetVulkanDevice(),
+                                    extent.width, extent.height, views)) {
+        if (mainLogger) mainLogger->Warning("[PhotonCellDebugView] readback unavailable");
+        return;
+    }
+    const char* dirEnv = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");
+    const std::filesystem::path dir = dirEnv && *dirEnv ? std::filesystem::path(dirEnv)
+                                                        : std::filesystem::path(".");
+    const std::string suffix = "-f" + std::to_string(sampleFrame) + ".png";
+    const auto write = [&](const char* stem, const std::vector<uint8_t>& rgba) {
+        const std::string path = (dir / (std::string(stem) + suffix)).string();
+        const int stride = static_cast<int>(views.width) * 4;
+        const bool ok = stbi_write_png(path.c_str(), static_cast<int>(views.width),
+                                       static_cast<int>(views.height), 4, rgba.data(), stride) != 0;
+        if (mainLogger) {
+            mainLogger->Info(std::string("[PhotonCellDebugView] ") + (ok ? "wrote " : "FAILED ") + path);
+        }
+    };
+    write("photon-cells-radiance", views.radiance);
+    write("photon-cells-density", views.density);
+    if (mainLogger) {
+        mainLogger->Info("[PhotonCellDebugView] frame=" + std::to_string(sampleFrame) +
+                         " extent=" + std::to_string(views.width) + "x" + std::to_string(views.height) +
+                         " hitPixels=" + std::to_string(views.hitPixels) +
+                         " cellPixels=" + std::to_string(views.cellPixels) +
+                         " missingPixels=" + std::to_string(views.missingPixels) +
+                         " cells=" + std::to_string(views.cells) +
+                         " occupiedSlots=" + std::to_string(views.occupiedSlots) +
+                         " radianceMedian=" + std::to_string(views.radianceMedian) +
+                         " radianceMax=" + std::to_string(views.radianceMax) +
+                         " depositsPerCellMax=" + std::to_string(views.densityMax));
+    }
 }
 
 void VulkanGraphApplication::PollPendingCaptures() {

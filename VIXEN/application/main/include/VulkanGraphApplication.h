@@ -713,6 +713,7 @@ private:
     NodeHandle photonCellParamsBuffer_{};
     NodeHandle photonCellTableBuffer_{};
     void RunPhotonCellDiagReadback(uint64_t sampleFrame = 0);
+    void WritePhotonCellDebugViews(uint64_t sampleFrame);
 
     NodeHandle windowNode_{};                        // stored so GetWindowHandle() can query the WindowNode live
     NodeHandle inputNode_{};                         // stored so Update() can drain InputNode's event queue live (input-rework slice 1)

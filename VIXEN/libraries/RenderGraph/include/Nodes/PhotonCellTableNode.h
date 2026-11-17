@@ -4,6 +4,7 @@
 #include "Nodes/StorageBufferNode.h"
 
 #include <cstdint>
+#include <vector>
 
 namespace Vixen::RenderGraph {
 
@@ -58,6 +59,31 @@ public:
                        Vixen::Vulkan::Resources::VulkanDevice* device,
                        Logger* logger,
                        uint64_t sampleFrame) const;
+
+    /// Headless debug view of the cache as a consumer would read it.  Each
+    /// pixel's HitRecord is mapped to its cell with the deposit's own key
+    /// rule, the cell is looked up in the table (PhotonCells::FindSlot) and
+    /// its folded history radiance is shown.  `density` shows how many
+    /// primary hits deposit into that cell per frame.  RGBA8, row-major.
+    struct DebugViews {
+        uint32_t width = 0;
+        uint32_t height = 0;
+        std::vector<uint8_t> radiance;
+        std::vector<uint8_t> density;
+        uint32_t hitPixels = 0;        // primary hits the deposit accepts
+        uint32_t cellPixels = 0;       // ... whose cell is in the table with history
+        uint32_t missingPixels = 0;    // ... whose cell is absent (claim failed / evicted)
+        uint32_t cells = 0;            // distinct cells covering the frame
+        uint32_t occupiedSlots = 0;    // published slots in the whole table
+        float radianceMedian = 0.0f;   // luminance over cellPixels
+        float radianceMax = 0.0f;
+        uint32_t densityMax = 0;
+    };
+    bool BuildDebugViews(StorageBufferNode& hitRecords,
+                         const PhotonCellParamsConfigNode& params,
+                         Vixen::Vulkan::Resources::VulkanDevice* device,
+                         uint32_t width, uint32_t height,
+                         DebugViews& out) const;
 };
 
 } // namespace Vixen::RenderGraph

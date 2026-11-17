@@ -164,6 +164,30 @@ inline uint32_t ProbeStride(uint32_t keyLo) {
     return (keyLo >> 16u) | 1u;
 }
 
+// Read-side twin of PhotonCellClaim: walks the same probe chain and returns
+// the slot holding `key` (any published generation), or kCapacity when the
+// key is absent.  An empty keyLo ends the chain exactly as it ends a claim.
+// This is the lookup a cache consumer performs; the headless debug view uses
+// it on a readback today.
+inline uint32_t FindSlot(const PhotonCellEntry* table, const CellKey& key) {
+    const uint32_t keyLo = PackCellKeyLo(key.cell);
+    const uint32_t keyHiBase = PackCellKeyHiBase(kAnchorId, key.level);
+    if (keyLo == 0u) return kCapacity;
+    uint32_t slot = HashSlot(keyLo, keyHiBase);
+    const uint32_t stride = ProbeStride(keyLo);
+    for (uint32_t probe = 0; probe < kProbeLimit; ++probe) {
+        const PhotonCellEntry& entry = table[slot];
+        if (entry.keyLo == 0u) return kCapacity;
+        const uint32_t storedGeneration = entry.keyHi & kGenerationMask;
+        if (entry.keyLo == keyLo && (entry.keyHi & ~kGenerationMask) == keyHiBase &&
+            storedGeneration != kTransientGeneration) {
+            return slot;
+        }
+        slot = (slot + stride) & (kCapacity - 1u);
+    }
+    return kCapacity;
+}
+
 inline uint32_t GenerationAge(uint32_t current, uint32_t stored) {
     return (current - stored) & kGenerationMask;
 }
