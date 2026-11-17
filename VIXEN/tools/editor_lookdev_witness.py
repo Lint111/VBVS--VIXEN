@@ -166,7 +166,10 @@ def run_session(args: argparse.Namespace, width: int, height: int, corners_only:
         editor = subprocess.Popen([str(args.editor), str(args.document)], stdout=log,
                                   stderr=subprocess.STDOUT, env=environment)
         try:
-            deadline = time.monotonic() + 120
+            # A cold Dozen editor can compile the full production shader graph before publishing
+            # its channel; the bound covers that documented first-run path, while the frame
+            # witness itself still waits only on presented frames.
+            deadline = time.monotonic() + 600
             while not descriptor.exists():
                 if editor.poll() is not None:
                     raise RuntimeError(f"editor exited before channel startup (exit {editor.returncode})")
