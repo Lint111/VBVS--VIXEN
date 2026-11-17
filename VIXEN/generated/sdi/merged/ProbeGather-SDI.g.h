@@ -182,29 +182,29 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding20 {
+    struct Binding21 {
         static constexpr const char* NAME = "RecipeTapeBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 20;
+        static constexpr uint32_t BINDING = 21;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 1;
-        static constexpr const char* FEATURES[1] = {"VIXEN_UBER_RECIPE_MATERIAL"};
+        static constexpr uint32_t FEATURE_COUNT = 2;
+        static constexpr const char* FEATURES[2] = {"VIXEN_UBER_RECIPE_MATERIAL", "VIXEN_UBER_RECIPE_TAPE"};
     };
 
-    struct Binding24 {
+    struct Binding25 {
         static constexpr const char* NAME = "ShadowRayRequestBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 24;
+        static constexpr uint32_t BINDING = 25;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding25 {
+    struct Binding26 {
         static constexpr const char* NAME = "TierRefTableBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 25;
+        static constexpr uint32_t BINDING = 26;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
@@ -231,9 +231,9 @@ using OctreeConfigsSSBO = Set0::Binding14;
 using ProbeGridConfigSSBO = Set0::Binding16;
 using ProbeRayPayloadBuffer = Set0::Binding17;
 using RayTraceBuffer = Set0::Binding18;
-using RecipeTapeBuffer = Set0::Binding20;
-using ShadowRayRequestBuffer = Set0::Binding24;
-using TierRefTableBuffer = Set0::Binding25;
+using RecipeTapeBuffer = Set0::Binding21;
+using ShadowRayRequestBuffer = Set0::Binding25;
+using TierRefTableBuffer = Set0::Binding26;
 } // namespace Bind
 
 namespace Push {
@@ -366,7 +366,7 @@ struct MemberInfo {
 };
 
 inline constexpr const char* const kFeatures_Set0_Binding8[] = {"VIXEN_GPU_TRACE_HOOKS"};
-inline constexpr const char* const kFeatures_Set0_Binding20[] = {"VIXEN_UBER_RECIPE_MATERIAL"};
+inline constexpr const char* const kFeatures_Set0_Binding21[] = {"VIXEN_UBER_RECIPE_MATERIAL", "VIXEN_UBER_RECIPE_TAPE"};
 
 inline constexpr MemberInfo MEMBERS[] = {
     {"BodyInstanceBuffer", false, 0, 0, 0, Access::ReadOnly, 0, nullptr},
@@ -387,9 +387,9 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"ProbeGridConfigSSBO", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
     {"ProbeRayPayloadBuffer", false, 0, 17, 0, Access::WriteOnly, 0, nullptr},
     {"RayTraceBuffer", false, 0, 18, 0, Access::ReadWrite, 0, nullptr},
-    {"RecipeTapeBuffer", false, 0, 20, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding20},
-    {"ShadowRayRequestBuffer", false, 0, 24, 0, Access::WriteOnly, 0, nullptr},
-    {"TierRefTableBuffer", false, 0, 25, 0, Access::ReadOnly, 0, nullptr},
+    {"RecipeTapeBuffer", false, 0, 21, 0, Access::ReadOnly, 2, kFeatures_Set0_Binding21},
+    {"ShadowRayRequestBuffer", false, 0, 25, 0, Access::WriteOnly, 0, nullptr},
+    {"TierRefTableBuffer", false, 0, 26, 0, Access::ReadOnly, 0, nullptr},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
     {"time", true, 0, 0, 12, Access::ReadOnly, 0, nullptr},
     {"cameraDir", true, 0, 0, 16, Access::ReadOnly, 0, nullptr},
@@ -409,7 +409,7 @@ inline constexpr MemberInfo MEMBERS[] = {
 struct Metadata {
     static constexpr const char* PROGRAM_NAME = "ProbeGather";
     static constexpr uint32_t NUM_MEMBERS = 35;
-    static constexpr uint32_t NUM_FEATURES = 2;
+    static constexpr uint32_t NUM_FEATURES = 3;
 };
 
 } // namespace ProbeGather

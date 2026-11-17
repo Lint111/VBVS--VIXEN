@@ -13,6 +13,7 @@
 #include "BrickConfigUpload.h" // generation-keyed brick/config dirty ranges
 #include "Recipe/SdfInstruction.h"  // Vixen::SVO::Recipe::SdfInstruction
 #include "Recipe/RecipeChunkBounds.h" // optional procedural RT/software chunk candidates
+#include "Recipe/RecipeGpuTables.h"   // R864.1 operand/metadata/occupancy tables
 #include "Recipe/RecipeServices.h" // material-capable procedural operand tape ABI
 #include "Recipe/generated/GlyphOutlineInstance.g.hpp"
 #include "InstanceSort.h"     // Vixen::SVO::SortInstancesFrontToBack (Inc1 M4b)
@@ -233,6 +234,11 @@ public:
     // this SSBO and leaves the generated shader/pipeline untouched.
     void SetRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
 
+    // R864.1: publish the edit-mode operand/meta/occupancy generation. The operand table is
+    // RecipeTapeBuffer; metadata is RecipeMetaBuffer and occupancy remains OccupancyGridBuffer.
+    void SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables);
+    uint64_t RecipeGpuTablesPublished() const { return recipeTablesPublished_; }
+
     /**
      * @brief R502.2 (count-agnostic lighting S0) — per-recipe surface-cell lists and areas the
      * emitter table needs, built from the RecipeRegistry by BuildRecipeEmitterShapes. Called
@@ -389,6 +395,7 @@ private:
     void RefreshMaterialTableBuffer();                                 // replace the runtime material table only
     void RefreshRecipeChunkBuffer();
     void RefreshRecipeTapeBuffer();
+    void RefreshRecipeMetaAndOccupancyBuffers();
     void EnsureRingAllocated(Vixen::Vulkan::Resources::VulkanDevice* device,
                              VkDeviceSize transformCapacity,
                              VkDeviceSize materialCapacity);           // allocate/grow both instance rings
@@ -617,6 +624,11 @@ private:
     VkBuffer       recipeTapeBuffer_     = VK_NULL_HANDLE;
     VkDeviceMemory recipeTapeMemory_     = VK_NULL_HANDLE;
     VkDeviceSize    recipeTapeCapacity_  = 0;
+    std::vector<Vixen::SVO::Recipe::RecipeMetaRowGpu> recipeMeta_;
+    VkBuffer       recipeMetaBuffer_     = VK_NULL_HANDLE;
+    VkDeviceMemory recipeMetaMemory_     = VK_NULL_HANDLE;
+    bool           recipeTablesDirty_    = false;
+    uint64_t       recipeTablesPublished_ = 0;
     // R631: flattened GlyphOutlineInstance SSBO (binding 51 in the shared recipe shaders).
     VkBuffer       glyphOutlineBuffer_   = VK_NULL_HANDLE;
     VkDeviceMemory glyphOutlineMemory_   = VK_NULL_HANDLE;

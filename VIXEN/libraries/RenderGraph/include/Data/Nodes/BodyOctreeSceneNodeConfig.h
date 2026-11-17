@@ -20,7 +20,8 @@ namespace BodyOctreeSceneNodeCounts {
     // + flattened runtime glyph-outline buffer (R631) + packed glyph words (R768).
     // + recipe chunk boxes, recipe tape, GB1 instance bound spheres (own slot 22: it shared
     //   slot 21 with the recipe tape, so whichever Out ran last fed both consumers).
-    static constexpr size_t OUTPUTS = 23;
+    // + recipe edit metadata rows (R864.1, slot 23).
+    static constexpr size_t OUTPUTS = 24;
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
 
@@ -154,9 +155,14 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
-    // Material-capable procedural field operands (binding 53). Material edits refresh this
-    // buffer without recompiling the generated field.
+    // Runtime procedural field operands (RecipeTapeBuffer, generated binding). Only recipes in edit mode (or the
+    // material-capable variant) use this stream; baked recipes remain literal in GLSL.
     OUTPUT_SLOT(RECIPE_TAPE_BUFFER, VkBuffer, 21,
+        SlotNullability::Required,
+        SlotMutability::WriteOnly);
+
+    // Per-recipe bounds/occupancy/operand-base metadata for edit-mode fields (RecipeMetaBuffer, generated binding).
+    OUTPUT_SLOT(RECIPE_META_BUFFER, VkBuffer, 23,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
@@ -303,6 +309,10 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         recipeTapeDesc.usage = ResourceUsage::StorageBuffer | ResourceUsage::TransferDst;
         INIT_OUTPUT_DESC(RECIPE_TAPE_BUFFER, "recipe_tape_buffer", ResourceLifetime::Persistent, recipeTapeDesc);
 
+        BufferDescriptor recipeMetaDesc{};
+        recipeMetaDesc.usage = ResourceUsage::StorageBuffer | ResourceUsage::TransferDst;
+        INIT_OUTPUT_DESC(RECIPE_META_BUFFER, "recipe_meta_buffer", ResourceLifetime::Persistent, recipeMetaDesc);
+
         // W-RTQUERY Slice A: TLAS handle output — HandleDescriptor mirrors
         // AccelerationStructureNodeConfig::TLAS_HANDLE exactly (same handle-passthrough
         // convention as VULKAN_DEVICE_IN above; not a buffer-usage resource).
@@ -350,6 +360,7 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
     static_assert(RECIPE_CHUNK_BUFFER_Slot::index == 20, "RECIPE_CHUNK_BUFFER must be at index 20");
     static_assert(RECIPE_TAPE_BUFFER_Slot::index == 21, "RECIPE_TAPE_BUFFER must be at index 21");
     static_assert(INSTANCE_BOUND_BUFFER_Slot::index == 22, "INSTANCE_BOUND_BUFFER must be at index 22");
+    static_assert(RECIPE_META_BUFFER_Slot::index == 23, "RECIPE_META_BUFFER must be at index 23");
     // Output slot indices are positions in one storage array: two outputs on one index alias
     // (RECIPE_TAPE_BUFFER and INSTANCE_BOUND_BUFFER both sat at 21 until R896 found it).
     static_assert([] {
@@ -364,7 +375,7 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
             INSTANCE_TRANSFORM_BUFFER_Slot::index, INSTANCE_MOTION_BUFFER_Slot::index,
             GLYPH_OUTLINE_BUFFER_Slot::index, GLYPH_OUTLINE_FLAT_BUFFER_Slot::index,
             RECIPE_CHUNK_BUFFER_Slot::index, RECIPE_TAPE_BUFFER_Slot::index,
-            INSTANCE_BOUND_BUFFER_Slot::index};
+            INSTANCE_BOUND_BUFFER_Slot::index, RECIPE_META_BUFFER_Slot::index};
         static_assert(std::size(indices) == BodyOctreeSceneNodeCounts::OUTPUTS,
                       "list every output slot here");
         bool seen[BodyOctreeSceneNodeCounts::OUTPUTS] = {};
@@ -399,6 +410,7 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
     static_assert(std::is_same_v<PROXY_AABB_COUNT_Slot::Type, uint32_t>);
     static_assert(std::is_same_v<RECIPE_CHUNK_BUFFER_Slot::Type, VkBuffer>);
     static_assert(std::is_same_v<RECIPE_TAPE_BUFFER_Slot::Type, VkBuffer>);
+    static_assert(std::is_same_v<RECIPE_META_BUFFER_Slot::Type, VkBuffer>);
 };
 
 } // namespace Vixen::RenderGraph

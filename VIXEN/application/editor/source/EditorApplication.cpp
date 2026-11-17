@@ -2911,6 +2911,8 @@ bool EditorApplication::SaveDocument() {
         }
     }
     lastSavedPath_ = outPath;
+    // R864.1 fallback: saving ends the edit session; the active recipe re-bakes in the background.
+    EndProceduralRecipeEdits();
     lastSavedProgram_ = std::move(canonical.bytecode);
     lastSavedParameters_ = snapshot.parameterValues;
     lastSavedMask_ = doc_.EnabledMask();

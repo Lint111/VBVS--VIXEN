@@ -2108,7 +2108,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                     rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
                     ForceProceduralMaterialVariant() ||
-                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
+                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                    proceduralEditMode_);
             } catch (const std::exception& e) {
                 if (mainLogger && mainLogger->IsEnabled()) {
                     mainLogger->Error(std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
@@ -2117,12 +2118,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
             }
             if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
                     renderGraph->GetInstance(bodyOctreeSceneNode_))) {
-                bodyScene->SetOccupancyGrid(std::move(occupancyGridBlob));
+                auto tableBuffered = proceduralEditMode_;
+                if (ForceProceduralMaterialVariant() ||
+                    Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
+                    for (const uint32_t id : proceduralRecipes_.Ids()) tableBuffered.insert(id);
+                }
+                auto recipeTables = Vixen::SVO::Recipe::BuildRecipeGpuTables(
+                    proceduralRecipes_, tableBuffered);
+                recipeTables.operands.resize(recipeTapeBlob.size());
+                if (!recipeTapeBlob.empty()) {
+                    static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) ==
+                                  sizeof(YkRecipeGpuTapeInstruction));
+                    std::memcpy(recipeTables.operands.data(), recipeTapeBlob.data(),
+                                recipeTapeBlob.size() * sizeof(YkRecipeGpuTapeInstruction));
+                }
+                bodyScene->SetRecipeGpuTables(std::move(recipeTables));
                 bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
                     ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
                     : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
                 bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob));
-                bodyScene->SetRecipeTape(std::move(recipeTapeBlob));
                 bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
                 // GB1: the tile scatter bins each body by the bound sphere this splice bakes.
                 bodyScene->SetRecipeBoundSpheres(
@@ -2577,7 +2591,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     // Every traversal consumer compiles the registry's same emitted
                     // fields and grid offsets. The march owns the shared grid upload.
                     source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                        source, proceduralRecipes_, nullptr);
+                        source, proceduralRecipes_, nullptr, nullptr, nullptr,
+                        ForceProceduralMaterialVariant() ||
+                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                        proceduralEditMode_);
                 }
                 return source;
             });
@@ -4594,6 +4611,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeTapeBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, kSceneRoles);
+    sceneProviders.Provide("RecipeMetaBuffer", bodyOctreeSceneNode,
+                           BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, kSceneRoles);
+    sceneProviders.Provide("RecipeMetaBuffer", bodyOctreeSceneNode,
+                           BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, kSceneRoles);
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
@@ -4761,10 +4782,16 @@ void VulkanGraphApplication::BuildRenderGraph() {
         marchFeatures.Enable(kFeaturePolicyStencilTiles);
     }
 
-    // R896: the material-capable recipe tape is a declared, generated member
-    // (RecipeEditBindings.glsl, sdi-variants axis VIXEN_UBER_RECIPE_MATERIAL), wired by name
-    // from the RecipeTapeBuffer provider above. Same condition as the march splice: the editor
-    // override or a registered MaterialId output selects the variant from the initial build.
+    // R896: the recipe tape and edit metadata are declared, generated members
+    // (RecipeEditBindings.glsl, sdi-variants axes VIXEN_UBER_RECIPE_TAPE/_EDIT), wired by name
+    // from the RecipeTapeBuffer/RecipeMetaBuffer providers above. Recipe edit mode can start
+    // after graph construction (the editor and the benchmark register their recipes before
+    // BuildRenderGraph, then enter edit mode on a later frame), so both stay wired from the
+    // initial graph and a later shader swap never introduces a binding without a provider; a
+    // binding the active shader does not declare keeps its gatherer placeholder entry. The
+    // MATERIAL axis follows the march splice: editor override or a registered material need.
+    marchFeatures.Enable(kFeatureRecipeTape);
+    marchFeatures.Enable(kFeatureRecipeEdit);
     if (ForceProceduralMaterialVariant() ||
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
         marchFeatures.Enable(kFeatureRecipeMaterial);
@@ -4989,7 +5016,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     SdiFeatureSet lightingRecipeFeatures;
     const bool lightingRecipeMaterial =
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
-    if (lightingRecipeMaterial) lightingRecipeFeatures.Enable(kFeatureRecipeMaterial);
+    if (lightingRecipeMaterial) {
+        lightingRecipeFeatures.Enable(kFeatureRecipeTape);
+        lightingRecipeFeatures.Enable(kFeatureRecipeMaterial);
+    }
     if (mainLogger && mainLogger->IsEnabled()) {
         mainLogger->Info(std::string("[BuildRenderGraph] R896 recipe material variant: march=") +
                          (ForceProceduralMaterialVariant() || lightingRecipeMaterial ? "on" : "off") +
@@ -5119,7 +5149,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // the providers-before-synthesis rule, third application.
     SdiFeatureSet srsSdiFeatures;
     srsSdiFeatures.Enable(kFeatureMiningBeam);
-    if (lightingRecipeMaterial) srsSdiFeatures.Enable(kFeatureRecipeMaterial);
+    if (lightingRecipeMaterial) {
+        srsSdiFeatures.Enable(kFeatureRecipeTape);
+        srsSdiFeatures.Enable(kFeatureRecipeMaterial);
+    }
     if (testIndirectLightingProvider.group.IsValid()) {
         batch.Connect(testIndirectLightingProvider.group,
                       testIndirectLightingProvider.outputPort,
@@ -6029,7 +6062,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // VIXEN_POLICY_STENCIL_TILES define or the compiled variant and the wire
     // plan disagree.
     SdiFeatureSet waveSdiFeatures;
-    if (lightingRecipeMaterial) waveSdiFeatures.Enable(kFeatureRecipeMaterial);
+    if (lightingRecipeMaterial) {
+        waveSdiFeatures.Enable(kFeatureRecipeTape);
+        waveSdiFeatures.Enable(kFeatureRecipeMaterial);
+    }
     if (rtLightingMode != RtLightingMode::Off) {
         waveSdiFeatures.Enable(kFeatureRayQueryLighting);
     }
@@ -6122,7 +6158,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
 
         SdiFeatureSet waveReservoirSdiFeatures;
         waveReservoirSdiFeatures.Enable(kFeatureWaveReservoirPhase);
-        if (lightingRecipeMaterial) waveReservoirSdiFeatures.Enable(kFeatureRecipeMaterial);
+        if (lightingRecipeMaterial) {
+            waveReservoirSdiFeatures.Enable(kFeatureRecipeTape);
+            waveReservoirSdiFeatures.Enable(kFeatureRecipeMaterial);
+        }
         if (rtLightingMode != RtLightingMode::Off) {
             waveReservoirSdiFeatures.Enable(kFeatureRayQueryLighting);
         }
