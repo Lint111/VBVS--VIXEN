@@ -62,7 +62,12 @@ class AppFlowSocketClient:
         return self.call("appflow.dispatch", params)
 
     def await_frame(self, **params: int | str) -> dict:
-        return self.call("appflow.await_frame", params)
+        translated = {}
+        if "action_id" in params:
+            translated["actionId"] = params["action_id"]
+        if "after_frame" in params:
+            translated["afterFrame"] = params["after_frame"]
+        return self.call("appflow.await_frame", translated)
 
     def input(self, **event: str | list[str]) -> dict:
         return self.call("appflow.input", event)
