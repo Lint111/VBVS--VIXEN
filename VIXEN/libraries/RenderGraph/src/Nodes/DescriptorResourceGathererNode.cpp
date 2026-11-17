@@ -147,6 +147,16 @@ void DescriptorResourceGathererNode::VariadicCompileImpl(VariadicCompileContext&
             maxBinding = std::max(maxBinding, slot.binding);
         }
     }
+    // The graph context is the source of truth for the slots that will be
+    // executed. Some generated slots are registered through the variadic
+    // context without being retained in descriptorSlots_, so include them
+    // before execution can index the resource array.
+    for (size_t i = 0; i < ctx.InVariadicCount(); ++i) {
+        const auto* slotInfo = ctx.InVariadicSlot(i);
+        if (slotInfo && slotInfo->binding != UINT32_MAX) {
+            maxBinding = std::max(maxBinding, slotInfo->binding);
+        }
+    }
     resourceArray_.resize(maxBinding + 1);  // Each entry: handle + slotRole + debugCapture
 
     NODE_LOG_DEBUG("[DescriptorResourceGathererNode::Compile] Validation complete. Gathering " + std::to_string(GetVariadicInputCount()) + " resources");
