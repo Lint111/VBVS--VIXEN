@@ -219,6 +219,10 @@ def run_session(args: argparse.Namespace, width: int, height: int, corners_only:
         "VIXEN_HDR_EXPOSURE_DT": "0.5",
         "VIXEN_HDR_EXPOSURE_SPEED_UP": "100",
         "VIXEN_HDR_EXPOSURE_SPEED_DOWN": "100",
+        # The repeat gate compares raw PNG bytes.  Pin the meter and disable temporal AA so
+        # that two captures of an unchanged cell measure the look, not exposure/history cadence.
+        "VIXEN_HDR_EXPOSURE_FIXED": "1",
+        "VIXEN_ANTI_ALIASING": "none",
         "VIXEN_EXIT_AFTER_FRAMES": "10000000",
     })
     log_path = out / "editor.log"
