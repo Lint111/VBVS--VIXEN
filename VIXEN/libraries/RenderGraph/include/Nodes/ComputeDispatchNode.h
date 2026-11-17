@@ -44,15 +44,14 @@ class SimpleTaskProfile;
  * Generic dispatcher for ANY compute shader, separating dispatch logic
  * from pipeline creation (ComputePipelineNode).
  */
-class ComputeDispatchNodeType : public TypedNodeType<ComputeDispatchNodeConfig> {
+class ComputeDispatchNode;
+
+class ComputeDispatchNodeType : public TypedNodeType<ComputeDispatchNodeConfig, ComputeDispatchNode> {
 public:
     ComputeDispatchNodeType(const std::string& typeName = "ComputeDispatch")
-        : TypedNodeType<ComputeDispatchNodeConfig>(typeName) {}
+        : TypedNodeType<ComputeDispatchNodeConfig, ComputeDispatchNode>(typeName) {}
     virtual ~ComputeDispatchNodeType() = default;
 
-    std::unique_ptr<NodeInstance> CreateInstance(
-        const std::string& instanceName
-    ) const override;
 };
 
 /**
@@ -123,6 +122,8 @@ private:
     std::array<std::vector<VkCommandBuffer>, 4> tileCommandBuffers_;
     std::array<std::unique_ptr<Vixen::Vulkan::Resources::GPUTimestampQuery>, 4> tileQueries_;
     std::array<uint32_t, 4> tileCounts_{};
+    static constexpr uint32_t kReportedTileReads = 16;  // first reads of the march submissions are logged
+    uint32_t reportedTileReads_ = 0;
     std::array<uint64_t, 4> tileBudgets_{};
     std::array<std::vector<uint32_t>, 4> tileWorkGroupCounts_;
     std::array<std::vector<SubmitRecord::Batch>, 4> submissionBatches_;
