@@ -453,13 +453,31 @@ void AppendPngBytes(void* context, void* data, int size) {
 
 void ApplyEditorPreviewBounds(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
                               const Vixen::Editor::EditorDocumentModel& document) {
-    // The one bounds rule lives in the model (it also sizes new primitives).
+    // Bounds are derived from the fully expanded procedural tape. In particular, this is after
+    // the set service has replaced Instance with the actual element placements, so framing never
+    // uses the producer's conservative set-capacity envelope.
     std::array<float, 3> center{};
     float radius = 0.0f;
     document.DeriveBoundsOf(entry, center, radius);
     entry.boundCenter = glm::vec3(center[0], center[1], center[2]);
     entry.boundRadius = radius;
     entry.stepRelaxation = 0.9f;
+}
+
+bool HasDrawableEditorProgram(const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    for (const auto& instruction : entry.bytecode) {
+        switch (static_cast<SdfOpCode>(instruction.opCode)) {
+            case SdfOpCode::PushParam:
+            case SdfOpCode::ReadParam:
+            case SdfOpCode::MaterialRef:
+            case SdfOpCode::Attach:
+                continue;
+            default:
+                return true;
+        }
+    }
+    return false;
 }
 
 bool SameProgram(const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& a,
@@ -2736,6 +2754,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     }
     entry.defaultMaterialId = documentDefaultMaterial;
     ApplyEditorPreviewBounds(entry, doc_);
+    const bool hasDrawableProgram = HasDrawableEditorProgram(entry);
     TraceEditorLatency("flatten", "end", updateTick_);
     TraceEditorLatency("registry", "begin", updateTick_);
 
@@ -2956,7 +2975,16 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     inst.material.recipeId = kEditorProceduralRecipeId;
     for (size_t i = 0; i < snapshot.parameterValues.size(); ++i)
         inst.material.recipeParams[i] = snapshot.parameterValues[i];
-    SetBodyInstances({inst});
+    // An unresolved/disabled set consumer expands to the neutral PushParam program. Do not
+    // submit that neutral field as a body: the body bounds would then fill the whole viewport
+    // with a flat grey rectangle. An empty instance list lets the normal editor background show
+    // while the layer rows retain their located "no surface" state.
+    if (hasDrawableProgram) {
+        SetBodyInstances({inst});
+    } else {
+        SetBodyInstances({});
+        logger_->Info("[EditorApplication] preview has no drawable surface; showing empty scene");
+    }
     TraceEditorLatency("publish", "end", updateTick_);
 
     if (entry.parameterValues.size() != snapshot.parameterValues.size() ||
@@ -3004,7 +3032,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     // though SetRecipePool just above already marked the node's recipe dirty for re-materialize;
     // ExecuteImpl re-lands both on the next Execute. Called every ApplyDocumentToScene, i.e. after
     // every edit (see Update()'s dirty_ tail), so residency re-lands after each Rematerialize too.
-    RequestBodyBrickResidency(true);
+    if (hasDrawableProgram) RequestBodyBrickResidency(true);
 
     return true;
 }
