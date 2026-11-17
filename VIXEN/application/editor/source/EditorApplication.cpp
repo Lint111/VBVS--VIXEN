@@ -4597,7 +4597,12 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
         const uint64_t coverageRevision = materialCoverage != nullptr ? materialCoverage->revision : 0u;
         const bool coverageReady = materialCoverage != nullptr && !materialCoverage->stale &&
                                    coverageRevision == documentRevision;
-        if (previewRevisionSerial_ != 0 && RecipePreviewSucceeded(previewRevisionSerial_)) {
+        const uint64_t previewFrame = RecipePreviewFrame();
+        const bool previewWasPresented = previewRevisionSerial_ != 0 &&
+            RecipePreviewSerial() >= previewRevisionSerial_ &&
+            RecipePreviewSucceeded(previewRevisionSerial_) &&
+            previewFrame != 0 && previewFrame <= channelPresentedFrame_;
+        if (previewWasPresented) {
             previewRevisionPresented_ = std::max(previewRevisionPresented_, previewRevisionRequested_);
         }
         return nlohmann::json{

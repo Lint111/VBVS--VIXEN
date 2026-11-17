@@ -2131,7 +2131,15 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     std::memcpy(recipeTables.operands.data(), recipeTapeBlob.data(),
                                 recipeTapeBlob.size() * sizeof(YkRecipeGpuTapeInstruction));
                 }
-                bodyScene->SetRecipeGpuTables(std::move(recipeTables));
+                // BeginPrecompile invokes this source provider synchronously before its worker
+                // starts. Keep that complete generation private until MarkProceduralShaderLibsDirty
+                // has drained the device; the matching shader, descriptors and buffers then cross
+                // the same idle-boundary swap together.
+                if (IsProceduralShaderPrecompileBuilding()) {
+                    bodyScene->StageRecipeGpuTables(std::move(recipeTables));
+                } else {
+                    bodyScene->SetRecipeGpuTables(std::move(recipeTables));
+                }
                 bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
                     ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
                     : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
