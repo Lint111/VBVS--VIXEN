@@ -7,9 +7,8 @@ REM   Runs vixen_load_scenario (deterministic heavy dynamic load timeline) with 
 REM   frame trace and phase timing written into ROOT\NAME\. ROOT\NAME must not exist (earlier
 REM   evidence is never overwritten). KEY:VALUE pairs become environment variables for the run
 REM   (resolution VIXEN_WINDOW_WIDTH/HEIGHT and the illumination feature settings).
-REM   PHOTON_CONFIG:<name> selects the named matrix row (base, hit-accum,
-REM       hit-accum+resolve, +lean, +premerge, +temporal, +detail,
-REM       photon-cells, or full). Unset defaults to base.
+REM   PHOTON_CONFIG:<name> selects the named matrix row (base or hit-accum;
+REM       the resolve and photon-cell rows are out until A7, R897.7). Unset defaults to base.
 REM   LOAD_SCENARIO_ARGS:--lockstep makes recipe recompiles swap on a fixed frame (deterministic hashes).
 REM   SCENARIO_EXE:vixen_recipe_edit_bench runs the recipe edit-latency bench instead (same outputs and
 REM   output convention; its options are RECIPE_EDIT_TIER, RECIPE_EDIT_EXTRA_RECIPES, RECIPE_EDIT_REPEATS).

@@ -6,9 +6,8 @@ REM usage: run-capture.bat --evidence-root ROOT NAME STATE ANGLE [KEY:VALUE ...]
 REM   --evidence-root ROOT   directory that receives NAME\ (required; VIXEN_CAPTURE_EVIDENCE_ROOT is
 REM                          the fallback). ROOT\NAME must not exist: an earlier capture's evidence is
 REM                          never deleted, a reused NAME fails with exit 2.
-REM   PHOTON_CONFIG:<name> selects the named matrix row (base, hit-accum,
-REM       hit-accum+resolve, +lean, +premerge, +temporal, +detail,
-REM       photon-cells, or full). Unset defaults to base.
+REM   PHOTON_CONFIG:<name> selects the named matrix row (base or hit-accum;
+REM       the resolve and photon-cell rows are out until A7, R897.7). Unset defaults to base.
 set "CAPTURE_ROOT="
 if /i "%~1"=="--evidence-root" (
     set "CAPTURE_ROOT=%~2"
