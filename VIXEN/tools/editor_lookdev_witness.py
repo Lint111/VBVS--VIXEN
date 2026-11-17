@@ -109,8 +109,13 @@ class LookdevWitness:
         return self.wait_action(self.client.dispatch(chord={"key": key, "mods": mods or []}))
 
     def forwarded_key(self, key: str, mods: list[str] | None = None) -> dict:
-        reply = self.client.input(kind="key", key=key, mods=mods or [], action="tap")
-        self.client.await_frame(after_frame=int(reply["frame"]) + 1)
+        # Keep press and release on separate presented frames.  A tap can enqueue both
+        # events before the editor's InputNode samples the queue, which makes a number-row
+        # binding an unreliable witness rather than the real forwarded-input path.
+        press = self.client.input(kind="key", key=key, mods=mods or [], action="press")
+        self.client.await_frame(after_frame=int(press["frame"]) + 1)
+        release = self.client.input(kind="key", key=key, mods=mods or [], action="release")
+        self.client.await_frame(after_frame=int(release["frame"]) + 1)
         return self.read()
 
     def capture(self, label: str, expected_state: str, expected_angle: str) -> dict:
@@ -147,6 +152,8 @@ class LookdevWitness:
         cells = [(s, a) for s in range(4) for a in range(4)]
         if corners_only:
             cells = [(0, 0), (0, 3), (3, 0), (3, 3)]
+        first = None
+        repeat = None
         for state, angle in cells:
             state_read = self.action(f"SelectLookdevState{state}")
             angle_read = self.action(f"SelectViewAngle{angle}")
@@ -154,14 +161,16 @@ class LookdevWitness:
             row = self.capture(f"{self.width}x{self.height}-s{state}-a{angle}", STATE_NAMES[state], ANGLE_NAMES[angle])
             row["stateDispatchReported"] = state_read.get("lookdevState") == STATE_NAMES[state]
             row["angleDispatchReported"] = angle_read.get("lookdevAngle") == ANGLE_NAMES[angle]
-
-        first = self.rows[0]
-        self.action("SelectLookdevState0")
-        self.action("SelectViewAngle0")
-        self.action("FrameAsset")
-        repeat = self.capture(f"{self.width}x{self.height}-s0-a0-repeat", STATE_NAMES[0], ANGLE_NAMES[0])
+            if first is None:
+                first = row
+                # Repeat the same presented cell immediately, before another state, angle,
+                # or camera operation can alter temporal renderer history.
+                self.client.await_frame(after_frame=int(first["frame"]) + 1)
+                repeat = self.capture(f"{self.width}x{self.height}-s0-a0-repeat",
+                                      STATE_NAMES[0], ANGLE_NAMES[0])
         compile_after = self.compile_count()
         end_undo = self.read()["undoDepth"]
+        assert first is not None and repeat is not None
         return {
             "resolution": [self.width, self.height],
             "cells": len(cells),
