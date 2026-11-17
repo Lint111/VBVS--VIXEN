@@ -240,8 +240,8 @@ public:
     // installed. Keep the currently presented tape live until the frame-boundary swap.
     void StageRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
     void CommitStagedRecipeTape();
-    // R864.1: publish the edit-mode operand/meta/occupancy generation. The operand table reuses
-    // the binding-53 tape slot; metadata is binding 54 and occupancy remains binding 16.
+    // R864.1: publish the edit-mode operand/meta/occupancy generation. The operand table is
+    // RecipeTapeBuffer; metadata is RecipeMetaBuffer and occupancy remains OccupancyGridBuffer.
     void SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables);
     // The node owns the complete staged generation. Tape-only callers use the compatibility
     // wrappers above; descriptor-visible operand, metadata, and occupancy buffers commit together.

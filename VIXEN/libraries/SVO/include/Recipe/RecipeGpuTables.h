@@ -14,7 +14,7 @@ namespace Vixen::SVO::Recipe {
 // steady-state shader remains the constant-folded wave measured before recipe editing.
 using RecipeEditSet = std::set<std::uint32_t>;
 
-// std430 mirror of RecipeOperandBindings.glsl's RecipeMetaRow (three vec4s / 48 bytes).
+// std430 mirror of RecipeEditBindings.glsl's RecipeMetaRow (three vec4s / 48 bytes).
 struct RecipeMetaRowGpu {
     float boundCenter[3]{};
     float boundRadius = 0.0f;

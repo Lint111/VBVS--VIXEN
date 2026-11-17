@@ -20,14 +20,15 @@
 #define VXB_PolicyStencilTileBuffer 14
 #define VXB_RayTraceBuffer 15
 #define VXB_RecipeChunkAabbBuffer 16
-#define VXB_RecipeTapeBuffer 17
-#define VXB_RtQueryProxyAabbBuffer 18
-#define VXB_SdfTraceProbeBuffer 19
-#define VXB_ShaderCountersBuffer 20
-#define VXB_ShadowRayRequestBuffer 21
-#define VXB_ShadowRayResultBuffer 22
-#define VXB_TierRefTableBuffer 23
-#define VXB_TileHeaderBuffer 24
-#define VXB_TileSortedCandidateBuffer 25
-#define VXB_rtQueryTlas 26
+#define VXB_RecipeMetaBuffer 17
+#define VXB_RecipeTapeBuffer 18
+#define VXB_RtQueryProxyAabbBuffer 19
+#define VXB_SdfTraceProbeBuffer 20
+#define VXB_ShaderCountersBuffer 21
+#define VXB_ShadowRayRequestBuffer 22
+#define VXB_ShadowRayResultBuffer 23
+#define VXB_TierRefTableBuffer 24
+#define VXB_TileHeaderBuffer 25
+#define VXB_TileSortedCandidateBuffer 26
+#define VXB_rtQueryTlas 27
 #endif

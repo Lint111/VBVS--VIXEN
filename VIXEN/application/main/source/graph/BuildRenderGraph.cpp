@@ -4776,10 +4776,16 @@ void VulkanGraphApplication::BuildRenderGraph() {
         marchFeatures.Enable(kFeaturePolicyStencilTiles);
     }
 
-    // R896: the material-capable recipe tape is a declared, generated member
-    // (RecipeEditBindings.glsl, sdi-variants axis VIXEN_UBER_RECIPE_MATERIAL), wired by name
-    // from the RecipeTapeBuffer provider above. Same condition as the march splice: the editor
-    // override or a registered MaterialId output selects the variant from the initial build.
+    // R896: the recipe tape and edit metadata are declared, generated members
+    // (RecipeEditBindings.glsl, sdi-variants axes VIXEN_UBER_RECIPE_TAPE/_EDIT), wired by name
+    // from the RecipeTapeBuffer/RecipeMetaBuffer providers above. Recipe edit mode can start
+    // after graph construction (the editor and the benchmark register their recipes before
+    // BuildRenderGraph, then enter edit mode on a later frame), so both stay wired from the
+    // initial graph and a later shader swap never introduces a binding without a provider; a
+    // binding the active shader does not declare keeps its gatherer placeholder entry. The
+    // MATERIAL axis follows the march splice: editor override or a registered material need.
+    marchFeatures.Enable(kFeatureRecipeTape);
+    marchFeatures.Enable(kFeatureRecipeEdit);
     if (ForceProceduralMaterialVariant() ||
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
         marchFeatures.Enable(kFeatureRecipeMaterial);
@@ -5000,10 +5006,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
                                         presentationTargetNode, frameSyncNode};
     // R896: every lighting splice consumer compiles the material-capable recipe variant when
     // the registry needs it (its splice has no editor override), and then declares the
-    // RecipeTapeBuffer member; the wire plan carries the same axis so the tape is bound.
+    // RecipeTapeBuffer member. The registry can gain material recipes after graph construction
+    // (the editor loads its document later), so like the march the tape stays wired from the
+    // initial graph; a binding the active shader does not declare keeps its gatherer placeholder.
     SdiFeatureSet lightingRecipeFeatures;
     const bool lightingRecipeMaterial =
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
+    lightingRecipeFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) lightingRecipeFeatures.Enable(kFeatureRecipeMaterial);
     if (mainLogger && mainLogger->IsEnabled()) {
         mainLogger->Info(std::string("[BuildRenderGraph] R896 recipe material variant: march=") +
@@ -5134,6 +5143,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // the providers-before-synthesis rule, third application.
     SdiFeatureSet srsSdiFeatures;
     srsSdiFeatures.Enable(kFeatureMiningBeam);
+    srsSdiFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) srsSdiFeatures.Enable(kFeatureRecipeMaterial);
     if (testIndirectLightingProvider.group.IsValid()) {
         batch.Connect(testIndirectLightingProvider.group,
@@ -6044,6 +6054,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // VIXEN_POLICY_STENCIL_TILES define or the compiled variant and the wire
     // plan disagree.
     SdiFeatureSet waveSdiFeatures;
+    waveSdiFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) waveSdiFeatures.Enable(kFeatureRecipeMaterial);
     if (rtLightingMode != RtLightingMode::Off) {
         waveSdiFeatures.Enable(kFeatureRayQueryLighting);
@@ -6137,6 +6148,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
 
         SdiFeatureSet waveReservoirSdiFeatures;
         waveReservoirSdiFeatures.Enable(kFeatureWaveReservoirPhase);
+        waveReservoirSdiFeatures.Enable(kFeatureRecipeTape);
         if (lightingRecipeMaterial) waveReservoirSdiFeatures.Enable(kFeatureRecipeMaterial);
         if (rtLightingMode != RtLightingMode::Off) {
             waveReservoirSdiFeatures.Enable(kFeatureRayQueryLighting);
