@@ -4617,6 +4617,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeTapeBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, kSceneRoles);
+    sceneProviders.Provide("RecipeMetaBuffer", bodyOctreeSceneNode,
+                           BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, kSceneRoles);
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
