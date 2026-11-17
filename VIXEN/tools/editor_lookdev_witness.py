@@ -1,0 +1,228 @@
+#!/usr/bin/env python3
+"""R872.4.1 editor look-dev witness.
+
+The editor is driven only through its AppFlow channel. Direct action dispatches cover the complete
+state/angle grid; one row is repeated through appflow.input so the generated InputProfile and the
+real InputNode forwarding path are exercised as well. Every image is read after the frame presented
+by the dispatch/input event, with no fixed settle delay.
+"""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+import os
+import re
+import subprocess
+import tempfile
+import time
+from pathlib import Path
+
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from appflow_client import AppFlowClient  # noqa: E402
+
+
+STATE_NAMES = ("midday", "late-afternoon", "overcast", "night-service")
+ANGLE_NAMES = ("three-quarter", "profile", "rear", "reverse-profile")
+FULL_FRAME = {"type": "fullFrame"}
+
+
+class LookdevWitness:
+    def __init__(self, client: AppFlowClient, out: Path, log_path: Path, width: int, height: int):
+        self.client = client
+        self.out = out
+        self.log_path = log_path
+        self.width = width
+        self.height = height
+        catalog = client.list()
+        self.actions = {item["name"]: item for item in catalog["actions"]}
+        self.chords = {(item["key"], tuple(item["mods"])): item for item in catalog["chords"]}
+        self.rows: list[dict] = []
+        self.catalog = catalog
+
+    def read(self) -> dict:
+        return self.client.read()
+
+    def wait_action(self, reply: dict) -> dict:
+        if reply["dispatchResult"]["name"] != "Ok":
+            raise RuntimeError(f"dispatch was {reply['dispatchResult']['name']}")
+        self.client.await_frame(action_id=reply["actionId"])
+        return self.read()
+
+    def action(self, name: str) -> dict:
+        return self.wait_action(self.client.dispatch(actionId=self.actions[name]["id"], params={}))
+
+    def chord(self, key: str, mods: list[str] | None = None) -> dict:
+        return self.wait_action(self.client.dispatch(chord={"key": key, "mods": mods or []}))
+
+    def forwarded_key(self, key: str, mods: list[str] | None = None) -> dict:
+        reply = self.client.input(kind="key", key=key, mods=mods or [], action="tap")
+        self.client.await_frame(after_frame=int(reply["frame"]) + 1)
+        return self.read()
+
+    def capture(self, label: str, expected_state: str, expected_angle: str) -> dict:
+        image = self.client.readback(FULL_FRAME, format="png", timeout_ms=60000)
+        pixels = base64.b64decode(image["pixelsBase64"])
+        path = self.out / f"{label}.png"
+        path.write_bytes(pixels)
+        state = self.read()
+        row = {
+            "label": label,
+            "path": str(path),
+            "width": int(image["width"]),
+            "height": int(image["height"]),
+            "hash": image["hash"],
+            "frame": image["frame"],
+            "expectedState": expected_state,
+            "expectedAngle": expected_angle,
+            "reportedState": state.get("lookdevState"),
+            "reportedAngle": state.get("lookdevAngle"),
+            "statusMatches": state.get("lookdevState") == expected_state and state.get("lookdevAngle") == expected_angle,
+            "undoDepth": state["undoDepth"],
+            "redoDepth": state["redoDepth"],
+        }
+        self.rows.append(row)
+        return row
+
+    def compile_count(self) -> int:
+        text = self.log_path.read_text(encoding="utf-8", errors="replace")
+        return len(re.findall(r"(?:Compile START|compile start|CompileImpl)", text, flags=re.IGNORECASE))
+
+    def run_grid(self, corners_only: bool = False) -> dict:
+        before_undo = self.read()["undoDepth"]
+        compile_before = self.compile_count()
+        cells = [(s, a) for s in range(4) for a in range(4)]
+        if corners_only:
+            cells = [(0, 0), (0, 3), (3, 0), (3, 3)]
+        for state, angle in cells:
+            state_read = self.action(f"SelectLookdevState{state}")
+            angle_read = self.action(f"SelectViewAngle{angle}")
+            self.action("FrameAsset")
+            row = self.capture(f"{self.width}x{self.height}-s{state}-a{angle}", STATE_NAMES[state], ANGLE_NAMES[angle])
+            row["stateDispatchReported"] = state_read.get("lookdevState") == STATE_NAMES[state]
+            row["angleDispatchReported"] = angle_read.get("lookdevAngle") == ANGLE_NAMES[angle]
+
+        first = self.rows[0]
+        self.action("SelectLookdevState0")
+        self.action("SelectViewAngle0")
+        self.action("FrameAsset")
+        repeat = self.capture(f"{self.width}x{self.height}-s0-a0-repeat", STATE_NAMES[0], ANGLE_NAMES[0])
+        compile_after = self.compile_count()
+        end_undo = self.read()["undoDepth"]
+        return {
+            "resolution": [self.width, self.height],
+            "cells": len(cells),
+            "compileCountBefore": compile_before,
+            "compileCountAfter": compile_after,
+            "compileDelta": compile_after - compile_before,
+            "undoDepthBefore": before_undo,
+            "undoDepthAfter": end_undo,
+            "repeatByteIdentical": first["hash"] == repeat["hash"] and
+                Path(first["path"]).read_bytes() == Path(repeat["path"]).read_bytes(),
+        }
+
+    def run_forwarded_row(self) -> dict:
+        state = 1
+        rows = []
+        before_undo = self.read()["undoDepth"]
+        compile_before = self.compile_count()
+        self.forwarded_key("Digit2")
+        for angle in range(4):
+            self.forwarded_key(f"Digit{angle + 1}", ["Shift"])
+            self.forwarded_key("F")
+            rows.append(self.capture(f"keyboard-{self.width}x{self.height}-s{state}-a{angle}",
+                                     STATE_NAMES[state], ANGLE_NAMES[angle]))
+        compile_after = self.compile_count()
+        return {
+            "state": STATE_NAMES[state],
+            "cells": len(rows),
+            "allStatusMatches": all(row["statusMatches"] for row in rows),
+            "compileDelta": compile_after - compile_before,
+            "undoDepthUnchanged": self.read()["undoDepth"] == before_undo,
+            "dispatchPath": "appflow.input key press/release -> InputNode -> InputProfile",
+        }
+
+
+def run_session(args: argparse.Namespace, width: int, height: int, corners_only: bool) -> dict:
+    out = args.out / f"{width}x{height}"
+    out.mkdir(parents=True, exist_ok=True)
+    descriptor = Path(tempfile.mkdtemp(prefix="vixen-editor-lookdev-")) / "session.json"
+    environment = os.environ.copy()
+    environment.pop("WAYLAND_DISPLAY", None)
+    environment.update({
+        "DISPLAY": ":0",
+        "VIXEN_APPFLOW_DESCRIPTOR": str(descriptor),
+        "VIXEN_WINDOW_WIDTH": str(width),
+        "VIXEN_WINDOW_HEIGHT": str(height),
+        "VIXEN_HDR_EXPOSURE_DT": "0.5",
+        "VIXEN_HDR_EXPOSURE_SPEED_UP": "100",
+        "VIXEN_HDR_EXPOSURE_SPEED_DOWN": "100",
+        "VIXEN_EXIT_AFTER_FRAMES": "10000000",
+    })
+    log_path = out / "editor.log"
+    with log_path.open("w", encoding="utf-8") as log:
+        editor = subprocess.Popen([str(args.editor), str(args.document)], stdout=log,
+                                  stderr=subprocess.STDOUT, env=environment)
+        try:
+            deadline = time.monotonic() + 120
+            while not descriptor.exists():
+                if editor.poll() is not None:
+                    raise RuntimeError(f"editor exited before channel startup (exit {editor.returncode})")
+                if time.monotonic() > deadline:
+                    raise RuntimeError("editor did not publish its channel descriptor")
+                time.sleep(0.05)
+            client = AppFlowClient(descriptor, timeout=240)
+            witness = LookdevWitness(client, out, log_path, width, height)
+            if not {f"SelectLookdevState{i}" for i in range(4)} <= witness.actions.keys():
+                raise RuntimeError("generated AppFlow catalog is missing look-dev state actions")
+            if witness.chords.get(("Digit1", ())) is None or witness.chords.get(("Digit1", ("Shift",))) is None:
+                raise RuntimeError("generated AppFlow catalog is missing plain/Shift number-row bindings")
+            client.await_frame(after_frame=5)
+            grid = witness.run_grid(corners_only=corners_only)
+            keyboard = witness.run_forwarded_row() if not corners_only else None
+            report = {
+                "resolution": [width, height],
+                "grid": grid,
+                "keyboardRow": keyboard,
+                "catalog": {
+                    "states": {name: witness.actions[f"SelectLookdevState{i}"]["id"] for i, name in enumerate(STATE_NAMES)},
+                    "angles": {name: witness.actions[f"SelectViewAngle{i}"]["id"] for i, name in enumerate(ANGLE_NAMES)},
+                    "keys": [{"key": key, "mods": list(mods), "actionId": item["actionId"]}
+                             for (key, mods), item in witness.chords.items()
+                             if key in {"Digit1", "Digit2", "Digit3", "Digit4"}],
+                },
+                "rows": witness.rows,
+            }
+            (out / "witness.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+            client.quit()
+            return report
+        finally:
+            if editor.poll() is None:
+                editor.terminate()
+                try:
+                    editor.wait(timeout=15)
+                except subprocess.TimeoutExpired:
+                    editor.kill()
+                    editor.wait(timeout=15)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--editor", required=True, type=Path)
+    parser.add_argument("--document", required=True, type=Path)
+    parser.add_argument("--out", required=True, type=Path)
+    args = parser.parse_args()
+    args.out.mkdir(parents=True, exist_ok=True)
+    report = {
+        "1280x720": run_session(args, 1280, 720, corners_only=False),
+        "1920x1080": run_session(args, 1920, 1080, corners_only=True),
+    }
+    (args.out / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
