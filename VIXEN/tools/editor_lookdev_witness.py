@@ -170,11 +170,18 @@ def run_session(args: argparse.Namespace, width: int, height: int, corners_only:
             # its channel; the bound covers that documented first-run path, while the frame
             # witness itself still waits only on presented frames.
             deadline = time.monotonic() + 600
-            while not descriptor.exists():
+            while True:
                 if editor.poll() is not None:
                     raise RuntimeError(f"editor exited before channel startup (exit {editor.returncode})")
                 if time.monotonic() > deadline:
                     raise RuntimeError("editor did not publish its channel descriptor")
+                try:
+                    if descriptor.exists() and json.loads(descriptor.read_text(encoding="utf-8")):
+                        break
+                except (OSError, json.JSONDecodeError):
+                    # The editor publishes the descriptor atomically from its render-thread setup;
+                    # an observed path can briefly precede the complete JSON payload.
+                    pass
                 time.sleep(0.05)
             client = AppFlowClient(descriptor, timeout=240)
             witness = LookdevWitness(client, out, log_path, width, height)
