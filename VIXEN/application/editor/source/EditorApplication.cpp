@@ -2660,7 +2660,15 @@ void EditorApplication::SetLookdevStateIndex(uint32_t index) {
         logger_->Warning("[EditorApplication] lookdev state ignored: lighting_config is not live yet");
         return;
     }
-    Vixen::App::SetSceneLookLayer(*lighting, Vixen::App::Lookdev::SceneLookFor(presets[index]));
+    auto sceneLook = Vixen::App::Lookdev::SceneLookFor(presets[index]);
+    // Capture-only determinism seam: presentation dithering is intentionally frame-seeded in
+    // the interactive viewport, but a byte-identity witness needs an unchanged cell to remain
+    // unchanged across readbacks.  The look values and lighting rows are otherwise identical.
+    if (const char* deterministic = std::getenv("VIXEN_EDITOR_DETERMINISTIC_LOOKDEV");
+        deterministic && std::string_view(deterministic) == "1") {
+        sceneLook.presentationMode = Vixen::App::PresentationMode::Canonical;
+    }
+    Vixen::App::SetSceneLookLayer(*lighting, sceneLook);
     Vixen::App::SetSceneLightsLayer(*lighting, Vixen::App::Lookdev::LookLightSetFor(presets[index]));
     lookdevState_ = index;
     logger_->Info(std::string("[EDITOR/lookdev] state=") + presets[index].name);

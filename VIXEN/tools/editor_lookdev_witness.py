@@ -223,6 +223,7 @@ def run_session(args: argparse.Namespace, width: int, height: int, corners_only:
         # that two captures of an unchanged cell measure the look, not exposure/history cadence.
         "VIXEN_HDR_EXPOSURE_FIXED": "1",
         "VIXEN_ANTI_ALIASING": "none",
+        "VIXEN_EDITOR_DETERMINISTIC_LOOKDEV": "1",
         "VIXEN_EXIT_AFTER_FRAMES": "10000000",
     })
     log_path = out / "editor.log"
