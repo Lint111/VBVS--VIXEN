@@ -14,23 +14,69 @@ import base64
 import json
 import os
 import re
+import socket
 import subprocess
 import tempfile
 import time
 from pathlib import Path
-
-import sys
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from appflow_client import AppFlowClient  # noqa: E402
-
 
 STATE_NAMES = ("midday", "late-afternoon", "overcast", "night-service")
 ANGLE_NAMES = ("three-quarter", "profile", "rear", "reverse-profile")
 FULL_FRAME = {"type": "fullFrame"}
 
 
+class AppFlowSocketClient:
+    """Small client for the editor-owned token-authenticated JSON-lines TCP channel."""
+
+    def __init__(self, descriptor: Path, timeout: float = 240.0):
+        self.descriptor = json.loads(descriptor.read_text(encoding="utf-8"))
+        self.timeout = timeout
+        self.serial = 0
+
+    def call(self, method: str, params: dict | None = None) -> dict:
+        self.serial += 1
+        request = {"id": f"lookdev-{self.serial}", "method": method, "params": params or {},
+                   "token": self.descriptor["token"]}
+        with socket.create_connection((self.descriptor["host"], int(self.descriptor["port"])),
+                                      timeout=self.timeout) as channel:
+            channel.settimeout(self.timeout)
+            channel.sendall((json.dumps(request, separators=(",", ":")) + "\n").encode("utf-8"))
+            response = b""
+            while b"\n" not in response:
+                chunk = channel.recv(65536)
+                if not chunk:
+                    raise RuntimeError("AppFlow channel closed before returning a response")
+                response += chunk
+        envelope = json.loads(response.split(b"\n", 1)[0].decode("utf-8"))
+        if not envelope.get("ok"):
+            raise RuntimeError(envelope.get("error", "AppFlow channel request failed"))
+        return envelope["result"]
+
+    def list(self) -> dict:
+        return self.call("appflow.list")
+
+    def read(self) -> dict:
+        return self.call("appflow.read")
+
+    def dispatch(self, **params: dict) -> dict:
+        return self.call("appflow.dispatch", params)
+
+    def await_frame(self, **params: int | str) -> dict:
+        return self.call("appflow.await_frame", params)
+
+    def input(self, **event: str | list[str]) -> dict:
+        return self.call("appflow.input", event)
+
+    def readback(self, selection: dict, *, format: str, timeout_ms: int) -> dict:
+        return self.call("appflow.readback", {"selection": selection, "format": format,
+                                               "timeoutMs": timeout_ms})
+
+    def quit(self) -> dict:
+        return self.call("appflow.quit")
+
+
 class LookdevWitness:
-    def __init__(self, client: AppFlowClient, out: Path, log_path: Path, width: int, height: int):
+    def __init__(self, client: AppFlowSocketClient, out: Path, log_path: Path, width: int, height: int):
         self.client = client
         self.out = out
         self.log_path = log_path
@@ -183,7 +229,7 @@ def run_session(args: argparse.Namespace, width: int, height: int, corners_only:
                     # an observed path can briefly precede the complete JSON payload.
                     pass
                 time.sleep(0.05)
-            client = AppFlowClient(descriptor, timeout=240)
+            client = AppFlowSocketClient(descriptor, timeout=240)
             witness = LookdevWitness(client, out, log_path, width, height)
             if not {f"SelectLookdevState{i}" for i in range(4)} <= witness.actions.keys():
                 raise RuntimeError("generated AppFlow catalog is missing look-dev state actions")
