@@ -4699,24 +4699,20 @@ void VulkanGraphApplication::BuildRenderGraph() {
         /*pushGatherer (unused in this scope)*/ descriptorGatherer,
         marchFeatures, SdiWireSet::DescriptorsOnly);
 
-    // The material-capable recipe tape is injected after static SDI generation, so binding 53
-    // is not present in MarchSdi::MEMBERS. Keep the provider declarative through the gatherer's
-    // variadic binding seam; either the editor override or a registered MaterialId output makes
-    // this binding present from the initial graph build onward.
-    if (ForceProceduralMaterialVariant() ||
-        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_) ||
-        !proceduralEditMode_.empty()) {
-        constexpr uint32_t kRecipeTapeBinding = 53u;
-        batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER,
-                      descriptorGatherer, kRecipeTapeBinding,
-                      ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
-    }
-    if (!proceduralEditMode_.empty()) {
-        constexpr uint32_t kRecipeMetaBinding = 54u;
-        batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER,
-                      descriptorGatherer, kRecipeMetaBinding,
-                      ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
-    }
+    // Recipe edit mode can start after graph construction (the editor and the benchmark both
+    // register their recipes before BuildRenderGraph, then enter edit mode on a later frame).
+    // Keep both dynamically-emitted SSBOs wired from the initial graph so a later shader swap
+    // never introduces a descriptor binding without a provider connection. Extra descriptor
+    // layout bindings are valid when the initial baked shader does not read them; the staged
+    // buffers are descriptor-valid placeholders until an edit publishes their first generation.
+    constexpr uint32_t kRecipeTapeBinding = 53u;
+    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER,
+                  descriptorGatherer, kRecipeTapeBinding,
+                  ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
+    constexpr uint32_t kRecipeMetaBinding = 54u;
+    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER,
+                  descriptorGatherer, kRecipeMetaBinding,
+                  ConnectionMeta{}.With<SlotRoleModifier>(kSceneRoles));
 
     if (mainLogger && mainLogger->IsEnabled()) {
         mainLogger->Info("[BuildRenderGraph] March descriptors wired from merged SDI (sceneProviders registry)");
