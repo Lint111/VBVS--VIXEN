@@ -41,6 +41,7 @@ struct EditorLayerData {
     std::string warningTitle;
     std::string diagnostic;
     std::string setStatus;
+    bool setStatusStale = false;
     std::string materialName;
     std::string materialColor;
     std::string materialTextColor;

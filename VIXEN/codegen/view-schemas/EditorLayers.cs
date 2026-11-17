@@ -43,6 +43,7 @@ namespace Vixen.ViewSchemas
         public string diagnostic;
         // R876.3/LM-C1: plan-derived set state. Empty for ordinary field layers.
         public string setStatus;
+        public bool setStatusStale;
         // R872.11: the material is the final row of each layer outline. The selector ids are
         // carried by the projection so the view never reconstructs action parameters.
         public string materialName;

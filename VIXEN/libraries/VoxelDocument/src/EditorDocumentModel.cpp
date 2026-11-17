@@ -940,10 +940,12 @@ LayerSetState EditorDocumentModel::GetLayerSetState(uint32_t index) const {
         const float rawCount = instruction.data[2];
         const uint32_t authoredCount = std::isfinite(rawCount) && rawCount > 0.0f
             ? static_cast<uint32_t>(rawCount) : 0u;
+        state.requested = authoredCount;
         // A zero limit is the generated representation of an unbounded set.  Project it to
         // the authored count so the row remains truthful after an author removes the limit.
         state.limit = plan.sets.front().limit == 0u ? authoredCount : plan.sets.front().limit;
         state.produced = std::min(state.limit, authoredCount);
+        state.stale = !planPreviewStats_.valid || planPreviewStats_.revision != revision_;
         for (const auto& warning : LayerWarnings(LayerId(index))) {
             if (warning.rfind("no surface:", 0u) == 0u) {
                 state.produced = 0u;
@@ -952,16 +954,15 @@ LayerSetState EditorDocumentModel::GetLayerSetState(uint32_t index) const {
                 return state;
             }
         }
-        state.status = "produced " + std::to_string(state.produced) + " of " +
-                       std::to_string(state.limit);
+        const bool limited = state.produced < state.requested;
+        state.status = limited
+            ? std::to_string(state.produced) + " of " + std::to_string(state.requested) + " points (limit)"
+            : std::to_string(state.produced) + " points";
         if (planPreviewStats_.valid && planPreviewStats_.setLayerId == LayerId(index)) {
             state.capacityClass = planPreviewStats_.capacityClass;
             state.producerEvaluations = planPreviewStats_.producerEvaluations;
             state.recomputeMs = planPreviewStats_.recomputeMs;
-            state.status += " · class " + std::to_string(state.capacityClass) +
-                            " · eval " + std::to_string(state.producerEvaluations);
         }
-        if (state.offSpine) state.status += " · off spine";
         for (const auto& diagnostic : plan.diagnostics) {
             if (diagnostic.severity == YK_RECIPE_PLAN_WARNING ||
                 diagnostic.severity == YK_RECIPE_PLAN_ERROR) {
@@ -2886,6 +2887,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         planPreviewStats_.capacityClass = expanded.capacityClass;
         planPreviewStats_.producerEvaluations = expanded.producerCount;
         planPreviewStats_.recomputeMs = expanded.recomputeMs;
+        planPreviewStats_.revision = snapshot.revision;
         planPreviewStats_.valid = true;
         output = expanded.tape;
         return true;

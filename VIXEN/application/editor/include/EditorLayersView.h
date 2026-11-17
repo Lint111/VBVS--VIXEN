@@ -99,7 +99,8 @@ public:
             row.selectId = "layer-" + std::to_string(i) + "-select";
             row.blendValueId = "layer-" + std::to_string(i) + "-blend-{radius}";
             row.isSelected = static_cast<int>(i) == placement.selectedLayer;
-            row.providesMark = layerData[i].provides ? "P" : "";
+            row.providesMark = layerData[i].provides
+                ? (layerData[i].setStatus.empty() ? "Field" : "Points") : "";
             row.readsMark = Rml::String(layerData[i].readsMark);
             row.readByMark = Rml::String(layerData[i].readByMark);
             row.dependencyTitle = Rml::String(layerData[i].dependencyTitle);
@@ -111,6 +112,7 @@ public:
             row.warningTitle = Rml::String(layerData[i].warningTitle);
             row.diagnostic = Rml::String(layerData[i].diagnostic);
             row.setStatus = Rml::String(layerData[i].setStatus);
+            row.setStatusStale = layerData[i].setStatusStale;
             row.materialName = Rml::String(layerData[i].materialName);
             row.materialColor = Rml::String(layerData[i].materialColor);
             row.materialTextColor = Rml::String(layerData[i].materialTextColor);

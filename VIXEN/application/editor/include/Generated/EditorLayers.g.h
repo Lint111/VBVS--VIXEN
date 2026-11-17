@@ -8,7 +8,7 @@
 
 namespace Vixen::Views {
 
-struct EditorLayerRow { Rml::String name; Rml::String op; Rml::String opTitle; bool isChecked; Rml::String elementId; Rml::String moveUpId; Rml::String moveDownId; Rml::String deleteId; float blendRadius; Rml::String blendUpId; Rml::String blendDownId; Rml::String selectId; bool isSelected; Rml::String blendValueId; Rml::String providesMark; Rml::String readsMark; Rml::String readByMark; Rml::String dependencyTitle; Rml::String provideId; Rml::String soloId; bool isSolo; Rml::String warningMark; Rml::String warningTitle; Rml::String diagnostic; Rml::String setStatus; Rml::String materialName; Rml::String materialColor; Rml::String materialTextColor; Rml::String materialPickerId; Rml::String materialClearId; };
+struct EditorLayerRow { Rml::String name; Rml::String op; Rml::String opTitle; bool isChecked; Rml::String elementId; Rml::String moveUpId; Rml::String moveDownId; Rml::String deleteId; float blendRadius; Rml::String blendUpId; Rml::String blendDownId; Rml::String selectId; bool isSelected; Rml::String blendValueId; Rml::String providesMark; Rml::String readsMark; Rml::String readByMark; Rml::String dependencyTitle; Rml::String provideId; Rml::String soloId; bool isSolo; Rml::String warningMark; Rml::String warningTitle; Rml::String diagnostic; Rml::String setStatus; bool setStatusStale; Rml::String materialName; Rml::String materialColor; Rml::String materialTextColor; Rml::String materialPickerId; Rml::String materialClearId; };
 struct EditorParameterRow { Rml::String name; Rml::String unit; Rml::String upId; Rml::String downId; float value; float minimum; float maximum; Rml::String setId; };
 struct EditorTransformRow { Rml::String label; float value; Rml::String upId; Rml::String downId; Rml::String valueId; };
 struct EditorPrimitiveRow { Rml::String name; Rml::String display; Rml::String category; Rml::String elementId; };
@@ -87,6 +87,7 @@ inline void BindEditorLayersModel(Rml::DataModelConstructor& c, const EditorLaye
         sh.RegisterMember("warningTitle", &EditorLayerRow::warningTitle);
         sh.RegisterMember("diagnostic", &EditorLayerRow::diagnostic);
         sh.RegisterMember("setStatus", &EditorLayerRow::setStatus);
+        sh.RegisterMember("setStatusStale", &EditorLayerRow::setStatusStale);
         sh.RegisterMember("materialName", &EditorLayerRow::materialName);
         sh.RegisterMember("materialColor", &EditorLayerRow::materialColor);
         sh.RegisterMember("materialTextColor", &EditorLayerRow::materialTextColor);

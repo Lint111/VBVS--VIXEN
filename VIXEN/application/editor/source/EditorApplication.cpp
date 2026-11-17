@@ -98,6 +98,7 @@ const EditorNodeLabel* ProducerNodeLabel(std::string_view opcode) {
         {"MaterialRef", "Material", "Material"},
         {"Attach", "Surface", "Surface"},
         {"ReadParam", "Input", "Input"},
+        {"Instance", "Place on points", "Placement"},
     };
     for (const auto& label : kLabels)
         if (label.opcode == opcode) return &label;
@@ -553,8 +554,8 @@ void EditorApplication::RefreshLayersView() {
             }
             return text;
         };
-        row.readsMark = reads.empty() ? "" : "R " + std::to_string(reads.size());
-        row.readByMark = readBy.empty() ? "" : "B " + std::to_string(readBy.size());
+        row.readsMark = reads.empty() ? "" : "reads " + join(reads);
+        row.readByMark = readBy.empty() ? "" : "read by " + join(readBy);
         row.dependencyTitle = "reads: " + (reads.empty() ? std::string("none") : join(reads)) +
                               "; read by: " + (readBy.empty() ? std::string("none") : join(readBy));
         const auto warnings = doc_.LayerWarnings(row.id);
@@ -562,6 +563,20 @@ void EditorApplication::RefreshLayersView() {
         row.warningTitle = join(warnings);
         const auto setState = doc_.GetLayerSetState(i);
         row.setStatus = setState.status;
+        row.setStatusStale = setState.producer && setState.stale;
+        if (setState.offSpine) {
+            if (!row.readByMark.empty()) row.readByMark += " · ";
+            row.readByMark += "off spine";
+        }
+        if (setState.producer) {
+            std::ostringstream setTitle;
+            setTitle << "Points · class " << setState.capacityClass
+                     << " · eval " << setState.producerEvaluations
+                     << " · recompute " << setState.recomputeMs << " ms";
+            if (setState.stale) setTitle << " · current plan pending";
+            if (!row.warningTitle.empty()) setTitle << " · " << row.warningTitle;
+            row.warningTitle = setTitle.str();
+        }
         if (!setState.diagnostic.empty()) {
             if (!row.warningTitle.empty()) row.warningTitle += "; ";
             row.warningTitle += setState.diagnostic;
@@ -803,12 +818,19 @@ void EditorApplication::RefreshLayersView() {
                             bool hasChoice = false;
                             for (uint32_t sourceIndex = 0u;
                                  sourceIndex < selectedLayer_; ++sourceIndex) {
-                                if (doc_.View().layers[sourceIndex].header->op != 4u) continue;
+                                const auto sourceState = doc_.GetLayerSetState(sourceIndex);
+                                const bool publishesSet = sourceState.producer;
+                                const bool publishesField = doc_.View().layers[sourceIndex].header->op == 4u &&
+                                                            !sourceState.producer;
+                                const bool wanted = argument.source == Vixen::SVO::Recipe::SdfArgumentSource::SetPort
+                                    ? publishesSet : publishesField;
+                                if (!wanted) continue;
                                 hasChoice = true;
                                 const uint32_t sourceId = doc_.LayerId(sourceIndex);
+                                const std::string publishedKind = publishesSet ? "points" : "field";
                                 graphData.portChoices.push_back({
                                     static_cast<int>(nodeIndex), argument.name,
-                                    doc_.LayerName(sourceIndex) + "." + portName,
+                                    doc_.LayerName(sourceIndex) + " · " + publishedKind,
                                     "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-wire-" +
                                         argument.name + "-" + std::to_string(sourceId) + "-" + portName,
                                     "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-wire-" +
@@ -827,7 +849,9 @@ void EditorApplication::RefreshLayersView() {
                             }
                             const std::string emptyReason = hasChoice || existing != nullptr
                                 ? std::string()
-                                : std::string("no layer below provides a ") + PortArgumentKind(argument.source);
+                                : std::string("needs ") +
+                                    (argument.source == Vixen::SVO::Recipe::SdfArgumentSource::SetPort
+                                         ? "points" : "an element");
                             graphData.arguments.push_back({static_cast<int>(nodeIndex), argument.name, "",
                                                            argument.label, 0.0f, false, 0.0f, 0.0f, 0.0f,
                                                            false, false, true, PortArgumentKind(argument.source),
@@ -925,15 +949,16 @@ void EditorApplication::RefreshLayersView() {
                                                std::move(materialTextColor)});
                 }
                 for (uint32_t sourceIndex = 0u; sourceIndex < selectedLayer_; ++sourceIndex) {
-                    if (doc_.View().layers[sourceIndex].header->op != 4u) continue;
+                    const auto sourceState = doc_.GetLayerSetState(sourceIndex);
+                    if (doc_.View().layers[sourceIndex].header->op != 4u || sourceState.producer) continue;
                     graphData.readPortChoices.push_back({
-                        static_cast<int>(nodePickerNode_), {}, doc_.LayerName(sourceIndex) + ".field",
+                        static_cast<int>(nodePickerNode_), {}, doc_.LayerName(sourceIndex) + " · field",
                         "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-node-" +
                             std::to_string(nodePickerNode_) + "-read-" + doc_.LayerName(sourceIndex) + ".field",
                         {}, false});
                 }
                 if (graphData.readPortChoices.empty()) {
-                    graphData.readPortEmptyReason = "no layer below provides a Field";
+                    graphData.readPortEmptyReason = "needs an element";
                 }
                 // The catalogue is the only source for domain choices. The generated rewrite is
                 // tried for every contiguous pair; only candidates accepted by its validation are published.

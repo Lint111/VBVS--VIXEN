@@ -152,6 +152,8 @@ struct LayerGraph {
 struct LayerSetState {
     bool producer = false;
     bool offSpine = false;
+    bool stale = false;
+    uint32_t requested = 0;
     uint32_t produced = 0;
     uint32_t limit = 0;
     uint32_t capacityClass = 0;
@@ -475,6 +477,7 @@ private:
         uint32_t capacityClass = 0;
         uint32_t producerEvaluations = 0;
         double recomputeMs = 0.0;
+        uint64_t revision = 0;
         bool valid = false;
     };
     mutable PlanPreviewStats planPreviewStats_;

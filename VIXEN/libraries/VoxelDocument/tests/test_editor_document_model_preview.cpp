@@ -2037,10 +2037,11 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     Vixen::SVO::RecipeRegistry::RecipeEntry entry;
     ASSERT_TRUE(model.FlattenToRecipeEntry(entry, diagnostic)) << diagnostic.message;
     const auto state = model.GetLayerSetState(spots);
-    EXPECT_EQ(state.status.substr(0u, std::string("produced 12 of 12").size()),
-              "produced 12 of 12") << state.status;
+    EXPECT_EQ(state.status, "12 points") << state.status;
     EXPECT_EQ(state.produced, 12u);
     EXPECT_EQ(state.limit, 12u);
+    EXPECT_EQ(state.requested, 12u);
+    EXPECT_FALSE(state.stale);
 
     const auto cylinderCount = std::count_if(entry.bytecode.begin(), entry.bytecode.end(),
         [](const auto& instruction) {
@@ -2051,6 +2052,49 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
         const auto opcode = static_cast<SdfOpCode>(instruction.opCode);
         return opcode == SdfOpCode::SampleSurface || opcode == SdfOpCode::Instance;
     }), 0);
+
+    // Count, seed and limit are all authored inputs to the same plan. The row-facing state must
+    // only become current after the fresh expansion, and the generated tape must carry the same
+    // point count as the status rather than retaining the previous 12-point result.
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
+                                      {20.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "seed",
+                                      {8.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "limit",
+                                      {0.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    EXPECT_TRUE(model.GetLayerSetState(spots).stale);
+    Vixen::SVO::RecipeRegistry::RecipeEntry count20Entry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(count20Entry, diagnostic)) << diagnostic.message;
+    const auto count20 = model.GetLayerSetState(spots);
+    EXPECT_EQ(count20.status, "20 points") << count20.status;
+    EXPECT_EQ(count20.requested, 20u);
+    EXPECT_EQ(count20.produced, 20u);
+    EXPECT_FALSE(count20.stale);
+    EXPECT_EQ(std::count_if(count20Entry.bytecode.begin(), count20Entry.bytecode.end(),
+                            [](const auto& instruction) {
+                                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
+                            }), 20);
+
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "limit",
+                                      {8.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    Vixen::SVO::RecipeRegistry::RecipeEntry limitedEntry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(limitedEntry, diagnostic)) << diagnostic.message;
+    const auto limited = model.GetLayerSetState(spots);
+    EXPECT_EQ(limited.status, "8 of 20 points (limit)") << limited.status;
+    EXPECT_EQ(limited.requested, 20u);
+    EXPECT_EQ(limited.produced, 8u);
+    EXPECT_EQ(std::count_if(limitedEntry.bytecode.begin(), limitedEntry.bytecode.end(),
+                            [](const auto& instruction) {
+                                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
+                            }), 8);
+
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
+                                      {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "seed",
+                                      {7.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "limit",
+                                      {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(entry, diagnostic)) << diagnostic.message;
 
     // Authored VDC1 set nodes carry their ports in the layer-wire table and are intentionally
     // one-instruction programs.  Their graph view is raw (ValueStackLeftover), but AppFlow's
