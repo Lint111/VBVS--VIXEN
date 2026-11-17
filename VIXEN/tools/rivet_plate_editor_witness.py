@@ -49,7 +49,7 @@ class Channel:
             raise RuntimeError(f"{name} rejected: {result['dispatchResult']}")
         return event
 
-    def wait_settle(self, frames: int = 8) -> None:
+    def wait_settle(self, frames: int = 45) -> None:
         state = self.client.read()
         self.client.await_frame(after_frame=int(state["frame"]) + frames)
 

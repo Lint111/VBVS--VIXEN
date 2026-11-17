@@ -64,6 +64,8 @@
 #endif
 
 namespace {
+constexpr uint32_t kEditorBakeResolution = 64u;
+
 std::chrono::seconds EditorReadbackTimeout() {
     constexpr uint64_t kDefaultSeconds = 90;
     constexpr uint64_t kMaximumSeconds = 600;
@@ -478,6 +480,85 @@ bool HasDrawableEditorProgram(const Vixen::SVO::RecipeRegistry::RecipeEntry& ent
         }
     }
     return false;
+}
+
+bool DeriveEditorLayerBounds(const Vixen::Editor::EditorDocumentModel& document,
+                             uint32_t layerIndex,
+                             const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                             glm::vec3& center, float& radius) {
+    Vixen::Editor::EditableDocumentLayer layer;
+    Vixen::Editor::DocumentDiagnostic diagnostic;
+    if (!document.GetLayer(layerIndex, layer, diagnostic)) return false;
+
+    std::vector<Vixen::SVO::Recipe::SdfInstruction> geometryProgram;
+    geometryProgram.reserve(layer.program.size());
+    for (const auto& instruction : layer.program) {
+        const auto opcode = static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode);
+        if (opcode == Vixen::SVO::Recipe::SdfOpCode::MaterialRef ||
+            opcode == Vixen::SVO::Recipe::SdfOpCode::Attach) continue;
+        geometryProgram.push_back(instruction);
+    }
+    const auto parameters = std::span<const float>(snapshot.parameterValues.data(),
+                                                   snapshot.parameterValues.size());
+    auto bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
+        geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), parameters);
+    if (!bounds.ok) {
+        bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
+            geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), parameters,
+            kEditorBakeResolution);
+    }
+    if (!bounds.ok || !std::isfinite(bounds.radius) || bounds.radius <= 0.0f) return false;
+    center = bounds.center;
+    radius = bounds.radius;
+    return true;
+}
+
+bool DeriveEditorDrawnBounds(const Vixen::Editor::EditorDocumentModel& document,
+                            const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                            glm::vec3& center, float& radius) {
+    std::optional<uint32_t> hullIndex;
+    for (uint32_t layerIndex = 0u; layerIndex < document.LayerCount(); ++layerIndex) {
+        const auto state = document.GetLayerSetState(layerIndex);
+        if (!state.producer) continue;
+        const uint32_t producerId = document.LayerId(layerIndex);
+        for (const auto& wire : document.Wires()) {
+            if (wire.readerLayerId != producerId || wire.input != "surface") continue;
+            uint32_t sourceIndex = 0u;
+            if (document.LayerIndexForId(wire.sourceLayerId, sourceIndex)) hullIndex = sourceIndex;
+            break;
+        }
+        if (hullIndex.has_value()) break;
+    }
+    if (!hullIndex.has_value() || !DeriveEditorLayerBounds(document, *hullIndex, snapshot, center, radius))
+        return false;
+
+    float elementRadius = 0.0f;
+    for (uint32_t layerIndex = 0u; layerIndex < document.LayerCount(); ++layerIndex) {
+        Vixen::Editor::EditableDocumentLayer consumer;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (!document.GetLayer(layerIndex, consumer, diagnostic)) continue;
+        const bool hasInstance = std::any_of(consumer.program.begin(), consumer.program.end(), [](const auto& instruction) {
+            return static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==
+                   Vixen::SVO::Recipe::SdfOpCode::Instance;
+        });
+        if (!hasInstance) continue;
+        const uint32_t consumerId = document.LayerId(layerIndex);
+        for (const auto& wire : document.Wires()) {
+            if (wire.readerLayerId != consumerId || wire.input != "element") continue;
+            uint32_t elementIndex = 0u;
+            if (document.LayerIndexForId(wire.sourceLayerId, elementIndex)) {
+                glm::vec3 elementCenter{};
+                float candidateRadius = 0.0f;
+                if (DeriveEditorLayerBounds(document, elementIndex, snapshot,
+                                            elementCenter, candidateRadius)) {
+                    elementRadius = std::max(elementRadius, candidateRadius);
+                }
+            }
+            break;
+        }
+    }
+    radius += elementRadius;
+    return true;
 }
 
 bool SameProgram(const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& a,
@@ -1642,6 +1723,37 @@ void EditorApplication::RegisterAppFlowHandlers() {
         if (auto* camera = EditorCamera(); camera && delta) camera->ZoomBy(*delta);
     });
     rt_.RegisterHandler(FlowActionId::FrameAsset, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
+        // FrameAsset is an authoring action over the current document, not a replay of the
+        // bounds captured when the file was opened.  Use the field producer's material hull and
+        // grow it by the wired element extent; set points are positions on that hull, so the
+        // expanded tape's sampling envelope would be a looser and less honest frame.
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        const auto snapshot = doc_.CaptureBakeSnapshot();
+        uint32_t documentDefaultMaterial = 0u;
+        if (doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true,
+                                      documentDefaultMaterial, diagnostic)) {
+            glm::vec3 drawnCenter{};
+            float drawnRadius = 0.0f;
+            if (DeriveEditorDrawnBounds(doc_, snapshot, drawnCenter, drawnRadius)) {
+                const auto frame = Vixen::Editor::FitEditorCameraToWorldBounds(
+                    drawnCenter, drawnRadius, /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
+                logger_->Info("[EditorApplication] FrameAsset hull+element bounds center=" +
+                              std::to_string(drawnCenter.x) + "," +
+                              std::to_string(drawnCenter.y) + "," +
+                              std::to_string(drawnCenter.z) + " radius=" +
+                              std::to_string(drawnRadius) + " distance=" +
+                              std::to_string(frame.distance));
+                framedBoundsCenter_ = frame.center;
+                framedBoundsRadius_ = frame.worldRadius;
+                framedFitDistance_ = frame.distance;
+                framedCenter_ = frame.center;
+                framedDistance_ = frame.distance;
+                hasFrame_ = true;
+            } else {
+                logger_->Warning("[EditorApplication] FrameAsset could not derive hull+element bounds; retaining previous fit");
+            }
+        }
         ApplyCameraFrame();
     });
     rt_.RegisterHandler(FlowActionId::SetViewAngle, [this](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
@@ -2627,12 +2739,14 @@ void EditorApplication::ApplyCameraFrame() {
     const float viewportWidth = hasViewport ? viewport.width : windowWidth;
     const float viewportHeight = hasViewport ? viewport.height : windowHeight;
 
-    // The original document fit is conservative for the full swapchain. Scale it by the tighter
-    // viewport dimension and leave a visible margin so the derived bound never meets a panel edge.
+    // FitEditorCameraToWorldBounds already uses the camera's vertical FOV. The viewport is an
+    // overlay on the same projection, so use the smaller ratio only for the small framebuffer
+    // margin; taking the larger ratio would apply the narrow center-panel width twice and make a
+    // correctly derived hull look tiny.
     constexpr float kViewportMargin = 24.0f;
     const float usableWidth = std::max(1.0f, viewportWidth - 2.0f * kViewportMargin);
     const float usableHeight = std::max(1.0f, viewportHeight - 2.0f * kViewportMargin);
-    const float viewportScale = std::max(windowWidth / usableWidth, windowHeight / usableHeight);
+    const float viewportScale = std::min(windowWidth / usableWidth, windowHeight / usableHeight);
     const float distance = std::clamp(framedFitDistance_ * viewportScale, 0.1f, 120.0f);
 
     // CameraNode's orbit basis at the editor's default three-quarter view. Keeping the target
