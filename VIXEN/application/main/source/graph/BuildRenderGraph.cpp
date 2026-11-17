@@ -2108,8 +2108,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                     rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
                     ForceProceduralMaterialVariant() ||
-                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
-                    proceduralEditMode_);
+                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
             } catch (const std::exception& e) {
                 if (mainLogger && mainLogger->IsEnabled()) {
                     mainLogger->Error(std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
@@ -2593,8 +2592,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                         source, proceduralRecipes_, nullptr, nullptr, nullptr,
                         ForceProceduralMaterialVariant() ||
-                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
-                        proceduralEditMode_);
+                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
                 }
                 return source;
             });
