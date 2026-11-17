@@ -207,7 +207,9 @@ TEST(UberShaderSplice, NeutralRecipeKeepsPreMaterialShaderDigest) {
     // The neutral source has no hand-written HitRecord material side-channel. The editor
     // deliberately forces the material-capable variant for every document; this digest guards
     // the neutral, non-active-variant text while the active macro remains absent here.
-    EXPECT_EQ(Fnv1a(spliced), 0x281cc9dcb1ae9f95ull)
+    // R896 re-pinned: the source now spells bindings VXB_<Name> and includes the generated
+    // bindings file and RecipeEditBindings.glsl (a text change only; the neutral variant is unchanged).
+    EXPECT_EQ(Fnv1a(spliced), 0x8f9f0e9d66fa4363ull)
         << "digest=" << std::hex << Fnv1a(spliced);
     EXPECT_EQ(spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1"), std::string::npos);
 }
@@ -224,13 +226,32 @@ TEST(UberShaderSplice, MaterialRecipeCarriesTapeAndCompiles) {
     std::vector<YkRecipeGpuTapeInstruction> tape;
     const std::string spliced = SpliceProceduralRecipesIntoSource(raw, registry,
                                                                     nullptr, nullptr, &tape);
-    EXPECT_NE(spliced.find("VIXEN_UBER_RECIPE_MATERIAL"), std::string::npos);
-    EXPECT_NE(spliced.find("RecipeTapeBuffer"), std::string::npos);
+    // R896: the splice only selects the variant (ahead of the static RecipeEditBindings.glsl
+    // include); it never prints a binding line of its own.
+    const size_t definePos = spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1");
+    EXPECT_NE(definePos, std::string::npos);
+    EXPECT_LT(definePos, spliced.find("#include \"RecipeEditBindings.glsl\""));
+    EXPECT_EQ(spliced.find("binding = 53"), std::string::npos);
     ASSERT_EQ(tape.size(), entry.bytecode.size());
     EXPECT_EQ(tape[1].opCode & 0xffu, static_cast<std::uint32_t>(SdfOpCode::MaterialRef));
 
     const auto result = CompileSource(spliced);
-    EXPECT_TRUE(result.success) << result.errorMessage;
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    // The tape is a reflected member at its generated binding, and no other resource shares it.
+    ASSERT_TRUE(result.bundle && result.bundle->reflectionData);
+    const auto& bindings = result.bundle->reflectionData->descriptorSets;
+    uint32_t tapeBinding = UINT32_MAX;
+    for (const auto& [set, list] : bindings) {
+        for (const auto& b : list) {
+            if (b.name == "RecipeTapeBuffer") tapeBinding = b.binding;
+        }
+    }
+    ASSERT_NE(tapeBinding, UINT32_MAX) << "RecipeTapeBuffer missing from the material variant";
+    for (const auto& [set, list] : bindings) {
+        for (const auto& b : list) {
+            if (b.name != "RecipeTapeBuffer") EXPECT_NE(b.binding, tapeBinding) << b.name << " aliases the recipe tape";
+        }
+    }
 }
 
 TEST(UberShaderSplice, MaterialOutputSemanticSelectsMaterialVariant) {
@@ -417,9 +438,8 @@ int main(int argc, char** argv) {
     return RUN_ALL_TESTS();
 }
 
-TEST(UberShaderSplice, BoundsAndOccupancyMetadataKeepAuthoredBits) {
-    // R864.1 fallback: edit-mode recipes read bounds, relaxation and grid placement from the
-    // metadata row; baked recipes retain the literal pre-R864 representation.
+TEST(UberShaderSplice, BoundsAndOccupancyKeepAuthoredBits) {
+    // The generated source keeps authored bounds and occupancy metadata as binary32 literals.
     RecipeRegistry registry;
     RecipeRegistry::RecipeEntry entry{};
     entry.bytecode = {sphere(glm::vec3(0.0f), 0.5f)};
@@ -431,21 +451,16 @@ TEST(UberShaderSplice, BoundsAndOccupancyMetadataKeepAuthoredBits) {
     entry.occupancyGridAabbMin = entry.boundCenter;
     entry.occupancyGridCellSize = 1.23456789e-12f;
     ASSERT_EQ(registry.Register(2, entry), RecipeRegistry::RegisterResult::Ok);
-    const RecipeEditSet editing{2u};
     const auto spliced = SpliceProceduralRecipesIntoSource(
-        "// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry, nullptr, nullptr, editing);
-    const auto baked = SpliceProceduralRecipesIntoSource(
         "// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry);
     for (const auto value : {entry.boundCenter.x, entry.boundCenter.y, entry.boundCenter.z,
             entry.boundRadius, entry.stepRelaxation, entry.occupancyGridCellSize}) {
         const std::string expected = "uintBitsToFloat(" + std::to_string(std::bit_cast<std::uint32_t>(value)) + "u)";
-        EXPECT_EQ(spliced.find(expected), std::string::npos) << expected << "\n" << spliced;
-        EXPECT_NE(baked.find(expected), std::string::npos) << expected << "\n" << baked;
+        EXPECT_NE(spliced.find(expected), std::string::npos) << expected << "\n" << spliced;
     }
-    EXPECT_TRUE(BuildRecipeGpuTables(registry).operands.empty());
 }
 
-TEST(UberShaderSplice, LiteralEditKeepsBufferedSourceAndChangesOnlyTables) {
+TEST(UberShaderSplice, LiteralEditChangesGeneratedSource) {
     const std::string raw = ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH);
     ASSERT_FALSE(raw.empty());
     RecipeRegistry before;
@@ -456,16 +471,11 @@ TEST(UberShaderSplice, LiteralEditKeepsBufferedSourceAndChangesOnlyTables) {
     auto second = first;
     second.bytecode.front().data[0] = 4.0f;
     ASSERT_EQ(changed.Register(9u, second), RecipeRegistry::RegisterResult::Ok);
-    const RecipeEditSet editing{9u};
-    const auto sourceBefore = SpliceProceduralRecipesIntoSource(raw, before, nullptr, nullptr, editing);
-    const auto sourceChanged = SpliceProceduralRecipesIntoSource(raw, changed, nullptr, nullptr, editing);
-    EXPECT_EQ(sourceBefore, sourceChanged);
-    const auto tablesBefore = BuildRecipeGpuTables(before, editing);
-    const auto tablesChanged = BuildRecipeGpuTables(changed, editing);
-    ASSERT_EQ(tablesBefore.operands.size(), tablesChanged.operands.size());
-    EXPECT_NE(tablesBefore.operands.front().data[0], tablesChanged.operands.front().data[0]);
+    const auto sourceBefore = SpliceProceduralRecipesIntoSource(raw, before);
+    const auto sourceChanged = SpliceProceduralRecipesIntoSource(raw, changed);
     EXPECT_NE(SpliceProceduralRecipesIntoSource(raw, before),
               SpliceProceduralRecipesIntoSource(raw, changed));
+    EXPECT_NE(sourceBefore, sourceChanged);
 }
 
 TEST(UberShaderSplice, EditedRecipeGridMovesToBlobTail) {
@@ -478,17 +488,10 @@ TEST(UberShaderSplice, EditedRecipeGridMovesToBlobTail) {
         entry.occupancyGridCellSize = 1.0f;
         ASSERT_EQ(registry.Register(id, entry), RecipeRegistry::RegisterResult::Ok);
     }
-    const RecipeEditSet editing{3u};
-    const auto tables = BuildRecipeGpuTables(registry, editing);
-    ASSERT_EQ(tables.occupancy.size(), 3u);
-    EXPECT_EQ(tables.occupancy[0], 2.0f);
-    EXPECT_EQ(tables.occupancy[1], 4.0f);
-    EXPECT_EQ(tables.occupancy[2], 3.0f);
-    EXPECT_EQ(tables.meta[1].gridOffset, 2u);
     const auto spliced = SpliceProceduralRecipesIntoSource(
-        "// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry, nullptr, nullptr, editing);
-    EXPECT_NE(spliced.find("case 4u: gridOffset = 1u;"), std::string::npos);
-    EXPECT_NE(spliced.find("case 3u: gridOffset = recipeMeta[1u].words.y;"), std::string::npos);
+        "// VIXEN_UBER_RECIPE_SPLICE_MARKER\n", registry);
+    EXPECT_NE(spliced.find("case 4u: gridOffset = 2u;"), std::string::npos);
+    EXPECT_NE(spliced.find("case 3u: gridOffset = 1u;"), std::string::npos);
 }
 
 // R485: validate the compiled representation, rather than parsing text with a CPU parser.

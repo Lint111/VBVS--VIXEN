@@ -138,15 +138,6 @@ void DescriptorResourceGathererNode::VariadicCompileImpl(VariadicCompileContext&
     for (const auto& binding : layoutSpec->bindings) {
         maxBinding = std::max(maxBinding, binding.binding);
     }
-    // Variadic slots may be pre-registered for a shader variant that is not
-    // active during this compile (for example, recipe-edit SSBOs introduced by
-    // a later shader swap).  They still execute against this gatherer and must
-    // have a stable placeholder entry until that variant becomes active.
-    for (const auto& slot : descriptorSlots_) {
-        if (slot.binding != UINT32_MAX) {
-            maxBinding = std::max(maxBinding, slot.binding);
-        }
-    }
     resourceArray_.resize(maxBinding + 1);  // Each entry: handle + slotRole + debugCapture
 
     NODE_LOG_DEBUG("[DescriptorResourceGathererNode::Compile] Validation complete. Gathering " + std::to_string(GetVariadicInputCount()) + " resources");
