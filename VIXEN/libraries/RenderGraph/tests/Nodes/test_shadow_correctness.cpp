@@ -42,6 +42,7 @@
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "Data/Nodes/VoxelSelectionProviderNodeConfig.h"
 #include "Nodes/VoxelSelectionProviderNode.h"
+#include "Nodes/LightingConfigNode.h"
 #include "VulkanDevice.h"
 
 #include "ShellOctreeGpu.h"   // Vixen::SVO::BodyInstanceGpu

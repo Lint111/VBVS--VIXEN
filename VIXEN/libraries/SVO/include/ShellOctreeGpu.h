@@ -334,6 +334,10 @@ inline bool hasTightTraceBounds(const OctreeConfig& c) {
 /**
  * One ShellOctree serialized to CPU byte buffers, ready to upload.
  */
+#ifdef _MSC_VER
+#pragma warning(push)
+#pragma warning(disable : 4324) // Generated OctreeConfig alignment intentionally raises this CPU aggregate's alignment.
+#endif
 struct SerializedOctree {
     // Voxel order within a brick is z*64 + y*8 + x; one word (uint32 material id)
     // per voxel; 512 voxels per 8^3 brick => 2048 bytes/brick.
@@ -441,6 +445,9 @@ struct SerializedOctree {
         return val;
     }
 };
+#ifdef _MSC_VER
+#pragma warning(pop)
+#endif
 
 /**
  * N ShellOctrees concatenated into shared node/brick buffers, plus per-octree

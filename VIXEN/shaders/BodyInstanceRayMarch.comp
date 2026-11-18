@@ -143,6 +143,15 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 
 #include "SceneBindings.glsl"   // Sampled Lighting Inc3 M1: scene SSBOs + traversal (KI-018)
 
+// Keep the legacy upload in this traversal pass's reflected contract while
+// shading consumers migrate. The descriptor gatherer and several live GPU
+// fixtures still bind the packed legacy record here, although this pass no
+// longer reads it after shading moved to DirectLighting.comp.
+#include "Generated/LightingConfig.glsl"
+layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigSSBO {
+    LightingConfig lightingConfig;
+};
+
 // ============================================================================
 // ============================================================================
 // HIT RECORD BUFFER (Sampled Lighting Inc1 M3 — binding 18)
