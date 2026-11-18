@@ -528,7 +528,6 @@ private:
     bool proceduralShapeDirty_ = false;
     bool refreshRecipeTablesAfterAnalysis_ = false;
     bool deferProceduralRecipeTables_ = false;
-    std::optional<Vixen::SVO::Recipe::RecipeGpuTables> stagedProceduralRecipeTables_;
     Vixen::SVO::Recipe::RecipeEditSet proceduralEditMode_;
     std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> proceduralLastEdit_;
     double proceduralEditIdleSeconds_ = 10.0;
