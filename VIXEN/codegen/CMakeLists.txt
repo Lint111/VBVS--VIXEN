@@ -223,7 +223,7 @@ endif()
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
-set(_vixen_tracked_yeroket_kernel_sha "e42014b430cedadd92c8162f3cbb077a766b5f0d")
+set(_vixen_tracked_yeroket_kernel_sha "0bd31cedfbdd305b06364fdfc3599aff9576dcb0")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -289,6 +289,7 @@ endif()
 set(_schema_sim_framework "${_undertow_core_src}/Undertow.Sim.Framework")
 set(_out_gpu_schema_json "${_schema_gpu_generated}/frame-targets.schemas.json")
 set(_out_gpu_kind_cs "${_schema_gpu_generated}/FrameTargets.g.cs")
+set(_out_gpu_schema_type_manifest_cs "${_schema_gpu_generated}/SchemaTypeManifest.g.cs")
 # The frame-target GPU composition emits one runner manifest and one GLSL file per
 # declared system. The runner reads the manifest; no C++ schedule header is generated.
 set(_out_gpu_systems_manifest "${VIXEN_ROOT}/shaders/Generated/GpuSystems.manifest.json")
@@ -471,6 +472,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         endif()
         _codegen_to_wsl_path("${_out_gpu_schema_json}" _out_gpu_schema_json_run)
         _codegen_to_wsl_path("${_out_gpu_kind_cs}" _out_gpu_kind_cs_run)
+        _codegen_to_wsl_path("${_out_gpu_schema_type_manifest_cs}" _out_gpu_schema_type_manifest_cs_run)
         _codegen_to_wsl_path("${_out_gpu_systems_manifest}" _out_gpu_systems_manifest_run)
         _codegen_to_wsl_path("${_out_gpu_systems_glsl_dir}" _out_gpu_systems_glsl_dir_run)
         _codegen_to_wsl_path("${_out_render_systems_header}" _out_render_systems_header_run)
@@ -593,6 +595,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_sim_framework_run "${_schema_sim_framework}")
         set(_out_gpu_schema_json_run "${_out_gpu_schema_json}")
         set(_out_gpu_kind_cs_run "${_out_gpu_kind_cs}")
+        set(_out_gpu_schema_type_manifest_cs_run "${_out_gpu_schema_type_manifest_cs}")
         set(_out_gpu_systems_manifest_run "${_out_gpu_systems_manifest}")
         set(_out_gpu_systems_glsl_dir_run "${_out_gpu_systems_glsl_dir}")
         set(_out_render_systems_header_run "${_out_render_systems_header}")
@@ -1273,12 +1276,17 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             COMMENT "[codegen] stage VIXEN FrameTargets schema source from ${_schema_gpu_source}"
             VERBATIM)
 
+        # This list is the renderer-owned schema surface. Each declared root contributes its
+        # typed-reference closure, so future vixen:* kinds join the same canonical schema artifact.
+        set(_vixen_schema_closure_roots "Vixen.Codegen.Gpu.FrameTargets")
         set(_frame_targets_schema_args
             "${_yk_dll_run}" --schema-json-source
             --schema-source "${_schema_gpu_staged_run}"
             --schema-kernel-source "${_schema_kernel_schema_run}"
-            --schema-closure-root "Vixen.Codegen.Gpu.FrameTargets"
             --out-json "${_out_gpu_schema_json_run}")
+        foreach(_schema_closure_root IN LISTS _vixen_schema_closure_roots)
+            list(APPEND _frame_targets_schema_args --schema-closure-root "${_schema_closure_root}")
+        endforeach()
         if(_frame_targets_campaign_lineage_run)
             list(APPEND _frame_targets_schema_args
                 --campaign-save-lineage "${_frame_targets_campaign_lineage_run}")
@@ -1318,6 +1326,24 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             JOB_POOL msbuild
             VERBATIM)
         add_dependencies(frame_targets_ref_regen frame_targets_schema_regen)
+
+        set(_gpu_schema_type_manifest_args
+            "${_yk_dll_run}" --schema-type-manifest-cs frame-targets.schemas.json
+            --schema-json "${_out_gpu_schema_json_run}"
+            --kind-namespace Vixen.Codegen.Gpu
+            --manifest-namespace Vixen.Codegen.Gpu.Generated
+            --out-cs "${_out_gpu_schema_type_manifest_cs_run}")
+        vixen_add_codegen_check(frame_targets_schema_type_manifest_check ALL
+            COMMAND ${_CODEGEN_RUNNER} ${_gpu_schema_type_manifest_args} --check
+            COMMENT "[codegen] golden check: VIXEN schema type manifest matches the renderer-owned schema closure"
+            VERBATIM)
+        add_dependencies(frame_targets_schema_type_manifest_check frame_targets_schema_check)
+        add_custom_target(frame_targets_schema_type_manifest_regen
+            COMMAND ${_CODEGEN_RUNNER} ${_gpu_schema_type_manifest_args}
+            COMMENT "[codegen] regenerate VIXEN schema type manifest"
+            JOB_POOL msbuild
+            VERBATIM)
+        add_dependencies(frame_targets_schema_type_manifest_regen frame_targets_schema_regen)
 
         set(_gpu_systems_args
             "${_yk_dll_run}"
@@ -1383,6 +1409,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         if(TARGET ui_shader_spirv_regen)
             add_custom_target(frame_targets_refresh)
             add_dependencies(frame_targets_refresh gpu_systems_regen ui_shader_spirv_regen tile_binning_structs_regen)
+            add_dependencies(frame_targets_refresh frame_targets_schema_type_manifest_regen)
             # Merged SDI headers derive from the shaders just regenerated; without this step
             # runtime keeps stale layouts (T-5477, T-5585). A separate target, ordered after
             # the regens, so the standalone sdi_merged_regen keeps no codegen prerequisites.
