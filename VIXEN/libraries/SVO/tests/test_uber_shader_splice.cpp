@@ -209,7 +209,10 @@ TEST(UberShaderSplice, NeutralRecipeKeepsPreMaterialShaderDigest) {
     // the neutral, non-active-variant text while the active macro remains absent here.
     // R896 re-pinned: the source now spells bindings VXB_<Name> and includes the generated
     // bindings file and RecipeEditBindings.glsl (a text change only; the neutral variant is unchanged).
-    EXPECT_EQ(Fnv1a(spliced), 0x8f9f0e9d66fa4363ull)
+    // R889 removes the bucketed-dispatch ownership/merge block from the production shader.
+    // The executable shader semantics remain unchanged, but the neutral source digest moves
+    // with that retired source text.
+    EXPECT_EQ(Fnv1a(spliced), 0x005c2211fc1d11c1ull)
         << "digest=" << std::hex << Fnv1a(spliced);
     EXPECT_EQ(spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1"), std::string::npos);
 }
