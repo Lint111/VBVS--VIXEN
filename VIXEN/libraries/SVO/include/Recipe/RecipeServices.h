@@ -5,6 +5,7 @@
 // the pinned kernel provider targets.
 #include "YkRecipeAnalysis.h"
 #include "YkRecipeGpuLowering.h"
+#include "YkRecipePlan.h"
 #include "YkRecipeRuntime.h"
 
 #include "Recipe/RecipeRegistry.h"
@@ -12,6 +13,7 @@
 #include "VoxelChannelFormat.h"
 
 #include <array>
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
@@ -28,6 +30,7 @@ struct RecipeServiceApis {
     YkRecipeRuntimeApi cpu{};
     YkRecipeGpuApi gpu{};
     YkRecipeAnalysisApi analysis{};
+    YkRecipePlanApi plan{};
     bool available = false;
 };
 
@@ -55,8 +58,10 @@ struct RecipeGpuTapeResult {
             YK_RECIPE_GPU_ABI_VERSION, &value.gpu, sizeof(value.gpu));
         const auto analysisStatus = ykRecipeAnalysisGetApi(
             YK_RECIPE_ANALYSIS_ABI_VERSION, &value.analysis, sizeof(value.analysis));
+        const auto planStatus = ykRecipePlanGetApi(
+            YK_RECIPE_PLAN_ABI_VERSION, &value.plan, sizeof(value.plan));
         value.available = cpuStatus == YK_RECIPE_OK && gpuStatus == YK_RECIPE_GPU_OK &&
-                          analysisStatus == YK_RECIPE_ANALYSIS_OK;
+                          analysisStatus == YK_RECIPE_ANALYSIS_OK && planStatus == YK_RECIPE_PLAN_OK;
         return value;
     }();
     return apis;
@@ -482,6 +487,188 @@ struct RecipeRowWalkingLeaves {
         else output.instructions.clear();
     }
     services.gpu.release(module);
+    return output;
+}
+
+struct RecipePlanSurfaceEvaluator {
+    const YkRecipeRuntimeApi* cpu = nullptr;
+    const YkRecipeProgram* program = nullptr;
+};
+
+inline int EvaluateRecipePlanSurface(const float position[3], float* distance, float gradient[3], void* user) {
+    auto* evaluator = static_cast<RecipePlanSurfaceEvaluator*>(user);
+    if (evaluator == nullptr || evaluator->cpu == nullptr || evaluator->program == nullptr ||
+        evaluator->cpu->evaluateGradient4 == nullptr || position == nullptr || distance == nullptr || gradient == nullptr)
+        return 0;
+    std::array<float, 12> positions{};
+    for (std::size_t lane = 0u; lane < 4u; ++lane)
+        std::copy_n(position, 3u, positions.data() + lane * 3u);
+    std::array<float, 4> distances{};
+    std::array<float, 12> gradients{};
+    YkRecipeDiagnostic diagnostic{};
+    const auto status = evaluator->cpu->evaluateGradient4(
+        evaluator->program, positions.data(), distances.data(), gradients.data(), &diagnostic);
+    if (status != YK_RECIPE_OK) return 0;
+    *distance = distances[0];
+    std::copy_n(gradients.data(), 3u, gradient);
+    return 1;
+}
+
+// The editor's bytecode remains the authoring source; the generated plan service owns point
+// generation, its bounded expansion, and register allocation. This consumer only supplies the
+// field evaluator and the bounds/name metadata retained by document flattening.
+[[nodiscard]] inline RecipeGpuTapeResult RecipeGpuTape(
+    const RecipeRegistry::RecipeEntry& entry) {
+    const auto& services = GetRecipeServiceApis();
+    RecipeGpuTapeResult output;
+    const auto instructions = std::span<const SdfInstruction>(entry.planInstructions);
+    const auto sampleOpcode = static_cast<std::uint32_t>(SdfOpCode::SampleSurface);
+    const auto instanceOpcode = static_cast<std::uint32_t>(SdfOpCode::Instance);
+    const bool hasSample = std::any_of(instructions.begin(), instructions.end(), [&](const auto& instruction) {
+        return instruction.opCode == sampleOpcode;
+    });
+    const bool hasInstance = std::any_of(instructions.begin(), instructions.end(), [&](const auto& instruction) {
+        return instruction.opCode == instanceOpcode;
+    });
+    if (!hasSample && !hasInstance) return RecipeGpuTape(instructions);
+    if (!services.available || services.plan.derive == nullptr || services.plan.evaluateStale == nullptr ||
+        services.plan.lowerTapeFromMemory == nullptr || !entry.planContextAvailable || !(entry.boundRadius > 0.0f)) {
+        output.diagnostic = "recipe plan context or generated plan service is unavailable";
+        return output;
+    }
+    const auto instance = std::find_if(instructions.begin(), instructions.end(), [&](const auto& instruction) {
+        return instruction.opCode == instanceOpcode;
+    });
+    if (instance == instructions.end() || !std::isfinite(instance->data[2]) || !std::isfinite(instance->data[3]) ||
+        instance->data[2] < 0.0f || instance->data[3] <= 0.0f || std::floor(instance->data[2]) != instance->data[2] ||
+        std::floor(instance->data[3]) != instance->data[3]) {
+        output.diagnostic = "recipe plan has no bounded Instance element program";
+        return output;
+    }
+    const std::size_t elementOffset = static_cast<std::size_t>(instance->data[2]);
+    const std::size_t elementCount = static_cast<std::size_t>(instance->data[3]);
+    if (elementOffset > instructions.size() || elementCount > instructions.size() - elementOffset) {
+        output.diagnostic = "recipe plan Instance element program is outside the flattened recipe";
+        return output;
+    }
+    // SampleSurface belongs to the document hull in bytecode.  The plan's
+    // bounded element program is copied into the tape by the kernel lowerer;
+    // evaluating that element as the sampling surface collapses the producer
+    // to zero points for fixtures such as the riveted plate.
+    YkRecipeProgram* surfaceProgram = nullptr;
+    YkRecipeDiagnostic cpuDiagnostic{};
+    const auto cpuStatus = services.cpu.lower(
+        YK_RECIPE_PROFILE_CPU_SIMD4_STRICT,
+        reinterpret_cast<const YkRecipeInstruction*>(entry.bytecode.data()),
+        static_cast<std::uint32_t>(entry.bytecode.size()),
+        entry.parameterValues.empty() ? nullptr : entry.parameterValues.data(),
+        static_cast<std::uint32_t>(entry.parameterValues.size()), &surfaceProgram, &cpuDiagnostic);
+    if (cpuStatus != YK_RECIPE_OK || surfaceProgram == nullptr) {
+        output.diagnostic = cpuDiagnostic.message[0] == '\0' ? "recipe plan surface program failed CPU lowering" : cpuDiagnostic.message;
+        return output;
+    }
+    RecipePlanSurfaceEvaluator evaluator{&services.cpu, surfaceProgram};
+
+    YkRecipePlanInfo planInfo{};
+    YkRecipePlanDiagnostic planFailure{};
+    const auto deriveStatus = services.plan.derive(
+        reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data()),
+        static_cast<std::uint32_t>(instructions.size()), entry.planLayerName.c_str(),
+        nullptr, 0u, nullptr, 0u, nullptr, 0u, nullptr, 0u, &planInfo, &planFailure);
+    if ((deriveStatus != YK_RECIPE_PLAN_BUFFER_TOO_SMALL && deriveStatus != YK_RECIPE_PLAN_OK) ||
+        planInfo.valid == 0u || planInfo.setCount != 1u || planInfo.stepCount == 0u) {
+        output.diagnostic = planFailure.message[0] == '\0' ? "recipe plan derivation refused the bounded set" : planFailure.message;
+        services.cpu.release(surfaceProgram);
+        return output;
+    }
+    std::vector<YkRecipePlanStep> steps(planInfo.stepCount);
+    std::vector<YkRecipePlanSet> sets(planInfo.setCount);
+    std::vector<YkRecipePlanSlot> slots(planInfo.slotCount);
+    std::vector<YkRecipePlanDiagnostic> planDiagnostics(planInfo.diagnosticCount);
+    const auto filledStatus = services.plan.derive(
+        reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data()),
+        static_cast<std::uint32_t>(instructions.size()), entry.planLayerName.c_str(),
+        steps.data(), static_cast<std::uint32_t>(steps.size()), sets.data(), static_cast<std::uint32_t>(sets.size()),
+        slots.data(), static_cast<std::uint32_t>(slots.size()),
+        planDiagnostics.empty() ? nullptr : planDiagnostics.data(), static_cast<std::uint32_t>(planDiagnostics.size()),
+        &planInfo, &planFailure);
+    if (filledStatus != YK_RECIPE_PLAN_OK || sets[0].maximumTapeInstructionCount == 0u) {
+        output.diagnostic = planFailure.message[0] == '\0' ? "recipe plan has no generated tape capacity" : planFailure.message;
+        services.cpu.release(surfaceProgram);
+        return output;
+    }
+
+    const YkRecipePlanSet& set = sets[0];
+    std::vector<std::uint8_t> memoryBytes(set.totalBytes);
+    const bool needsElementFilterMask = std::any_of(steps.begin(), steps.end(), [](const auto& step) {
+        return step.kind == YK_RECIPE_PLAN_ELEMENT_FILTER;
+    });
+    std::vector<std::uint8_t> maskBytes;
+    if (needsElementFilterMask) maskBytes.resize(set.capacityBucket);
+    YkRecipePlanMemory memory{};
+    memory.bytes = memoryBytes.data(); memory.byteCapacity = static_cast<std::uint32_t>(memoryBytes.size());
+    memory.capacity = set.capacityBucket;
+    memory.maskBytes = needsElementFilterMask ? maskBytes.data() : nullptr;
+    memory.maskCapacity = needsElementFilterMask ? static_cast<std::uint32_t>(maskBytes.size()) : 0u;
+    std::vector<YkRecipePlanMemory> memories{memory};
+    std::vector<YkRecipePlanStepCache> caches(steps.size());
+    std::vector<YkRecipePlanStepResult> results(steps.size());
+    std::vector<std::uint32_t> scalarSlots(instructions.size());
+    YkRecipePlanEvaluationInputs inputs{};
+    inputs.instructions = reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data());
+    inputs.instructionCount = static_cast<std::uint32_t>(instructions.size());
+    inputs.layerName = entry.planLayerName.c_str(); inputs.elementName = entry.planElementName.c_str();
+    inputs.layerOp = entry.planLayerOp; inputs.blendRadius = entry.planBlendRadius;
+    inputs.evaluate = &EvaluateRecipePlanSurface; inputs.user = &evaluator;
+    inputs.boundsMin[0] = entry.boundCenter.x - entry.boundRadius;
+    inputs.boundsMin[1] = entry.boundCenter.y - entry.boundRadius;
+    inputs.boundsMin[2] = entry.boundCenter.z - entry.boundRadius;
+    inputs.boundsMax[0] = entry.boundCenter.x + entry.boundRadius;
+    inputs.boundsMax[1] = entry.boundCenter.y + entry.boundRadius;
+    inputs.boundsMax[2] = entry.boundCenter.z + entry.boundRadius;
+    inputs.pathRows = entry.pathInstances.empty() ? nullptr : entry.pathInstances.data();
+    inputs.pathRowCount = static_cast<std::uint32_t>(entry.pathInstances.size());
+    inputs.pathRowStride = sizeof(Yeroket::Sdf::Kernels::PathInstance);
+    inputs.scalarSlots = scalarSlots.data(); inputs.scalarSlotCount = static_cast<std::uint32_t>(scalarSlots.size());
+    YkRecipePlanDiagnostic evaluationDiagnostic{};
+    const auto evaluationStatus = services.plan.evaluateStale(
+        steps.data(), static_cast<std::uint32_t>(steps.size()), sets.data(), static_cast<std::uint32_t>(sets.size()),
+        &inputs, memories.data(), static_cast<std::uint32_t>(memories.size()), caches.data(),
+        static_cast<std::uint32_t>(caches.size()), results.data(), static_cast<std::uint32_t>(results.size()),
+        &evaluationDiagnostic);
+    if (evaluationStatus != YK_RECIPE_PLAN_OK) {
+        output.diagnostic = evaluationDiagnostic.message[0] == '\0' ? "recipe plan surface evaluation failed" : evaluationDiagnostic.message;
+        services.cpu.release(surfaceProgram);
+        return output;
+    }
+    if (memories[0].liveCount == 0u) {
+        output.diagnostic = "recipe plan surface evaluation produced no points within the derived bounds";
+        services.cpu.release(surfaceProgram);
+        return output;
+    }
+
+    std::vector<YkRecipePlanTapeInstruction> lowered(set.maximumTapeInstructionCount);
+    std::uint32_t loweredCount = 0u;
+    YkRecipePlanExpansionInfo expansion{};
+    YkRecipePlanDiagnostic loweringDiagnostic{};
+    const auto loweringStatus = services.plan.lowerTapeFromMemory(
+        reinterpret_cast<const YkRecipePlanInstruction*>(instructions.data()),
+        static_cast<std::uint32_t>(instructions.size()), entry.planLayerName.c_str(), entry.planElementName.c_str(),
+        entry.planLayerOp, entry.planBlendRadius, memories.data(), &set, lowered.data(),
+        static_cast<std::uint32_t>(lowered.size()), &loweredCount, &output.valueCount, &output.positionCount,
+        &expansion, &loweringDiagnostic);
+    services.cpu.release(surfaceProgram);
+    if (loweringStatus != YK_RECIPE_PLAN_OK || loweredCount > lowered.size()) {
+        output.diagnostic = loweringDiagnostic.message[0] == '\0' ? "generated recipe plan tape lowering failed" : loweringDiagnostic.message;
+        output.diagnostic += " (expanded points=" + std::to_string(expansion.pointCount) +
+            ", records=" + std::to_string(expansion.recordCount) + ")";
+        return output;
+    }
+    static_assert(sizeof(YkRecipePlanTapeInstruction) == sizeof(YkRecipeGpuTapeInstruction));
+    output.instructions.resize(loweredCount);
+    if (loweredCount != 0u)
+        std::memcpy(output.instructions.data(), lowered.data(), loweredCount * sizeof(lowered[0]));
+    output.status = YK_RECIPE_GPU_OK;
     return output;
 }
 

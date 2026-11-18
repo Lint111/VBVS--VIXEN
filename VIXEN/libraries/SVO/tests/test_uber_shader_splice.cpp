@@ -254,6 +254,55 @@ TEST(UberShaderSplice, MaterialRecipeCarriesTapeAndCompiles) {
     }
 }
 
+TEST(UberShaderSplice, PlanAwareTapeIsConsumedByTheMaterialVariant) {
+    const std::string raw = ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH);
+    ASSERT_FALSE(raw.empty());
+
+    RecipeRegistry registry;
+    RecipeRegistry::RecipeEntry entry{};
+    entry.bytecode = {sphere({0.f, 0.f, 0.f}, 2.f)};
+    SdfInstruction sample{};
+    sample.opCode = static_cast<std::uint8_t>(SdfOpCode::SampleSurface);
+    sample.data[2] = 2.0f;
+    sample.data[3] = 1.0f;
+    sample.data[5] = 2.0f;
+    SdfInstruction element{};
+    element.opCode = static_cast<std::uint8_t>(SdfOpCode::Cylinder);
+    element.data[0] = 0.5f;
+    element.data[1] = 1.0f;
+    SdfInstruction instance{};
+    instance.opCode = static_cast<std::uint8_t>(SdfOpCode::Instance);
+    instance.data[2] = 1.0f;
+    instance.data[3] = 1.0f;
+    instance.data[4] = 1.0f;
+    entry.planInstructions = {sample, element, instance};
+    entry.planLayerName = "rivets";
+    entry.planElementName = "rivet";
+    entry.planLayerOp = 0u;
+    entry.planContextAvailable = true;
+    entry.boundCenter = glm::vec3(0.0f);
+    entry.boundRadius = 2.0f;
+    ASSERT_EQ(registry.Register(3771822081u, entry), RecipeRegistry::RegisterResult::Ok);
+
+    std::vector<YkRecipeGpuTapeInstruction> tape;
+    const std::string spliced = SpliceProceduralRecipesIntoSource(
+        raw, registry, nullptr, nullptr, &tape);
+    ASSERT_GT(tape.size(), entry.bytecode.size());
+    EXPECT_NE(spliced.find("#include \"recipe/RecipeTapeEval.g.glsl\""), std::string::npos);
+    EXPECT_NE(spliced.find("EvalRecipeTape("), std::string::npos);
+    EXPECT_NE(spliced.find("SdfCore_Union(baseDistance, planDistance)"), std::string::npos);
+    EXPECT_EQ(spliced.find("RecipeTapePositionStackBuffer"), std::string::npos);
+
+    const auto result = CompileSource(spliced);
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    ASSERT_TRUE(result.bundle && result.bundle->reflectionData);
+    bool hasRecipeTape = false;
+    for (const auto& [set, list] : result.bundle->reflectionData->descriptorSets)
+        for (const auto& binding : list)
+            if (binding.name == "RecipeTapeBuffer") hasRecipeTape = true;
+    EXPECT_TRUE(hasRecipeTape);
+}
+
 TEST(UberShaderSplice, MaterialOutputSemanticSelectsMaterialVariant) {
     RecipeRegistry::RecipeEntry entry{};
     entry.bytecode = {sphere({0.f, 0.f, 0.f}, 1.0f),

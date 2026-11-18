@@ -1801,6 +1801,29 @@ TEST(EditorDocumentModelVdc1, UnresolvedReferencesAreLocatedAndCanBeSkippedForPr
     EXPECT_NE(diagnostic.message.find(recipeId), std::string::npos);
 }
 
+TEST(EditorDocumentModelPlan, RivetDocumentPreservesSampleAndElementForGeneratedLowering) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_RIVET_PLAN_PATH, diagnostic)) << diagnostic.message;
+
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(entry, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(entry.planContextAvailable);
+    EXPECT_EQ(entry.planLayerName, "rivets");
+    EXPECT_EQ(entry.planElementName, "rivet");
+    EXPECT_EQ(entry.planLayerOp, 1u);
+    ASSERT_EQ(entry.bytecode.size(), 1u);
+    EXPECT_EQ(entry.bytecode.front().opCode, static_cast<uint8_t>(SdfOpCode::RoundedBox));
+
+    ASSERT_EQ(entry.planInstructions.size(), 3u);
+    EXPECT_EQ(entry.planInstructions[0].opCode, static_cast<uint8_t>(SdfOpCode::SampleSurface));
+    EXPECT_EQ(entry.planInstructions[1].opCode, static_cast<uint8_t>(SdfOpCode::Cylinder));
+    EXPECT_EQ(entry.planInstructions[2].opCode, static_cast<uint8_t>(SdfOpCode::Instance));
+    EXPECT_FLOAT_EQ(entry.planInstructions[2].data[2], 1.0f);
+    EXPECT_FLOAT_EQ(entry.planInstructions[2].data[3], 1.0f);
+}
+
 TEST(EditorDocumentModelLayerPorts, LegacyBytesStayStableUntilAFeatureIsUsed) {
     const auto original = ReadFile(VXD_GOLDEN_PATH);
     ASSERT_FALSE(original.empty());

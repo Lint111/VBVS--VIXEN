@@ -274,6 +274,7 @@ private:
     Vixen::Editor::DocumentBakeSnapshot lastBakeSnapshot_{};
     std::array<float, 6> lastPreviewParameterValues_{};
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralProgram_;
+    std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralPlanProgram_;
     uint32_t lastProceduralMaterialDefault_ = 0;
     bool proceduralPreviewRegistered_ = false;
     struct MaterialRow {

@@ -776,7 +776,9 @@ void VulkanGraphApplication::RegisterRecipeContent(
         CashSystem::RecipeContentCacheCreateInfo
     >(cacherType);
     if (recipeCacher) {
-        recipeCacher->RegisterRecipe(recipeId, entry.bytecode, entry.pathInstances);
+        std::vector<Vixen::SVO::Recipe::SdfInstruction> contentProgram = entry.bytecode;
+        contentProgram.insert(contentProgram.end(), entry.planInstructions.begin(), entry.planInstructions.end());
+        recipeCacher->RegisterRecipe(recipeId, contentProgram, entry.pathInstances);
     } else if (mainLogger) {
         mainLogger->Warning("[VulkanGraphApplication::RegisterRecipeContent] recipeId=" +
                             std::to_string(recipeId) + " failed to get RecipeContentCacher — cache not populated");
@@ -929,16 +931,25 @@ void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
     for (const uint32_t recipeId : proceduralRecipes_.Ids()) {
         const auto* entry = proceduralRecipes_.Get(recipeId);
         if (!entry) continue;
-        const auto lowered = Vixen::SVO::Recipe::RecipeGpuTape(entry->bytecode);
-        if (lowered.status != YK_RECIPE_GPU_OK || lowered.instructions.size() != entry->bytecode.size()) {
-            if (mainLogger) {
-                mainLogger->Error("[VulkanGraphApplication::RefreshProceduralRecipeOperands] recipe " +
-                    std::to_string(recipeId) + " refused: " +
-                    (lowered.diagnostic.empty() ? "GPU tape lowering failed" : lowered.diagnostic));
+        auto appendTape = [&](const Vixen::SVO::Recipe::RecipeGpuTapeResult& lowered,
+                              const char* stage) {
+            if (lowered.status != YK_RECIPE_GPU_OK || lowered.instructions.empty()) {
+                if (mainLogger) {
+                    mainLogger->Error("[VulkanGraphApplication::RefreshProceduralRecipeOperands] recipe " +
+                        std::to_string(recipeId) + " " + stage + " refused: " +
+                        (lowered.diagnostic.empty() ? "GPU tape lowering failed" : lowered.diagnostic));
+                }
+                return false;
             }
+            tape.insert(tape.end(), lowered.instructions.begin(), lowered.instructions.end());
+            return true;
+        };
+        if (!appendTape(Vixen::SVO::Recipe::RecipeGpuTape(
+                std::span<const Vixen::SVO::Recipe::SdfInstruction>(entry->bytecode)), "field tape"))
             return;
-        }
-        tape.insert(tape.end(), lowered.instructions.begin(), lowered.instructions.end());
+        if (entry->planContextAvailable && !appendTape(
+                Vixen::SVO::Recipe::RecipeGpuTape(*entry), "plan tape"))
+            return;
     }
     bodyScene->SetRecipeTape(std::move(tape));
 }

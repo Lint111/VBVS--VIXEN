@@ -2669,11 +2669,92 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
     };
 
     std::vector<SdfInstruction> instructions;
+    std::vector<uint32_t> instructionLayers;
+    uint32_t planConsumerLayer = std::numeric_limits<uint32_t>::max();
+    uint32_t planElementLayer = std::numeric_limits<uint32_t>::max();
+    uint32_t planSampleLayer = std::numeric_limits<uint32_t>::max();
+    std::vector<SdfInstruction> planInstructions;
+    for (uint32_t layerIndex = 0u; layerIndex < LayerCount(); ++layerIndex) {
+        if (enabledOverride[layerIndex] == 0u) continue;
+        const auto& layer = view_.layers[layerIndex];
+        for (uint32_t instructionIndex = 0u; instructionIndex < layer.header->instructionCount; ++instructionIndex) {
+            const auto opcode = static_cast<SdfOpCode>(layer.instructions[instructionIndex].opCode);
+            if (layer.header->op == 4u && opcode == SdfOpCode::SampleSurface) {
+                if (planSampleLayer != std::numeric_limits<uint32_t>::max()) {
+                    diagnostic = {DocumentDiagnosticCode::FlattenError,
+                                  "multiple SampleSurface sources cannot be lowered into one recipe plan"};
+                    return false;
+                }
+                planSampleLayer = layerIndex;
+            }
+            if (layer.header->op != 4u && opcode == SdfOpCode::Instance) {
+                if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
+                    diagnostic = {DocumentDiagnosticCode::FlattenError,
+                                  "multiple Instance consumers cannot be lowered into one recipe plan"};
+                    return false;
+                }
+                planConsumerLayer = layerIndex;
+            }
+        }
+    }
+    if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
+        const auto& consumer = view_.layers[planConsumerLayer];
+        if (consumer.header->instructionCount != 1u ||
+            static_cast<SdfOpCode>(consumer.instructions[0].opCode) != SdfOpCode::Instance) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "an Instance consumer must be the only instruction on its layer"};
+            return false;
+        }
+        if (planSampleLayer == std::numeric_limits<uint32_t>::max()) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "an Instance consumer needs an enabled Provide layer with SampleSurface"};
+            return false;
+        }
+        const float rawElementLayerId = consumer.instructions[0].data[2];
+        if (!std::isfinite(rawElementLayerId) || rawElementLayerId <= 0.0f ||
+            std::floor(rawElementLayerId) != rawElementLayerId ||
+            rawElementLayerId >= static_cast<float>(std::numeric_limits<uint32_t>::max()) ||
+            !LayerIndexForId(static_cast<uint32_t>(rawElementLayerId), planElementLayer) ||
+            enabledOverride[planElementLayer] == 0u || view_.layers[planElementLayer].header->op != 4u) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "Instance must reference an enabled Provide element layer by stable layer id"};
+            return false;
+        }
+        std::vector<SdfInstruction> sampleProgram;
+        std::vector<uint32_t> samplePath;
+        if (!expandLayer(planSampleLayer, sampleProgram, samplePath)) return false;
+        const auto sample = std::find_if(sampleProgram.begin(), sampleProgram.end(), [&](const auto& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
+        });
+        if (sample == sampleProgram.end() || std::count_if(sampleProgram.begin(), sampleProgram.end(), [&](const auto& instruction) {
+                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
+            }) != 1) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "the selected Provide plan source must contain exactly one SampleSurface"};
+            return false;
+        }
+        std::vector<SdfInstruction> elementProgram;
+        std::vector<uint32_t> elementPath;
+        if (!expandLayer(planElementLayer, elementProgram, elementPath)) return false;
+        if (elementProgram.empty()) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "Instance element Provide layer has no field instructions"};
+            return false;
+        }
+        planInstructions.push_back(*sample);
+        const uint32_t elementOffset = static_cast<uint32_t>(planInstructions.size());
+        planInstructions.insert(planInstructions.end(), elementProgram.begin(), elementProgram.end());
+        SdfInstruction instance = consumer.instructions[0];
+        instance.data[2] = static_cast<float>(elementOffset);
+        instance.data[3] = static_cast<float>(elementProgram.size());
+        planInstructions.push_back(instance);
+    }
     int sp = 0;
     int psp = 0;
     bool haveBase = false;
     for (uint32_t layerIndex = 0; layerIndex < LayerCount(); ++layerIndex) {
         if (enabledOverride[layerIndex] == 0) continue;
+        if (layerIndex == planConsumerLayer) continue;
         const auto& layer = view_.layers[layerIndex];
         if (layer.header->op == 4u) continue;  // Provide is a readable source, never a spine term.
         const uint32_t count = layer.header->instructionCount;
@@ -2732,6 +2813,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         }
         if (!haveBase) {
             instructions.insert(instructions.end(), layerProgram.begin(), layerProgram.end());
+            instructionLayers.insert(instructionLayers.end(), layerProgram.size(), layerIndex);
             haveBase = true;
             continue;
         }
@@ -2746,6 +2828,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
             return false;
         }
         instructions.insert(instructions.end(), layerProgram.begin(), layerProgram.end());
+        instructionLayers.insert(instructionLayers.end(), layerProgram.size(), layerIndex);
         SdfInstruction combine{};
         combine.opCode = static_cast<uint8_t>(combineOpcode);
         combine.inputMask = 3;
@@ -2756,6 +2839,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
             return false;
         }
         instructions.push_back(combine);
+        instructionLayers.push_back(layerIndex);
     }
     if (!haveBase) {
         diagnostic = {DocumentDiagnosticCode::FlattenError,
@@ -2765,6 +2849,18 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
 
     outEntry = Vixen::SVO::RecipeRegistry::RecipeEntry{};
     outEntry.bytecode = std::move(instructions);
+    if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
+        outEntry.planInstructions = std::move(planInstructions);
+        outEntry.planLayerName = LayerName(planConsumerLayer);
+        if (outEntry.planLayerName.empty())
+            outEntry.planLayerName = "layer-" + std::to_string(LayerId(planConsumerLayer));
+        outEntry.planElementName = LayerName(planElementLayer);
+        if (outEntry.planElementName.empty())
+            outEntry.planElementName = "element-" + std::to_string(LayerId(planElementLayer));
+        outEntry.planLayerOp = view_.layers[planConsumerLayer].header->op;
+        outEntry.planBlendRadius = view_.layers[planConsumerLayer].header->blendRadius;
+        outEntry.planContextAvailable = !outEntry.planInstructions.empty();
+    }
     outEntry.parameterValues.assign(snapshot.parameterValues.begin(),
                                     snapshot.parameterValues.end());
     outEntry.defaultMaterialId = documentDefaultMaterial;

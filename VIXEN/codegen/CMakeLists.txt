@@ -223,7 +223,7 @@ endif()
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
-set(_vixen_tracked_yeroket_kernel_sha "f71d09ef9994b510020164e339cec3b918791e33")
+set(_vixen_tracked_yeroket_kernel_sha "5aa54e345fd920fb39f6de7e4329e849d2cb6dbd")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -915,7 +915,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         set(_yk_dll_run "${_yk_dll}")
     endif()
 
-    # R841: one pinned-kernel job emits the three native recipe services and their private
+    # R841: one pinned-kernel job emits the native recipe services and their private
     # support face. The public ABI is deliberately limited to these fixed headers; the
     # generated implementation stays in the build tree behind the provider targets below.
     set(_recipe_services_dir "${CMAKE_CURRENT_BINARY_DIR}/recipe-services")
@@ -938,11 +938,15 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         "${_recipe_services_dir}/RecipeGpuServiceHlslDispatch.g.inc"
         "${_recipe_services_dir}/RecipeGpuServiceModules.g.hpp"
         "${_recipe_services_dir}/RecipeLowering.impl.g.hpp"
+        "${_recipe_services_dir}/RecipePlanService.g.cpp"
+        "${_recipe_services_dir}/RecipePlanService.impl.g.hpp"
+        "${_recipe_services_dir}/RecipePlanService.manifest.json"
         "${_recipe_services_dir}/RecipeScalarDispatch.g.inc"
         "${_recipe_services_dir}/SdfCoreKernels.g.hpp"
         "${_recipe_services_dir}/SdfOpCodes.g.h"
         "${_recipe_services_dir}/YkRecipeAnalysis.h"
         "${_recipe_services_dir}/YkRecipeGpuLowering.h"
+        "${_recipe_services_dir}/YkRecipePlan.h"
         "${_recipe_services_dir}/YkRecipeRuntime.h")
     set(_recipe_services_args
         "${_yk_dll_run}" --recipe-services
@@ -983,7 +987,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     add_library(recipe_cpu_service STATIC "${_recipe_services_dir}/RecipeCpuService.g.cpp")
     add_library(recipe_gpu_service STATIC "${_recipe_services_dir}/RecipeGpuService.g.cpp")
     add_library(recipe_analysis_service STATIC "${_recipe_services_dir}/RecipeAnalysisService.g.cpp")
-    foreach(_recipe_service IN ITEMS recipe_cpu_service recipe_gpu_service recipe_analysis_service)
+    add_library(recipe_plan_service STATIC "${_recipe_services_dir}/RecipePlanService.g.cpp")
+    foreach(_recipe_service IN ITEMS recipe_cpu_service recipe_gpu_service recipe_analysis_service recipe_plan_service)
         add_dependencies(${_recipe_service} recipe_services_codegen)
         target_compile_features(${_recipe_service} PRIVATE cxx_std_23)
         target_include_directories(${_recipe_service} PUBLIC "${_recipe_services_dir}")
@@ -998,7 +1003,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     endforeach()
     if(TARGET SVO)
         target_include_directories(SVO PUBLIC "${_recipe_services_dir}")
-        target_link_libraries(SVO PUBLIC recipe_cpu_service recipe_gpu_service recipe_analysis_service)
+        target_link_libraries(SVO PUBLIC recipe_cpu_service recipe_gpu_service recipe_analysis_service recipe_plan_service)
         add_dependencies(SVO recipe_services_codegen)
     endif()
 

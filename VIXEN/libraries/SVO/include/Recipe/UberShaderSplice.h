@@ -15,6 +15,7 @@ namespace Vixen::SVO::Recipe {
 // a compact slot such as MaterialId's 8 is not itself a material-carry request.
 inline bool RecipeRequiresMaterialVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
     if (!entry) return false;
+    if (entry->planContextAvailable) return true;
     if (entry->defaultMaterialId != 0u) return true;
     const auto materialSidecarChannel = static_cast<float>(
         RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID));
@@ -112,26 +113,64 @@ inline std::string SpliceProceduralRecipesIntoSource(
         return RecipeRequiresMaterialVariant(registry.Get(id));
     });
     std::vector<uint32_t> tapeBases;
+    std::vector<uint32_t> planTapeBases;
+    std::vector<uint32_t> planTapeCounts;
     tapeBases.reserve(ids.size());
+    planTapeBases.reserve(ids.size());
+    planTapeCounts.reserve(ids.size());
     uint32_t tapeOffset = 0u;
+    uint32_t maxTapeValueCount = 1u;
+    uint32_t maxTapePositionCount = 0u;
+    bool hasPlanTape = false;
     for (uint32_t id : ids) {
         const auto* entry = registry.Get(id);
         tapeBases.push_back(tapeOffset);
+        planTapeBases.push_back(0u);
+        planTapeCounts.push_back(0u);
         if (!materialVariant || !entry) continue;
-        const auto tape = RecipeGpuTape(entry->bytecode);
-        if (tape.status != YK_RECIPE_GPU_OK || tape.instructions.size() != entry->bytecode.size()) {
+        const auto tape = RecipeGpuTape(std::span<const SdfInstruction>(entry->bytecode));
+        if (tape.status != YK_RECIPE_GPU_OK || tape.instructions.empty()) {
             throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
-                " tape lowering refused (" + (tape.diagnostic.empty() ? "no diagnostic" : tape.diagnostic) + ")");
+                " field tape lowering refused (" + (tape.diagnostic.empty() ? "no diagnostic" : tape.diagnostic) + ")");
         }
+        maxTapeValueCount = std::max(maxTapeValueCount, tape.valueCount);
+        maxTapePositionCount = std::max(maxTapePositionCount, tape.positionCount);
         if (outConcatenatedRecipeTape) {
             outConcatenatedRecipeTape->insert(outConcatenatedRecipeTape->end(),
                 tape.instructions.begin(), tape.instructions.end());
         }
         tapeOffset += static_cast<uint32_t>(tape.instructions.size());
+        if (entry->planContextAvailable) {
+            const auto planTape = RecipeGpuTape(*entry);
+            if (planTape.status != YK_RECIPE_GPU_OK || planTape.instructions.empty()) {
+                throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
+                    " plan tape lowering refused (" +
+                    (planTape.diagnostic.empty() ? "no diagnostic" : planTape.diagnostic) + ")");
+            }
+            planTapeBases.back() = tapeOffset;
+            planTapeCounts.back() = static_cast<uint32_t>(planTape.instructions.size());
+            maxTapeValueCount = std::max(maxTapeValueCount, planTape.valueCount);
+            maxTapePositionCount = std::max(maxTapePositionCount, planTape.positionCount);
+            hasPlanTape = true;
+            if (outConcatenatedRecipeTape) {
+                outConcatenatedRecipeTape->insert(outConcatenatedRecipeTape->end(),
+                    planTape.instructions.begin(), planTape.instructions.end());
+            }
+            tapeOffset += static_cast<uint32_t>(planTape.instructions.size());
+        }
     }
 
     std::ostringstream out;
     out << "\n#define VIXEN_UBER_RECIPE_SPLICED 1\n";
+    if (hasPlanTape) {
+        out << "#define RECIPE_TAPE_VALUE_COUNT " << maxTapeValueCount << "\n"
+            << "#define RECIPE_TAPE_POSITION_COUNT " << maxTapePositionCount << "\n"
+            << "#define RECIPE_TAPE_SHARED_CHUNK 0\n"
+            << "#include \"recipe/RecipeTapeEval.g.glsl\"\n"
+            << "#undef RECIPE_TAPE_VALUE_COUNT\n"
+            << "#undef RECIPE_TAPE_POSITION_COUNT\n"
+            << "#undef RECIPE_TAPE_SHARED_CHUNK\n";
+    }
 
     // Recipe-Diversity-Stress-Scene Inc6 M2: a recipe containing DeclarePosition (M1's
     // spatial-contract opcode) MUST be emitted with emitDeclaredPositionOutParam=true —
@@ -197,8 +236,36 @@ inline std::string SpliceProceduralRecipesIntoSource(
         const RecipeRegistry::RecipeEntry* entry = registry.Get(id);
         if (!entry) continue;
         const auto idIt = std::find(ids.begin(), ids.end(), id);
-        const uint32_t tapeBase = tapeBases[static_cast<std::size_t>(idIt - ids.begin())];
-        out << "    case " << id << "u: return sdfRecipe_" << id << "(p, params";
+        const std::size_t index = static_cast<std::size_t>(idIt - ids.begin());
+        const uint32_t tapeBase = tapeBases[index];
+        out << "    case " << id << "u: ";
+        if (entry->planContextAvailable) {
+            if (planTapeCounts[index] == 0u) {
+                throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
+                    " has plan provenance but no lowered plan tape");
+            }
+            out << "{ float baseDistance = sdfRecipe_" << id << "(p, params";
+            if (materialVariant) out << ", " << tapeBase << "u";
+            if (usesDeclarePosition(entry)) out << ", unusedDeclaredPos";
+            if (materialVariant) out << ", materialId";
+            out << "); float planDistance = 0.0; uint planClauses = 0u; "
+                << "if (!EvalRecipeTape(" << planTapeBases[index] << "u, " << planTapeCounts[index]
+                << "u, p, params, planDistance, unusedDeclaredPos, planClauses)) return baseDistance; "
+                << "return ";
+            switch (entry->planLayerOp) {
+                case 0u: out << "SdfCore_Union(baseDistance, planDistance)"; break;
+                case 1u: out << "SdfCore_SmoothUnion(baseDistance, planDistance, "
+                             << f(entry->planBlendRadius) << ")"; break;
+                case 2u: out << "SdfCore_Subtract(baseDistance, planDistance)"; break;
+                case 3u: out << "SdfCore_Intersect(baseDistance, planDistance)"; break;
+                default:
+                    throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
+                        " has unsupported plan layer operation " + std::to_string(entry->planLayerOp));
+            }
+            out << "; }\n";
+            continue;
+        }
+        out << "return sdfRecipe_" << id << "(p, params";
         if (materialVariant) out << ", " << tapeBase << "u";
         if (usesDeclarePosition(entry)) {
             out << ", unusedDeclaredPos";

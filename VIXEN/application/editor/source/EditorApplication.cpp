@@ -2474,6 +2474,7 @@ void EditorApplication::BuildRenderGraph() {
             if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
                 proceduralPreviewRegistered_ = true;
                 lastProceduralProgram_ = entry.bytecode;
+                lastProceduralPlanProgram_ = entry.planInstructions;
                 lastProceduralMaterialDefault_ = entry.defaultMaterialId;
             } else {
                 ReportEditorError("RegisterProceduralRecipe failed (code " +
@@ -2711,14 +2712,17 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         }
         proceduralPreviewRegistered_ = true;
         lastProceduralProgram_ = entry.bytecode;
+        lastProceduralPlanProgram_ = entry.planInstructions;
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
         TraceEditorLatency("shader_request", "begin", updateTick_);
         RecompileProceduralShader();
         TraceEditorLatency("shader_request", "end", updateTick_);
     } else if (!SameProgram(entry.bytecode, lastProceduralProgram_) ||
+               !SameProgram(entry.planInstructions, lastProceduralPlanProgram_) ||
                entry.defaultMaterialId != lastProceduralMaterialDefault_) {
         const bool defaultMaterialChanged = entry.defaultMaterialId != lastProceduralMaterialDefault_;
         const bool tapeOnlyMaterialEdit = !defaultMaterialChanged &&
+            SameProgram(entry.planInstructions, lastProceduralPlanProgram_) &&
             SameProceduralShaderProgram(entry.bytecode, lastProceduralProgram_);
         const auto result = ReplaceProceduralRecipe(kEditorProceduralRecipeId, entry);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
@@ -2727,6 +2731,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
             return false;
         }
         lastProceduralProgram_ = entry.bytecode;
+        lastProceduralPlanProgram_ = entry.planInstructions;
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
         if (tapeOnlyMaterialEdit) {
             RefreshProceduralRecipeOperands();
