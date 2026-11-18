@@ -195,7 +195,7 @@ def run_session(args: argparse.Namespace, width: int, height: int, corners_only:
     descriptor = args.descriptor or (Path(tempfile.mkdtemp(prefix="vixen-editor-lookdev-")) / "session.json"); descriptor.unlink(missing_ok=True)
     environment = os.environ.copy()
     environment.pop("WAYLAND_DISPLAY", None)
-    environment.update({"DISPLAY": ":0", "VIXEN_APPFLOW_DESCRIPTOR": os.environ.get("VIXEN_APPFLOW_DESCRIPTOR_NATIVE", str(descriptor)), "WSLENV": f"{os.environ.get('WSLENV', '')}:VIXEN_APPFLOW_DESCRIPTOR", "VIXEN_WINDOW_WIDTH": str(width), "VIXEN_WINDOW_HEIGHT": str(height),
+    environment.update({"DISPLAY": ":0", "VIXEN_APPFLOW_DESCRIPTOR": os.environ.get("VIXEN_APPFLOW_DESCRIPTOR_NATIVE", str(descriptor)), "WSLENV": f"{os.environ.get('WSLENV', '')}:VIXEN_APPFLOW_DESCRIPTOR:VIXEN_WINDOW_WIDTH:VIXEN_WINDOW_HEIGHT:VIXEN_HDR_EXPOSURE_DT:VIXEN_HDR_EXPOSURE_SPEED_UP:VIXEN_HDR_EXPOSURE_SPEED_DOWN:VIXEN_HDR_EXPOSURE_FIXED:VIXEN_ANTI_ALIASING:VIXEN_EDITOR_DETERMINISTIC_LOOKDEV:VIXEN_EXIT_AFTER_FRAMES", "VIXEN_WINDOW_WIDTH": str(width), "VIXEN_WINDOW_HEIGHT": str(height),
                         "VIXEN_HDR_EXPOSURE_DT": "0.5", "VIXEN_HDR_EXPOSURE_SPEED_UP": "100", "VIXEN_HDR_EXPOSURE_SPEED_DOWN": "100", "VIXEN_HDR_EXPOSURE_FIXED": "1",
                         "VIXEN_ANTI_ALIASING": "none", "VIXEN_EDITOR_DETERMINISTIC_LOOKDEV": "1", "VIXEN_EXIT_AFTER_FRAMES": "10000000"})
     log_path = out / "editor.log"
