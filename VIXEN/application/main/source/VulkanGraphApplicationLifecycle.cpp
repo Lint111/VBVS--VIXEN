@@ -24,6 +24,7 @@
 #include <fstream>
 #include <map>
 #include <set>
+#include <thread>
 
 VulkanGraphApplication::UpdateEnvironmentFlags VulkanGraphApplication::ReadUpdateEnvironmentFlags() {
     UpdateEnvironmentFlags flags;
@@ -249,6 +250,7 @@ void VulkanGraphApplication::CreateEngineContext() {
 
 void VulkanGraphApplication::Prepare() {
     upscalerInitializationFailures_.clear();
+    zeroExtentSurfaceRetries_ = 0;
     PrepareWithUpscalerFallback();
 }
 
@@ -384,6 +386,22 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
         const std::string_view failure(e.what());
         if (presentationTarget_ == PresentationTarget::Window &&
             failure.find("Surface reported zero extent") != std::string_view::npos) {
+            if (zeroExtentSurfaceRetries_ < 3) {
+                ++zeroExtentSurfaceRetries_;
+                if (mainLogger) {
+                    mainLogger->Warning(
+                        "[VulkanGraphApplication::Prepare] window surface is not ready; "
+                        "pumping events before retry " + std::to_string(zeroExtentSurfaceRetries_) + "/3");
+                }
+                for (int pump = 0; pump < 3; ++pump) {
+                    glfwPollEvents();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                }
+                ResetEngineContextForRetry();
+                PrepareWithUpscalerFallback();
+                return;
+            }
+            zeroExtentSurfaceRetries_ = 0;
             if (mainLogger) {
                 mainLogger->Warning(
                     "[VulkanGraphApplication::Prepare] presentable surface unavailable; "

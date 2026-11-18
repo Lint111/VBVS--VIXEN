@@ -454,6 +454,7 @@ private:
     int width, height;                               // Window dimensions
     UpdateEnvironmentFlags updateEnvironmentFlags_{}; // Update() demo gates, captured at startup
     PresentationTarget presentationTarget_ = PresentationTarget::Window;
+    uint32_t zeroExtentSurfaceRetries_ = 0;
     RenderPathConfig renderPathConfig_{};
 
     // ====== Shutdown Management ======
