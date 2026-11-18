@@ -1363,7 +1363,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             COMMAND ${_CODEGEN_RUNNER} ${_gpu_systems_args} --check
             COMMENT "[codegen] golden check: GPU system manifest, shaders and schedule match their systems"
             VERBATIM)
-        add_dependencies(gpu_systems_check frame_targets_schema_check frame_targets_ref_check)
+        add_dependencies(gpu_systems_check frame_targets_schema_check frame_targets_ref_check
+            frame_targets_schema_type_manifest_check)
         add_custom_target(gpu_systems_regen
             COMMAND ${_CODEGEN_RUNNER} ${_gpu_systems_args}
             COMMENT "[codegen] regenerate GPU system manifest, shaders and schedule"
