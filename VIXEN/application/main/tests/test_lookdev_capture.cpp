@@ -15,6 +15,7 @@
 #include "Nodes/SceneRadianceNode.h"
 #include "Nodes/PickIdTargetNode.h"
 #include "Nodes/VoxelSelectionProviderNode.h"
+#include "Nodes/UIRenderNode.h"
 #include "Data/Nodes/SceneRadianceNodeConfig.h"
 #include <glm/gtc/packing.hpp>
 #include "Debug/RenderTargetReadback.h"
@@ -1795,6 +1796,11 @@ public:
         }
 
         VulkanGraphApplication::BuildRenderGraph();
+        // R889 removes diagnostic getenv reads from Release product objects. Preserve the test's
+        // HUD-free capture contract through an explicit test-only node seam instead.
+        if (std::getenv("VIXEN_HUD_SUPPRESS") != nullptr) {
+            if (auto* ui = GetUiRenderNode()) ui->SetHudSuppressedForCapture(true);
+        }
         auto* graph = GetRenderGraph();
         camera_ = graph ? dynamic_cast<Vixen::RenderGraph::CameraNode*>(
             graph->GetInstanceByName("raymarch_camera")) : nullptr;
