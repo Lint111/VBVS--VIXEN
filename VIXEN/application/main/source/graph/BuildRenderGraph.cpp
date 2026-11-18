@@ -5310,6 +5310,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const SchemaIdentity resolvedRadiance{"frame_targets", "ResolvedRadiance"};
     const SchemaIdentity outputImage{"frame_targets", "OutputImage"};
     const SchemaIdentity presentationMode{"frame_targets", "PresentationMode"};
+    const SchemaIdentity frameTargets{"frame_targets", "*"};
     const SchemaIdentity exposureMeter{"Vixen.Codegen.Gpu.ExposureMeterState", "*"};
     SchemaResourceRegistry frameResources;
     // The exposure meter reads the resolved radiance: the scene radiance itself with `none`, the
@@ -5352,6 +5353,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
         frameResources.Provide({"Vixen.Gpu.LightingConfig", "*"}, lightingConfigNode,
                                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER, kSceneRoles);
         frameResources.Provide(presentationMode, lightingConfigNode,
+                               LightingConfigNodeConfig::PRESENTATION_MODE, SlotRole::Execute);
+        // FrameTargets is a singleton schema row. Generated GPU systems lower it to a push
+        // constant; the renderer owns its scalar value through LightingConfigNode.
+        frameResources.Provide(frameTargets, lightingConfigNode,
                                LightingConfigNodeConfig::PRESENTATION_MODE, SlotRole::Execute);
     }
     generatedSystems_.Allocate(renderGraph, batch, lightingCommon, frameResources);
