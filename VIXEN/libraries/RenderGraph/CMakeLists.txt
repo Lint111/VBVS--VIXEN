@@ -165,6 +165,8 @@ set(RENDERGRAPH_DATA_CORE_SOURCES
 )
 
 set(RENDERGRAPH_CORE_SOURCES
+    src/Settings/RenderSettings.cpp      # R859: active render settings (generated store + loader)
+    src/Generated/RenderSettings.g.cpp   # R859: generated settings store (--settings-config)
     src/Core/BoundedQueueIdle.cpp
     # Note: Memory/Lifetime sources moved to ResourceManagement library
     # Note: ConnectionRule.cpp split into Connection/ folder
@@ -721,6 +723,8 @@ endforeach()
 
 # Core: graph-engine deps only. No glfw/rmlui/freetype — verified that no Core,
 # Connection, Data, Debug or Selection TU includes those; they are Nodes-only.
+# The generated settings store includes its own header by bare name.
+target_include_directories(RenderGraphCore PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include/Generated)
 target_link_libraries(RenderGraphCore
     PUBLIC
         Core::Core  # Common headers (Headers.h / VixenHash.h / MeshData.h) — AR#3/#4
@@ -734,6 +738,7 @@ target_link_libraries(RenderGraphCore
         SVO                    # Laine-Karras ESVO octrees
         KernelDispatch         # Shared Tier-A DAG/executor for RenderGraph-lowered CPU work
         magic_enum::magic_enum
+        vixen_kernel_native_headers  # <yeroket/settings_*.h> of the pinned kernel (defined in codegen/)
 )
 
 # Nodes: depends on Core + the windowing deps the concrete nodes pull in. RmlUi/freetype/stb

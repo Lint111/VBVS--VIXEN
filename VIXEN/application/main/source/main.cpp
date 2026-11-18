@@ -1,6 +1,8 @@
 #include <string_view>
 #include "Headers.h"
 #include "VulkanGraphApplication.h"
+#include "Settings/RenderSettings.h"
+#include <iostream>
 #include "VulkanGlobalNames.h"
 #include <Logger.h>
 #include <cstdlib>  // std::getenv for VIXEN_LOG_LEVEL, std::strtoull for VIXEN_EXIT_AFTER_FRAMES
@@ -58,6 +60,15 @@ int main(int argc, char** argv) {
             else if (lv == "CRITICAL")              level = Vixen::Log::LogLevel::LOG_CRITICAL;
         }
         Vixen::Log::Logger::SetGlobalMinLevel(level);
+    }
+
+    // R859: --render-settings <file> applies the per-variant settings record before the graph is built.
+    {
+        std::string settingsError;
+        if (!Vixen::RenderGraph::ConsumeRenderSettingsArgument(argc, argv, /*strict=*/false, settingsError)) {
+            std::cerr << settingsError << std::endl;
+            return 2;
+        }
     }
 
     // Create main logger for application-level diagnostics

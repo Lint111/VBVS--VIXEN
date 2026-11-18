@@ -10,7 +10,7 @@ namespace Vixen::RenderGraph {
 
 /**
  * @brief Resolves the DDGI probe-update amortization factor: the shipped
- * default (8u) overridden by VIXEN_DDGI_AMORTIZATION_FACTOR if set (same
+ * default (8u) overridden by probe_gi_settings.amortization_factor if set (same
  * env var/precedence ProbeGridConfigNode's own MakeDefaultProbeGridConfig
  * uses to fill ProbeGridConfig::amortizationFactor).
  *
@@ -24,7 +24,7 @@ uint32_t ResolveDdgiAmortizationFactor();
 
 /**
  * @brief Resolves whether the DDGI probe grid is enabled: default false,
- * overridden by VIXEN_PROBE_GRID_CONFIG_ENABLED if set (same env var/
+ * overridden by probe_gi_settings.enabled if set (same env var/
  * precedence ProbeGridConfigNode's own MakeDefaultProbeGridConfig uses to
  * fill ProbeGridConfig::probeGridEnabled).
  *

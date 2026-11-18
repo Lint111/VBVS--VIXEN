@@ -70,7 +70,7 @@ layout(std430, binding = 3) readonly buffer HitAccumParamsSSBO {
 // ============================================================================
 // ClaimAccumSlot returns the claimed table slot, or ~0u (INVALID) if the
 // record doesn't engage the table or every probe failed (fail-soft drop).
-// Split from the numeric accumulation so B2 (VIXEN_HIT_ACCUM_PREMERGE) can
+// Split from the numeric accumulation so B2 (HITACCUM_PREMERGE_VARIANT) can
 // pre-merge the sums in shared memory BEFORE the atomics below — claiming
 // itself is untouched (a CAS chain over global memory; nothing to pre-merge,
 // since different threads' keys can resolve to different table slots and the
@@ -135,7 +135,7 @@ uint ClaimAccumSlot(HitRecord rec, uint instIdx, uint recipeId, uint mip,
     return ~0u;
 }
 
-#ifdef VIXEN_HIT_ACCUM_PREMERGE
+#ifdef HITACCUM_PREMERGE_VARIANT
 // ============================================================================
 // B2: shared-memory same-key pre-merge (docs/plans/2026-08-04-wavefront-
 // recipe-shading.md § B2). The nine accumulated fields are ALL plain integer
@@ -237,15 +237,15 @@ void PreMergeAndAccumulate(uint localIdx, uint tableSlot, bool valid,
     atomicAdd(accumEntries[tableSlot].sumTpQZ, mTpQZ);
     atomicAdd(accumEntries[tableSlot].count, mCount);
 }
-#endif // VIXEN_HIT_ACCUM_PREMERGE
+#endif // HITACCUM_PREMERGE_VARIANT
 
-// AccumulateHit stays byte-identical when VIXEN_HIT_ACCUM_PREMERGE is off —
+// AccumulateHit stays byte-identical when HITACCUM_PREMERGE_VARIANT is off —
 // same claim, same per-thread atomics, same call shape as before the split.
 // hasHit: false means this thread has nothing to contribute this dispatch
 // (out-of-bounds slot or a miss record) — under premerge it still MUST call
 // through to the barrier below with valid=false; rec is unused in that case.
 void AccumulateHit(uint localIdx, uint slot, HitRecord rec, bool hasHit) {
-#ifdef VIXEN_HIT_ACCUM_PREMERGE
+#ifdef HITACCUM_PREMERGE_VARIANT
     bool valid = false;
     uint tableSlot = kAccumInvalidSlot;
     int posQX = 0, posQY = 0, posQZ = 0;
@@ -319,7 +319,7 @@ void AccumulateHit(uint localIdx, uint slot, HitRecord rec, bool hasHit) {
     atomicAdd(accumEntries[tableSlot].sumTpQY, int(round(rec.albedo.y * kHitAccumThroughputScale)));
     atomicAdd(accumEntries[tableSlot].sumTpQZ, int(round(rec.albedo.z * kHitAccumThroughputScale)));
     atomicAdd(accumEntries[tableSlot].count, 1u);
-#endif // VIXEN_HIT_ACCUM_PREMERGE
+#endif // HITACCUM_PREMERGE_VARIANT
 }
 
 void main() {
@@ -333,7 +333,7 @@ void main() {
     // composite. This pass now OWNS the stamp — one thread per record, plain
     // non-atomic write is fine (no other pass touches this record's flags
     // this frame before the wave reads it back).
-    // Zero-init: under VIXEN_HIT_ACCUM_PREMERGE every lane (including
+    // Zero-init: under HITACCUM_PREMERGE_VARIANT every lane (including
     // out-of-bounds ones) falls through to AccumulateHit and passes rec BY
     // VALUE — an uninitialized struct copy is UB in GLSL/SPIR-V even though
     // the hasHit=false guard prevents any field READ (batch-3 validator).
@@ -354,7 +354,7 @@ void main() {
         }
     }
 
-#ifndef VIXEN_HIT_ACCUM_PREMERGE
+#ifndef HITACCUM_PREMERGE_VARIANT
     // Flag-off path: no barrier below AccumulateHit, so non-participating
     // threads can return early exactly as before the split.
     if (!hasHit) return;

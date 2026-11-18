@@ -1,5 +1,6 @@
 #include "VulkanGraphApplication.h"
 #include "EnvironmentFlags.h"
+#include "Settings/RenderSettings.h"
 #include "VulkanGlobalNames.h"
 #include "graph/UpscalerModules.h"
 #include "Core/FrameSyncSchedule.h"
@@ -366,6 +367,7 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
         // handled -- the app just runs the graph and listens for the event, never touching the window.
 
         isPrepared = true;
+        builtRenderSettingsRevision_ = Vixen::RenderGraph::RenderSettingsRevision();
 
         if (mainLogger) {
             mainLogger->Info("VulkanGraphApplication prepared and ready to render");

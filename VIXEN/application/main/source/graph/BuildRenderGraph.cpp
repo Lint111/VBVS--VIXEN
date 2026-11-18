@@ -11,6 +11,7 @@
 // RmlUi's bundled robin_hood.h wraps them.
 #include "VulkanGraphApplication.h"
 #include "ConfiguredOptionalPath.h"
+#include "Settings/RenderSettings.h"
 #include "Core/ShaderSourceDir.h"
 #include "KernelDispatch/TaskExecutor.h"
 #include <array>
@@ -341,18 +342,14 @@ void ConfigureExposure(LightingConfigNode& lighting, bool offscreenPresentation,
 
 enum class RtLightingMode { Auto, Off, Force };
 
+// R859: the developer override of the ray-tracing lighting path is the rt_lighting render setting
+// (auto = the capability gate, off, force). The record reader already refused any other value.
 RtLightingMode ParseRtLightingMode() {
-    const char* raw = std::getenv("VIXEN_RT_LIGHTING");
-    if (raw == nullptr) return RtLightingMode::Auto;
-    std::string value(raw);
-    value.erase(std::remove_if(value.begin(), value.end(),
-                               [](unsigned char c) { return std::isspace(c); }), value.end());
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    if (value.empty() || value == "auto") return RtLightingMode::Auto;
-    if (value == "off") return RtLightingMode::Off;
-    if (value == "force") return RtLightingMode::Force;
-    throw std::runtime_error("VIXEN_RT_LIGHTING must be one of auto, off, or force");
+    switch (Vixen::RenderGraph::ActiveRenderSettings().render_path_settings.rt_lighting) {
+        case 1u: return RtLightingMode::Off;
+        case 2u: return RtLightingMode::Force;
+        default: return RtLightingMode::Auto;
+    }
 }
 
 // Baked-perf-pipeline M2 (audit D1, Task 2.1): reads a shader source file and, when
@@ -438,7 +435,18 @@ void VulkanGraphApplication::BuildRenderGraph() {
         }
     }
 
-    const RenderPathConfig& renderPathConfig = GetRenderPathConfig();
+    // R859: the render scale comes from the render settings when the record sets it; otherwise the
+    // application's own configuration stands.
+    RenderPathConfig renderPathConfig = GetRenderPathConfig();
+    if (Vixen::RenderGraph::RenderSettingAssigned("render_path_settings", "render_scale")) {
+        renderPathConfig.renderScale =
+            Vixen::RenderGraph::ActiveRenderSettings().render_path_settings.render_scale;
+    }
+    if (mainLogger && mainLogger->IsEnabled()) {
+        const auto& activeSettings = Vixen::RenderGraph::ActiveRenderSettings();
+        mainLogger->Info("[BuildRenderGraph] render settings hash " +
+                         Vixen::RenderGraph::RenderSettingsHash(activeSettings));
+    }
     const bool hdrExposureEnabled = Vixen::Core::Env::EnabledOrDefault("VIXEN_HDR_EXPOSURE", true);
     const bool accumulationHistoryEnabled = ResolveAccumulationEnabled();
 #if defined(VIXEN_CAPTURE_TEST_HOOKS)
@@ -1024,9 +1032,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // is identical by construction; the pass's own gate is the
     // VIXEN_HIT_ACCUM_PROBE_LOG readback cross-validating table totals against
     // the CPU mirror (HitAccumulation.h) over the same records. B1-shape
-    // conditional creation on VIXEN_HIT_ACCUM (default off): zero nodes when
+    // conditional creation on hit_accumulation_settings.enabled (default off): zero nodes when
     // unset.
-    const bool hitAccumEnabled = Vixen::Core::Env::Enabled("VIXEN_HIT_ACCUM");
+    const auto& hitAccumSettings = Vixen::RenderGraph::ActiveRenderSettings().hit_accumulation_settings;
+    const bool hitAccumEnabled = hitAccumSettings.enabled != 0u;
     hitAccumEnabled_ = hitAccumEnabled;
     // B2 determinism slice: VIXEN_HIT_ACCUM_DIAG_FRAME=<n> -- sample the diag
     // readback (RunHitAccumDiagReadback) at a fixed frame n instead of only at
@@ -1037,9 +1046,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // B2 (docs/plans/2026-08-04-wavefront-recipe-shading.md): shared-memory
     // same-key pre-merge within the accumulate pass's own 64-wide workgroup —
     // flag-off keeps HitAccumulate.comp's compiled variant byte-identical
-    // (B1's conditional-creation shape, same as VIXEN_HIT_ACCUM_RESOLVE below).
+    // (B1's conditional-creation shape, same as hit_accumulation_settings.resolve below).
     const bool hitAccumPremergeEnabled =
-        hitAccumEnabled && Vixen::Core::Env::Enabled("VIXEN_HIT_ACCUM_PREMERGE");
+        hitAccumEnabled && hitAccumSettings.premerge != 0u;
     // B2 (batch-27): the table-wide clear (batch-26) is OFF by default now.
     // The diag readback already scans a single named epoch (VulkanGraphApplication
     // .cpp's maxEpoch filter) -- for diag purposes the clear is redundant. Worse,
@@ -1150,11 +1159,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // W3c-2 (wavefront epoch): the resolve — per-CELL shade over the table +
     // the per-pixel composite AFTER SpatialReuseShade, BEFORE the blit. The
     // epic's FIRST deliberately-lossy path, so it is its OWN opt-in on top of
-    // the accumulation (VIXEN_HIT_ACCUM_RESOLVE, default off): flag-off keeps
+    // the accumulation (hit_accumulation_settings.resolve, default off): flag-off keeps
     // the graph — and the frames — bit-identical (B1's conditional-creation
     // shape, again).
     const bool hitAccumResolveEnabled =
-        hitAccumEnabled && Vixen::Core::Env::Enabled("VIXEN_HIT_ACCUM_RESOLVE");
+        hitAccumEnabled && hitAccumSettings.resolve != 0u;
     hitAccumResolveEnabled_ = hitAccumResolveEnabled;
     NodeHandle hitAccumCellRadianceBuffer{};
     NodeHandle hitAccumCellShadeShaderLib{}, hitAccumCellShadeNode{};
@@ -1993,19 +2002,17 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // ROOT-level node itself (scale_exp2=1.0 at the root; 0.05*tv_max must stay < 1.0 for any
     // tv_max under ~20, comfortably covering this scene's [1,2) traversal range) -- i.e. coarse
     // occluders/GI, not "every shadow ray mip-shades the first node it touches." Tunable via
-    // VIXEN_SECONDARY_RAY_SIZE_COEF for the M4b Task 4b.3 A/B pass without a rebuild.
+    // traversal_settings.secondary_ray_size_coef for the M4b Task 4b.3 A/B pass without a rebuild.
     {
-        float secondaryRaySizeCoefValue = 0.05f;
-        if (const char* secondaryCoefEnv = std::getenv("VIXEN_SECONDARY_RAY_SIZE_COEF")) {
-            secondaryRaySizeCoefValue = std::strtof(secondaryCoefEnv, nullptr);
-        }
+        const float secondaryRaySizeCoefValue =
+            Vixen::RenderGraph::ActiveRenderSettings().traversal_settings.secondary_ray_size_coef;
         auto* secondaryRaySizeCoefConst =
             static_cast<ConstantNode*>(renderGraph->GetInstance(secondaryRaySizeCoefConstant));
         secondaryRaySizeCoefConst->SetValue<float>(secondaryRaySizeCoefValue);
         if (mainLogger && mainLogger->IsEnabled()) {
             mainLogger->Info("[BuildRenderGraph] M4b: secondary-ray (shadow/probe) raySizeCoef=" +
                               std::to_string(secondaryRaySizeCoefValue) +
-                              " (VIXEN_SECONDARY_RAY_SIZE_COEF env; default 0.05)");
+                              " (traversal_settings.secondary_ray_size_coef; default 0.05)");
         }
     }
 
@@ -2426,7 +2433,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
             const auto useGridDda = [&] {
                 if (rtLightingMode == RtLightingMode::Force) {
                     throw std::runtime_error(
-                        "VIXEN_RT_LIGHTING=force requested, but CapabilityGraph has no RayQueryLighting capability");
+                        "render_path_settings.rt_lighting=force requested, but CapabilityGraph has no RayQueryLighting capability");
                 }
                 composedUsesRtQuery = false;
                 if (mainLogger && mainLogger->IsEnabled()) {
@@ -2671,7 +2678,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         const auto useIndependentPath = [&] {
             if (rtLightingMode == RtLightingMode::Force) {
                 throw std::runtime_error(
-                    "VIXEN_RT_LIGHTING=force requested, but CapabilityGraph has no RayQueryLighting capability");
+                    "render_path_settings.rt_lighting=force requested, but CapabilityGraph has no RayQueryLighting capability");
             }
         };
         if (vulkanDevice) {
@@ -3095,7 +3102,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     directLighting->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
     // Baked-Perf M4 Task 4.3's PARAM_DISPATCH_ENABLED is set at the END of this function (see the
     // block right before batch.RegisterAll()), NOT here -- several VIXEN_*_DEMO blocks further
-    // down force-enable VIXEN_PROBE_GRID_CONFIG_ENABLED via _putenv_s AFTER this point in the
+    // down force-enable probe_gi_settings.enabled via _putenv_s AFTER this point in the
     // SAME function, so reading ResolveProbeGridEnabled()/ResolveReservoirEnabled() this early
     // would see the pre-demo-override default and wire the wrong value (found live: Cornell's
     // force-enable landed too late, permanently disabling probe_update's dispatch on the demo
@@ -3184,24 +3191,17 @@ void VulkanGraphApplication::BuildRenderGraph() {
             // tan-based ~0.0016 at 500 px, so default scenes need a SMALL
             // detail to engage — the Dozen readout's finding #1; the diag boot
             // sets e.g. 0.02 to make its numeric gate non-vacuous).
-            float hitAccumDetail = kHitAccumDetailSize0;
-            if (const char* detailEnv = std::getenv("VIXEN_HIT_ACCUM_DETAIL")) {
-                const float parsed = static_cast<float>(std::atof(detailEnv));
-                if (parsed > 0.0f) hitAccumDetail = parsed;
-            }
+            const float hitAccumDetail = hitAccumSettings.detail_size;
             hitAccumDetailSize0_ = hitAccumDetail;
             // W3c-3: temporal-absorption EMA alpha (rides camPos.w — see the
             // PreTick write). Default 0.25 absorbs the duplicate-partition
             // scatter over ~4 frames; 1.0 disables (bit-old behavior).
-            if (const char* temporalEnv = std::getenv("VIXEN_HIT_ACCUM_TEMPORAL")) {
-                const float parsed = static_cast<float>(std::atof(temporalEnv));
-                if (parsed > 0.0f && parsed <= 1.0f) hitAccumTemporalAlpha_ = parsed;
-            }
+            hitAccumTemporalAlpha_ = hitAccumSettings.temporal_alpha;
             // W-LEAN L1 (requires the resolve — without a composite the
             // per-pixel bits ARE the image): skip per-pixel shadow traces for
             // pixels the composite fully replaces (w == 1).
             hitAccumLeanEnabled_ = hitAccumResolveEnabled &&
-                                   Vixen::Core::Env::Enabled("VIXEN_HIT_ACCUM_LEAN");
+                                   hitAccumSettings.lean != 0u;
             auto* tableInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitAccumTableBuffer));
             // uint32_t, matching the ValueTag the node reads (the ddgiLeakGateDebug
             // precedent's own `60u` — a uint64_t here stores a mismatched tag and
@@ -3380,7 +3380,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         kShadowRayResultStrideBytes, kProbeRayPayloadStrideBytes);
     // Baked-Perf M4 Task 4.3's PARAM_DISPATCH_ENABLED is set at the END of this function --
     // see directLighting's own identical note above for why (Cornell's force-enable of
-    // VIXEN_PROBE_GRID_CONFIG_ENABLED runs later in this SAME function).
+    // probe_gi_settings.enabled runs later in this SAME function).
 
     // BlitNode: mirrors ComputeDispatchNode's own M4 PARAM_LEAVE_IMAGE_IN_GENERAL=true (set
     // below beside uiComposite's own parameters) — the UI composite still owns the final
@@ -5970,9 +5970,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // wave used to). Runs FIRST in the frame (topology below): it classifies
     // W-LEAN L1 and writes the table before the wave ever reads the flag bit.
     if (hitAccumEnabled) {
-        // B2: pre-merge is its OWN opt-in on top of VIXEN_HIT_ACCUM (default
+        // B2: pre-merge is its OWN opt-in on top of hit_accumulation_settings.enabled (default
         // off) — flag-off keeps this stage's compiled variant byte-identical
-        // (same B1 conditional-creation shape as VIXEN_HIT_ACCUM_RESOLVE).
+        // (same B1 conditional-creation shape as hit_accumulation_settings.resolve).
         SdiFeatureSet accumSdiFeatures;
         if (hitAccumPremergeEnabled) {
             accumSdiFeatures.Enable(kFeatureHitAccumPremerge);
@@ -6541,7 +6541,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // Baked-Perf M4 Task 4.3 (audit C8 + inventory #1/#2): generic no-op dispatch guard,
     // wired HERE (the end of this function) rather than beside each node's OTHER
     // parameters above -- several VIXEN_*_DEMO blocks between here and there force-enable
-    // VIXEN_PROBE_GRID_CONFIG_ENABLED/VIXEN_RESERVOIR_CONFIG_ENABLED via _putenv_s for
+    // probe_gi_settings.enabled/shading_sampling_settings.enabled via _putenv_s for
     // their own scene setup (e.g. VIXEN_DDGI_CORNELL_BAKED_DEMO's "probe grid must be on
     // for this demo's own point" block), so ResolveProbeGridEnabled()/
     // ResolveReservoirEnabled() must be evaluated AFTER every such override has had a
@@ -6578,7 +6578,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // escape hatch; gather/apply carry the same shader-side early-out).
     // ResolveProbeGridEnabled() is the SAME accessor ProbeGridConfigNode's own
     // per-frame GPU upload calls, so a demo's force-enable (Cornell, both baked
-    // and virtual variants -- see their own VIXEN_PROBE_GRID_CONFIG_ENABLED
+    // and virtual variants -- see their own probe_gi_settings.enabled
     // _putenv_s blocks above) keeps the split dispatching exactly as before;
     // only the default-boot (probe grid off) path skips it. The WAVE is gated
     // too: it has no config binding of its own (by design — no scene, no

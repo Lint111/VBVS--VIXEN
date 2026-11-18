@@ -3,6 +3,7 @@
 
 #include "Nodes/ReservoirConfigNode.h"
 #include "Core/NodeRegistration.h"
+#include "Settings/RenderSettings.h"
 #include "Core/RenderGraph.h"
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
@@ -20,20 +21,19 @@ using namespace Vixen::Vulkan::Resources;
 const uint32_t ReservoirConfigNode::kRingSize = FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
 
 // Baked-Perf M4 Task 4.3: single-source-of-truth accessor -- SAME two env vars +
-// precedence (explicit VIXEN_RESERVOIR_CONFIG_ENABLED wins over the implicit
+// precedence (explicit shading_sampling_settings.enabled wins over the implicit
 // VIXEN_RESTIR_GATE_DEMO default) MakeDefaultReservoirConfig's own reservoirEnabled
 // resolution below uses, factored out so BuildRenderGraph.cpp's CPU-side
 // dispatch-skip guard reads the identical value instead of re-implementing the
 // env-var read (mirrors ProbeGridConfigNode's ResolveDdgiAmortizationFactor/
 // ResolveProbeGridEnabled precedent exactly).
 bool ResolveReservoirEnabled() {
-    if (const char* enabledEnv = std::getenv("VIXEN_RESERVOIR_CONFIG_ENABLED")) {
-        return enabledEnv[0] == '1';
-    }
-    if (std::getenv("VIXEN_RESTIR_GATE_DEMO")) {
-        return true;
-    }
-    return false;
+    const auto& sampling = ActiveRenderSettings().shading_sampling_settings;
+    // The restir gate demo scene (an environment diagnostic) implies reservoir on unless the record
+    // sets the switch itself: an explicit setting wins.
+    static const bool kGateDemo = std::getenv("VIXEN_RESTIR_GATE_DEMO") != nullptr;
+    if (kGateDemo && !RenderSettingAssigned("shading_sampling_settings", "enabled")) return true;
+    return sampling.enabled != 0u;
 }
 
 namespace {
@@ -48,32 +48,15 @@ namespace {
 // LightTreeCutParams::powerThreshold default.
 Vixen::Gpu::ReservoirConfig MakeDefaultReservoirConfig() {
     Vixen::Gpu::ReservoirConfig cfg{};
-    cfg.reservoirEnabled      = 0u;      // M3: no reservoir shading reads this yet
-    cfg.candidateCount        = 8u;      // M4 RIS candidate count default
-    cfg.spatialRadius         = 16.0f;   // M5 spatial-reuse search radius (pixels)
-    cfg.spatialCount          = 4u;      // M5 spatial-reuse neighbor count
-    cfg.temporalCap           = 32u;     // M4 temporal reservoir sample-count cap
-    cfg.biasedModeEnabled     = 0u;      // unbiased-only (biased mode deferred)
-    cfg.lightTreeCutThreshold = 0.01f;   // mirrors LightTreeCutParams::powerThreshold default
+    const auto& sampling = ActiveRenderSettings().shading_sampling_settings;
+    cfg.reservoirEnabled      = ResolveReservoirEnabled() ? 1u : 0u;
+    cfg.candidateCount        = sampling.candidate_count;
+    cfg.spatialRadius         = sampling.spatial_radius;
+    cfg.spatialCount          = sampling.spatial_count;   // 0 collapses the spatial-reuse neighbour loop
+    cfg.temporalCap           = sampling.temporal_cap;
+    cfg.biasedModeEnabled     = sampling.biased_mode;
+    cfg.lightTreeCutThreshold = sampling.light_tree_cut_threshold;
     cfg.frameParity           = 0u;      // overwritten every Execute by the caller (see below)
-
-    // M3 gate lever: VIXEN_RESERVOIR_CONFIG_ENABLED=1 forces the enable path so a
-    // future live gate can capture both states from the SAME binary, no rebuild —
-    // mirrors VIXEN_SHADOW_CONFIG_ENABLED's convention. Sampled Lighting Inc3 M4: the
-    // equal-error-vs-brute-force live gate demo scene implies reservoirEnabled=1 (no
-    // point baking the gate scene without RIS actually running), with the explicit
-    // lever still winning if both env vars are set and disagree. Baked-Perf M4 Task
-    // 4.3: reads via ResolveReservoirEnabled() (this file, above) -- the SAME accessor
-    // BuildRenderGraph.cpp's dispatch-skip guard calls -- instead of re-implementing
-    // the two-env-var precedence here directly.
-    cfg.reservoirEnabled = ResolveReservoirEnabled() ? 1u : 0u;
-    // Sampled Lighting Inc3 M5: neighbor count for spatial reuse. 0 collapses
-    // SpatialReuseShade.comp's neighbor loop to a no-op, reproducing M4's
-    // temporal-only behavior on the SAME binary for the variance-reduction
-    // A/B gate (spatialCount=0 vs default 4), no rebuild required.
-    if (const char* spatialCountEnv = std::getenv("VIXEN_RESERVOIR_SPATIAL_COUNT")) {
-        cfg.spatialCount = static_cast<uint32_t>(std::atoi(spatialCountEnv));
-    }
     return cfg;
 }
 

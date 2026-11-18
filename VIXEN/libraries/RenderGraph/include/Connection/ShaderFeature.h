@@ -100,7 +100,7 @@ inline constexpr ShaderFeature kFeatureWaveSlotSwizzle{"VIXEN_WAVE_SLOT_SWIZZLE"
  *  workgroup — one global atomic per distinct table slot per workgroup
  *  instead of one per thread. No device requirement (plain shared memory +
  *  barrier()). */
-inline constexpr ShaderFeature kFeatureHitAccumPremerge{"VIXEN_HIT_ACCUM_PREMERGE"};
+inline constexpr ShaderFeature kFeatureHitAccumPremerge{"HITACCUM_PREMERGE_VARIANT"};
 
 /** @brief W-LEAN L3: SpatialReuseShade's cell-resolve fold (the retired
  *  standalone HitAccumResolve stage as a tail of the shade — bindings 36/37/38

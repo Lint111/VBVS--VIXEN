@@ -42,8 +42,8 @@ public:
  *
  * Content: enabled=0 by default (M1's zero-visual-delta gate — the accumulate
  * seam in BodyInstanceRayMarch.comp stays a pure passthrough); the
- * VIXEN_ACCUMULATION_ENABLED=1 env lever (mirrors ShadowConfigNode's own
- * VIXEN_SHADOW_CONFIG_ENABLED convention) flips on M2's default behavior:
+ * accumulation_settings.enabled=1 env lever (mirrors ShadowConfigNode's own
+ * shadow_settings.enabled convention) flips on M2's default behavior:
  * alpha=0 (sentinel for the converging 1/N mode), maxFrames capping that
  * convergence, resetOnMotion=1 (hard-reset the frame counter to 1 the
  * instant the camera moves — zero ghosting by construction). See
@@ -63,7 +63,7 @@ public:
  * accumulation-specific field to CameraData's shader-layout-frozen struct.
  *
  * Sampled Lighting Inc2 M4: when accumulationConfig.reprojectionEnabled != 0
- * (VIXEN_ACCUMULATION_REPROJECT=1), this node's resetOnMotion hard-reset is
+ * (accumulation_settings.reprojection=1), this node's resetOnMotion hard-reset is
  * suppressed on motion (the counter keeps incrementing) — the shader's own
  * per-pixel reprojection+validation against PrevCameraConfig.prevViewProj
  * (Inc2 M3) takes over disocclusion handling instead. The very first Execute
