@@ -1855,6 +1855,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
             try {
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                     rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob,
+                    nullptr,
                     ForceProceduralMaterialVariant() ||
                         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
             } catch (const std::exception& e) {

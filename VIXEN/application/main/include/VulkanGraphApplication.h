@@ -577,6 +577,26 @@ private:
     uint32_t b1SrcWidth_ = 0;    // depth/tile extents fixed at graph build (render-scale applied)
     uint32_t b1SrcHeight_ = 0;
 
+    // W3b (wavefront epoch, VIXEN_HIT_ACCUM opt-in): the (recipeId, cell@mip)
+    // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
+    // kHitAccumTableCapacity (the diag readback's occupancy scan catches a mismatch loudly).
+    static constexpr uint32_t kHitAccumTableCapacity = 65536u;
+    static constexpr uint32_t kHitAccumEntryBytes = 56u;  // 14 words
+    static constexpr float kHitAccumDetailSize0 = 0.5f;
+    bool hitAccumEnabled_ = false;
+    bool hitAccumResolveEnabled_ = false;
+    float hitAccumDetailSize0_ = kHitAccumDetailSize0;
+    float hitAccumTemporalAlpha_ = 0.25f;
+    bool hitAccumLeanEnabled_ = false;
+    NodeHandle hitAccumParamsBuffer_{};
+    NodeHandle hitAccumCellRadianceBuffer_{};
+    uint32_t hitAccumFrameEpoch_ = 0;
+    // W3b diag (VIXEN_HIT_ACCUM_PROBE_LOG): runs at shutdown after the last frame.
+    void RunHitAccumDiagReadback(uint64_t sampleFrame = 0);
+    // HDR2: opt-in observation only; the GPU meter remains the authoritative metering path.
+    void RunHdrMeterDebugReadback();
+    // B2 determinism slice: VIXEN_HIT_ACCUM_DIAG_FRAME=<n> samples the same readback mid-run.
+    uint64_t hitAccumDiagFrame_ = 0;
     bool hitAccumDiagFrameFired_ = false;  // one-shot latch (PostTick runs every tick)
     // B2 third layer (batch-24): a fixed FRAME still doesn't pin a fixed EPOCH --
     // PostTick fires with up to MAX_FRAMES_IN_FLIGHT-1 unretired frames whose
