@@ -151,7 +151,7 @@ std::vector<uint8_t> PackExtentPC(uint32_t w, uint32_t h) {
 
 void VulkanGraphApplication::BuildAutoSyncDemoGraph() {
     using namespace Vixen::RenderGraph;
-    mainLogger->Info("Building auto-sync FrameGraph demo graph (AR#21 P4): compute->compute->render->present");
+    VIXEN_LOG_INFO(mainLogger, "Building auto-sync FrameGraph demo graph (AR#21 P4): compute->compute->render->present");
 
     // ===================================================================
     // PHASE 1: Create nodes
@@ -458,10 +458,10 @@ void VulkanGraphApplication::BuildAutoSyncDemoGraph() {
             pg.AddComputePass(std::move(post));
             pg.AddRenderPass(std::move(draw));
 
-            mainLogger->Info("[BuildAutoSyncDemoGraph] PassGroupNode assembled: 3 passes (fill->post->present), "
+            VIXEN_LOG_INFO(mainLogger, "[BuildAutoSyncDemoGraph] PassGroupNode assembled: 3 passes (fill->post->present), "
                              "extent " + std::to_string(w) + "x" + std::to_string(h));
         });
 
-    mainLogger->Info("Auto-sync demo graph built (" + std::to_string(renderGraph->GetNodeCount()) +
+    VIXEN_LOG_INFO(mainLogger, "Auto-sync demo graph built (" + std::to_string(renderGraph->GetNodeCount()) +
                      " nodes, " + std::to_string(connectionCount) + " connections)");
 }

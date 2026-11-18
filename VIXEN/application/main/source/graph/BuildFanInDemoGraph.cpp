@@ -105,7 +105,7 @@ void RegisterComputeShader(Vixen::RenderGraph::ShaderLibraryNode* node,
 
 void VulkanGraphApplication::BuildFanInDemoGraph() {
     using namespace Vixen::RenderGraph;
-    mainLogger->Info("Building fan-in FrameGraph demo graph (AR#21 P5b M2): "
+    VIXEN_LOG_INFO(mainLogger, "Building fan-in FrameGraph demo graph (AR#21 P5b M2): "
                      "compute(A)+compute(B) -> compute(consume) -> present, timeline-only fan-in");
 
     // ===================================================================
@@ -348,6 +348,6 @@ void VulkanGraphApplication::BuildFanInDemoGraph() {
     size_t connectionCount = batch.GetConnectionCount();
     batch.RegisterAll();
 
-    mainLogger->Info("Fan-in demo graph built (" + std::to_string(renderGraph->GetNodeCount()) +
+    VIXEN_LOG_INFO(mainLogger, "Fan-in demo graph built (" + std::to_string(renderGraph->GetNodeCount()) +
                      " nodes, " + std::to_string(connectionCount) + " connections)");
 }

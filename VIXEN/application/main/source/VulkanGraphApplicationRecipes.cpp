@@ -274,7 +274,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             std::filesystem::path corePath;
             for (const auto& p : corePaths) { if (std::filesystem::exists(p)) { corePath = p; break; } }
             if (corePath.empty()) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] SdfCoreKernels.g.glsl not found, skipping recipeId=" + std::to_string(recipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] SdfCoreKernels.g.glsl not found, skipping recipeId=" + std::to_string(recipeId));
                 continue;
             }
             std::ifstream coreFile(corePath);
@@ -303,13 +303,13 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
                          .AddStage(ShaderManagement::ShaderStage::Compute, source, "main", opts);
             auto buildResult = bundleBuilder.Build();
             if (!buildResult.success || !buildResult.bundle) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] shader build/reflect failed for recipeId=" +
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] shader build/reflect failed for recipeId=" +
                                                    std::to_string(recipeId) + ": " + buildResult.errorMessage);
                 continue;
             }
             const std::vector<uint32_t>& spirv = buildResult.bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
             if (spirv.empty()) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] empty SPIR-V for recipeId=" + std::to_string(recipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] empty SPIR-V for recipeId=" + std::to_string(recipeId));
                 continue;
             }
 
@@ -318,7 +318,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             moduleInfo.pCode = spirv.data();
             VkShaderModule shaderModule = VK_NULL_HANDLE;
             if (vkCreateShaderModule(device->device, &moduleInfo, nullptr, &shaderModule) != VK_SUCCESS) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] vkCreateShaderModule failed for recipeId=" + std::to_string(recipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] vkCreateShaderModule failed for recipeId=" + std::to_string(recipeId));
                 continue;
             }
 
@@ -334,7 +334,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             poolInfo.pPoolSizes = poolSizes.data();
             VkDescriptorPool descPool = VK_NULL_HANDLE;
             if (vkCreateDescriptorPool(device->device, &poolInfo, nullptr, &descPool) != VK_SUCCESS) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] vkCreateDescriptorPool failed for recipeId=" + std::to_string(recipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] vkCreateDescriptorPool failed for recipeId=" + std::to_string(recipeId));
                 vkDestroyShaderModule(device->device, shaderModule, nullptr);
                 continue;
             }
@@ -345,7 +345,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             allocInfo.pSetLayouts = setLayouts.data();
             std::vector<VkDescriptorSet> descriptorSets(frameSetCount, VK_NULL_HANDLE);
             if (vkAllocateDescriptorSets(device->device, &allocInfo, descriptorSets.data()) != VK_SUCCESS) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] vkAllocateDescriptorSets failed for recipeId=" + std::to_string(recipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] vkAllocateDescriptorSets failed for recipeId=" + std::to_string(recipeId));
                 vkDestroyDescriptorPool(device->device, descPool, nullptr);
                 vkDestroyShaderModule(device->device, shaderModule, nullptr);
                 continue;
@@ -379,14 +379,14 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
                                                        CashSystem::ComputePipelineCreateParams>(
                 typeid(CashSystem::ComputePipelineWrapper), device);
             if (!computeCacher) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] failed to get ComputePipelineCacher for recipeId=" + std::to_string(recipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] failed to get ComputePipelineCacher for recipeId=" + std::to_string(recipeId));
                 vkDestroyDescriptorPool(device->device, descPool, nullptr);
                 vkDestroyShaderModule(device->device, shaderModule, nullptr);
                 continue;
             }
             auto pipelineWrapper = computeCacher->GetOrCreate(pipelineParams);
             if (!pipelineWrapper || pipelineWrapper->pipeline == VK_NULL_HANDLE) {
-                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] pipeline creation failed for recipeId=" + std::to_string(recipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[RecipeBucketedDispatch] pipeline creation failed for recipeId=" + std::to_string(recipeId));
                 vkDestroyDescriptorPool(device->device, descPool, nullptr);
                 vkDestroyShaderModule(device->device, shaderModule, nullptr);
                 continue;
@@ -450,7 +450,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
 
             recipeSpecializedPipelineCache_[recipeId] = cached;
 
-            if (mainLogger) mainLogger->Info("[RecipeBucketedDispatch] compiled specialized pipeline for recipeId=" +
+            if (mainLogger) VIXEN_LOG_INFO(mainLogger, "[RecipeBucketedDispatch] compiled specialized pipeline for recipeId=" +
                                              std::to_string(recipeId) + " (" + std::to_string(instancesByRecipe[recipeId].size()) +
                                              " instances, promoted hot)");
         }
@@ -537,7 +537,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             std::filesystem::path corePath;
             for (const auto& p : corePaths) { if (std::filesystem::exists(p)) { corePath = p; break; } }
             if (corePath.empty()) {
-                if (mainLogger) mainLogger->Error("[BucketShade] SdfCoreKernels.g.glsl not found, skipping shade for recipeId=" + std::to_string(shadeRecipeId));
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[BucketShade] SdfCoreKernels.g.glsl not found, skipping shade for recipeId=" + std::to_string(shadeRecipeId));
                 continue;
             }
             std::ifstream coreFile(corePath);
@@ -553,7 +553,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
                          .AddStage(ShaderManagement::ShaderStage::Compute, source, "main", opts);
             auto buildResult = bundleBuilder.Build();
             if (!buildResult.success || !buildResult.bundle) {
-                if (mainLogger) mainLogger->Error("[BucketShade] shade build/reflect failed for recipeId=" +
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[BucketShade] shade build/reflect failed for recipeId=" +
                                                    std::to_string(shadeRecipeId) + ": " + buildResult.errorMessage);
                 continue;
             }
@@ -642,24 +642,24 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
                                     cachedShade.pipeline = pipelineWrapper->pipeline;
                                     reflectTiles(cachedShade, *buildResult.bundle);
                                     bucketShadePipelineCache_[shadeRecipeId] = cachedShade;
-                                    if (mainLogger) mainLogger->Info("[BucketShade] compiled specialized shade pipeline for recipeId=" +
+                                    if (mainLogger) VIXEN_LOG_INFO(mainLogger, "[BucketShade] compiled specialized shade pipeline for recipeId=" +
                                                                      std::to_string(shadeRecipeId));
                                 } else {
-                                    if (mainLogger) mainLogger->Error("[BucketShade] pipeline creation failed");
+                                    if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[BucketShade] pipeline creation failed");
                                     vkDestroyDescriptorPool(device->device, descPool, nullptr);
                                     vkDestroyShaderModule(device->device, shaderModule, nullptr);
                                 }
                             } else {
-                                if (mainLogger) mainLogger->Error("[BucketShade] vkAllocateDescriptorSets failed");
+                                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[BucketShade] vkAllocateDescriptorSets failed");
                                 vkDestroyDescriptorPool(device->device, descPool, nullptr);
                                 vkDestroyShaderModule(device->device, shaderModule, nullptr);
                             }
                         } else {
-                            if (mainLogger) mainLogger->Error("[BucketShade] vkCreateDescriptorPool failed");
+                            if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[BucketShade] vkCreateDescriptorPool failed");
                             vkDestroyShaderModule(device->device, shaderModule, nullptr);
                         }
                     } else {
-                        if (mainLogger) mainLogger->Error("[BucketShade] vkCreateShaderModule failed (or empty SPIR-V)");
+                        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[BucketShade] vkCreateShaderModule failed (or empty SPIR-V)");
                     }
             }
         }
@@ -778,7 +778,7 @@ void VulkanGraphApplication::RegisterRecipeContent(
     if (recipeCacher) {
         recipeCacher->RegisterRecipe(recipeId, entry.bytecode, entry.pathInstances);
     } else if (mainLogger) {
-        mainLogger->Warning("[VulkanGraphApplication::RegisterRecipeContent] recipeId=" +
+        VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RegisterRecipeContent] recipeId=" +
                             std::to_string(recipeId) + " failed to get RecipeContentCacher — cache not populated");
     }
 }
@@ -833,10 +833,10 @@ void VulkanGraphApplication::PublishReadyRecipeAnalyses(bool wait) {
         const uint32_t recipeId = it->first;
         const auto result = proceduralRecipes_.Replace(recipeId, analysed);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok && mainLogger) {
-            mainLogger->Warning("[VulkanGraphApplication::PublishReadyRecipeAnalyses] recipeId=" +
+            VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::PublishReadyRecipeAnalyses] recipeId=" +
                                 std::to_string(recipeId) + " analysed entry rejected; provisional entry kept");
         } else if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[VulkanGraphApplication::PublishReadyRecipeAnalyses] recipeId=" +
+            VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::PublishReadyRecipeAnalyses] recipeId=" +
                              std::to_string(recipeId) + " boundRadius=" + std::to_string(analysed.boundRadius) +
                              " occupancyGrid=" + std::to_string(analysed.occupancyGridDim) + "^3");
         }
@@ -863,12 +863,12 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::RegisterProce
             }
             return "?";
         };
-        mainLogger->Info("[VulkanGraphApplication::RegisterProceduralRecipe] recipeId=" +
+        VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::RegisterProceduralRecipe] recipeId=" +
                          std::to_string(recipeId) + " boundRadius=" + std::to_string(entry.boundRadius) +
                          " (" + sourceName(analysis.boundSource) + ") stepRelaxation=" +
                          std::to_string(entry.stepRelaxation) + " (service-analysis)" +
                          (HasRuntimeParameters(entry) ? " runtimeParameters=range-bound-required" : ""));
-        mainLogger->Info("[VulkanGraphApplication::RegisterProceduralRecipe] recipeId=" +
+        VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::RegisterProceduralRecipe] recipeId=" +
                          std::to_string(recipeId) + " occupancyGrid=" +
                          (analysis.occupancyAvailable ? (std::to_string(entry.occupancyGridDim) + "^3") :
                           std::string("none (unavailable from the kernel analysis service)")));
@@ -925,7 +925,7 @@ void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
         const auto lowered = Vixen::SVO::Recipe::RecipeGpuTape(entry->bytecode);
         if (lowered.status != YK_RECIPE_GPU_OK || lowered.instructions.size() != entry->bytecode.size()) {
             if (mainLogger) {
-                mainLogger->Error("[VulkanGraphApplication::RefreshProceduralRecipeOperands] recipe " +
+                VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::RefreshProceduralRecipeOperands] recipe " +
                     std::to_string(recipeId) + " refused: " +
                     (lowered.diagnostic.empty() ? "GPU tape lowering failed" : lowered.diagnostic));
             }
@@ -965,7 +965,7 @@ void VulkanGraphApplication::RecompileProceduralShader() {
         return;
     }
     if (!computeShaderLibNode_.IsValid()) {
-        if (mainLogger) mainLogger->Warning("[VulkanGraphApplication::RecompileProceduralShader] computeShaderLibNode_ not found — cannot re-apply");
+        if (mainLogger) VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RecompileProceduralShader] computeShaderLibNode_ not found — cannot re-apply");
         recipeCompilePendingSerial_ = recipeEditSerial_;
         PublishRecipeCompileFailure();
         return;
@@ -978,7 +978,7 @@ void VulkanGraphApplication::RecompileProceduralShader() {
         recipeCompilePendingSerial_ = recipeEditSerial_;
         recipeCompileFailureForced_ = true;
         if (mainLogger) {
-            mainLogger->Error("[VulkanGraphApplication::RecompileProceduralShader] forced recipe preview compile failure");
+            VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::RecompileProceduralShader] forced recipe preview compile failure");
         }
         return;
     }
@@ -1001,7 +1001,7 @@ void VulkanGraphApplication::RecompileProceduralShader() {
         return;
     }
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[VulkanGraphApplication::RecompileProceduralShader] compiling " +
+        VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::RecompileProceduralShader] compiling " +
             std::to_string(proceduralShaderLibNodes_.size()) + " recipe source families off the frame thread");
     }
 }
@@ -1061,7 +1061,7 @@ void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
     for (const auto handle : proceduralShaderLibNodes_)
         renderGraph->MarkNodeNeedsRecompile(handle);
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[VulkanGraphApplication::MarkProceduralShaderLibsDirty] marked " +
+        VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::MarkProceduralShaderLibsDirty] marked " +
             std::to_string(proceduralShaderLibNodes_.size()) + " recipe source families dirty");
     }
 }

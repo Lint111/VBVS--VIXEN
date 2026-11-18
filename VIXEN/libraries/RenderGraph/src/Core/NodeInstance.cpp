@@ -41,7 +41,7 @@ NodeInstance::NodeInstance(
     // Initialize logger with shared ownership (disabled by default, unless VIXEN_NODE_LOG opts it in).
     // The env check is redundant with Logger's own ctor (Logger::IsNodeLogEnvEnabled), kept explicit
     // here for readability; Logger.cpp's shared parser is the single source of truth (batch-3 dedupe).
-    nodeLogger = std::make_shared<Logger>(instanceName, Logger::IsNodeLogEnvEnabled(instanceName));
+    VIXEN_LOGGER_CREATE(nodeLogger, instanceName, Logger::IsNodeLogEnvEnabled(instanceName));
 }
 
 NodeInstance::~NodeInstance() {

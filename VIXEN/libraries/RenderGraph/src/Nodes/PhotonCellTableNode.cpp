@@ -101,7 +101,7 @@ void PhotonCellTableNode::RunDiagnostic(StorageBufferNode& hitRecords,
     for (const auto& [key, actual] : gpuCounts) {
         if (!cpuCounts.contains(key) && actual != 0u) ++mismatchedKeys;
     }
-    logger->Info("[PhotonCellDiag]" +
+    VIXEN_LOG_INFO(logger, "[PhotonCellDiag]" +
                  std::string(sampleFrame == 0 ? " frame=shutdown" :
                              " frame=" + std::to_string(sampleFrame)) +
                  " generation=" + std::to_string(generation) +
@@ -115,7 +115,7 @@ void PhotonCellTableNode::RunDiagnostic(StorageBufferNode& hitRecords,
         if (count == 0u) continue;
         char keyText[9]{};
         std::snprintf(keyText, sizeof(keyText), "%08X", static_cast<uint32_t>(key));
-        logger->Info("[PhotonCellDiag] keyLo=0x" + std::string(keyText) +
+        VIXEN_LOG_INFO(logger, "[PhotonCellDiag] keyLo=0x" + std::string(keyText) +
                      " count=" + std::to_string(count) +
                      " sumFlux=" + std::to_string(sums[0]) + "," +
                      std::to_string(sums[1]) + "," + std::to_string(sums[2]));

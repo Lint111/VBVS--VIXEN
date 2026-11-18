@@ -1,6 +1,7 @@
 #include "ILoggable.h"
 #include "Logger.h"
 
+#if VIXEN_LOG_OUTPUT
 namespace Vixen::Log {
 
 void ILoggable::InitializeLogger(const std::string& subsystemName, bool enabled) {
@@ -32,3 +33,4 @@ void ILoggable::SetLoggerTerminalOutput(bool enabled) {
 }
 
 } // namespace Vixen::Log
+#endif

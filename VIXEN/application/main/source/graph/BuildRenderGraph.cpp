@@ -312,8 +312,8 @@ void ConfigureExposure(LightingConfigNode& lighting, bool offscreenPresentation,
             std::string known;
             for (const Config::ExposurePreset& candidate : Config::EXPOSURE_PRESETS)
                 known += (known.empty() ? "" : ", ") + std::string(candidate.name);
-            logger.Warning(std::string("[BuildRenderGraph] unknown VIXEN_HDR_EXPOSURE_PRESET '") + name +
-                           "'; using '" + preset.name + "' (known: " + known + ")");
+            VIXEN_LOG_WARNING(&logger, std::string("[BuildRenderGraph] unknown VIXEN_HDR_EXPOSURE_PRESET '") + name +
+                              "'; using '" + preset.name + "' (known: " + known + ")");
         }
     }
     const auto overrideExposure = [&dev](std::optional<float> PartialLook::*channel, const char* env) {
@@ -334,9 +334,9 @@ void ConfigureExposure(LightingConfigNode& lighting, bool offscreenPresentation,
         fixedDeltaSeconds = std::strtof(raw, nullptr);
     }
     lighting.SetParameter(Config::PARAM_EXPOSURE_FIXED_DELTA_SECONDS, fixedDeltaSeconds);
-    logger.Info("[BuildRenderGraph] HDR exposure preset '" + std::string(preset.name) +
-                "', adaptation step " + (fixedDeltaSeconds > 0.0f
-                    ? std::to_string(fixedDeltaSeconds) + " s (pinned)" : std::string("frame time")));
+    VIXEN_LOG_INFO(&logger, "[BuildRenderGraph] HDR exposure preset '" + std::string(preset.name) +
+                   "', adaptation step " + (fixedDeltaSeconds > 0.0f
+                       ? std::to_string(fixedDeltaSeconds) + " s (pinned)" : std::string("frame time")));
 }
 
 enum class RtLightingMode { Auto, Off, Force };
@@ -434,7 +434,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (headlessPresentation) {
         SetPresentationTarget(PresentationTarget::Offscreen);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] Using offscreen presentation for headless/capture run");
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Using offscreen presentation for headless/capture run");
         }
     }
 
@@ -482,7 +482,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         const std::string_view passRefusal =
             backend ? AntiAliasingPassRefusal(*backend, antiAliasingFrame) : std::string_view{};
         if (mainLogger) {
-            mainLogger->Info("[BuildRenderGraph] Anti-aliasing provider '" + std::string(rejected.id) +
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Anti-aliasing provider '" + std::string(rejected.id) +
                              "' rejected: " +
                              std::string(RenderModuleSelectionFailureText(rejected.reason)) +
                              (rejected.reason == RenderModuleSelectionFailureReason::NotPermittedByPass &&
@@ -495,7 +495,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         ? std::string(antiAliasingSelection.selected->id) : std::string("none");
     // The TAA resolves jittered samples through the engine motion vectors (R676.1).
     const bool taaSelected = selectedAntiAliasingProviderId_ == "taa";
-    if (mainLogger) mainLogger->Info("[BuildRenderGraph] Anti-aliasing provider: " + selectedAntiAliasingProviderId_);
+    if (mainLogger) VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Anti-aliasing provider: " + selectedAntiAliasingProviderId_);
 
     const bool jitterEnabled = (renderPathConfig.temporalJitter || taaSelected ||
         renderPathConfig.upscaler == UpscalerKind::Fsr3) &&
@@ -513,14 +513,14 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const RtLightingMode rtLightingMode = ParseRtLightingMode();
     const bool waveSlotSwizzleEnabled = Vixen::Core::Env::Enabled("VIXEN_WAVE_SLOT_SWIZZLE");
     if (!renderGraph) {
-        mainLogger->Error("Cannot build render graph: RenderGraph not initialized");
+        VIXEN_LOG_ERROR(mainLogger, "Cannot build render graph: RenderGraph not initialized");
         return;
     }
     renderGraph->SetSceneCostConfiguration({SceneCostIdentity(), SceneCostQualityProfile(renderPathConfig)});
 
     // S0: opt into the UI-only RmlUi demo graph via env var, leaving the voxel path untouched.
     if (Vixen::Core::Env::Enabled("VIXEN_UI_DEMO")) {
-        mainLogger->Info("VIXEN_UI_DEMO set - building UI-only RmlUi demo graph");
+        VIXEN_LOG_INFO(mainLogger, "VIXEN_UI_DEMO set - building UI-only RmlUi demo graph");
         BuildUIGraph();
         SelectNativeUpscalerForModulelessGraph();
         return;
@@ -529,7 +529,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // AR#31: opt into the isolated instanced-cube raster demo via env var, leaving the
     // live voxel-compute path untouched.
     if (Vixen::Core::Env::Enabled("VIXEN_INSTANCING_DEMO")) {
-        mainLogger->Info("VIXEN_INSTANCING_DEMO set - building instanced-cube raster demo graph");
+        VIXEN_LOG_INFO(mainLogger, "VIXEN_INSTANCING_DEMO set - building instanced-cube raster demo graph");
         BuildInstancingDemoGraph();
         SelectNativeUpscalerForModulelessGraph();
         return;
@@ -539,7 +539,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // buffer-hazard auto-synchronization (compute->compute->render->present in ONE
     // command buffer via PassGroupNode). Leaves the live voxel-compute path untouched.
     if (Vixen::Core::Env::Enabled("VIXEN_AUTOSYNC_DEMO")) {
-        mainLogger->Info("VIXEN_AUTOSYNC_DEMO set - building auto-sync FrameGraph demo graph");
+        VIXEN_LOG_INFO(mainLogger, "VIXEN_AUTOSYNC_DEMO set - building auto-sync FrameGraph demo graph");
         BuildAutoSyncDemoGraph();
         SelectNativeUpscalerForModulelessGraph();
         return;
@@ -551,13 +551,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // timeline edges (NO binary handoff between them) + writes the swapchain. Leaves the
     // live voxel-compute path untouched.
     if (Vixen::Core::Env::Enabled("VIXEN_FANIN_DEMO")) {
-        mainLogger->Info("VIXEN_FANIN_DEMO set - building multi-submit fan-in timeline demo graph");
+        VIXEN_LOG_INFO(mainLogger, "VIXEN_FANIN_DEMO set - building multi-submit fan-in timeline demo graph");
         BuildFanInDemoGraph();
         SelectNativeUpscalerForModulelessGraph();
         return;
     }
 
-    mainLogger->Info("Building complete render pipeline with typed connections");
+    VIXEN_LOG_INFO(mainLogger, "Building complete render pipeline with typed connections");
 
     const bool offscreenPresentation =
         GetPresentationTarget() == PresentationTarget::Offscreen;
@@ -650,9 +650,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
                                    LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX);
             const uint32_t selectedMode = lighting->GetParameterValue<uint32_t>(
                 LightingConfigNodeConfig::PARAM_SHADING_MODE, UINT32_MAX);
-            mainLogger->Info("[capture-test] shadingMode parameter=" + std::to_string(selectedMode));
+            VIXEN_LOG_INFO(mainLogger, "[capture-test] shadingMode parameter=" + std::to_string(selectedMode));
         } else {
-            mainLogger->Warning("[capture-test] lighting_config node instance unavailable for mode override");
+            VIXEN_LOG_WARNING(mainLogger, "[capture-test] lighting_config node instance unavailable for mode override");
         }
     }
 #endif
@@ -1259,7 +1259,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle recipeBucketingViewProjConstant{};
 
     if (recipeBucketedDispatchEnabled) {
-        mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_BUCKETED_DISPATCH set -- wiring the "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_BUCKETED_DISPATCH set -- wiring the "
                          "bucketing pre-pass + specialized-pipeline indirect dispatch into the "
                          "real graph (Recipe-Live-App-Bucketed-Dispatch Inc4 M3)");
 
@@ -1570,7 +1570,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         }
     }
 
-    mainLogger->Info("Created node instances (including compute pipeline, camera, voxel grid, gatherers, selection provider, and UI composite pass)");
+    VIXEN_LOG_INFO(mainLogger, "Created node instances (including compute pipeline, camera, voxel grid, gatherers, selection provider, and UI composite pass)");
 
     // ===================================================================
     // PHASE 2: Configure node parameters
@@ -1604,7 +1604,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const VkExtent2D renderExtent = RenderTargetNode::ComputeFollowExtent(
         {static_cast<uint32_t>(width), static_cast<uint32_t>(height)}, renderScale);
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[BuildRenderGraph] Render-path scale=" + std::to_string(renderScale) +
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Render-path scale=" + std::to_string(renderScale) +
                          " (1.0 = full resolution)");
     }
 
@@ -1640,7 +1640,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     skySphere->SetParameter(SkySphereNodeConfig::PARAM_REFRESH_CADENCE_FRAMES, 0u);
 
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[BuildRenderGraph] DDGI probe atlases: irradiance " +
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] DDGI probe atlases: irradiance " +
                          std::to_string(kProbeIrradianceAtlasWidth) + "x" + std::to_string(kProbeIrradianceAtlasHeight) +
                          " RGBA16F, visibility " +
                          std::to_string(kProbeVisibilityAtlasWidth) + "x" + std::to_string(kProbeVisibilityAtlasHeight) +
@@ -1785,7 +1785,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                                      FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT);
 
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] Recipe bucketing SSBOs sized: maxBuckets=" +
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Recipe bucketing SSBOs sized: maxBuckets=" +
                              std::to_string(kRecipeBucketingMaxBuckets) + " maxMembersPerBucket=" +
                              std::to_string(kRecipeBucketingMaxMembersPerBucket));
         }
@@ -1866,7 +1866,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         static_cast<ConstantNode*>(renderGraph->GetInstance(b1CullDimsConstant))->SetValue<glm::uvec4>(glm::uvec4(b1SrcW, b1SrcH, 0u, 0u));
 
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] B1 occlusion probe enabled: depth " +
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] B1 occlusion probe enabled: depth " +
                              std::to_string(b1SrcW) + "x" + std::to_string(b1SrcH) +
                              " ping-pong, HiZ tiles " + std::to_string(b1TilesX) + "x" +
                              std::to_string(b1TilesY));
@@ -1913,7 +1913,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         }
 
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info(
+            VIXEN_LOG_INFO(mainLogger,
                 std::string("[BuildRenderGraph] B2 proxy pre-pass enabled: 32 B/pixel union interval + 192-bit candidate mask; writer=") +
                 (b2ForceComputeWriter ? "compute (forced)" : "CapabilityGraph-selected"));
         }
@@ -1933,7 +1933,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     auto* loopIDConst = static_cast<ConstantNode*>(renderGraph->GetInstance(physicsLoopIDConstant));
     loopIDConst->SetValue<uint32_t>(physicsLoopID);
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[BuildRenderGraph] Loop ID set, moving to shader library...");
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Loop ID set, moving to shader library...");
     }
 
     // Vertical FOV of the ray-march camera, in degrees. Single source of truth: used both to
@@ -1976,7 +1976,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
             const float overrideValue = std::strtof(lodOverrideEnv, nullptr);
             lodOverrideConst->SetValue<float>(overrideValue);
             tierCrossingLodCoefOverrideActive = true;
-            mainLogger->Info("[BuildRenderGraph] VIXEN_TIER_CROSSING_LOD_COEF_OVERRIDE: raySizeCoef "
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_TIER_CROSSING_LOD_COEF_OVERRIDE: raySizeCoef "
                               "forced to " + std::to_string(overrideValue) +
                               " (bypasses RaySizeCoefNode entirely for this run)");
         } else {
@@ -2003,7 +2003,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
             static_cast<ConstantNode*>(renderGraph->GetInstance(secondaryRaySizeCoefConstant));
         secondaryRaySizeCoefConst->SetValue<float>(secondaryRaySizeCoefValue);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] M4b: secondary-ray (shadow/probe) raySizeCoef=" +
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] M4b: secondary-ray (shadow/probe) raySizeCoef=" +
                               std::to_string(secondaryRaySizeCoefValue) +
                               " (VIXEN_SECONDARY_RAY_SIZE_COEF env; default 0.05)");
         }
@@ -2050,10 +2050,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
             }
             if (compPath.empty()) {
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Error("[BuildRenderGraph] " + std::string(shaderName) + " not found in search paths");
-                    mainLogger->Error("[BuildRenderGraph] Current working directory: " + std::filesystem::current_path().string());
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] " + std::string(shaderName) + " not found in search paths");
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] Current working directory: " + std::filesystem::current_path().string());
 #ifdef VIXEN_SHADER_SOURCE_DIR
-                    mainLogger->Error("[BuildRenderGraph] VIXEN_SHADER_SOURCE_DIR: " + ShaderSourceDir());
+                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_SHADER_SOURCE_DIR: " + ShaderSourceDir());
 #endif
                 }
                 throw std::runtime_error(std::string(shaderName) + " not found - check shader search paths");
@@ -2102,7 +2102,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
             } catch (const std::exception& e) {
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Error(std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
+                    VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
                 }
                 throw;
             }
@@ -2168,7 +2168,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     splicedSource.insert(firstNewlineNormals + 1, normalsDefine);
                 }
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_SHELL_NORMALS: compact stored-shell normal payload ENGAGED");
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_SHELL_NORMALS: compact stored-shell normal payload ENGAGED");
                 }
             }
 
@@ -2185,7 +2185,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     splicedSource.insert(firstNewlineSlowSdf + 1, slowSdfDefine);
                 }
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_SDF_FORCE_SLOW_TRILINEAR: all taps resolve through brick lookup");
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_SDF_FORCE_SLOW_TRILINEAR: all taps resolve through brick lookup");
                 }
             }
 
@@ -2206,7 +2206,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     splicedSource.insert(firstNewline + 1, mipPolicyDefine);
                 }
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_MIP_POLICY: regime-2 level-ladder policy ENGAGED "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_MIP_POLICY: regime-2 level-ladder policy ENGAGED "
                                       "(descendToNodeOrdinal consults mipPolicyLevel instead of the single brick rung)");
                 }
 
@@ -2224,7 +2224,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                         splicedSource.insert(firstNewlineR3 + 1, regime3Define);
                     }
                     if (mainLogger && mainLogger->IsEnabled()) {
-                        mainLogger->Info("[BuildRenderGraph] VIXEN_REGIME3: cosmic-accumulation entry-dispatch walk ENGAGED "
+                        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_REGIME3: cosmic-accumulation entry-dispatch walk ENGAGED "
                                           "(footprint >= K*cell promotes to a transmittance accumulator, K=pc.cosmicK)");
                     }
 
@@ -2246,12 +2246,12 @@ void VulkanGraphApplication::BuildRenderGraph() {
                                 splicedSource.insert(firstNewlineFloor + 1, levelFloorDefine);
                             }
                             if (mainLogger && mainLogger->IsEnabled()) {
-                                mainLogger->Info("[BuildRenderGraph] VIXEN_REGIME3_LEVEL_FLOOR=" +
+                                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_REGIME3_LEVEL_FLOOR=" +
                                                   std::to_string(parsedLevelFloor) +
                                                   ": regime-3 walk minimum sampled level ENGAGED");
                             }
                         } else if (mainLogger && mainLogger->IsEnabled()) {
-                            mainLogger->Warning("[BuildRenderGraph] VIXEN_REGIME3_LEVEL_FLOOR ignored: expected a non-negative integer");
+                            VIXEN_LOG_WARNING(mainLogger, "[BuildRenderGraph] VIXEN_REGIME3_LEVEL_FLOOR ignored: expected a non-negative integer");
                         }
                     }
                 }
@@ -2274,15 +2274,15 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     splicedSource.insert(firstNewlineR3c + 1, regime3CompositeDefine);
                 }
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_REGIME3_COMPOSITE: cross-instance transmittance fill ENGAGED "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_REGIME3_COMPOSITE: cross-instance transmittance fill ENGAGED "
                                       "(regime-3 winner's residual T composites with the same-pass second-nearest candidate)");
                 }
             }
 
             if (mainLogger && mainLogger->IsEnabled()) {
-                mainLogger->Info("[BuildRenderGraph] Using BodyInstanceRayMarch shader: " + compPath.string() +
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Using BodyInstanceRayMarch shader: " + compPath.string() +
                                  " (" + std::to_string(proceduralRecipes_.Ids().size()) + " procedural recipes spliced)");
-                mainLogger->Info("[BuildRenderGraph] Octree buffers at bindings 1/2/3/5 (BodyOctreeSceneNode); instances at binding 10");
+                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Octree buffers at bindings 1/2/3/5 (BodyOctreeSceneNode); instances at binding 10");
             }
             return splicedSource;
         });
@@ -2319,13 +2319,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (Vixen::Core::Env::Enabled("VIXEN_POLICY_STENCIL")) {
         marchShaderFeatures.push_back(kFeaturePolicyStencil.define);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] VIXEN_POLICY_STENCIL: primary policy-stencil materialization ENGAGED");
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_POLICY_STENCIL: primary policy-stencil materialization ENGAGED");
         }
     }
     if (policyStencilTilesEnabled) {
         marchShaderFeatures.push_back(kFeaturePolicyStencilTiles.define);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] VIXEN_POLICY_STENCIL_TILES: tile reduction + evaluator-skip ENGAGED");
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_POLICY_STENCIL_TILES: tile reduction + evaluator-skip ENGAGED");
         }
     }
     if (b1OcclusionCullEnabled) {  // one source of truth — the default-on gate above
@@ -2340,7 +2340,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")) {
         marchShaderFeatures.push_back(kFeatureRecipeChunkCull.define);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_CHUNK_CULL: procedural surface-shell chunk TLAS/software culling ENGAGED");
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_CHUNK_CULL: procedural surface-shell chunk TLAS/software culling ENGAGED");
         }
     }
     if (Vixen::Core::Env::Enabled("VIXEN_BRICKMAP_DEBUG")) {  // W-BRICKMAP Gate-B bisection
@@ -2353,7 +2353,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (Vixen::Core::Env::Enabled("VIXEN_RTQUERY_TRAVERSAL")) {
         marchShaderFeatures.push_back(kFeatureRtQueryTraversal.define);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[BuildRenderGraph] VIXEN_RTQUERY_TRAVERSAL: VK_KHR_ray_query TLAS backend ENGAGED (FORMAT_STORED_SDF instances route through traverseRayQueryWorld)");
+            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RTQUERY_TRAVERSAL: VK_KHR_ray_query TLAS backend ENGAGED (FORMAT_STORED_SDF instances route through traverseRayQueryWorld)");
         }
     }
     // W-COMPOSED: the role ruling made code -- RT-traversal / DDA-leaf / ESVO-data
@@ -2381,7 +2381,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const bool composedTraversalRequested = hasComposedTraversalOverride
         ? composedTraversalOverride : true;
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info(std::string("[BuildRenderGraph] composed traversal request: ") +
+        VIXEN_LOG_INFO(mainLogger, std::string("[BuildRenderGraph] composed traversal request: ") +
                          (composedTraversalRequested ? "ON" : "OFF") +
                          (hasComposedTraversalOverride
                               ? (composedTraversalOverride
@@ -2393,7 +2393,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                               : "; no far-field/orbital scene demand"));
     }
     if (hasComposedTraversalOverride && mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL A/B override resolved; "
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL A/B override resolved; "
                          "when enabled, the near-field backend is selected by device capability");
     }
 
@@ -2418,7 +2418,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
             const auto useRayQuery = [&] {
                 composedUsesRtQuery = true;
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL resolved: "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL resolved: "
                                      "RT-traversal (CapabilityGraph: RayQueryLighting available)");
                 }
                 resolvedFeatures.push_back(kFeatureRtQueryTraversal.define);
@@ -2430,7 +2430,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 }
                 composedUsesRtQuery = false;
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Info("[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL resolved: "
+                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL resolved: "
                                      "grid-DDA (software traversal substitute -- rayQuery unavailable)");
                 }
                 resolvedFeatures.push_back(kFeatureComposedDdaFallback.define);
@@ -2482,7 +2482,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     });
 
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[BuildRenderGraph] Registered VoxelRayMarch shader builder");
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Registered VoxelRayMarch shader builder");
     }
 
     // Phase G: Compute dispatch parameters
@@ -2498,7 +2498,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         ? height / 8
         : (renderExtent.height + 7u) / 8u;
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[BuildRenderGraph] Setting primary dispatch dims: " + std::to_string(dispatchX) + "x" + std::to_string(dispatchY) + "x1 (render extent " + std::to_string(renderExtent.width) + "x" + std::to_string(renderExtent.height) + ", presentation " + std::to_string(width) + "x" + std::to_string(height) + ")");
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Setting primary dispatch dims: " + std::to_string(dispatchX) + "x" + std::to_string(dispatchY) + "x1 (render extent " + std::to_string(renderExtent.width) + "x" + std::to_string(renderExtent.height) + ", presentation " + std::to_string(width) + "x" + std::to_string(height) + ")");
     }
     dispatch->SetParameter(ComputeDispatchNodeConfig::DISPATCH_X, dispatchX);  // Workgroup size 8x8
     dispatch->SetParameter(ComputeDispatchNodeConfig::DISPATCH_Y, dispatchY);
@@ -3404,7 +3404,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
 
     using namespace Vixen::RenderGraph;
 
-    mainLogger->Info("Wiring node connections using TypedConnection API");
+    VIXEN_LOG_INFO(mainLogger, "Wiring node connections using TypedConnection API");
 
     // Use ConnectionBatch for atomic registration
     auto connectPresentationTargetInfo = [&](NodeHandle targetNode, auto targetSlot) -> ConnectionBatch& {
@@ -4782,7 +4782,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         marchFeatures, SdiWireSet::DescriptorsOnly);
 
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[BuildRenderGraph] March descriptors wired from merged SDI (sceneProviders registry)");
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] March descriptors wired from merged SDI (sceneProviders registry)");
     }
 
     std::optional<SubGraphHandle> samplingGroup;
@@ -5427,7 +5427,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (renderPathConfig.upscaler == UpscalerKind::Fsr3 &&
         FindUpscalerBackend("fsr3") == nullptr) {
         if (mainLogger) {
-            mainLogger->Warning(
+            VIXEN_LOG_WARNING(mainLogger,
                 "[BuildRenderGraph] Requested upscaler 'fsr3' is unavailable in this build; "
                 "falling back to available providers");
         }
@@ -5472,11 +5472,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
     upscalerCapabilities.SetUpscalerPolicyRecord(upscalerPolicy);
     const auto& upscalerRecords = upscalerCapabilities.GetUpscalerCapabilityRecords();
     if (mainLogger && runtimeProfile) {
-        mainLogger->Info("[BuildRenderGraph] Resolved upscaler machine profile '" +
+        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Resolved upscaler machine profile '" +
                          runtimeProfile->profileId + "' for '" +
                          upscalerRecords.runtime.physicalDevice + "'");
     } else if (mainLogger) {
-        mainLogger->Warning("[BuildRenderGraph] No upscaler machine profile matched the selected "
+        VIXEN_LOG_WARNING(mainLogger, "[BuildRenderGraph] No upscaler machine profile matched the selected "
                             "adapter; optional providers are held back");
     }
 
@@ -5543,7 +5543,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         eligibility.qualified = backend->nativeFallback || passedQualification ||
             allowRelaxedUnqualified;
         if (!backend->nativeFallback && allowRelaxedUnqualified && mainLogger) {
-            mainLogger->Warning("[BuildRenderGraph] Upscaler provider '" +
+            VIXEN_LOG_WARNING(mainLogger, "[BuildRenderGraph] Upscaler provider '" +
                                 std::string(backend->id) +
                                 "' is unqualified for native parity; using it only for the "
                                 "requested relaxed view.");
@@ -5570,7 +5570,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 ? "a device variant that includes " + std::string(backend->runtimeCapability)
                 : "a device variant that permits this backend";
         if (mainLogger) {
-            mainLogger->Warning("[BuildRenderGraph] Upscaler provider '" +
+            VIXEN_LOG_WARNING(mainLogger, "[BuildRenderGraph] Upscaler provider '" +
                                 std::string(rejected.id) + "' rejected: " +
                                 std::string(RenderModuleSelectionFailureText(rejected.reason)) +
                                 "; trying the next provider; suggest " + variantSuggestion);
@@ -5588,7 +5588,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (!selectedUpscalerBackend) {
         selectedUpscalerBackend = FindUpscalerBackend("native");
         if (mainLogger) {
-            mainLogger->Warning("[BuildRenderGraph] No upscaler provider passed selection; "
+            VIXEN_LOG_WARNING(mainLogger, "[BuildRenderGraph] No upscaler provider passed selection; "
                                 "using the native render path");
         }
     }
@@ -5605,12 +5605,12 @@ void VulkanGraphApplication::BuildRenderGraph() {
             selectedUpscalerBackend = FindUpscalerBackend("fsr3");
             candidate->eligibility.qualified = true; // explicit qualification-capture gate bypass
             if (mainLogger) {
-                mainLogger->Warning(
+                VIXEN_LOG_WARNING(mainLogger,
                     "[BuildRenderGraph] Qualification capture is exercising unqualified FSR 3.1.4; "
                     "ordinary upscaler selection remains fail-closed");
             }
         } else if (mainLogger) {
-            mainLogger->Warning(
+            VIXEN_LOG_WARNING(mainLogger,
                 "[BuildRenderGraph] FSR 3.1.4 qualification capture could not bypass any gate "
                 "other than qualification");
         }
@@ -6586,10 +6586,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // stale queue slots on a disabled grid.
     // Atomically register all connections
     size_t connectionCount = batch.GetConnectionCount();
-    mainLogger->Info("Registering " + std::to_string(connectionCount) + " connections...");
+    VIXEN_LOG_INFO(mainLogger, "Registering " + std::to_string(connectionCount) + " connections...");
     batch.RegisterAll();
 
-    mainLogger->Info("Successfully wired " + std::to_string(connectionCount) + " connections");
+    VIXEN_LOG_INFO(mainLogger, "Successfully wired " + std::to_string(connectionCount) + " connections");
 
-    mainLogger->Info("Complete render pipeline built with " + std::to_string(renderGraph->GetNodeCount()) + " nodes");
+    VIXEN_LOG_INFO(mainLogger, "Complete render pipeline built with " + std::to_string(renderGraph->GetNodeCount()) + " nodes");
 }

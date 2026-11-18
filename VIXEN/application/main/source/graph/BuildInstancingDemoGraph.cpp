@@ -48,7 +48,7 @@
 
 void VulkanGraphApplication::BuildInstancingDemoGraph() {
     using namespace Vixen::RenderGraph;
-    mainLogger->Info("Building instanced-cube raster demo graph (AR#31)");
+    VIXEN_LOG_INFO(mainLogger, "Building instanced-cube raster demo graph (AR#31)");
 
     // gridDim^2 cubes from a single mesh, one per-instance model matrix in an SSBO indexed
     // by gl_InstanceIndex. Isolated env-gated graph; mirrors BuildUIGraph's self-contained
@@ -327,7 +327,7 @@ void VulkanGraphApplication::BuildInstancingDemoGraph() {
 
     size_t connectionCount = batch.GetConnectionCount();
     batch.RegisterAll();
-    mainLogger->Info("Instanced-cube demo graph built (" + std::to_string(renderGraph->GetNodeCount()) +
+    VIXEN_LOG_INFO(mainLogger, "Instanced-cube demo graph built (" + std::to_string(renderGraph->GetNodeCount()) +
                      " nodes, " + std::to_string(connectionCount) + " connections, " +
                      std::to_string(kInstanceCount) + " instances)");
 }

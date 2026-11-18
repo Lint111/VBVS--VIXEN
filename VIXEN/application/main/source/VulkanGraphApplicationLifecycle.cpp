@@ -129,7 +129,7 @@ VulkanGraphApplication::VulkanGraphApplication()
         } else if (requested == "fsr3") {
             renderPathConfig_.upscaler = UpscalerKind::Fsr3;
         } else if (mainLogger) {
-            mainLogger->Warning("Unknown VIXEN_UPSCALER='" + std::string(requested) +
+            VIXEN_LOG_WARNING(mainLogger, "Unknown VIXEN_UPSCALER='" + std::string(requested) +
                                 "'; using the native render path");
         }
     }
@@ -143,7 +143,7 @@ VulkanGraphApplication::VulkanGraphApplication()
         } else if (requested == "taa") {
             renderPathConfig_.antiAliasing = "taa";
         } else if (mainLogger) {
-            mainLogger->Warning("Unknown VIXEN_ANTI_ALIASING='" + std::string(requested) +
+            VIXEN_LOG_WARNING(mainLogger, "Unknown VIXEN_ANTI_ALIASING='" + std::string(requested) +
                                 "'; keeping the requested provider");
         }
     }
@@ -152,7 +152,7 @@ VulkanGraphApplication::VulkanGraphApplication()
     if (mainLogger) {
         mainLogger->SetEnabled(true);
         mainLogger->SetTerminalOutput(true);  // Enable real-time logs to debug recompilation
-        mainLogger->Info("VulkanGraphApplication (Graph-based) Starting");
+        VIXEN_LOG_INFO(mainLogger, "VulkanGraphApplication (Graph-based) Starting");
     }
 }
 VulkanGraphApplication::~VulkanGraphApplication() {
@@ -165,38 +165,38 @@ VulkanGraphApplication::~VulkanGraphApplication() {
 }
 
 void VulkanGraphApplication::Initialize() {
-    mainLogger->Debug("VulkanGraphApplication::Initialize() - START");
-    mainLogger->Info("VulkanGraphApplication Initialize START");
+    VIXEN_LOG_DEBUG(mainLogger, "VulkanGraphApplication::Initialize() - START");
+    VIXEN_LOG_INFO(mainLogger, "VulkanGraphApplication Initialize START");
 
     // WSL2: select the provisioned Mesa Dozen ICD before the base creates the Vulkan instance below
     // (no-op off WSL / when already configured). Must precede VulkanApplicationBase::Initialize().
     // Shared with vixen_benchmark (see VulkanGlobalNames.h) so every VIXEN binary uses the same
     // canonical GPU-selection path instead of silently falling back to software Vulkan.
     if (const char* dznIcd = VixenSelectWslGpuIcd()) {
-        mainLogger->Info(std::string("[VixenSelectWslGpuIcd] WSL2 GPU: selected Dozen ICD ") + dznIcd);
+        VIXEN_LOG_INFO(mainLogger, std::string("[VixenSelectWslGpuIcd] WSL2 GPU: selected Dozen ICD ") + dznIcd);
     }
     if (const char* layerPath = VixenSelectValidationLayerPath()) {
-        mainLogger->Info(std::string("[VixenSelectValidationLayerPath] validation layers active (VK_LAYER_PATH=") + layerPath + ")");
+        VIXEN_LOG_INFO(mainLogger, std::string("[VixenSelectValidationLayerPath] validation layers active (VK_LAYER_PATH=") + layerPath + ")");
     }
 
-    mainLogger->Debug("About to call VulkanApplicationBase::Initialize()");
+    VIXEN_LOG_DEBUG(mainLogger, "About to call VulkanApplicationBase::Initialize()");
     // Initialize base Vulkan core (instance, device)
     VulkanApplicationBase::Initialize();
-    mainLogger->Debug("VulkanApplicationBase::Initialize() returned");
+    VIXEN_LOG_DEBUG(mainLogger, "VulkanApplicationBase::Initialize() returned");
 
-    mainLogger->Info("VulkanGraphApplication Base initialized");
+    VIXEN_LOG_INFO(mainLogger, "VulkanGraphApplication Base initialized");
 
-    mainLogger->Debug("Instance exported globally");
-    mainLogger->Info("VulkanGraphApplication Instance exported globally");
+    VIXEN_LOG_DEBUG(mainLogger, "Instance exported globally");
+    VIXEN_LOG_INFO(mainLogger, "VulkanGraphApplication Instance exported globally");
 
     CreateEngineContext();
-    mainLogger->Debug("VulkanGraphApplication::Initialize() - COMPLETE");
+    VIXEN_LOG_DEBUG(mainLogger, "VulkanGraphApplication::Initialize() - COMPLETE");
 }
 
 void VulkanGraphApplication::CreateEngineContext() {
     // AR#7: the context owns registry/bus/graph + the autonomous CalibrationStore and wires
     // MainCacher. The same setup is used when a provider context failure requires a fresh graph.
-    mainLogger->Debug("Creating EngineContext (registry + bus + graph + calibration)");
+    VIXEN_LOG_DEBUG(mainLogger, "Creating EngineContext (registry + bus + graph + calibration)");
     Vixen::RenderGraph::EngineConfig engineCfg;
     engineCfg.logger = mainLogger.get();
     engineCfg.calibrationDir = Vixen::App::CalibrationDir(Vixen::App::RunDataDir());
@@ -205,7 +205,7 @@ void VulkanGraphApplication::CreateEngineContext() {
     // hand-maintained list — adding a node needs only its own VIXEN_REGISTER_NODE line.
     engineCfg.registerNodeTypes = [this](NodeTypeRegistry& reg) {
         Vixen::RenderGraph::RegisterAllNodes(reg);
-        mainLogger->Info("Registered " + std::to_string(reg.GetNodeTypeCount()) +
+        VIXEN_LOG_INFO(mainLogger, "Registered " + std::to_string(reg.GetNodeTypeCount()) +
                          " built-in node types (self-registration)");
     };
     engine_ = std::make_unique<Vixen::RenderGraph::EngineContext>(engineCfg);
@@ -216,7 +216,7 @@ void VulkanGraphApplication::CreateEngineContext() {
     renderGraph->SetIdleWaitPump([this] {
         if (presentationTarget_ == PresentationTarget::Window) glfwPollEvents();
     });
-    mainLogger->Info("EngineContext created (MainCacher initialized, autonomous CalibrationStore active)");
+    VIXEN_LOG_INFO(mainLogger, "EngineContext created (MainCacher initialized, autonomous CalibrationStore active)");
 
     messageBus->Subscribe(
         Vixen::EventBus::WindowCloseEvent::TYPE,
@@ -244,7 +244,7 @@ void VulkanGraphApplication::CreateEngineContext() {
         0x53494D4C4F4F5031ULL, 2, 0, Vixen::KernelDispatch::TaskLane::FrameCompute, true, true};
     simLoopID = renderGraph->RegisterLoop(LoopConfig{
         1.0 / 30.0, "SimLoop", LoopCatchupMode::MultipleSteps, 0.25, kSimulationDomain});
-    mainLogger->Info("RenderGraph created and recurring loops registered");
+    VIXEN_LOG_INFO(mainLogger, "RenderGraph created and recurring loops registered");
 }
 
 void VulkanGraphApplication::Prepare() {
@@ -266,7 +266,7 @@ void VulkanGraphApplication::ResetEngineContextForRetry() {
 
 void VulkanGraphApplication::PrepareWithUpscalerFallback() {
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[VulkanGraphApplication::Prepare] START");
+        VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Prepare] START");
     }
     isPrepared = false;
     graphCompiled = false;
@@ -280,15 +280,15 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
             // until CompileRenderGraph has initialized the selected provider's real context.
             reportedUpscalerInitialization_.reset();
             if (mainLogger && mainLogger->IsEnabled()) {
-                mainLogger->Info("[VulkanGraphApplication::Prepare] Calling BuildRenderGraph...");
+                VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Prepare] Calling BuildRenderGraph...");
             }
             BuildRenderGraph();
             if (mainLogger && mainLogger->IsEnabled()) {
-                mainLogger->Info("[VulkanGraphApplication::Prepare] BuildRenderGraph complete");
+                VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Prepare] BuildRenderGraph complete");
             }
 
             if (mainLogger && mainLogger->IsEnabled()) {
-                mainLogger->Info("[VulkanGraphApplication::Prepare] Calling CompileRenderGraph...");
+                VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Prepare] Calling CompileRenderGraph...");
             }
             CompileRenderGraph();
             if (!selectedUpscalerHasRealContext_ && !reportedUpscalerInitialization_ &&
@@ -324,7 +324,7 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
                         "Compiled upscaler provider failed its final initialized eligibility check");
                 }
                 if (mainLogger && mainLogger->IsEnabled()) {
-                    mainLogger->Info("[VulkanGraphApplication::Prepare] CompileRenderGraph complete");
+                    VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Prepare] CompileRenderGraph complete");
                 }
                 break;
             }
@@ -335,7 +335,7 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
                 // No provider is left to try: report through the host-facing error state.
                 lastError_ = "Prepare failed: " + initialization.message;
                 if (mainLogger) {
-                    mainLogger->Error("[VulkanGraphApplication::Prepare] " + lastError_);
+                    VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Prepare] " + lastError_);
                 }
                 isPrepared = false;
                 return;
@@ -346,7 +346,7 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
                     ? std::string(failedBackend->runtimeCapability)
                     : initialization.providerId;
             if (mainLogger) {
-                mainLogger->Warning(
+                VIXEN_LOG_WARNING(mainLogger,
                     "[VulkanGraphApplication::Prepare] Upscaler provider '" +
                     initialization.providerId + "' failed context initialization: " +
                     initialization.message +
@@ -368,10 +368,10 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
         isPrepared = true;
 
         if (mainLogger) {
-            mainLogger->Info("VulkanGraphApplication prepared and ready to render");
+            VIXEN_LOG_INFO(mainLogger, "VulkanGraphApplication prepared and ready to render");
         }
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[VulkanGraphApplication::Prepare] SUCCESS - isPrepared = true");
+            VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Prepare] SUCCESS - isPrepared = true");
         }
     }
     catch (const std::exception& e) {
@@ -385,7 +385,7 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
         if (presentationTarget_ == PresentationTarget::Window &&
             failure.find("Surface reported zero extent") != std::string_view::npos) {
             if (mainLogger) {
-                mainLogger->Warning(
+                VIXEN_LOG_WARNING(mainLogger,
                     "[VulkanGraphApplication::Prepare] presentable surface unavailable; "
                     "retrying on the offscreen target (set VIXEN_HEADLESS=1 to select it before compile)");
             }
@@ -400,14 +400,14 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
         // the caller reports it (GetLastError()) and aborts/retries gracefully instead of crashing.
         lastError_ = std::string("Prepare failed: ") + e.what();
         if (mainLogger) {
-            mainLogger->Error("[VulkanGraphApplication::Prepare] " + lastError_);
+            VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Prepare] " + lastError_);
         }
         isPrepared = false;
     }
     catch (...) {
         lastError_ = "Prepare failed: unknown (non-std) exception";
         if (mainLogger) {
-            mainLogger->Error("[VulkanGraphApplication::Prepare] " + lastError_);
+            VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Prepare] " + lastError_);
         }
         isPrepared = false;
     }
@@ -415,12 +415,12 @@ void VulkanGraphApplication::PrepareWithUpscalerFallback() {
 
 void VulkanGraphApplication::CompileRenderGraph() {
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[CompileRenderGraph] START");
+        VIXEN_LOG_INFO(mainLogger, "[CompileRenderGraph] START");
     }
     if (!renderGraph) {
-        mainLogger->Error("Cannot compile render graph: RenderGraph not initialized");
+        VIXEN_LOG_ERROR(mainLogger, "Cannot compile render graph: RenderGraph not initialized");
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Error("[CompileRenderGraph] ERROR: renderGraph is null");
+            VIXEN_LOG_ERROR(mainLogger, "[CompileRenderGraph] ERROR: renderGraph is null");
         }
         return;
     }
@@ -440,14 +440,14 @@ void VulkanGraphApplication::CompileRenderGraph() {
     {
         auto& shaderTelemetry = ShaderManagement::ShaderLogger::GetTelemetry();
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("[CompileRenderGraph] Shader cache telemetry: hits=" +
+            VIXEN_LOG_INFO(mainLogger, "[CompileRenderGraph] Shader cache telemetry: hits=" +
                               std::to_string(shaderTelemetry.cacheHits.load()) + " misses=" +
                               std::to_string(shaderTelemetry.cacheMisses.load()));
             // E3-T1 probe (temporary, log-only): joins the aggregate SPIR-V control above with the
             // per-program Vulkan pipeline creation ordinals. create=0 means an in-process cache hit
             // (no VkPipeline created). vkcache is expected 0 at this revision (compute cache stub).
             const auto& pipeProbe = CashSystem::GetComputePipelineCreationProbe();
-            mainLogger->Info("[BootPipelineProbe] shader_hits=" +
+            VIXEN_LOG_INFO(mainLogger, "[BootPipelineProbe] shader_hits=" +
                               std::to_string(shaderTelemetry.cacheHits.load()) + " shader_misses=" +
                               std::to_string(shaderTelemetry.cacheMisses.load()) + " march_create=" +
                               std::to_string(pipeProbe.marchOrdinal) + " wave_create=" +
@@ -459,19 +459,19 @@ void VulkanGraphApplication::CompileRenderGraph() {
 
     // Validate final graph
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[CompileRenderGraph] Validating graph...");
+        VIXEN_LOG_INFO(mainLogger, "[CompileRenderGraph] Validating graph...");
     }
     std::string errorMessage;
     if (!renderGraph->Validate(errorMessage)) {
-        mainLogger->Error("Render graph validation failed: " + errorMessage);
+        VIXEN_LOG_ERROR(mainLogger, "Render graph validation failed: " + errorMessage);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Error("[CompileRenderGraph] VALIDATION FAILED: " + errorMessage);
+            VIXEN_LOG_ERROR(mainLogger, "[CompileRenderGraph] VALIDATION FAILED: " + errorMessage);
         }
         return;
     }
-    mainLogger->Info("Render graph compiled and validated successfully");
+    VIXEN_LOG_INFO(mainLogger, "Render graph compiled and validated successfully");
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Info("[CompileRenderGraph] Complete - " + std::to_string(renderGraph->GetNodeCount()) + " nodes");
+        VIXEN_LOG_INFO(mainLogger, "[CompileRenderGraph] Complete - " + std::to_string(renderGraph->GetNodeCount()) + " nodes");
     }
 
     // Sampled Lighting Inc4 M5 live-gate instrumentation (VIXEN_DUMP_SYNC_EDGES=1): one-shot
@@ -495,7 +495,7 @@ void VulkanGraphApplication::CompileRenderGraph() {
                 if (name == watch) { groupIdToName[group.groupId] = name; break; }
             }
         }
-        mainLogger->Info("[SyncEdgeDump] " + std::to_string(sched.edges.size()) + " total baked edges; "
+        VIXEN_LOG_INFO(mainLogger, "[SyncEdgeDump] " + std::to_string(sched.edges.size()) + " total baked edges; "
                          + std::to_string(groupIdToName.size()) + "/" + std::to_string(watchNames.size())
                          + " watched nodes found in schedule");
         bool foundAny = false;
@@ -505,10 +505,10 @@ void VulkanGraphApplication::CompileRenderGraph() {
             if (fromIt == groupIdToName.end() && toIt == groupIdToName.end()) continue;
             std::string fromName = fromIt != groupIdToName.end() ? fromIt->second : ("group" + std::to_string(edge.fromGroup));
             std::string toName = toIt != groupIdToName.end() ? toIt->second : ("group" + std::to_string(edge.toGroup));
-            mainLogger->Info("[SyncEdgeDump] EDGE " + fromName + " -> " + toName);
+            VIXEN_LOG_INFO(mainLogger, "[SyncEdgeDump] EDGE " + fromName + " -> " + toName);
             if (fromIt != groupIdToName.end() && toIt != groupIdToName.end()) foundAny = true;
         }
-        mainLogger->Info(std::string("[SyncEdgeDump] direct edge between watched nodes: ") + (foundAny ? "YES" : "NO"));
+        VIXEN_LOG_INFO(mainLogger, std::string("[SyncEdgeDump] direct edge between watched nodes: ") + (foundAny ? "YES" : "NO"));
     }
 
     // Semantic-wiring S3 sub-slice 2 (VIXEN_SDI_HAZARD_REPORT=1): derived-vs-
@@ -548,7 +548,7 @@ void VulkanGraphApplication::CompileRenderGraph() {
                     orderLine += " " + std::to_string(g.groupId) + ":" + g.node->GetInstanceName();
                 }
             }
-            mainLogger->Info(orderLine);
+            VIXEN_LOG_INFO(mainLogger, orderLine);
         }
         auto nameOf = [&](NodeHandle h) -> std::string {
             auto* inst = renderGraph->GetInstance(h);
@@ -576,7 +576,7 @@ void VulkanGraphApplication::CompileRenderGraph() {
                 ? groupName[e.fromGroup] : ("group" + std::to_string(e.fromGroup));
             const std::string toName = groupName.count(e.toGroup)
                 ? groupName[e.toGroup] : ("group" + std::to_string(e.toGroup));
-            mainLogger->Info("[SdiHazard] SCHED " + fromName + " -> " + toName +
+            VIXEN_LOG_INFO(mainLogger, "[SdiHazard] SCHED " + fromName + " -> " + toName +
                              " @offset " + std::to_string(e.timelineOffset));
         }
 
@@ -586,7 +586,7 @@ void VulkanGraphApplication::CompileRenderGraph() {
             if (inst && groupOf.count(inst)) censusGroups.insert(groupOf[inst]);
         }
 
-        mainLogger->Info("[SdiHazard] derived=" + std::to_string(derived.size()) +
+        VIXEN_LOG_INFO(mainLogger, "[SdiHazard] derived=" + std::to_string(derived.size()) +
                          " candidate edges; baked total=" + std::to_string(sched.edges.size()) +
                          "; census stages=" + std::to_string(sdiHazardCensus_.Stages().size()) +
                          " (" + std::to_string(censusGroups.size()) + " scheduled); opaque members=" +
@@ -615,18 +615,18 @@ void VulkanGraphApplication::CompileRenderGraph() {
                     }
                 }
             }
-            mainLogger->Info("[SdiHazard] DERIVED " + verdict +
+            VIXEN_LOG_INFO(mainLogger, "[SdiHazard] DERIVED " + verdict +
                              nameOf(e.from) + " -> " + nameOf(e.to) + " via " +
                              nameOf(e.resource.node) + ":" + std::to_string(e.resource.slot));
         }
         for (const auto& e : sched.edges) {
             if (!censusGroups.count(e.fromGroup) || !censusGroups.count(e.toGroup)) continue;
             if (derivedPairs.count({e.fromGroup, e.toGroup})) continue;
-            mainLogger->Info("[SdiHazard] BAKED-not-derived " + groupName[e.fromGroup] +
+            VIXEN_LOG_INFO(mainLogger, "[SdiHazard] BAKED-not-derived " + groupName[e.fromGroup] +
                              " -> " + groupName[e.toGroup]);
         }
         for (const auto& om : sdiHazardCensus_.OpaqueMembers()) {
-            mainLogger->Info("[SdiHazard] OPAQUE " + nameOf(om.stage) +
+            VIXEN_LOG_INFO(mainLogger, "[SdiHazard] OPAQUE " + nameOf(om.stage) +
                              " member '" + om.memberName + "'");
         }
     }
@@ -637,7 +637,7 @@ void VulkanGraphApplication::HandleShutdownRequest() {
         return;  // Already shutting down
     }
 
-    mainLogger->Info("Shutdown requested - initiating graceful shutdown sequence");
+    VIXEN_LOG_INFO(mainLogger, "Shutdown requested - initiating graceful shutdown sequence");
     shutdownRequested = true;
 
     // Register systems that need to acknowledge shutdown
@@ -646,12 +646,12 @@ void VulkanGraphApplication::HandleShutdownRequest() {
 
     // Window handle should already be cached from WindowNode during graph build
     // RenderGraph will cleanup via WindowCloseEvent subscription, then publish ShutdownAckEvent
-    mainLogger->Info("Waiting for RenderGraph cleanup acknowledgment...");
+    VIXEN_LOG_INFO(mainLogger, "Waiting for RenderGraph cleanup acknowledgment...");
 }
 
 void VulkanGraphApplication::HandleShutdownAck(const std::string& systemName) {
     if (mainLogger) {
-        mainLogger->Info("Received shutdown acknowledgment from: " + systemName);
+        VIXEN_LOG_INFO(mainLogger, "Received shutdown acknowledgment from: " + systemName);
     }
 
     auto it = shutdownAcksPending.find(systemName);
@@ -662,12 +662,12 @@ void VulkanGraphApplication::HandleShutdownAck(const std::string& systemName) {
     // Check if all systems have acknowledged
     if (shutdownAcksPending.empty()) {
         if (mainLogger) {
-            mainLogger->Info("All systems acknowledged shutdown - destroying window");
+            VIXEN_LOG_INFO(mainLogger, "All systems acknowledged shutdown - destroying window");
         }
         CompleteShutdown();
     } else {
         if (mainLogger) {
-            mainLogger->Info("Still waiting for " + std::to_string(shutdownAcksPending.size()) + " system(s) to acknowledge");
+            VIXEN_LOG_INFO(mainLogger, "Still waiting for " + std::to_string(shutdownAcksPending.size()) + " system(s) to acknowledge");
         }
     }
 }
@@ -678,6 +678,6 @@ void VulkanGraphApplication::CompleteShutdown() {
     // does not own it. The render loop exits on the shutdownRequested flag (set in
     // HandleShutdownRequest; see Render()).
     if (mainLogger) {
-        mainLogger->Info("Shutdown complete - render loop will exit");
+        VIXEN_LOG_INFO(mainLogger, "Shutdown complete - render loop will exit");
     }
 }

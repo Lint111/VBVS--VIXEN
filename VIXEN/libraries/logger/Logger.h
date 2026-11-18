@@ -8,6 +8,7 @@
 #include <sstream>
 #include <iomanip>
 #include <atomic>
+#include "LoggerMacros.h"
 
 namespace Vixen::Log {
 
@@ -19,6 +20,7 @@ enum class LogLevel {
     LOG_CRITICAL
 };
 
+#if VIXEN_LOG_OUTPUT
 class Logger {
 public:
     explicit Logger(const std::string& name, bool enabled = false);
@@ -95,6 +97,61 @@ protected:
     std::string LogLevelToString(LogLevel level) const;
     std::string GetIndent(int level) const;
 };
+#else
+// Keep the source-level type available to non-logging APIs, but give it no data, out-of-line
+// functions, or sink dependencies. All logging calls are erased by LoggerMacros.h before their
+// arguments are parsed, so this type is never instantiated in an output-off build.
+class Logger {
+public:
+    explicit Logger(const std::string&, bool = false) {}
+    ~Logger() = default;
+
+    void SetEnabled(bool) {}
+    bool IsEnabled() const { return false; }
+    void SetTerminalOutput(bool) {}
+    bool HasTerminalOutput() const { return false; }
+    void AddChild(std::shared_ptr<Logger>) {}
+    void RemoveChild(Logger*) {}
+    const std::vector<std::shared_ptr<Logger>>& GetChildren() const {
+        static const std::vector<std::shared_ptr<Logger>> empty;
+        return empty;
+    }
+    void Log(LogLevel, const std::string&) {}
+    void Debug(const std::string&) {}
+    void Info(const std::string&) {}
+    void Warning(const std::string&) {}
+    void Error(const std::string&) {}
+    void Critical(const std::string&) {}
+
+    static void SetGlobalMinLevel(LogLevel) {}
+    static LogLevel GetGlobalMinLevel() { return LogLevel::LOG_DEBUG; }
+    static void ApplyLevelFromEnvironment(LogLevel) {}
+    static void SetGlobalTerminalOutput(bool) {}
+    static bool GetGlobalTerminalOutput() { return false; }
+    static bool IsNodeLogEnvEnabled(const std::string&) { return false; }
+    std::string ExtractLogs(int = 0) const { return {}; }
+    void Clear() {}
+    void ClearAll() {}
+    void ClearChildren() {}
+    const std::string& GetName() const {
+        static const std::string empty;
+        return empty;
+    }
+};
+#endif
+
+namespace Detail {
+inline Logger* LoggerSource(Logger* source) { return source; }
+
+template <typename T>
+Logger* LoggerSource(T* source) { return source; }
+
+template <typename T>
+Logger* LoggerSource(const std::shared_ptr<T>& source) { return source.get(); }
+
+template <typename T, typename Deleter>
+Logger* LoggerSource(const std::unique_ptr<T, Deleter>& source) { return source.get(); }
+}
 
 } // namespace Vixen::Log
 

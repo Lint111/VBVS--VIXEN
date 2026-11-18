@@ -30,7 +30,7 @@ void VulkanGraphApplication::ConfigureLightingShadowDispatches(
         (kProbeUpdateDefaultProbeCount + amortizationFactor - 1u) / amortizationFactor;
     const uint32_t shadowRayTraceDispatchX = shadowRaySlotCount / 64u;
 
-    mainLogger->Info("[BuildRenderGraph] ProbeGather/Apply sparse dispatch (Inc6 M1 shape): probeCount=" +
+    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] ProbeGather/Apply sparse dispatch (Inc6 M1 shape): probeCount=" +
                      std::to_string(kProbeUpdateDefaultProbeCount) + " amortizationFactor=" +
                      std::to_string(amortizationFactor) + " -> dispatchX=" +
                      std::to_string(probeUpdateDispatchX) + "; ShadowRayTrace waveDispatchX=" +
