@@ -32,6 +32,11 @@ const uint32_t AccumulationConfigNode::kRingSize = FrameSyncNodeConfig::MAX_FRAM
 
 namespace {
 
+bool RestirGateDemoEnabled() {
+    static const bool enabled = std::getenv("VIXEN_RESTIR_GATE_DEMO") != nullptr;
+    return enabled;
+}
+
 // Default content comes from the render settings (accumulation_settings): disabled, converging 1/N
 // mode (alpha 0), a 256-frame cap, hard reset on camera motion, no reprojection. The restir gate demo
 // scene (an environment diagnostic) needs its temporal reservoir reuse to fire every frame, which is
@@ -52,13 +57,13 @@ Vixen::Gpu::AccumulationConfig MakeDefaultAccumulationConfig() {
 bool ResolveAccumulationEnabled() {
     const auto& accumulation = ActiveRenderSettings().accumulation_settings;
     if (RenderSettingAssigned("accumulation_settings", "enabled")) return accumulation.enabled != 0u;
-    return accumulation.enabled != 0u || std::getenv("VIXEN_RESTIR_GATE_DEMO") != nullptr;
+    return accumulation.enabled != 0u || RestirGateDemoEnabled();
 }
 
 bool ResolveAccumulationReprojectionEnabled() {
     const auto& accumulation = ActiveRenderSettings().accumulation_settings;
     if (RenderSettingAssigned("accumulation_settings", "reprojection")) return accumulation.reprojection != 0u;
-    return accumulation.reprojection != 0u || std::getenv("VIXEN_RESTIR_GATE_DEMO") != nullptr;
+    return accumulation.reprojection != 0u || RestirGateDemoEnabled();
 }
 
 // ====== AccumulationConfigNodeType ======
