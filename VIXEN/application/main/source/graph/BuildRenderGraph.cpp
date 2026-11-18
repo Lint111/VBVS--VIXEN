@@ -444,8 +444,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     }
     if (mainLogger && mainLogger->IsEnabled()) {
         const auto& activeSettings = Vixen::RenderGraph::ActiveRenderSettings();
-        mainLogger->Info("[BuildRenderGraph] render settings hash " +
-                         Vixen::RenderGraph::RenderSettingsHash(activeSettings));
+        const std::string profile(Vixen::RenderGraph::RenderSettingsQualityProfile());
+        mainLogger->Info("[BuildRenderGraph] render quality profile " +
+                         (profile.empty() ? std::string("<defaults>") : profile) +
+                         ", render settings hash " + Vixen::RenderGraph::RenderSettingsHash(activeSettings));
     }
     const bool hdrExposureEnabled = Vixen::Core::Env::EnabledOrDefault("VIXEN_HDR_EXPOSURE", true);
     const bool accumulationHistoryEnabled = ResolveAccumulationEnabled();

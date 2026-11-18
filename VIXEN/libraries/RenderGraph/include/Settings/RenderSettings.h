@@ -46,6 +46,9 @@ void ResetRenderSettings() noexcept;
 /// Bumps on every apply or override, so a host can tell at a frame boundary that a graph rebuild is due.
 std::uint64_t RenderSettingsRevision() noexcept;
 
+/// The profile id selected by the applied settings record, empty when no profile was selected.
+std::string_view RenderSettingsQualityProfile() noexcept;
+
 /// True when the applied record set `kind.field` itself (not a default).
 bool RenderSettingAssigned(std::string_view kind, std::string_view field) noexcept;
 

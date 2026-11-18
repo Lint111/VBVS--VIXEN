@@ -14,6 +14,9 @@ int main(int argc, char** argv) {
         std::cerr << settingsError << std::endl;
         return 2;
     }
+    const std::string profile(Vixen::RenderGraph::RenderSettingsQualityProfile());
+    std::cout << "[capture] render quality profile "
+              << (profile.empty() ? "<defaults>" : profile) << std::endl;
     std::cout << "[capture] render settings hash "
               << Vixen::RenderGraph::RenderSettingsHash(Vixen::RenderGraph::ActiveRenderSettings()) << std::endl;
     ::testing::InitGoogleTest(&argc, argv);

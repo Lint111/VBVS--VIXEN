@@ -271,7 +271,9 @@ void VulkanGraphApplication::PreTick() {
     // boundary, by rebuilding the graph (every settings change rebuilds first; live paths come later).
     if (isPrepared && Vixen::RenderGraph::RenderSettingsRevision() != builtRenderSettingsRevision_) {
         if (mainLogger) {
-            mainLogger->Info("[VulkanGraphApplication::PreTick] render settings changed (hash " +
+            const std::string profile(Vixen::RenderGraph::RenderSettingsQualityProfile());
+            mainLogger->Info("[VulkanGraphApplication::PreTick] render settings changed (profile " +
+                (profile.empty() ? std::string("<defaults>") : profile) + ", hash " +
                 Vixen::RenderGraph::RenderSettingsHash(Vixen::RenderGraph::ActiveRenderSettings()) +
                 "); rebuilding the render graph");
         }

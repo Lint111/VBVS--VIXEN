@@ -76,7 +76,21 @@ TEST_F(RenderSettingsTest, OffRecordEqualsNoRecord) {
     const std::string before = RenderSettingsHash(ActiveRenderSettings());
     Apply("off");
     EXPECT_EQ(RenderSettingsHash(ActiveRenderSettings()), before);
+    EXPECT_TRUE(RenderSettingsQualityProfile().empty());
     EXPECT_FALSE(RenderSettingAssigned("probe_gi_settings", "enabled"));
+}
+
+TEST_F(RenderSettingsTest, RecordSelectsAndReportsItsQualityProfile) {
+    const auto loaded = ApplyRenderSettingsRecord(
+        R"({"formatVersion":1,"settings":{"probe_gi_settings":{"enabled":1},"render_path_settings":{"quality":"core:medium"}}})",
+        /*strict=*/true);
+    ASSERT_TRUE(loaded.ok) << loaded.diagnostics;
+    EXPECT_EQ(RenderSettingsQualityProfile(), "core:medium");
+    EXPECT_EQ(ActiveRenderSettings().render_path_settings.quality, 0u);
+    EXPECT_EQ(ActiveRenderSettings().probe_gi_settings.enabled, 1u);
+
+    ResetRenderSettings();
+    EXPECT_TRUE(RenderSettingsQualityProfile().empty());
 }
 
 TEST_F(RenderSettingsTest, FlFmFhRecordsReproduceTheMeasuredConfigurations) {

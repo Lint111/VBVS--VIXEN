@@ -739,6 +739,8 @@ target_link_libraries(RenderGraphCore
         KernelDispatch         # Shared Tier-A DAG/executor for RenderGraph-lowered CPU work
         magic_enum::magic_enum
         vixen_kernel_native_headers  # <yeroket/settings_*.h> of the pinned kernel (defined in codegen/)
+    PRIVATE
+        nlohmann_json::nlohmann_json # Read the selected profile id from the canonical settings record
 )
 
 # Nodes: depends on Core + the windowing deps the concrete nodes pull in. RmlUi/freetype/stb

@@ -3637,6 +3637,9 @@ int main(int argc, char** argv) {
             std::cerr << settingsError << std::endl;
             return 2;
         }
+        const std::string profile(Vixen::RenderGraph::RenderSettingsQualityProfile());
+        std::cout << "[lookdev] render quality profile "
+                  << (profile.empty() ? "<defaults>" : profile) << std::endl;
         std::cout << "[lookdev] render settings hash "
                   << Vixen::RenderGraph::RenderSettingsHash(Vixen::RenderGraph::ActiveRenderSettings()) << std::endl;
     }

@@ -1,6 +1,8 @@
 // Copyright (C) 2025 Lior Yanai (eLiorg). Licensed under the MIT License.
 #include "Settings/RenderSettings.h"
 
+#include <nlohmann/json.hpp>
+
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -15,6 +17,7 @@ namespace ys = ::yeroket::settings;
 RenderSettingsStore g_active{};
 std::uint64_t g_revision = 0;
 bool g_initialised = false;
+std::string g_qualityProfile;
 
 void CollectLine(void* user, const char* line) {
     auto* out = static_cast<std::string*>(user);
@@ -37,6 +40,18 @@ std::size_t FindKind(std::string_view name) noexcept {
     return Vixen::Settings::kSettingsKindCount;
 }
 
+std::string SelectedQualityProfile(std::string_view record) {
+    const auto json = nlohmann::json::parse(record.begin(), record.end(), nullptr, /*allow_exceptions=*/false);
+    if (json.is_discarded() || !json.is_object()) return {};
+    const auto settings = json.find("settings");
+    if (settings == json.end() || !settings->is_object()) return {};
+    const auto renderPath = settings->find("render_path_settings");
+    if (renderPath == settings->end() || !renderPath->is_object()) return {};
+    const auto quality = renderPath->find("quality");
+    if (quality == renderPath->end() || !quality->is_string()) return {};
+    return quality->get<std::string>();
+}
+
 }  // namespace
 
 RenderSettingsStore DefaultRenderSettings() noexcept {
@@ -53,13 +68,19 @@ RenderSettingsLoadResult ApplyRenderSettingsRecord(std::string_view record, bool
     RenderSettingsLoadResult result;
     RenderSettingsStore candidate{};
     std::memset(&candidate, 0, sizeof(candidate));
+    const std::string recordText(record);
+    const std::string selectedProfile = SelectedQualityProfile(record);
+    ::yeroket::settings::ProfileRow profile{
+        "render_quality", selectedProfile.c_str(), recordText.c_str()};
     const ys::Result resolved = Vixen::Settings::ResolveSettings(
-        candidate, record, nullptr, 0, strict ? ys::Mode::Strict : ys::Mode::Lenient, &CollectLine,
+        candidate, record, selectedProfile.empty() ? nullptr : &profile, selectedProfile.empty() ? 0 : 1,
+        strict ? ys::Mode::Strict : ys::Mode::Lenient, &CollectLine,
         &result.diagnostics);
     result.ok = resolved.ok;
     if (resolved.ok) {
         g_active = candidate;
         g_initialised = true;
+        g_qualityProfile = selectedProfile;
         ++g_revision;
     }
     return result;
@@ -105,10 +126,13 @@ bool ConsumeRenderSettingsArgument(int& argc, char** argv, bool strict, std::str
 void ResetRenderSettings() noexcept {
     g_active = DefaultRenderSettings();
     g_initialised = true;
+    g_qualityProfile.clear();
     ++g_revision;
 }
 
 std::uint64_t RenderSettingsRevision() noexcept { return g_revision; }
+
+std::string_view RenderSettingsQualityProfile() noexcept { return g_qualityProfile; }
 
 bool RenderSettingAssigned(std::string_view kind, std::string_view field) noexcept {
     const RenderSettingsStore& store = EnsureActive();
