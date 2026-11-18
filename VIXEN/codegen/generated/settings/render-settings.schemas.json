@@ -50,7 +50,55 @@
     { "name": "render_scale", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.25, "max": 1, "rangeDeclared": true, "default": 1 } },
     { "name": "rt_lighting", "required": true, "detail": "", "value": { "kind": "enum", "backing": "byte", "options": ["auto", "off", "force"] } }
   ] },
-  "render_quality": { "codegen": { "introducedInVersion": 0 }, "fields": [
+  "render_quality": { "codegen": { "introducedInVersion": 0, "profile": true, "generatedLoader": true }, "fields": [
+    { "name": "id", "required": true, "detail": "profile row id", "value": { "kind": "scalar", "scalar": "id" } },
+    { "name": "accumulation", "required": false, "detail": "optional values for attached accumulation_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "accumulation_settings", "kindRefCatalog": "accumulation-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.AccumulationSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityAccumulation", "block": [
+      { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "reprojection", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "alpha", "required": false, "detail": "", "authoringDefault": "0", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 1, "rangeDeclared": true, "default": 0 } },
+      { "name": "max_frames", "required": false, "detail": "", "authoringDefault": "256", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 4096, "rangeDeclared": true, "default": 256 } },
+      { "name": "reset_on_motion", "required": false, "detail": "", "authoringDefault": "true", "value": { "kind": "scalar", "scalar": "bool", "default": 1 } }
+    ] } },
+    { "name": "hit_accumulation", "required": false, "detail": "optional values for attached hit_accumulation_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "hit_accumulation_settings", "kindRefCatalog": "hit-accumulation-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.HitAccumulationSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityHitAccumulation", "block": [
+      { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "resolve", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "lean", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "premerge", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "detail_size", "required": false, "detail": "", "authoringDefault": "0.5", "value": { "kind": "scalar", "scalar": "float", "min": 0.001, "max": 8, "rangeDeclared": true, "default": 0.5 } },
+      { "name": "temporal_alpha", "required": false, "detail": "", "authoringDefault": "0.25", "value": { "kind": "scalar", "scalar": "float", "min": 0.001, "max": 1, "rangeDeclared": true, "default": 0.25 } }
+    ] } },
+    { "name": "photon_gi", "required": false, "detail": "optional values for attached photon_gi_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "photon_gi_settings", "kindRefCatalog": "photon-gi-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.PhotonGiSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityPhotonGi", "block": [
+      { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "cell_size", "required": false, "detail": "", "authoringDefault": "0.5", "value": { "kind": "scalar", "scalar": "float", "min": 0.05, "max": 8, "rangeDeclared": true, "default": 0.5 } },
+      { "name": "temporal_alpha", "required": false, "detail": "", "authoringDefault": "0.25", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 1, "rangeDeclared": true, "default": 0.25 } },
+      { "name": "radiance_clamp", "required": false, "detail": "", "authoringDefault": "256", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 65536, "rangeDeclared": true, "default": 256 } },
+      { "name": "max_age", "required": false, "detail": "", "authoringDefault": "1024", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 524288, "rangeDeclared": true, "default": 1024 } }
+    ] } },
+    { "name": "probe_gi", "required": false, "detail": "optional values for attached probe_gi_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "probe_gi_settings", "kindRefCatalog": "probe-gi-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.ProbeGiSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityProbeGi", "block": [
+      { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "rays_per_probe", "required": false, "detail": "", "authoringDefault": "64", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 256, "rangeDeclared": true, "default": 64 } },
+      { "name": "amortization_factor", "required": false, "detail": "", "authoringDefault": "8", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 64, "rangeDeclared": true, "default": 8 } },
+      { "name": "count_x", "required": false, "detail": "", "authoringDefault": "8", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 64, "rangeDeclared": true, "default": 8 } },
+      { "name": "count_y", "required": false, "detail": "", "authoringDefault": "8", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 64, "rangeDeclared": true, "default": 8 } },
+      { "name": "count_z", "required": false, "detail": "", "authoringDefault": "8", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 64, "rangeDeclared": true, "default": 8 } },
+      { "name": "hysteresis_rate", "required": false, "detail": "", "authoringDefault": "0.02", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 1, "rangeDeclared": true, "default": 0.02 } }
+    ] } },
+    { "name": "shading_sampling", "required": false, "detail": "optional values for attached shading_sampling_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "shading_sampling_settings", "kindRefCatalog": "shading-sampling-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.ShadingSamplingSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityShadingSampling", "block": [
+      { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "spatial_count", "required": false, "detail": "", "authoringDefault": "4", "value": { "kind": "scalar", "scalar": "uint", "min": 0, "max": 16, "rangeDeclared": true, "default": 4 } },
+      { "name": "candidate_count", "required": false, "detail": "", "authoringDefault": "8", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 64, "rangeDeclared": true, "default": 8 } },
+      { "name": "spatial_radius", "required": false, "detail": "", "authoringDefault": "16", "value": { "kind": "scalar", "scalar": "float", "min": 1, "max": 64, "rangeDeclared": true, "default": 16 } },
+      { "name": "temporal_cap", "required": false, "detail": "", "authoringDefault": "32", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 255, "rangeDeclared": true, "default": 32 } },
+      { "name": "biased_mode", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
+      { "name": "light_tree_cut_threshold", "required": false, "detail": "", "authoringDefault": "0.01", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 1, "rangeDeclared": true, "default": 0.01 } }
+    ] } },
+    { "name": "shadow", "required": false, "detail": "optional values for attached shadow_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "shadow_settings", "kindRefCatalog": "shadow-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.ShadowSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityShadow", "block": [
+      { "name": "enabled", "required": false, "detail": "", "authoringDefault": "true", "value": { "kind": "scalar", "scalar": "bool", "default": 1 } },
+      { "name": "rays_per_light", "required": false, "detail": "", "authoringDefault": "1", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 16, "rangeDeclared": true, "default": 1 } }
+    ] } },
+    { "name": "traversal", "required": false, "detail": "optional values for attached traversal_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "traversal_settings", "kindRefCatalog": "traversal-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.TraversalSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityTraversal", "block": [
+      { "name": "secondary_ray_size_coef", "required": false, "detail": "", "authoringDefault": "0.05", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 1, "rangeDeclared": true, "default": 0.05 } }
+    ] } }
   ], "members": [{ "kind": "accumulation_settings" }, { "kind": "hit_accumulation_settings" }, { "kind": "photon_gi_settings" }, { "kind": "probe_gi_settings" }, { "kind": "shading_sampling_settings" }, { "kind": "shadow_settings" }, { "kind": "traversal_settings" }] },
   "shading_sampling_settings": { "codegen": { "introducedInVersion": 0, "attach": "render_quality" }, "fields": [
     { "name": "enabled", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },

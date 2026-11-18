@@ -5,10 +5,23 @@ endif()
 if(TARGET VixenApp AND TARGET GTest::gtest_main)
     # Registers one direct look-dev capture executable test whose capture and cache paths follow
     # VIXEN_CAPTURE_ROOT at run time (T-6564); ENVIRONMENT still bakes the build-tree default.
+    # R859 pins capture witnesses to the authored off profile so profile selection is part of
+    # the record while the effective settings remain equal to the compiled defaults.
     function(_vixen_lookdev_add_exe_test name)
+        set(_has_render_settings OFF)
+        foreach(_arg IN LISTS ARGN)
+            if(_arg STREQUAL "--render-settings" OR _arg MATCHES "^--render-settings=")
+                set(_has_render_settings ON)
+            endif()
+        endforeach()
+        set(_default_render_settings_args)
+        if(NOT _has_render_settings)
+            list(APPEND _default_render_settings_args
+                "--render-settings=${CMAKE_CURRENT_LIST_DIR}/render-settings/off.json")
+        endif()
         vixen_capture_command(_command
             REBASE VIXEN_LOOKDEV_CAPTURE_DIR VIXEN_PERF_CSV VIXEN_CACHE_DIR VIXEN_SHARED_CACHE_DIR
-            COMMAND "$<TARGET_FILE:vixen_lookdev_capture>" ${ARGN})
+            COMMAND "$<TARGET_FILE:vixen_lookdev_capture>" ${ARGN} ${_default_render_settings_args})
         add_test(NAME "${name}" COMMAND ${_command})
     endfunction()
 
@@ -40,6 +53,7 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
                 "-DLOOKDEV_CAPTURE_EXE=$<TARGET_FILE:vixen_lookdev_capture>"
                 "-DVIXEN_CAPTURE_DEFAULT_ROOT=${VIXEN_CAPTURE_DEFAULT_ROOT}"
                 "-DLOOKDEV_CAPTURE_DIR=${VIXEN_CAPTURE_DEFAULT_ROOT}/lookdev"
+                "-DLOOKDEV_CAPTURE_SETTINGS=${CMAKE_CURRENT_LIST_DIR}/render-settings/off.json"
                 "-DLOOKDEV_CAPTURE_STATES=${_state}"
                 "-DVIXEN_NATIVE_BENCHMARK=${UNDERSET_NATIVE_BENCHMARK}"
                 -DLOOKDEV_CAPTURE_BUDGET_S=900
@@ -114,6 +128,7 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
             "-DLOOKDEV_CAPTURE_EXE=$<TARGET_FILE:vixen_lookdev_capture>"
             "-DVIXEN_CAPTURE_DEFAULT_ROOT=${VIXEN_CAPTURE_DEFAULT_ROOT}"
                 "-DLOOKDEV_CAPTURE_DIR=${VIXEN_CAPTURE_DEFAULT_ROOT}/lookdev"
+            "-DLOOKDEV_CAPTURE_SETTINGS=${CMAKE_CURRENT_LIST_DIR}/render-settings/off.json"
             "-DVIXEN_NATIVE_BENCHMARK=${UNDERSET_NATIVE_BENCHMARK}"
             -DLOOKDEV_CAPTURE_BUDGET_S=900
             -P "${CMAKE_CURRENT_LIST_DIR}/run_lookdev_capture.cmake")

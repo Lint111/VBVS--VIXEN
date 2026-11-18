@@ -76,7 +76,7 @@ TEST_F(RenderSettingsTest, OffRecordEqualsNoRecord) {
     const std::string before = RenderSettingsHash(ActiveRenderSettings());
     Apply("off");
     EXPECT_EQ(RenderSettingsHash(ActiveRenderSettings()), before);
-    EXPECT_TRUE(RenderSettingsQualityProfile().empty());
+    EXPECT_EQ(RenderSettingsQualityProfile(), "core:off");
     EXPECT_FALSE(RenderSettingAssigned("probe_gi_settings", "enabled"));
 }
 
@@ -95,6 +95,7 @@ TEST_F(RenderSettingsTest, RecordSelectsAndReportsItsQualityProfile) {
 
 TEST_F(RenderSettingsTest, FlFmFhRecordsReproduceTheMeasuredConfigurations) {
     Apply("fl");
+    EXPECT_EQ(RenderSettingsQualityProfile(), "core:low");
     {
         const auto& s = ActiveRenderSettings();
         EXPECT_EQ(s.shading_sampling_settings.enabled, 1u);
@@ -109,6 +110,7 @@ TEST_F(RenderSettingsTest, FlFmFhRecordsReproduceTheMeasuredConfigurations) {
         EXPECT_EQ(s.hit_accumulation_settings.enabled, 0u);
     }
     Apply("fm");
+    EXPECT_EQ(RenderSettingsQualityProfile(), "core:medium");
     {
         const auto& s = ActiveRenderSettings();
         EXPECT_EQ(s.shading_sampling_settings.spatial_count, 4u);
@@ -120,6 +122,7 @@ TEST_F(RenderSettingsTest, FlFmFhRecordsReproduceTheMeasuredConfigurations) {
         EXPECT_EQ(s.hit_accumulation_settings.resolve, 1u);
     }
     Apply("fh");
+    EXPECT_EQ(RenderSettingsQualityProfile(), "core:high");
     {
         const auto& s = ActiveRenderSettings();
         EXPECT_EQ(s.shading_sampling_settings.spatial_count, 8u);
