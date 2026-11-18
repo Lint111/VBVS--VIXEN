@@ -223,7 +223,7 @@ endif()
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
-set(_vixen_tracked_yeroket_kernel_sha "0bd31cedfbdd305b06364fdfc3599aff9576dcb0")
+set(_vixen_tracked_yeroket_kernel_sha "ebe550a152a91107fe54fd61267b725f2d3d37d9")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -296,6 +296,7 @@ set(_out_gpu_systems_manifest "${VIXEN_ROOT}/shaders/Generated/GpuSystems.manife
 set(_out_gpu_systems_glsl_dir "${VIXEN_ROOT}/shaders/Generated")
 set(_out_render_systems_header "${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/RenderSystems.g.h")
 set(_out_render_systems_glsl "${VIXEN_ROOT}/shaders/Generated/RenderSystems.glsl")
+set(_out_render_system_types_glsl "${VIXEN_ROOT}/shaders/Generated/RenderSystemTypes.glsl")
 set(_out_render_systems_json "${VIXEN_ROOT}/shaders/Generated/RenderSystems.g.json")
 
 # FrameTargets is a renderer-owned schema projection. Its source closure is
@@ -477,6 +478,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_out_gpu_systems_glsl_dir}" _out_gpu_systems_glsl_dir_run)
         _codegen_to_wsl_path("${_out_render_systems_header}" _out_render_systems_header_run)
         _codegen_to_wsl_path("${_out_render_systems_glsl}" _out_render_systems_glsl_run)
+        _codegen_to_wsl_path("${_out_render_system_types_glsl}" _out_render_system_types_glsl_run)
         _codegen_to_wsl_path("${_out_render_systems_json}" _out_render_systems_json_run)
         # Undertow's schema catalogue exists only in the superproject layout. Engine-standalone
         # builds consume the committed AppFlow/ViewNounId headers when this tool is absent.
@@ -600,6 +602,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_out_gpu_systems_glsl_dir_run "${_out_gpu_systems_glsl_dir}")
         set(_out_render_systems_header_run "${_out_render_systems_header}")
         set(_out_render_systems_glsl_run "${_out_render_systems_glsl}")
+        set(_out_render_system_types_glsl_run "${_out_render_system_types_glsl}")
         set(_out_render_systems_json_run "${_out_render_systems_json}")
         # See the WSL-bridge block's engine-standalone caveat above.
         set(_schema_catalog_run "${_schema_catalog_source}")
@@ -1393,6 +1396,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             ${_render_system_support_kind_args}
             --out-header "${_out_render_systems_header_run}"
             --out-glsl "${_out_render_systems_glsl_run}"
+            --out-support-glsl "${_out_render_system_types_glsl_run}"
             --out-json "${_out_render_systems_json_run}"
             --render-systems)
         vixen_add_codegen_check(render_systems_check ALL
