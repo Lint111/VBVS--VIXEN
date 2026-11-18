@@ -7,7 +7,7 @@ QC2/QC3 are re-landed on the current VIXEN, Undertow, and kernel bases. QC4 bran
 ## SOURCE TIPS
 
 - Lane bases: VIXEN `4a129b60e995007bc27d58f299632be71105b3e0`, Undertow `99dfc53efba04c915b7a9b7249574e671274b812`, kernel `67a1f49473cadc892019e96b6208f1e6c27f9ec4`.
-- VIXEN implementation: `0a008b54183141a2903250a22367f60b05d9ab7a` (`lane-qcre1`; this report is the only later VIXEN commit).
+- VIXEN implementation: `0a008b54183141a2903250a22367f60b05d9ab7a` (`lane-qcre1`; later VIXEN commits update this report only).
 - Undertow: `74646cda14d908303d215869c8a8af9acfd81502` (`lane-qcre1`).
 - Kernel: `0d59b5aab1d09a040b030c3d175ed9204e16de5f` (`lane-qcre1`).
 - Native launcher pin used by the check: `dfe5808877a926587264a65516fdcf30f53b6591`; its nested VIXEN pin is `4a129b60e995007bc27d58f299632be71105b3e0`.
@@ -36,6 +36,8 @@ QC2/QC3 are re-landed on the current VIXEN, Undertow, and kernel bases. QC4 bran
 | Action publication fixture recovery | After a transient queue-health timeout, queued `ActionPublicationTests` passed 33/33; the subsequent full writer passed `undertow-action-publication-fixture`. |
 | Lane preflight | Run against Undertow `365d11ce52b1c88db80e763d10df6ad8287c9ee5`, kernel `0d59b5aab1d09a040b030c3d175ed9204e16de5f`, launcher `dfe5808877a926587264a65516fdcf30f53b6591`. Schema regeneration passed 2/2. Initial prebuild summary is `red check-schema-argument-ratchet`: the R418-owned committed codec is v184 while fresh schema generation produces v185. After the writer regenerated it in the temporary preflight tree, all 25 authoring prebuild gates passed. Full report: `/home/liory/codeman-cases/undertow/reports/lane-preflight-cli/20261118T213506Z-3539642/report.md`. |
 | Save digest | Not produced; see the blocker below. |
+
+After that preflight, Undertow advanced through SPT inbox commits and the native-boot `VIXEN_ROOT` forwarding fix. The patched graph was exercised and reached native provider preparation, where the launcher pin mismatch stopped it; the full lane preflight was not rerun on the final Undertow tip.
 
 ## R418 OUTPUTS
 
