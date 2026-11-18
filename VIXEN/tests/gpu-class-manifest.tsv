@@ -642,9 +642,6 @@ DispatchPass.TotalWorkGroupsCalculation	cpu	test_rendergraph_dispatch	810a3e8fec
 DispatchPassFields.WithAllOptionalFields	cpu	test_rendergraph_dispatch	810a3e8fec98	no GPU action in a passing run
 DispatchPassFields.WithDescriptorSets	cpu	test_rendergraph_dispatch	810a3e8fec98	no GPU action in a passing run
 DispatchPassFields.WithPushConstants	cpu	test_rendergraph_dispatch	810a3e8fec98	no GPU action in a passing run
-DispatchPassIndirect.FixedWorkgroupPathUnaffectedWhenIndirectBufferUnset	cpu	test_recipe_bucketed_indirect_dispatch	3f2dc0170f5d	no GPU action in a passing run
-DispatchPassIndirect.IndirectBufferPathValidatesOnBufferPresenceNotWorkgroupCount	cpu	test_recipe_bucketed_indirect_dispatch	3f2dc0170f5d	no GPU action in a passing run
-DispatchPassIndirect.InvalidWhenIndirectBufferIsExplicitNullHandle	cpu	test_recipe_bucketed_indirect_dispatch	3f2dc0170f5d	no GPU action in a passing run
 DynamicInstanceBufferAnim.AngleGrowsWithFrameCounter	cpu	test_rendergraph_criticalnodes_infra2	f53da14f9efd	no GPU action in a passing run
 DynamicInstanceBufferAnim.PerInstancePhaseDiverges	cpu	test_rendergraph_criticalnodes_infra2	f53da14f9efd	no GPU action in a passing run
 DynamicInstanceBufferAnim.ZeroFrameCounterYieldsZeroAngle	cpu	test_rendergraph_criticalnodes_infra2	f53da14f9efd	no GPU action in a passing run
@@ -1664,13 +1661,6 @@ RecipeBounds.SmoothSubtractBoundIsConservativeUnion	cpu	test_recipe_bounds	71114
 RecipeBounds.TransformWithScaleBailsOut	cpu	test_recipe_bounds	711147dbf2db	no GPU action in a passing run
 RecipeBounds.TwistBendBailsOut	cpu	test_recipe_bounds	711147dbf2db	no GPU action in a passing run
 RecipeBounds.UnionOfDisjointSpheresBoundsBoth	cpu	test_recipe_bounds	711147dbf2db	no GPU action in a passing run
-RecipeBucketDataCacherTest.DirtyRangesAreByteExactAndIgnoreB1MaskWords	cpu	test_recipe_bucket_data_cacher	26272e5cfb9b	no GPU action in a passing run
-RecipeBucketDataCacherTest.FrameStatesRetainRangesAcrossRotationUntilConsumed	cpu	test_recipe_bucket_data_cacher	26272e5cfb9b	no GPU action in a passing run
-RecipeBucketDataCacherTest.GenerationPairReusesCanonicalSnapshot	cpu	test_recipe_bucket_data_cacher	26272e5cfb9b	no GPU action in a passing run
-RecipeBucketedIndirectDispatchTest.SpecializedPipelineMatchesTier0SphereMarchOracle	gpu	test_recipe_bucketed_indirect_dispatch	3f2dc0170f5d	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
-RecipeBucketingPerfTest.N100_BucketedVsColdStandIn	gpu	test_recipe_bucketing_perf	df133cc82a87	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
-RecipeBucketingPerfTest.N10_BucketedVsColdStandIn	gpu	test_recipe_bucketing_perf	df133cc82a87	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
-RecipeBucketingPerfTest.N3_BucketedVsColdStandIn	gpu	test_recipe_bucketing_perf	df133cc82a87	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
 RecipeCodegen.EmitsCompilableProceduralShader	cpu	test_recipe_codegen	d343521c7f62	no GPU action in a passing run
 RecipeCodegen.EmitsCsgModifierCompilesToSpirv	cpu	test_recipe_codegen	d343521c7f62	no GPU action in a passing run
 RecipeCodegen.EmitsLeafPrimitivesCompilesToSpirv	cpu	test_recipe_codegen	d343521c7f62	no GPU action in a passing run
@@ -1814,9 +1804,6 @@ RecipeIngest.DuplicateIdReturnsRegistryRejected	cpu	test_recipe_ingest	07912ad11
 RecipeIngest.TruncatedBlobReturnsBadContainer	cpu	test_recipe_ingest	07912ad11960	no GPU action in a passing run
 RecipeIngest.ValidBlobRegistersOk	cpu	test_recipe_ingest	07912ad11960	no GPU action in a passing run
 RecipeIngest.WrongMagicReturnsBadContainer	cpu	test_recipe_ingest	07912ad11960	no GPU action in a passing run
-RecipeInstanceBucketingTest.BucketsAndCoverageMatchKnownSyntheticScene	gpu	test_recipe_instance_bucketing	6b22194117f5	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
-RecipeInstanceBucketingTest.GatingTierExcludesFarInstanceKeepsNearInstanceAndNonParticipant	gpu	test_recipe_instance_bucketing	6b22194117f5	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
-RecipeInstanceBucketingTest.PrecisionTierRoutesFarInstanceToHalfNearInstanceToFullNonParticipantAlwaysFull	gpu	test_recipe_instance_bucketing	6b22194117f5	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
 RecipeIntervalPruning.EditHeavyBuriedBranchesReduceOnlyTheTileTape	cpu	test_recipe_interval_pruning	012642af39df	no GPU action in a passing run
 RecipeIntervalPruning.EqualityAndUnsupportedOpcodesRetainTheOriginalTape	cpu	test_recipe_interval_pruning	012642af39df	no GPU action in a passing run
 RecipeIntervalPruning.SphereAndBoxLeavesUseStrictHardUnionProofs	cpu	test_recipe_interval_pruning	012642af39df	no GPU action in a passing run
@@ -2486,12 +2473,6 @@ SwapChainNodeTest.ConfigSwapChainIsWriteOnly	cpu	test_rendergraph_criticalnodes_
 SwapChainNodeTest.ConfigSwapChainOutputIndex	cpu	test_rendergraph_criticalnodes_infra1	3a68acb61432	no GPU action in a passing run
 SwapChainNodeTest.ConfigSwapChainTypeIsVkSwapchainKHR	cpu	test_rendergraph_criticalnodes_infra1	3a68acb61432	no GPU action in a passing run
 SwapChainNodeTest.TypeNameIsSwapChain	cpu	test_rendergraph_criticalnodes_infra1	3a68acb61432	no GPU action in a passing run
-SwitchCostIsolationTest.N100_LargeMi_LowKi_Decoupling	gpu	test_switch_cost_isolation	fd3fe0be9108	first: vkCreateInstance; seen: vkCreateInstance
-SwitchCostIsolationTest.N100_RandomizedStress	gpu	test_switch_cost_isolation	fd3fe0be9108	first: vkCreateInstance; seen: vkCreateInstance
-SwitchCostIsolationTest.N100_TinyMi_LowKi_Decoupling	gpu	test_switch_cost_isolation	fd3fe0be9108	first: vkCreateInstance; seen: vkCreateInstance
-SwitchCostIsolationTest.N10_LargeMi_HighKi_Decoupling	gpu	test_switch_cost_isolation	fd3fe0be9108	first: vkCreateInstance; seen: vkCreateInstance
-SwitchCostIsolationTest.N10_RandomizedStress	gpu	test_switch_cost_isolation	fd3fe0be9108	first: vkCreateInstance; seen: vkCreateInstance
-SwitchCostIsolationTest.N3_RandomizedStress	gpu	test_switch_cost_isolation	fd3fe0be9108	first: vkCreateInstance; seen: vkCreateInstance
 TLASInstanceManagerTest.AddInstance	cpu	test_tlas_phase3	89d896db77de	no GPU action in a passing run
 TLASInstanceManagerTest.AddMultipleInstances	cpu	test_tlas_phase3	89d896db77de	no GPU action in a passing run
 TLASInstanceManagerTest.Clear	cpu	test_tlas_phase3	89d896db77de	no GPU action in a passing run
@@ -3016,7 +2997,6 @@ test_logger_basic_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it
 test_pipeline_blend_key_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it ended): kept cpu
 test_pipeline_cache_header_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it ended): kept cpu
 test_probe_update_smoke_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it ended): kept cpu
-test_recipe_bucket_data_cacher_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it ended): kept cpu
 test_recipe_content_cacher_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it ended): kept cpu
 test_recipe_content_hash_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it ended): kept cpu
 test_registration_api_NOT_BUILT	cpu	-	-	unmeasured (skipped, no GPU action before it ended): kept cpu

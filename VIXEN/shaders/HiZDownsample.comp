@@ -10,7 +10,7 @@
 // 1:1 CPU mirror per the gpu-shader-debug discipline (HiZDownsampleTexel).
 // Any fix here MUST be applied there and vice versa.
 //
-// Self-contained descriptor namespace like RecipeInstanceBucketing.comp — does
+// Self-contained descriptor namespace — does
 // NOT #include SceneBindings.glsl; bindings 0/1 are this shader's own.
 // ponytail: plain 256-read loop per thread; shared-mem reduce only if measured.
 

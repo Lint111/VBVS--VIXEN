@@ -872,104 +872,6 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                                  std::to_string(n) + " zero-bake procedural body instances "
                                  "(0 BakeSdfWorld/BuildSdfBodyOctree calls for these bodies)");
             }
-        } else if (Vixen::Core::Env::Enabled("VIXEN_RECIPE_HOT_COLD_DEMO")) {
-            // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: live-gate scene construction --
-            // registers a mix of "hot" recipes (>= kRecipeBucketingHotnessThreshold instances
-            // each, so VIXEN_RECIPE_BUCKETED_DISPATCH's bucketing pass promotes them) and "cold"
-            // recipes (1-2 instances each, staying below threshold, handled by tier-0 only).
-            // Reuses VIXEN_PROCEDURAL_UBER_DEMO's own zero-bake construction convention
-            // (RegisterProceduralRecipe + BodyOctreeSceneNode::SetInstances, no octree bake) --
-            // this demo's own scope is just "produce a real hot+cold instance-count
-            // distribution," not a new construction mechanism.
-            // M4 perf-measurement note: population mix is overridable via 4 optional env vars
-            // (VIXEN_RECIPE_HOT_COLD_DEMO_{HOT_RECIPES,COLD_RECIPES,HOT_INSTANCES,COLD_INSTANCES}),
-            // each defaulting to the exact value M3 shipped (3/3/6/2) when unset -- so the M3 gate
-            // and every prior milestone's documented scene remain byte-identical by default. This
-            // is scene-construction flexibility only, not a change to the bucketing/compositing/
-            // dispatch mechanism itself (out of scope for M4 per its own prompt).
-            auto envOr = [](const char* name, int fallback) -> int {
-                const char* v = std::getenv(name);
-                if (!v) return fallback;
-                int parsed = std::atoi(v);
-                return parsed > 0 ? parsed : fallback;
-            };
-            const int kHotRecipeCount    = envOr("VIXEN_RECIPE_HOT_COLD_DEMO_HOT_RECIPES", 3);
-            const int kColdRecipeCount   = envOr("VIXEN_RECIPE_HOT_COLD_DEMO_COLD_RECIPES", 3);
-            const int kInstancesPerHot   = envOr("VIXEN_RECIPE_HOT_COLD_DEMO_HOT_INSTANCES", 6);
-            const int kInstancesPerCold  = envOr("VIXEN_RECIPE_HOT_COLD_DEMO_COLD_INSTANCES", 2);
-            constexpr float kSpacingX = 30.0f;
-            constexpr float kSpacingZ = 40.0f;
-            constexpr float kBaseZ    = 30.0f;
-            // Fixed-size palettes, indexed modulo when a M4 measurement run asks for more
-            // recipes than the original M3 demo's 3+3 -- color repeats across indices past 3,
-            // which is fine for an FPS measurement (colors are a visual-attribution aid only).
-            static const glm::vec3 kHotColors[3] = {
-                glm::vec3(1.00f, 0.30f, 0.30f),  // hot recipe 0: red
-                glm::vec3(0.30f, 1.00f, 0.30f),  // hot recipe 1: green
-                glm::vec3(0.30f, 0.45f, 1.00f),  // hot recipe 2: blue
-            };
-            static const glm::vec3 kColdColors[3] = {
-                glm::vec3(1.00f, 1.00f, 0.30f),  // cold recipe 0: yellow
-                glm::vec3(1.00f, 0.30f, 1.00f),  // cold recipe 1: magenta
-                glm::vec3(0.30f, 1.00f, 1.00f),  // cold recipe 2: cyan
-            };
-
-            std::vector<Vixen::SVO::BodyInstanceGpu> hotColdBodies;
-            uint32_t nextRecipeId = 2;
-            int totalInstances = 0;
-
-            auto registerAndSeed = [&](uint32_t recipeId, const glm::vec3& tint, float centerX, int instanceCount) {
-                using Vixen::SVO::Recipe::SdfOpCode;
-                using Vixen::SVO::Recipe::SdfInstruction;
-                SdfInstruction sphere{};
-                sphere.opCode = static_cast<uint8_t>(SdfOpCode::Sphere);
-                sphere.data[0] = centerX; sphere.data[1] = 64.0f; sphere.data[2] = kBaseZ;
-                sphere.data[3] = 6.0f;
-
-                Vixen::SVO::RecipeRegistry::RecipeEntry entry{};
-                entry.bytecode = { sphere };
-                entry.boundCenter = glm::vec3(centerX, 64.0f, kBaseZ);
-                entry.boundRadius = 8.0f;
-
-                auto regResult = RegisterProceduralRecipe(recipeId, entry);
-                if (regResult != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                    VIXEN_LOG_ERROR(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_HOT_COLD_DEMO: "
-                                     "RegisterProceduralRecipe(" + std::to_string(recipeId) +
-                                     ") failed, code " + std::to_string(static_cast<int>(regResult)));
-                    return;
-                }
-                for (int k = 0; k < instanceCount; ++k) {
-                    Vixen::SVO::BodyInstanceGpu inst{};
-                    inst.material.color[0] = tint.x; inst.material.color[1] = tint.y; inst.material.color[2] = tint.z;
-                    inst.material.octreeIndex = 0u;
-                    inst.material.providerKind = 1u;  // PROVIDER_PROCEDURAL
-                    inst.material.recipeId = recipeId;
-                    // Each instance's own world Z offset so N>1 instances of one recipe are
-                    // screen-space-separated rather than perfectly overlapping (still all within
-                    // the recipe's shared boundCenter/boundRadius footprint above -- overlapping
-                    // bound SPHERES are fine, that's just conservative bucketing coverage).
-                    Vixen::SVO::SetInstanceTranslationScale(inst, glm::vec3(0.0f, 0.0f, static_cast<float>(k) * 3.0f), 1.0f);
-                    hotColdBodies.push_back(inst);
-                    ++totalInstances;
-                }
-            };
-
-            for (int h = 0; h < kHotRecipeCount; ++h) {
-                registerAndSeed(nextRecipeId++, kHotColors[h % 3], 40.0f + static_cast<float>(h) * kSpacingX, kInstancesPerHot);
-            }
-            for (int c = 0; c < kColdRecipeCount; ++c) {
-                registerAndSeed(nextRecipeId++, kColdColors[c % 3], 40.0f + static_cast<float>(kHotRecipeCount + c) * kSpacingX, kInstancesPerCold);
-            }
-
-            if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
-                bodyScene->SetInstances(std::move(hotColdBodies));
-                VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_HOT_COLD_DEMO: seeded " +
-                                 std::to_string(totalInstances) + " instances across " +
-                                 std::to_string(kHotRecipeCount) + " hot recipes (" +
-                                 std::to_string(kInstancesPerHot) + " instances each) + " +
-                                 std::to_string(kColdRecipeCount) + " cold recipes (" +
-                                 std::to_string(kInstancesPerCold) + " instances each)");
-            }
         } else if (const char* diversityDemoEnv = std::getenv("VIXEN_RECIPE_DIVERSITY_STRESS_DEMO")) {
             // Recipe-Diversity-Stress-Scene Inc6 M2 — generalizes M1's hand-authored
             // [ReadParamFloat3, DeclarePosition, <resolve segment>] contract (commit 754442d1)
@@ -3225,7 +3127,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     // Falls back to the historical relative path if the env var is unset, so a
                     // bare manual launch from the repo root still gets a file, just not
                     // necessarily where the bench scripts expect it.
-                    const char* occPathEnv = std::getenv("VIXEN_OCCUPANCY_JSON");
+                    const char* occPathEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_OCCUPANCY_JSON");
                     const std::string occPath = occPathEnv ? occPathEnv : "temp_bench/occupancy.json";
                     std::ofstream occFile(occPath);
                     if (occFile) {

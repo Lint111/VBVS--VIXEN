@@ -1,4 +1,5 @@
 #include "VulkanGraphApplication.h"
+#include "EnvironmentFlags.h"
 #include "Logger.h"
 #include "FrameTrace.h"
 #include <map>
@@ -27,6 +28,7 @@
 #include "Nodes/InputNode.h"
 #include "Nodes/ReconstructionHistoryStateNode.h"
 #include "Nodes/BodyOctreeSceneNode.h"        // M-wire: SetBodyInstances() downcast target (gaia — before UIRenderNode.h)
+#include "Nodes/ConstantNode.h"                // B1: previous-view/camera/dimension constants
 #include "Nodes/ComputeDispatchNode.h"         // Inc1 M4 Task 6b: GetGPUPerformanceLogger() for the perf-CSV writer
 #include "Nodes/ComputeStageNode.h"            // Task 0.1: GetGPUPerformanceLogger() for direct_lighting/spatial_reuse/probe_update columns
 #include "Nodes/BlitNode.h"                    // Task 0.1: GetGPUPerformanceLogger() for the render_target_blit column
@@ -45,7 +47,6 @@
 #include "Nodes/LightTreeBufferNode.h"        // Sampled Lighting Inc4 M6: SetLightTreeCut() downcast target for the edit-loop demo's live content flip
 #include "Generated/ReservoirRecord.g.h"      // Sampled Lighting Inc3 M4: Vixen::Gpu::ReservoirRecord layout for the readback
 #include "LightTree.h"                        // Sampled Lighting Inc3 M4: Vixen::SVO::LightTreeNode for the DIAG readback recomputation
-#include "Nodes/ConstantNode.h"                // Inc4 M3: refreshing recipe_bucketing_view_proj_constant every frame
 
 // Sampled Lighting Inc3 M4: the world-transformed light-tree cut for the ReSTIR gate demo
 // (VIXEN_RESTIR_GATE_DEMO), stashed by BuildRenderGraph.cpp's demo-scene block and read by
@@ -270,7 +271,7 @@ void VulkanGraphApplication::PreTick() {
     try {
         if (!hudScriptParsed_) {
             hudScriptParsed_ = true;
-            if (const char* scriptEnv = std::getenv("VIXEN_HUD_SCRIPT")) {
+            if (const char* scriptEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_HUD_SCRIPT")) {
                 hudScript_ = ParseHudScript(scriptEnv, mainLogger.get());
             }
             if (const char* framesEnv = std::getenv("VIXEN_HUD_CAPTURE_FRAMES")) {
@@ -417,14 +418,6 @@ void VulkanGraphApplication::PreTick() {
             }
         }
 
-        // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: live orchestration, gated behind
-        // VIXEN_RECIPE_BUCKETED_DISPATCH (recipeBucketedDispatchEnabled_, set once in
-        // BuildRenderGraph.cpp). A COMPLETE no-op when unset -- returns before touching any of
-        // the M3 node handles (all default-constructed/invalid in that case anyway).
-        if (recipeBucketedDispatchEnabled_) {
-            RunRecipeBucketedDispatchPreTick();
-        }
-
         // W-SPLIT: the accumulate pass's per-frame params — ONE host-written
         // 48-byte block (epoch, PRIMARY cone, detail, camera). NEVER push
         // constants (record-time bake per ring slot — the W3b finding).
@@ -500,8 +493,6 @@ void VulkanGraphApplication::PreTick() {
         }
 
         // Raster-proxy B1 M4: one-frame-delayed camera feed for the occlusion cull.
-        // Ordering note: runs AFTER RunRecipeBucketedDispatchPreTick's LOW-region CPU fill —
-        // the GPU cull pass writes/OR-composes only its separate HIGH camera-visibility region.
         if (b1OcclusionCullEnabled_) {
             RunB1OcclusionCullPreTick();
         }
@@ -514,14 +505,6 @@ void VulkanGraphApplication::PreTick() {
     }
 }
 
-// Recipe-Live-App-Bucketed-Dispatch Inc4 M3: per-frame orchestration for the opt-in bucketed-
-// dispatch path. Pure-CPU hotness decision (see file header for why: the CPU already has full
-// recipeId-per-instance knowledge via BodyOctreeSceneNode::GetInstances(), so grouping/counting
-// needs no GPU readback), but the bucketing pre-pass itself still runs for real every frame
-// (Task 3's own wording: wire the pre-pass in, not shortcut around it) -- its OWN output (the
-// per-bucket indirect-dispatch command + screen-space coverage) is what the specialized
-// indirect dispatch actually consumes below, so the mechanism this milestone gives a live home
-// to is the real one, not a CPU-only stand-in.
 // Raster-proxy B1 M4: feed the occlusion cull's push constants. The cull tests instance
 // AABBs against LAST frame's depth tiles, so it must reproject with LAST frame's camera —
 // feed the stashed previous-frame viewProj/cameraPos, then stash this frame's values.
@@ -555,7 +538,7 @@ void VulkanGraphApplication::PostTick() {
         VIXEN_FRAME_TRACE_SCOPE("post", "poll-captures");
         PollPendingCaptures();
     }
-    if (std::getenv("VIXEN_HDR_METER_DEBUG")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_HDR_METER_DEBUG")) {
         RunHdrMeterDebugReadback();
     }
     // B2 determinism slice (VIXEN_HIT_ACCUM_DIAG_FRAME=<n>): sample the hit-accum

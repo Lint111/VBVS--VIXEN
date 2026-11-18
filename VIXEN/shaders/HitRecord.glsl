@@ -49,7 +49,7 @@
 //
 // _pad0 usage (MASTER ledger — ShadowVisibilityWave.comp carries a mirror):
 // [0] = winning instance index (M3 round 3; the Cornell diagnostics read it
-// back, and W2's recipe-bucketed shade resolves pixel->instance->recipe
+// back, and W2's per-recipe shade resolves pixel->instance->recipe
 // through it). [1] = M11.2: floatBitsToUint(WorldHit.emission) -- the winning
 // instance's emission intensity, so SpatialReuseShade.comp can add a self-lit
 // term at the primary hit without re-deriving it from bodyInstances[] a

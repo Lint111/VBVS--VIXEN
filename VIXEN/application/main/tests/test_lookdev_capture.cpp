@@ -1,4 +1,5 @@
 #include "VulkanGraphApplication.h"
+#include "EnvironmentFlags.h"
 #include "FrameTrace.h"
 #include "graph/LookdevSceneDefinition.h"
 #include "Nodes/CameraNode.h"
@@ -3573,7 +3574,7 @@ TEST(LookdevCapture, RendersGlyphSdfLocalizedSign) {
             outputDir / scenarios.front().filename, std::getenv("VIXEN_GLYPHSDF_RTL_PROOF") != nullptr, error))
             << error;
     }
-    if (std::getenv("VIXEN_GPU_SUBMIT_GUARD")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPU_SUBMIT_GUARD")) {
         // Row 106: this scene lost the device (Windows TDR) when its per-pixel glyph walk ran every
         // segment of every merged row. Every measured submission must stay under the guard, a quarter
         // of the native watchdog, so a return of unbounded per-invocation work fails here first.

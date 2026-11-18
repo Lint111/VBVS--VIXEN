@@ -1,4 +1,5 @@
 #include "VulkanGraphApplication.h"
+#include "EnvironmentFlags.h"
 #include "VulkanSwapChain.h"
 #include "FrameCapture.h"
 #include "Nodes/SwapChainNode.h"
@@ -251,7 +252,7 @@ void VulkanGraphApplication::RunHdrMeterDebugReadback() {
     static uint64_t lastLoggedFrame = ~uint64_t(0);
     if (lastLoggedFrame == frameCounter_ || !renderGraph) return;
     // VIXEN_HDR_METER_DEBUG=<n> logs the first n frames (any non-number: 120).
-    const char* framesEnv = std::getenv("VIXEN_HDR_METER_DEBUG");
+    const char* framesEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_HDR_METER_DEBUG");
     const uint64_t loggedFrames = framesEnv && std::strtoull(framesEnv, nullptr, 10) > 1
         ? std::strtoull(framesEnv, nullptr, 10) : 120u;
     if (frameCounter_ >= loggedFrames) return;

@@ -2718,9 +2718,6 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         TraceEditorLatency("shader_request", "end", updateTick_);
     } else if (!SameProgram(entry.bytecode, lastProceduralProgram_) ||
                entry.defaultMaterialId != lastProceduralMaterialDefault_) {
-        const bool defaultMaterialChanged = entry.defaultMaterialId != lastProceduralMaterialDefault_;
-        const bool tapeOnlyMaterialEdit = !defaultMaterialChanged &&
-            SameProceduralShaderProgram(entry.bytecode, lastProceduralProgram_);
         const auto result = ReplaceProceduralRecipe(kEditorProceduralRecipeId, entry);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
             ReportEditorError("ReplaceProceduralRecipe failed (code " +
@@ -2729,19 +2726,11 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         }
         lastProceduralProgram_ = entry.bytecode;
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
-        if (tapeOnlyMaterialEdit) {
-            RefreshProceduralRecipeOperands();
-            VIXEN_LOG_INFO(logger_, "[EditorApplication] material edit refreshed procedural tape without shader compile");
-        } else {
-            // A first material (or clearing the last one) changes the instruction shape. Refresh
-            // the live tape before the asynchronous shader swap so BodyOctreeSceneNode can grow
-            // or recreate its operand allocation while the old pipeline keeps rendering.
-            RefreshProceduralRecipeOperands();
-            VIXEN_LOG_INFO(logger_, "[EditorApplication] structural recipe edit refreshed procedural tape before shader compile");
-            TraceEditorLatency("shader_request", "begin", updateTick_);
-            RecompileProceduralShader();
-            TraceEditorLatency("shader_request", "end", updateTick_);
-        }
+        // R894: material operands are literals in the generated GPU field, so every material
+        // edit follows the normal shader-recompile path; no live GPU tape refresh remains.
+        TraceEditorLatency("shader_request", "begin", updateTick_);
+        RecompileProceduralShader();
+        TraceEditorLatency("shader_request", "end", updateTick_);
     }
 
     TraceEditorLatency("registry", "end", updateTick_);

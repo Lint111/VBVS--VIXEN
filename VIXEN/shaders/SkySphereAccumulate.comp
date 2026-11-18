@@ -12,7 +12,7 @@
 // One thread per OUTPUT texel: unprojects its octahedral UV to a world-space direction from the
 // (implicit, world-origin) observer, marches that ray outward through a coarse mip ladder, and
 // writes the composited (color, transmittance) to the output image. Self-contained descriptor
-// namespace like HiZDownsample.comp/RecipeInstanceBucketing.comp — does NOT #include
+// namespace like HiZDownsample.comp — does NOT #include
 // SceneBindings.glsl (stream A owns it; this node is UNWIRED, so there is no real scene mip pool
 // to bind yet). MipPoolSample below documents the eventual binding shape (mirrors
 // SceneBindings.glsl's own "mipPool[base + nodeIdx*channelCount + channelIdx] packs a MipSample

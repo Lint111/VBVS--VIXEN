@@ -180,17 +180,26 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding32 {
+    struct Binding31 {
         static constexpr const char* NAME = "ReservoirConfigSSBO";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 32;
+        static constexpr uint32_t BINDING = 31;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr uint32_t FEATURE_COUNT = 0;
+    };
+
+    struct Binding35 {
+        static constexpr const char* NAME = "ShadowConfigSSBO";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 35;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding36 {
-        static constexpr const char* NAME = "ShadowConfigSSBO";
+        static constexpr const char* NAME = "SpatialReservoirDebugBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 36;
         static constexpr uint32_t COUNT = 1;
@@ -198,17 +207,17 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding37 {
-        static constexpr const char* NAME = "SpatialReservoirDebugBuffer";
+    struct Binding40 {
+        static constexpr const char* NAME = "probeIrradianceAtlasRead";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 37;
+        static constexpr uint32_t BINDING = 40;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding41 {
-        static constexpr const char* NAME = "probeIrradianceAtlasRead";
+        static constexpr const char* NAME = "probeVisibilityAtlasRead";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 41;
         static constexpr uint32_t COUNT = 1;
@@ -216,26 +225,26 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding42 {
-        static constexpr const char* NAME = "probeVisibilityAtlasRead";
+    struct Binding43 {
+        static constexpr const char* NAME = "sceneRadianceHistory";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 42;
+        static constexpr uint32_t BINDING = 43;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding44 {
-        static constexpr const char* NAME = "sceneRadianceHistory";
+        static constexpr const char* NAME = "sceneRadianceHistoryOutput";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 44;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding45 {
-        static constexpr const char* NAME = "sceneRadianceHistoryOutput";
+        static constexpr const char* NAME = "sceneRadianceImage";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 45;
         static constexpr uint32_t COUNT = 1;
@@ -244,16 +253,16 @@ namespace Set0 {
     };
 
     struct Binding46 {
-        static constexpr const char* NAME = "sceneRadianceImage";
+        static constexpr const char* NAME = "skySphereImage";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 46;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::WriteOnly;
+        static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding47 {
-        static constexpr const char* NAME = "skySphereImage";
+        static constexpr const char* NAME = "worldPosHistoryImage";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 47;
         static constexpr uint32_t COUNT = 1;
@@ -262,18 +271,9 @@ namespace Set0 {
     };
 
     struct Binding48 {
-        static constexpr const char* NAME = "worldPosHistoryImage";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 48;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
-    struct Binding49 {
         static constexpr const char* NAME = "worldPosHistoryOutput";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 49;
+        static constexpr uint32_t BINDING = 48;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
@@ -299,17 +299,17 @@ using MiningBeamInstanceTransformBuffer = Set0::Binding22;
 using OctreeConfigsSSBO = Set0::Binding25;
 using PrevCameraConfigSSBO = Set0::Binding27;
 using ProbeGridConfigReadSSBO = Set0::Binding28;
-using ReservoirConfigSSBO = Set0::Binding32;
-using ShadowConfigSSBO = Set0::Binding36;
-using SpatialReservoirDebugBuffer = Set0::Binding37;
-using probeIrradianceAtlasRead = Set0::Binding41;
-using probeVisibilityAtlasRead = Set0::Binding42;
-using sceneRadianceHistory = Set0::Binding44;
-using sceneRadianceHistoryOutput = Set0::Binding45;
-using sceneRadianceImage = Set0::Binding46;
-using skySphereImage = Set0::Binding47;
-using worldPosHistoryImage = Set0::Binding48;
-using worldPosHistoryOutput = Set0::Binding49;
+using ReservoirConfigSSBO = Set0::Binding31;
+using ShadowConfigSSBO = Set0::Binding35;
+using SpatialReservoirDebugBuffer = Set0::Binding36;
+using probeIrradianceAtlasRead = Set0::Binding40;
+using probeVisibilityAtlasRead = Set0::Binding41;
+using sceneRadianceHistory = Set0::Binding43;
+using sceneRadianceHistoryOutput = Set0::Binding44;
+using sceneRadianceImage = Set0::Binding45;
+using skySphereImage = Set0::Binding46;
+using worldPosHistoryImage = Set0::Binding47;
+using worldPosHistoryOutput = Set0::Binding48;
 } // namespace Bind
 
 namespace Push {
@@ -476,17 +476,17 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"OctreeConfigsSSBO", false, 0, 25, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding25},
     {"PrevCameraConfigSSBO", false, 0, 27, 0, Access::ReadOnly, 0, nullptr},
     {"ProbeGridConfigReadSSBO", false, 0, 28, 0, Access::ReadOnly, 0, nullptr},
-    {"ReservoirConfigSSBO", false, 0, 32, 0, Access::ReadOnly, 0, nullptr},
-    {"ShadowConfigSSBO", false, 0, 36, 0, Access::ReadOnly, 0, nullptr},
-    {"SpatialReservoirDebugBuffer", false, 0, 37, 0, Access::ReadOnly, 0, nullptr},
-    {"probeIrradianceAtlasRead", false, 0, 41, 0, Access::ReadOnly, 0, nullptr},
-    {"probeVisibilityAtlasRead", false, 0, 42, 0, Access::ReadOnly, 0, nullptr},
-    {"sceneRadianceHistory", false, 0, 44, 0, Access::ReadOnly, 0, nullptr},
-    {"sceneRadianceHistoryOutput", false, 0, 45, 0, Access::WriteOnly, 0, nullptr},
-    {"sceneRadianceImage", false, 0, 46, 0, Access::WriteOnly, 0, nullptr},
-    {"skySphereImage", false, 0, 47, 0, Access::ReadOnly, 0, nullptr},
-    {"worldPosHistoryImage", false, 0, 48, 0, Access::ReadOnly, 0, nullptr},
-    {"worldPosHistoryOutput", false, 0, 49, 0, Access::WriteOnly, 0, nullptr},
+    {"ReservoirConfigSSBO", false, 0, 31, 0, Access::ReadOnly, 0, nullptr},
+    {"ShadowConfigSSBO", false, 0, 35, 0, Access::ReadOnly, 0, nullptr},
+    {"SpatialReservoirDebugBuffer", false, 0, 36, 0, Access::ReadOnly, 0, nullptr},
+    {"probeIrradianceAtlasRead", false, 0, 40, 0, Access::ReadOnly, 0, nullptr},
+    {"probeVisibilityAtlasRead", false, 0, 41, 0, Access::ReadOnly, 0, nullptr},
+    {"sceneRadianceHistory", false, 0, 43, 0, Access::ReadOnly, 0, nullptr},
+    {"sceneRadianceHistoryOutput", false, 0, 44, 0, Access::WriteOnly, 0, nullptr},
+    {"sceneRadianceImage", false, 0, 45, 0, Access::WriteOnly, 0, nullptr},
+    {"skySphereImage", false, 0, 46, 0, Access::ReadOnly, 0, nullptr},
+    {"worldPosHistoryImage", false, 0, 47, 0, Access::ReadOnly, 0, nullptr},
+    {"worldPosHistoryOutput", false, 0, 48, 0, Access::WriteOnly, 0, nullptr},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
     {"time", true, 0, 0, 12, Access::ReadOnly, 0, nullptr},
     {"cameraDir", true, 0, 0, 16, Access::ReadOnly, 0, nullptr},

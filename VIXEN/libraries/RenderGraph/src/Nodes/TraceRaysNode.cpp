@@ -3,6 +3,7 @@
 #include "Nodes/Common/GpuDeviceClass.h"
 #include "Nodes/Common/PresentationSynchronization.h"
 #include "Nodes/TraceRaysNode.h"
+#include "EnvironmentFlags.h"
 #include "Core/NodeRegistration.h"
 #include "Core/RenderGraph.h"
 #include "VulkanDevice.h"
@@ -519,7 +520,7 @@ void TraceRaysNode::CollectTileTiming(uint32_t frame) {
             chunkCost_.Observe(tilePixelCounts_[frame][i], tileNominalPixelCounts_[frame], ms * 1.0e6);
         }
 #if UNDERSET_NATIVE_BENCHMARK
-        if (std::getenv("VIXEN_GPUYIELD_TRACE")) {
+        if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
             NODE_LOG_INFO("[GPUYIELD_CHUNK] node=" + GetInstanceName() +
                 " flight=" + std::to_string(frame) + " chunk=" + std::to_string(i) +
                 " start_ticks=" + std::to_string(query->GetRawTimestampTicks(0, i * 4)) +
@@ -543,7 +544,7 @@ void TraceRaysNode::CollectTileTiming(uint32_t frame) {
             pixels += tilePixelCounts_[frame][i];
         if (pixels) chunkCost_.ObserveBatch(pixels, batch.count, ms * 1.0e6);
 #if UNDERSET_NATIVE_BENCHMARK
-        if (std::getenv("VIXEN_GPUYIELD_TRACE"))
+        if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE"))
             NODE_LOG_INFO("[GPUYIELD_SUBMISSION] node=" + GetInstanceName() +
                 " first_chunk=" + std::to_string(batch.first) +
                 " chunks=" + std::to_string(batch.count) +

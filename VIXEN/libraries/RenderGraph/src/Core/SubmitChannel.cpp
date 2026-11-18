@@ -1,4 +1,5 @@
 #include "Core/SubmitChannel.h"
+#include "EnvironmentFlags.h"
 #include "Core/PhaseTiming.h"
 #include "Core/GpuFault.h"
 
@@ -100,7 +101,7 @@ VkResult QueueTimeline::ReserveBatch(uint32_t cap) {
     // The cap is reached and the oldest batch is still running: expose the predicted window,
     // then wait only for that batch. With no filler this remains today's single bounded wait.
 #if UNDERSET_NATIVE_BENCHMARK
-    const bool trace = std::getenv("VIXEN_GPUYIELD_TRACE") != nullptr;
+    const bool trace = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE") != nullptr;
 #endif
     const uint64_t oldest = outstanding[outstanding.size() - cap];
     const auto windowStarted = Clock::now();
@@ -261,7 +262,7 @@ std::vector<std::function<void()>> QueueTimeline::TakeAll() {
 
 VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline) const {
 #if UNDERSET_NATIVE_BENCHMARK
-    const bool trace = std::getenv("VIXEN_GPUYIELD_TRACE") != nullptr;
+    const bool trace = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE") != nullptr;
     using Clock = std::chrono::steady_clock;
     const auto ticks = [](Clock::time_point time) {
         return static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(

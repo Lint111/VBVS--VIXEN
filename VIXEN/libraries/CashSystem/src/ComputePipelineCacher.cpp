@@ -1,4 +1,5 @@
 #include "pch.h"
+#include "EnvironmentFlags.h"
 #include "error/VulkanError.h"
 #include "ComputePipelineCacher.h"
 #include "CacheKeyHasher.h"
@@ -221,7 +222,7 @@ void ComputePipelineCacher::CreateComputePipeline(
     const VkPipelineCache cacheToUse = SharedPipelineCache();
 
 #if UNDERSET_NATIVE_BENCHMARK
-    const bool timePipeline = std::getenv("VIXEN_PHASE_TIMING") != nullptr;
+    const bool timePipeline = VIXEN_DIAGNOSTIC_ENV("VIXEN_PHASE_TIMING") != nullptr;
     const auto createStart = std::chrono::steady_clock::now();
 #endif
     VkResult result = vkCreateComputePipelines(

@@ -483,7 +483,7 @@ void VulkanGraphApplication::CompileRenderGraph() {
     // any) it has a direct SyncEdge to/from, so a barrier between the probe chain and either
     // direct_lighting or spatial_reuse_shade is a concrete, grep-able finding rather than an
     // assumption.
-    if (std::getenv("VIXEN_DUMP_SYNC_EDGES")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_DUMP_SYNC_EDGES")) {
         const Vixen::RenderGraph::FrameSyncSchedule& sched = renderGraph->GetFrameSyncSchedule();
         std::vector<std::string> watchNames = {"probe_gather", "shadow_ray_trace", "probe_apply",
                                                "direct_lighting", "spatial_reuse"};
@@ -520,7 +520,7 @@ void VulkanGraphApplication::CompileRenderGraph() {
     // This is the measured answer to "which hand sync sets are derivable"
     // (epoch doc, S3) — switching any stage to derived sync is a later
     // sub-slice gated on baked-SyncEdges identity.
-    if (std::getenv("VIXEN_SDI_HAZARD_REPORT")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_SDI_HAZARD_REPORT")) {
         using Vixen::RenderGraph::FrameSyncSchedule;
         using Vixen::RenderGraph::NodeHandle;
         const FrameSyncSchedule& sched = renderGraph->GetFrameSyncSchedule();

@@ -47,7 +47,6 @@
 #include "merged/BodyInstanceRayMarch-SDI.g.h"   // Semantic-wiring S1: feature-tagged merged SDI (ShaderInterface::*)
 #include "merged/HiZDownsample-SDI.g.h"          // Semantic-wiring S1: B1 HiZ named binding/push constants
 #include "merged/InstanceOcclusionCull-SDI.g.h"  // Semantic-wiring S1: B1 cull named binding/push constants
-#include "merged/RecipeInstanceBucketing-SDI.g.h" // Semantic-wiring S1: bucketing named binding/push constants
 #include "merged/DirectLighting-SDI.g.h"          // Semantic-wiring S1: lighting passes each cite their OWN interface
 #include "merged/ExposureTonemapReference-SDI.g.h"
 #include "Nodes/GeneratedSystemStage.h"            // renderbridge S1: generated GPU systems from the composition manifest
@@ -71,7 +70,6 @@
 // headers), but each cites its own interface so divergence breaks at regen —
 // not silently at runtime like the old borrowed VoxelRayMarch:: constants.
 namespace MarchSdi = ShaderInterface::BodyInstanceRayMarch;
-namespace BucketSdi = ShaderInterface::RecipeInstanceBucketing;
 namespace DirectSdi = ShaderInterface::DirectLighting;
 namespace ReuseSdi = ShaderInterface::SpatialReuseShade;
 namespace GatherSdi = ShaderInterface::ProbeGather;
@@ -129,7 +127,6 @@ namespace ExposureReferenceSdi = ShaderInterface::ExposureTonemapReference;
 #include "Data/Nodes/SkySphereNodeConfig.h"             // T-1138: procedural background cache
 #include "Data/Nodes/ImageSyncGathererNodeConfig.h"    // Sampled Lighting Inc4 M1: variadic IRenderTarget* sync gatherer
 #include "Data/Nodes/StorageBufferNodeConfig.h"        // Sampled Lighting Inc3 M4: reservoir CURRENT/PREVIOUS ping-pong SSBOs
-#include "Data/Nodes/MultiDispatchNodeConfig.h"        // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: specialized-pipeline indirect dispatch
 #include "Data/Nodes/ShaderLibraryNodeConfig.h"
 #include "Data/Nodes/SkyProjectionNodeConfig.h"  // Tiered ESVO Inc1 M3: address-derived sky-point composite pass
 #include "Data/Nodes/SwapChainNodeConfig.h"
@@ -202,7 +199,6 @@ namespace ExposureReferenceSdi = ShaderInterface::ExposureTonemapReference;
 #include "Generated/TileRankWord.g.h"
 #include "Generated/InstanceOrder.g.h"
 #include "Generated/TileBinStats.g.h"
-#include "Nodes/MultiDispatchNode.h"  // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: specialized-pipeline indirect dispatch
 #include "Nodes/TileBinViewProjection.h"  // GB1 rank-word capacity (kTileRankWordCapacity)
 #include "Nodes/SwapChainNode.h"
 #include "Nodes/TextureLoaderNode.h"
@@ -1031,7 +1027,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // B2 determinism slice: VIXEN_HIT_ACCUM_DIAG_FRAME=<n> -- sample the diag
     // readback (RunHitAccumDiagReadback) at a fixed frame n instead of only at
     // shutdown (PostTick, VulkanGraphApplication.cpp). 0/unset = disabled.
-    if (const char* diagFrameEnv = std::getenv("VIXEN_HIT_ACCUM_DIAG_FRAME")) {
+    if (const char* diagFrameEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_HIT_ACCUM_DIAG_FRAME")) {
         hitAccumDiagFrame_ = static_cast<uint64_t>(std::strtoull(diagFrameEnv, nullptr, 10));
     }
     // B2 (docs/plans/2026-08-04-wavefront-recipe-shading.md): shared-memory
@@ -1192,8 +1188,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // MapForReadback/UnmapReadback it exactly like reservoirBufferA/B already do.
     NodeHandle ddgiLeakGateDebugBuffer = renderGraph->AddNode<StorageBufferNodeType>("ddgi_leak_gate_debug_buffer");
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M1 fix round: InstanceSkipMaskBuffer (binding 35,
-    // shaders/SceneBindings.glsl) placeholder SSBO. `SceneBindings.glsl` is #included
+    // B1 InstanceSkipMaskBuffer (binding 35, shaders/SceneBindings.glsl) placeholder SSBO.
+    // `SceneBindings.glsl` is #included
     // unconditionally by FOUR production shaders (BodyInstanceRayMarch.comp, DirectLighting.comp,
     // ProbeUpdate.comp, SpatialReuseShade.comp) -- SPIR-V reflection (SPIRVReflection.cpp, no
     // dead-code-elimination pass anywhere in the shader build) marks binding 35 as a REQUIRED
@@ -1201,9 +1197,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // own code ever calls isInstanceSkipped(), exactly like ddgiLeakGateDebugBuffer above already
     // gets wired into three separate gatherers (directLighting/probeUpdate/spatialReuse) for the
     // same reason. One shared buffer, wired to all four gatherers below (the march's
-    // descriptorGatherer + the three synthesized lighting desc-gatherers) -- its low six words
-    // are populated by the generation-keyed CPU publisher while B1 owns the high six words.
-    // The remaining 256-byte capacity preserves the existing table shape and test convention.
+    // descriptorGatherer + the three synthesized lighting desc-gatherers); B1 owns the high
+    // six words and the low words remain zeroed compatibility storage.
     NodeHandle instanceSkipMaskBuffer = renderGraph->AddNode<StorageBufferNodeType>("instance_skip_mask_buffer");
 
     // E11-T1: per-8x8-tile policy word buffer (VIXEN_POLICY_STENCIL_TILES). Fixed-size
@@ -1220,135 +1215,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // previously-missing march->wave SyncEdge.
     NodeHandle policyStencilTileWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>("policy_stencil_tile_write_gatherer");
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: gated behind VIXEN_RECIPE_BUCKETED_DISPATCH
-    // (opt-in, following the VIXEN_PROCEDURAL_UBER_DEMO/VIXEN_UI_DEMO convention -- read once here
-    // so every node-creation/wiring decision below is consistent for this whole function's build).
-    // When UNSET (default): none of the nodes below are created at all -- the graph builds EXACTLY
-    // as it did pre-M3, satisfying the milestone's own "flag-unset is a genuine, provable no-op"
-    // bar at the strongest level (no new node, not just an inert one).
-    const bool recipeBucketedDispatchEnabled = Vixen::Core::Env::Enabled("VIXEN_RECIPE_BUCKETED_DISPATCH");
-    recipeBucketedDispatchEnabled_ = recipeBucketedDispatchEnabled;  // stored for PreTick's live orchestration
-    // W2b: the identity bucket-shade skeleton rides the bucketed-dispatch
-    // machinery (BucketMeta/indirect commands/MultiDispatchNode), so it
-    // REQUIRES that flag — shade-without-buckets has nothing to dispatch over.
-    bucketedShadeEnabled_ = recipeBucketedDispatchEnabled && Vixen::Core::Env::Enabled("VIXEN_BUCKETED_SHADE");
-
-    NodeHandle recipeBucketCountBuffer{};
-    NodeHandle recipeBucketIndicesBuffer{};
-    NodeHandle recipeBucketCoverageMinXBuffer{};
-    NodeHandle recipeBucketCoverageMinYBuffer{};
-    NodeHandle recipeBucketCoverageMaxXBuffer{};
-    NodeHandle recipeBucketCoverageMaxYBuffer{};
-    NodeHandle recipeBucketIndirectCommandBuffer{};
-    NodeHandle recipePrecisionBucketCountBuffer{};   // Load-Tier Contract M2 (precision tier)
-    NodeHandle recipePrecisionBucketIndicesBuffer{}; // Load-Tier Contract M2 (precision tier)
-    NodeHandle recipeBoundSphereBuffer{};
-    NodeHandle recipeBucketingShaderLib{};
-    NodeHandle recipeBucketingModeInit{};   // mode==1: reset extrema/counts
-    NodeHandle recipeBucketingModeBucket{}; // mode==0: bucket + coverage (one thread per instance)
-    NodeHandle recipeBucketingModeFinal{};  // mode==2: emit per-bucket indirect command
-    NodeHandle recipeBucketingBufSyncW{};   // BufferSyncGathererNode: mode0/1's write set
-    NodeHandle recipeBucketingBufSyncR{};   // BufferSyncGathererNode: mode2's read set (coverage)
-    NodeHandle recipeBucketMetaBuffer{};     // shared per-recipeId BucketMeta SSBO (specialized shader binding 3)
-    NodeHandle recipeSpecializedDispatch{}; // MultiDispatchNode (Inc4 M3-extended, indirect dispatch)
-    NodeHandle recipeBucketingModeInitConstant{};
-    NodeHandle recipeBucketingModeBucketConstant{};
-    NodeHandle recipeBucketingModeFinalConstant{};
-    NodeHandle recipeBucketingMaxBucketsConstant{};
-    NodeHandle recipeBucketingMaxMembersConstant{};
-    NodeHandle recipeBucketingViewProjConstant{};
-
-    if (recipeBucketedDispatchEnabled) {
-        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_BUCKETED_DISPATCH set -- wiring the "
-                         "bucketing pre-pass + specialized-pipeline indirect dispatch into the "
-                         "real graph (Recipe-Live-App-Bucketed-Dispatch Inc4 M3)");
-
-        // --- Bucketing pre-pass SSBOs (shaders/RecipeInstanceBucketing.comp bindings 0-8) ---
-        // Binding 0 (BodyInstanceBuffer) reuses bodyOctreeSceneNode's own INSTANCE_BUFFER --
-        // no new node needed, same buffer the march already reads at its own binding 10.
-        recipeBoundSphereBuffer        = renderGraph->AddNode<StorageBufferNodeType>("recipe_bound_sphere_buffer");
-        recipeBucketCountBuffer        = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_count_buffer");
-        recipeBucketIndicesBuffer      = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_indices_buffer");
-        recipeBucketCoverageMinXBuffer = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_coverage_minx_buffer");
-        recipeBucketCoverageMinYBuffer = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_coverage_miny_buffer");
-        recipeBucketCoverageMaxXBuffer = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_coverage_maxx_buffer");
-        recipeBucketCoverageMaxYBuffer = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_coverage_maxy_buffer");
-        recipeBucketIndirectCommandBuffer = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_indirect_command_buffer");
-        // Load-Tier Contract M2 (precision tier): bindings 9-10, the precision-tier sub-bucket
-        // pair, additive to the recipe-only bucket above (see RecipeInstanceBucketing.comp's
-        // PrecisionBucketCountBuffer/PrecisionBucketIndicesBuffer declaration comment).
-        recipePrecisionBucketCountBuffer   = renderGraph->AddNode<StorageBufferNodeType>("recipe_precision_bucket_count_buffer");
-        recipePrecisionBucketIndicesBuffer = renderGraph->AddNode<StorageBufferNodeType>("recipe_precision_bucket_indices_buffer");
-
-        // --- Bucketing shader lib (self-contained binding namespace 0-8, independent from the
-        // march's chain). Only shader identity is authored; the desc-gatherer/descriptor-set/
-        // pipeline chain is SYNTHESIZED from the shader's merged SDI at the wire site below. ---
-        recipeBucketingShaderLib    = renderGraph->AddNode<ShaderLibraryNodeType>("recipe_bucketing_shader_lib");
-        // Three ComputeStageNode instances (mode 1 -> mode 0 -> mode 2), same shader/pipeline/
-        // descriptor set, distinguished only by their own PUSH_CONSTANT_DATA (mode field) and
-        // dispatch dims -- each is self-submitting (proven ComputeStageNode pattern, matches
-        // directLightingNode/probeUpdateNode) so no new submit machinery is needed for these 3.
-        // Auto-sync (BufferSyncGathererNode, below) bakes the required mode1->mode0->mode2 memory
-        // barriers instead of hand-rolled vkCmdPipelineBarrier2 calls.
-        recipeBucketingModeInit   = renderGraph->AddNode<ComputeStageNodeType>("recipe_bucketing_mode_init");
-        recipeBucketingModeBucket = renderGraph->AddNode<ComputeStageNodeType>("recipe_bucketing_mode_bucket");
-        recipeBucketingModeFinal  = renderGraph->AddNode<ComputeStageNodeType>("recipe_bucketing_mode_final");
-        recipeBucketingBufSyncW = renderGraph->AddNode<BufferSyncGathererNodeType>("recipe_bucketing_bufsync_write");
-        recipeBucketingBufSyncR = renderGraph->AddNode<BufferSyncGathererNodeType>("recipe_bucketing_bufsync_read");
-
-        // Each mode stage gets its own ConstantNode supplying the `mode` literal -- mirrors
-        // raySizeBiasConstant's "ConstantNode feeds a fixed literal into a reflected
-        // push-constant field" convention. (Each stage's own PushConstantGathererNode -- the
-        // `mode` field differs per stage -- is synthesized by SynthesizeComputeStageGroup at
-        // the wire site, under the stages' historical *_pc_gatherer names.)
-        recipeBucketingModeInitConstant   = renderGraph->AddNode<ConstantNodeType>("recipe_bucketing_mode_init_constant");
-        recipeBucketingModeBucketConstant = renderGraph->AddNode<ConstantNodeType>("recipe_bucketing_mode_bucket_constant");
-        recipeBucketingModeFinalConstant  = renderGraph->AddNode<ConstantNodeType>("recipe_bucketing_mode_final_constant");
-        recipeBucketingMaxBucketsConstant = renderGraph->AddNode<ConstantNodeType>("recipe_bucketing_max_buckets_constant");
-        recipeBucketingMaxMembersConstant = renderGraph->AddNode<ConstantNodeType>("recipe_bucketing_max_members_constant");
-        // viewProj needs a BY-VALUE (not const glm::mat4&) source for PushConstantGathererNode's
-        // generic ExtractResourceAs<T>()/GetHandle<T>() path -- CameraNodeConfig::CURRENT_VIEW_PROJ
-        // is reference-typed (ConstRefTag), which is a producer/consumer Resource-tag mismatch
-        // against a variadic field's ValueTag expectation (throws std::bad_any_cast at Execute --
-        // found live during this milestone's own gate run). A ConstantNode set every frame from
-        // PreTick (via CameraNode::GetCurrentViewProj(), a new by-value accessor) sidesteps this:
-        // ConstantNode::SetValue<T> always stores via ValueTag, matching what the gatherer expects.
-        recipeBucketingViewProjConstant = renderGraph->AddNode<ConstantNodeType>("recipe_bucketing_view_proj_constant");
-
-        // --- Specialized per-recipe indirect dispatch (runtime-compiled GLSL per hot recipeId,
-        // EmitSpecializedRecipeComputeShader -- see PreTick's per-frame orchestration). Unlike
-        // the bucketing shader above (a fixed source file, known at graph-build time), a
-        // per-recipeId specialized shader's source doesn't exist until a scene has actually
-        // registered that recipe -- there is no single fixed shader for a ShaderLibraryNode's
-        // RegisterShaderBuilder to return. So this path deliberately does NOT use the static
-        // ShaderLibraryNode->DescriptorResourceGathererNode->DescriptorSetNode->
-        // ComputePipelineNode chain at all: PreTick compiles each hot recipeId's shader via
-        // ShaderCompiler+ShaderBundleBuilder::AddStageFromSpirv (reflection without a node),
-        // builds its descriptor set/pipeline layout via CashSystem's reflection-driven
-        // BuildDescriptorSetLayoutFromReflection/ExtractPushConstantsFromReflection free
-        // functions, and creates the VkPipeline via ComputePipelineCacher::GetOrCreate directly
-        // -- all fully outside RenderGraph's node system (confirmed safe: RenderGraph forbids
-        // AddNode/ConnectNodes after Compile(), but building Vulkan objects OUTSIDE the graph at
-        // any time, then handing the resulting handles to an already-compiled node's imperative
-        // API, is exactly MultiDispatchNode::QueueDispatch's own designed use case -- DispatchPass
-        // is plain Vulkan handles with no provenance requirement). recipeSpecializedDispatch is
-        // the only node instance needed for this; PreTick queues its DispatchPasses every frame.
-        recipeBucketMetaBuffer = renderGraph->AddNode<StorageBufferNodeType>("recipe_bucket_meta_buffer");
-        recipeSpecializedDispatch = renderGraph->AddNode<MultiDispatchNodeType>("recipe_specialized_dispatch");
-    }
-    recipeBucketCountBuffer_ = recipeBucketCountBuffer;
-    recipeBucketIndicesBuffer_ = recipeBucketIndicesBuffer;
-    recipeBucketCoverageMinXBuffer_ = recipeBucketCoverageMinXBuffer;
-    recipeBucketCoverageMinYBuffer_ = recipeBucketCoverageMinYBuffer;
-    recipeBucketCoverageMaxXBuffer_ = recipeBucketCoverageMaxXBuffer;
-    recipeBucketCoverageMaxYBuffer_ = recipeBucketCoverageMaxYBuffer;
-    recipeBucketIndirectCommandBuffer_ = recipeBucketIndirectCommandBuffer;
-    recipePrecisionBucketCountBuffer_ = recipePrecisionBucketCountBuffer;
-    recipePrecisionBucketIndicesBuffer_ = recipePrecisionBucketIndicesBuffer;
-    recipeBoundSphereBuffer_ = recipeBoundSphereBuffer;
-    recipeBucketMetaBuffer_ = recipeBucketMetaBuffer;
-    recipeBucketingViewProjConstant_ = recipeBucketingViewProjConstant;
-    recipeSpecializedDispatch_ = recipeSpecializedDispatch;
     instanceSkipMaskBuffer_ = instanceSkipMaskBuffer;
 
     // --- Raster-proxy B1: occlusion-probe chain — DEFAULT ON (ruling 2026-08-04) ---
@@ -1396,7 +1262,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
 
         // Push-constant feeds: prevViewProj/prevCamPos are ONE-FRAME-DELAYED values PreTick
         // refreshes (RunB1OcclusionCullPreTick) — same ConstantNode-not-direct-wire rationale
-        // as recipeBucketingViewProjConstant (reference-typed camera outputs cannot feed a
+        // as a direct camera reference output (reference-typed camera outputs cannot feed a
         // variadic push-constant field by value). dims = {srcW, srcH, instanceCount, 0}.
         b1CullPrevViewProjConstant = renderGraph->AddNode<ConstantNodeType>("b1_cull_prev_view_proj");
         b1CullPrevCamPosConstant   = renderGraph->AddNode<ConstantNodeType>("b1_cull_prev_cam_pos");
@@ -1701,10 +1567,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     auto* ddgiLeakGateDebugInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(ddgiLeakGateDebugBuffer));
     ddgiLeakGateDebugInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, 60u);
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M1 fix round: InstanceSkipMaskBuffer (binding 35) --
-    // fixed 256-byte zeroed placeholder, not extent-driven (mirrors ddgiLeakGateDebugBuffer's own
-    // fixed-size convention just above). The first six words are bucket ownership and the next
-    // six are B1 camera visibility; the remaining zeroed words preserve the existing headroom.
+    // B1 InstanceSkipMaskBuffer (binding 35): fixed 256-byte zeroed placeholder, not extent-driven.
+    // B1 writes the six camera-visibility words at offsets 6..11; the low words remain zero.
     auto* instanceSkipMaskInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(instanceSkipMaskBuffer));
     instanceSkipMaskInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, 256u);
     instanceSkipMaskInst->SetParameter(StorageBufferNodeConfig::PARAM_FRAME_RING_SIZE,
@@ -1722,112 +1586,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     policyStencilTileInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
         (2u + kPolicyStencilMaxTilesPerAxis * kPolicyStencilMaxTilesPerAxis) * 4u);  // +2: header words (see SceneBindings.glsl)
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: bucketing-pass SSBO sizing, matching
-    // shaders/RecipeInstanceBucketing.comp's own push-constant caps (kRecipeMaxBuckets,
-    // kRecipeMaxMembersPerBucket below) so every buffer's byte size agrees with what the
-    // shader's own indexing math expects. Stored as app-lifetime members (not locals) since
-    // PreTick's per-frame orchestration re-derives the same caps from these same constants.
-    if (recipeBucketedDispatchEnabled) {
-        auto* boundSphereInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBoundSphereBuffer));
-        boundSphereInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-            kRecipeBucketingMaxBuckets * 32u);  // RecipeBoundSphere: 32B (vec3+float+float+float+pad[2],
-                                                // Load-Tier Contract M1 added gateFootprintThreshold)
-        boundSphereInst->SetParameter(StorageBufferNodeConfig::PARAM_FRAME_RING_SIZE,
-                                       FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT);
-
-        auto* bucketCountInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketCountBuffer));
-        bucketCountInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-            kRecipeBucketingMaxBuckets * 4u);  // uint per bucket
-
-        auto* bucketIndicesInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketIndicesBuffer));
-        bucketIndicesInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-            kRecipeBucketingMaxBuckets * kRecipeBucketingMaxMembersPerBucket * 4u);  // uint per [bucket][slot]
-
-        auto* covMinXInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketCoverageMinXBuffer));
-        covMinXInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, kRecipeBucketingMaxBuckets * 4u);
-        auto* covMinYInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketCoverageMinYBuffer));
-        covMinYInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, kRecipeBucketingMaxBuckets * 4u);
-        auto* covMaxXInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketCoverageMaxXBuffer));
-        covMaxXInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, kRecipeBucketingMaxBuckets * 4u);
-        auto* covMaxYInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketCoverageMaxYBuffer));
-        covMaxYInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, kRecipeBucketingMaxBuckets * 4u);
-
-        auto* indirectCmdInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketIndirectCommandBuffer));
-        indirectCmdInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-            kRecipeBucketingMaxBuckets * 12u * (1u +
-                ((static_cast<uint32_t>(width) + 8u * DispatchPass::BoundedGroupEdge - 1u) /
-                    (8u * DispatchPass::BoundedGroupEdge)) *
-                ((static_cast<uint32_t>(height) + 8u * DispatchPass::BoundedGroupEdge - 1u) /
-                    (8u * DispatchPass::BoundedGroupEdge))));
-
-        // Load-Tier Contract M2 (precision tier): the precision sub-bucket pair is compound-keyed
-        // recipeId*2+tier (see RecipeInstanceBucketing.comp's PrecisionBucketCountBuffer comment),
-        // so both buffers are sized to TWICE the plain recipe-bucket buffers above.
-        auto* precisionCountInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipePrecisionBucketCountBuffer));
-        precisionCountInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-            kRecipeBucketingMaxBuckets * 2u * 4u);  // uint per (recipeId, tier) sub-bucket
-
-        auto* precisionIndicesInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipePrecisionBucketIndicesBuffer));
-        precisionIndicesInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-            kRecipeBucketingMaxBuckets * 2u * kRecipeBucketingMaxMembersPerBucket * 4u);  // uint per [sub-bucket][slot]
-        // The specialized dispatch's own vkCmdDispatchIndirect (PreTick's QueueDispatch) reads
-        // this buffer directly -- needs VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT in addition to the
-        // STORAGE_BUFFER_BIT the bucketing shader's mode==2 pass writes it with (found live via
-        // VUID-vkCmdDispatchIndirect-buffer-02709 during this milestone's own gate run).
-        indirectCmdInst->SetParameter(StorageBufferNodeConfig::PARAM_EXTRA_USAGE_FLAGS,
-            static_cast<uint32_t>(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT));
-
-        // SpecializedRecipeShaderGlsl.h's BucketMeta struct: 32B/entry (matches BucketMetaCpu's
-        // own static_assert in the Inc2/3 test harnesses), one entry per recipeId.
-        auto* bucketMetaInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(recipeBucketMetaBuffer));
-        bucketMetaInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, kRecipeBucketingMaxBuckets * 32u);
-        bucketMetaInst->SetParameter(StorageBufferNodeConfig::PARAM_FRAME_RING_SIZE,
-                                     FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT);
-
-        if (mainLogger && mainLogger->IsEnabled()) {
-            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Recipe bucketing SSBOs sized: maxBuckets=" +
-                             std::to_string(kRecipeBucketingMaxBuckets) + " maxMembersPerBucket=" +
-                             std::to_string(kRecipeBucketingMaxMembersPerBucket));
-        }
-
-        // Mode literals: mode 1 (init) -> mode 0 (bucket) -> mode 2 (finalize), matching
-        // RecipeInstanceBucketing.comp's own push-constant `mode` semantics exactly.
-        static_cast<ConstantNode*>(renderGraph->GetInstance(recipeBucketingModeInitConstant))->SetValue<uint32_t>(1u);
-        static_cast<ConstantNode*>(renderGraph->GetInstance(recipeBucketingModeBucketConstant))->SetValue<uint32_t>(0u);
-        static_cast<ConstantNode*>(renderGraph->GetInstance(recipeBucketingModeFinalConstant))->SetValue<uint32_t>((DispatchPass::BoundedGroupEdge << 8u) | 3u);
-        static_cast<ConstantNode*>(renderGraph->GetInstance(recipeBucketingMaxBucketsConstant))->SetValue<uint32_t>(kRecipeBucketingMaxBuckets);
-        static_cast<ConstantNode*>(renderGraph->GetInstance(recipeBucketingMaxMembersConstant))->SetValue<uint32_t>(kRecipeBucketingMaxMembersPerBucket);
-        // Default-initialized to identity; PreTick overwrites this every frame with the live
-        // camera view-proj (see RunRecipeBucketedDispatchPreTick) before this frame's dispatch.
-        static_cast<ConstantNode*>(renderGraph->GetInstance(recipeBucketingViewProjConstant))->SetValue<glm::mat4>(glm::mat4(1.0f));
-
-        // mode-init/mode-final dispatch one thread per BUCKET SLOT (fixed at graph-build time);
-        // mode-bucket dispatches one thread per INSTANCE, sized generously fixed
-        // (kRecipeBucketingMaxMembersPerBucket * kRecipeBucketingMaxBuckets/local_size_x is
-        // overkill -- use a simpler, still-safely-oversized fixed bound: the shader's own
-        // `if (gid >= pc.instanceCount) return;` guard makes any dispatch >= actual instance
-        // count safe, so a fixed generous cap avoids needing a live-instance-count-driven
-        // dispatch dim, which ComputeStageNode's fixed PARAM_DISPATCH_X/Y/Z does not support).
-        constexpr uint32_t kRecipeBucketingLocalSizeX = 64;  // matches shader's local_size_x
-        constexpr uint32_t kRecipeBucketingMaxInstancesDispatch = 4096;  // generous fixed cap
-        auto* modeInitStage = static_cast<ComputeStageNode*>(renderGraph->GetInstance(recipeBucketingModeInit));
-        modeInitStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X,
-            (kRecipeBucketingMaxBuckets + kRecipeBucketingLocalSizeX - 1u) / kRecipeBucketingLocalSizeX);
-        modeInitStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, 1u);
-        modeInitStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-
-        auto* modeBucketStage = static_cast<ComputeStageNode*>(renderGraph->GetInstance(recipeBucketingModeBucket));
-        modeBucketStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X,
-            (kRecipeBucketingMaxInstancesDispatch + kRecipeBucketingLocalSizeX - 1u) / kRecipeBucketingLocalSizeX);
-        modeBucketStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, 1u);
-        modeBucketStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-
-        auto* modeFinalStage = static_cast<ComputeStageNode*>(renderGraph->GetInstance(recipeBucketingModeFinal));
-        modeFinalStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X,
-            (kRecipeBucketingMaxBuckets + kRecipeBucketingLocalSizeX - 1u) / kRecipeBucketingLocalSizeX);
-        modeFinalStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, 1u);
-        modeFinalStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-    }
 
     // Raster-proxy B1 M4: occlusion-probe parameters. Depth/tile extents use the same
     // canonical ceil-rounded render extent as the lighting dispatches (a live window resize
@@ -2094,10 +1852,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
             std::string splicedSource;
             std::vector<float> occupancyGridBlob;
             std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphOutlineBlob;
-            std::vector<YkRecipeGpuTapeInstruction> recipeTapeBlob;
             try {
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                    rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
+                    rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob,
                     ForceProceduralMaterialVariant() ||
                         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
             } catch (const std::exception& e) {
@@ -2127,7 +1884,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     throw std::runtime_error("glyph rows cannot be rendered: " + glyphBakeError);
                 }
                 bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob), std::move(glyphBakeStream));
-                bodyScene->SetRecipeTape(std::move(recipeTapeBlob));
                 bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
                 // GB1: the tile scatter bins each body by the bound sphere this splice bakes.
                 bodyScene->SetRecipeBoundSpheres(
@@ -2297,13 +2053,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (Vixen::Core::Env::Enabled("VIXEN_DEBUG_CAPTURE")) {
         marchShaderFeatures.push_back(kFeatureGpuTraceHooks.define);
     }
-    if (Vixen::Core::Env::Enabled("VIXEN_COMPOSITION_COUNTERS")) {
+    if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_COMPOSITION_COUNTERS")) {
         marchShaderFeatures.push_back(kFeatureCompositionCounters.define);
     }
-    if (Vixen::Core::Env::Enabled("VIXEN_LEAF_COUNTERS")) {
+    if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_LEAF_COUNTERS")) {
         marchShaderFeatures.push_back(kFeatureLeafInstrCounters.define);
     }
-    if (const char* leafInstr = std::getenv("VIXEN_LEAF_INSTR"); leafInstr && *leafInstr) {
+    if (const char* leafInstr = VIXEN_DIAGNOSTIC_ENV("VIXEN_LEAF_INSTR"); leafInstr && *leafInstr) {
         const std::string mode = leafInstr;
         if (mode == "search") {
             marchShaderFeatures.push_back(kFeatureLeafVariantSearch.define);
@@ -2343,7 +2099,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
             VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_CHUNK_CULL: procedural surface-shell chunk TLAS/software culling ENGAGED");
         }
     }
-    if (Vixen::Core::Env::Enabled("VIXEN_BRICKMAP_DEBUG")) {  // W-BRICKMAP Gate-B bisection
+    if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_BRICKMAP_DEBUG")) {  // W-BRICKMAP Gate-B bisection
         marchShaderFeatures.push_back(kFeatureBrickmapDebug.define);
     }
     // W-RTQUERY Slice A: VK_KHR_ray_query per-brick-AABB TLAS backend (third search
@@ -2605,10 +2361,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (Vixen::Core::Env::Enabled("VIXEN_DEBUG_CAPTURE")) {
         lightingShaderFeatures.push_back(kFeatureGpuTraceHooks.define);
     }
-    if (Vixen::Core::Env::Enabled("VIXEN_COMPOSITION_COUNTERS")) {
+    if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_COMPOSITION_COUNTERS")) {
         lightingShaderFeatures.push_back(kFeatureCompositionCounters.define);
     }
-    if (Vixen::Core::Env::Enabled("VIXEN_SHADER_CLOCK")) {
+    if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_SHADER_CLOCK")) {
         lightingShaderFeatures.push_back(kFeatureLeafShaderClock.define);
     }
     if (Vixen::Core::Env::Enabled("VIXEN_POLICY_STENCIL")) {
@@ -2792,7 +2548,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                                makeLightingFamily("ShadowVisibilityWave.comp", "ShadowVisibilityWave"));
     // W-SPLIT: the re-split accumulate — standalone bindings (no
     // SceneBindings, no trace-hooks axis; the shared lighting feature set is
-    // inert for it, same as ProbeApply/RecipeInstanceBucketing above).
+    // inert for it, same as ProbeApply above).
     if (hitAccumEnabled) {
         // B2 (batch-26, gated OFF by default batch-27): the table-wide clear —
         // same standalone-bindings shape as the accumulate pass, registered
@@ -2884,51 +2640,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
         });
     }
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: RecipeInstanceBucketing.comp registration.
-    // Same search-path pattern as DirectLighting.comp/ProbeUpdate.comp above -- a plain static
-    // shader FILE (unlike the march's own recipe-splice path), so no per-recipe text splicing
-    // is needed here; the shader's own bindings 0-8 are self-contained (does not #include
-    // SceneBindings.glsl), so this shader-lib instance is entirely independent of the main
-    // march's descriptor namespace.
-    if (recipeBucketedDispatchEnabled) {
-        auto* recipeBucketingShaderLibNode = static_cast<ShaderLibraryNode*>(renderGraph->GetInstance(recipeBucketingShaderLib));
-        recipeBucketingShaderLibNode->RegisterShaderBuilder([this](int vulkanVer, int spirvVer) {
-            ShaderManagement::ShaderBundleBuilder builder;
-            constexpr const char* shaderName = "RecipeInstanceBucketing.comp";
-            constexpr const char* programName = "RecipeInstanceBucketing";
-            std::vector<std::filesystem::path> possiblePaths = {
-#ifdef VIXEN_SHADER_SOURCE_DIR
-                ShaderSourceDir() + "/" + shaderName,
-#endif
-                std::string("shaders/") + shaderName,
-                std::string("../shaders/") + shaderName,
-                shaderName
-            };
-            std::filesystem::path compPath;
-            for (const auto& path : possiblePaths) {
-                if (std::filesystem::exists(path)) { compPath = path; break; }
-            }
-            if (compPath.empty()) {
-                throw std::runtime_error(std::string(shaderName) + " not found - check shader search paths");
-            }
-            const std::string source = ReadShaderSourceWithTraceHooksGate(compPath, shaderName);
-            builder.SetProgramName(programName)
-                   .SetPipelineType(ShaderManagement::PipelineTypeConstraint::Compute)
-                   .SetTargetVulkanVersion(vulkanVer)
-                   .SetTargetSpirvVersion(spirvVer)
-                   .AddIncludePath("shaders")
-                   .AddIncludePath("../shaders")
-#ifdef VIXEN_SHADER_SOURCE_DIR
-                   .AddIncludePath(ShaderSourceDir())
-#endif
-                   .AddStage(ShaderManagement::ShaderStage::Compute, source, "main");
-            return builder;
-        });
-    }
 
     // Raster-proxy B1 M4: HiZDownsample.comp + InstanceOcclusionCull.comp registration —
     // both plain static shader FILES with self-contained bindings (neither #includes
-    // SceneBindings.glsl), same search-path template as RecipeInstanceBucketing.comp above.
+    // SceneBindings.glsl), using the same search-path template as the other B1 shader.
     // InstanceOcclusionCull.comp #includes "Generated/OctreeConfig.glsl", resolved by the
     // same AddIncludePath("shaders") set every builder here already carries.
     if (b1OcclusionCullEnabled) {
@@ -3544,199 +3259,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
          .Connect(commandPoolNode, CommandPoolNodeConfig::COMMAND_POOL,
                   computeDispatch, ComputeDispatchNodeConfig::COMMAND_POOL);
 
-    // --- Recipe-Live-App-Bucketed-Dispatch Inc4 M3: bucketing pre-pass + specialized dispatch ---
-    if (recipeBucketedDispatchEnabled) {
-        // Semantic-wiring S2: providers once — every descriptor member resolved
-        // from the shader's own merged-SDI member table. The table bindings use
-        // persistent frame rings where CPU-owned (Dependency|Execute); the instance buffer
-        // reuses bodyOctreeSceneNode's own INSTANCE_BUFFER (the SAME buffer the
-        // march reads), the 9-10 pair is Load-Tier Contract M2's precision tier.
-        SdiProviderRegistry bucketingProviders;
-        bucketingProviders.Provide("BodyInstanceBuffer", bodyOctreeSceneNode,
-                                   BodyOctreeSceneNodeConfig::INSTANCE_BUFFER,
-                                   SlotRole::Dependency | SlotRole::Execute);
-        bucketingProviders.Provide("BodyInstanceTransformBuffer", bodyOctreeSceneNode,
-                                   BodyOctreeSceneNodeConfig::INSTANCE_TRANSFORM_BUFFER,
-                                   SlotRole::Dependency | SlotRole::Execute);
-        bucketingProviders.Provide("RecipeBoundSphereBuffer", recipeBoundSphereBuffer,
-                                   StorageBufferNodeConfig::FRAME_STORAGE_BUFFER,
-                                   SlotRole::Dependency | SlotRole::Execute);
-        const struct { const char* name; NodeHandle node; } bucketingSsbos[] = {
-            {"BucketCountBuffer",           recipeBucketCountBuffer},
-            {"BucketIndicesBuffer",         recipeBucketIndicesBuffer},
-            {"BucketCoverageMinXBuffer",    recipeBucketCoverageMinXBuffer},
-            {"BucketCoverageMinYBuffer",    recipeBucketCoverageMinYBuffer},
-            {"BucketCoverageMaxXBuffer",    recipeBucketCoverageMaxXBuffer},
-            {"BucketCoverageMaxYBuffer",    recipeBucketCoverageMaxYBuffer},
-            {"BucketIndirectCommandBuffer", recipeBucketIndirectCommandBuffer},
-            {"PrecisionBucketCountBuffer",  recipePrecisionBucketCountBuffer},
-            {"PrecisionBucketIndicesBuffer", recipePrecisionBucketIndicesBuffer},
-        };
-        for (const auto& p : bucketingSsbos) {
-            bucketingProviders.Provide(p.name, p.node,
-                                       StorageBufferNodeConfig::STORAGE_BUFFER,
-                                       SlotRole::Dependency | SlotRole::Execute);
-        }
-        // Push providers (shared by all three mode stages; `mode` itself is the
-        // per-stage overlay below). raySizeCoef mirrors the march's own
-        // tier-crossing-LOD-override branch so this gate agrees with what the
-        // march actually uses for LOD this frame.
-        bucketingProviders.Provide("viewProj", recipeBucketingViewProjConstant,
-                                   ConstantNodeConfig::OUTPUT, SlotRole::Execute);
-        bucketingProviders.Provide("instanceCount", bodyOctreeSceneNode,
-                                   BodyOctreeSceneNodeConfig::INSTANCE_COUNT,
-                                   SlotRole::Dependency | SlotRole::Execute);
-        bucketingProviders.Provide("maxBuckets", recipeBucketingMaxBucketsConstant,
-                                   ConstantNodeConfig::OUTPUT, SlotRole::Execute);
-        bucketingProviders.Provide("maxMembersPerBucket", recipeBucketingMaxMembersConstant,
-                                   ConstantNodeConfig::OUTPUT, SlotRole::Execute);
-        bucketingProviders.Provide("screenWidth", renderTargetNode,
-                                   RenderTargetNodeConfig::WIDTH_OUT,
-                                   SlotRole::Dependency | SlotRole::Execute);
-        bucketingProviders.Provide("screenHeight", renderTargetNode,
-                                   RenderTargetNodeConfig::HEIGHT_OUT,
-                                   SlotRole::Dependency | SlotRole::Execute);
-        if (tierCrossingLodCoefOverrideActive) {
-            bucketingProviders.Provide("raySizeCoef", tierCrossingLodCoefOverrideConstant,
-                                       ConstantNodeConfig::OUTPUT, SlotRole::Execute);
-        } else {
-            bucketingProviders.Provide("raySizeCoef", raySizeCoefNode,
-                                       RaySizeCoefNodeConfig::RAY_SIZE_COEF,
-                                       SlotRole::Dependency | SlotRole::Execute);
-        }
-        bucketingProviders.Provide("raySizeBias", raySizeBiasConstant,
-                                   ConstantNodeConfig::OUTPUT, SlotRole::Execute);
-        // cameraPos extracts a field from CAMERA_DATA — the custom escape hatch.
-        bucketingProviders.ProvideCustom("cameraPos",
-            [cameraNode](ConnectionBatch& b, NodeHandle target, uint32_t slot) {
-                b.Connect(cameraNode, CameraNodeConfig::CAMERA_DATA, target, slot,
-                          ExtractField(&CameraData::cameraPos, SlotRole::Execute));
-            });
-
-        // GROUP synthesis (semantic-wiring slice C): ONE shared desc-gatherer/
-        // descriptor-set/pipeline chain off the shader lib serving all three
-        // mode stages -- the shader's push-constant `mode` field, not a
-        // different pipeline, selects behavior; the stages are producers
-        // (PARAM_IS_CONSUMER=false at their dispatch-dims site: none touch the
-        // swapchain). Descriptors wire ONCE from the shared registry; each
-        // stage's push gatherer (created under its historical *_pc_gatherer
-        // name) wires with that stage's own `mode` constant overlaid. The
-        // chain/commons/push plumbing the hand blocks wrote here is emitted
-        // by the helper; the sync-hazard gatherers below stay authored (S3).
-        const SdiStageCommon bucketingCommon{deviceNode, commandPoolNode,
-                                             presentationTargetNode, frameSyncNode};
-        const auto provideMode = [](NodeHandle modeConstant) {
-            return [modeConstant](SdiProviderRegistry& r) {
-                r.Provide("mode", modeConstant,
-                          ConstantNodeConfig::OUTPUT, SlotRole::Execute);
-            };
-        };
-        SynthesizeComputeStageGroup<BucketSdi::Metadata, BucketSdi::MEMBERS>(
-            renderGraph, batch, "recipe_bucketing", recipeBucketingShaderLib,
-            {
-                {recipeBucketingModeInit, "recipe_bucketing_mode_init_pc_gatherer",
-                 provideMode(recipeBucketingModeInitConstant)},
-                {recipeBucketingModeBucket, "recipe_bucketing_mode_bucket_pc_gatherer",
-                 provideMode(recipeBucketingModeBucketConstant)},
-                {recipeBucketingModeFinal, "recipe_bucketing_mode_final_pc_gatherer",
-                 provideMode(recipeBucketingModeFinalConstant)},
-            },
-            bucketingCommon, bucketingProviders, {});
-
-        // S3 observer: census the three mode stages. Known-underivable case —
-        // the shared interface's SSBOs are plain read-write, so the derivation
-        // will propose all-pairs edges where the hand W/R split encodes
-        // per-`mode` roles; the report exists to MEASURE exactly this.
-        {
-            const SdiFeatureSet bucketingNoFeatures;
-            for (NodeHandle censusStage : {recipeBucketingModeInit,
-                                           recipeBucketingModeBucket,
-                                           recipeBucketingModeFinal}) {
-                CensusStageFromSdi<BucketSdi::Metadata, BucketSdi::MEMBERS>(
-                    sdiHazardCensus_, censusStage, bucketingProviders,
-                    bucketingNoFeatures);
-            }
-        }
-
-        // Auto-sync hazard declarations: mode-init/mode-bucket WRITE the counters/indices/
-        // coverage buffers; mode-final READS the (by-then-final) coverage extrema and WRITES
-        // the indirect-command buffer. Declaring these bakes the required
-        // modeInit -> modeBucket -> modeFinal memory-visibility edges (FrameSyncScheduler),
-        // exactly the "auto-sync P4" mechanism DirectLighting->SpatialReuse's own reservoir
-        // hand-off (above) already relies on -- no hand-rolled vkCmdPipelineBarrier2 needed.
-        batch.Connect(recipeBucketCountBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketIndicesBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketCoverageMinXBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 2, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketCoverageMinYBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 3, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketCoverageMaxXBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 4, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketCoverageMaxYBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 5, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        // Load-Tier Contract M2 (precision tier): mode-init/mode-bucket also WRITE the precision
-        // sub-bucket pair (same hazard-declaration reasoning as the plain recipe bucket above).
-        batch.Connect(recipePrecisionBucketCountBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 6, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipePrecisionBucketIndicesBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncW, 7, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketingBufSyncW, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      recipeBucketingModeBucket, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY,
-                      SlotRoleModifier(SlotRole::Execute));
-
-        batch.Connect(recipeBucketCoverageMinXBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncR, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketCoverageMinYBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncR, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketCoverageMaxXBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncR, 2, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketCoverageMaxYBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingBufSyncR, 3, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketingBufSyncR, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      recipeBucketingModeFinal, ComputeStageNodeConfig::BUFFER_READ_ARRAY,
-                      SlotRoleModifier(SlotRole::Execute));
-        // mode-final also WRITES the indirect-command buffer -- a second write-array gatherer
-        // on the SAME modeFinal node would collide with BUFFER_WRITE_ARRAY's single-slot shape
-        // used by modeBucket above; instead declare it via a dedicated 1-entry gatherer.
-        NodeHandle recipeBucketingFinalWriteGatherer =
-            renderGraph->AddNode<BufferSyncGathererNodeType>("recipe_bucketing_final_write_gatherer");
-        batch.Connect(recipeBucketIndirectCommandBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      recipeBucketingFinalWriteGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(recipeBucketingFinalWriteGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      recipeBucketingModeFinal, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY,
-                      SlotRoleModifier(SlotRole::Execute));
-
-        // --- Specialized per-recipe indirect dispatch (VkPipeline/VkDescriptorSet built
-        // outside the graph by PreTick per hot recipeId -- see the node-creation comment above
-        // for why no static ShaderLibraryNode/DescriptorSetNode/ComputePipelineNode chain exists
-        // for this path) ---
-        batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeSpecializedDispatch, MultiDispatchNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(commandPoolNode, CommandPoolNodeConfig::COMMAND_POOL,
-                      recipeSpecializedDispatch, MultiDispatchNodeConfig::COMMAND_POOL);
-        connectPresentationTargetInfo(recipeSpecializedDispatch, MultiDispatchNodeConfig::SWAPCHAIN_INFO);
-        connectPresentationImageIndex(recipeSpecializedDispatch, MultiDispatchNodeConfig::IMAGE_INDEX);
-        batch.Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
-                      recipeSpecializedDispatch, MultiDispatchNodeConfig::CURRENT_FRAME_INDEX)
-             .Connect(frameSyncNode, FrameSyncNodeConfig::IN_FLIGHT_FENCE,
-                      recipeSpecializedDispatch, MultiDispatchNodeConfig::IN_FLIGHT_FENCE)
-             .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_SEMAPHORE,
-                      recipeSpecializedDispatch, MultiDispatchNodeConfig::TIMELINE_SEMAPHORE_IN)
-             .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_FRAME_BASE,
-                      recipeSpecializedDispatch, MultiDispatchNodeConfig::TIMELINE_FRAME_BASE_IN);
-        if (usesWsi) {
-            batch.Connect(frameSyncNode, FrameSyncNodeConfig::IMAGE_AVAILABLE_SEMAPHORES_ARRAY,
-                          recipeSpecializedDispatch, MultiDispatchNodeConfig::IMAGE_AVAILABLE_SEMAPHORES_ARRAY)
-                 .Connect(swapChainNode, SwapChainNodeConfig::RENDER_COMPLETE_SEMAPHORES_ARRAY,
-                          recipeSpecializedDispatch, MultiDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORES_ARRAY);
-        }
-
-        // instanceSkipMaskBuffer is populated by PreTick (VulkanGraphApplication.cpp) through its
-        // persistent frame-indexed mapping. Its frame-selected output is explicitly wired into
-        // every consumer below; B1 retains ownership of the high mask words.
-    }
 
     // --- Raster-proxy B1 M4: occlusion-probe chain connections (VIXEN_B1_OCCLUSION_CULL) ---
     // Frame order baked by resource hazards alone: HiZ writes the tile image the cull reads
@@ -4371,7 +3893,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
                   ddgiLeakGateDebugBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M1 fix round: instance skip mask buffer — device
+    // B1 instance skip mask buffer — device
     // only, NO SWAPCHAIN_INFO connection (fixed PARAM_SIZE_BYTES sizing set above, same shape as
     // ddgiLeakGateDebugBuffer immediately above).
     batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
@@ -4397,40 +3919,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
                   probeRayPayloadBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: bucketing-pass SSBOs — device only, same
-    // fixed-size (NO SWAPCHAIN_INFO) shape as instanceSkipMaskBuffer/ddgiLeakGateDebugBuffer
-    // above (all sized by kRecipeBucketingMaxBuckets, not by swapchain extent). Includes the
-    // Load-Tier M2 precision pair — MISSED here when M2 landed (creations/providers/hazards
-    // had it, this block didn't), which made every flag-on boot abort at graph validation
-    // ("recipe_precision_bucket_count_buffer missing vulkan_device"); found + fixed slice C.
-    if (recipeBucketedDispatchEnabled) {
-        batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBoundSphereBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
-                      recipeBoundSphereBuffer, StorageBufferNodeConfig::CURRENT_FRAME_INDEX)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketCountBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketIndicesBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketCoverageMinXBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketCoverageMinYBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketCoverageMaxXBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketCoverageMaxYBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketIndirectCommandBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipePrecisionBucketCountBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipePrecisionBucketIndicesBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      recipeBucketMetaBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
-                      recipeBucketMetaBuffer, StorageBufferNodeConfig::CURRENT_FRAME_INDEX);
-    }
 
     // Connect push constant fields to push constant gatherer using member extraction
     // CameraNode now outputs a CameraData struct, so we can extract individual fields
@@ -4598,8 +4086,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeChunkAabbBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
-    sceneProviders.Provide("RecipeTapeBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, kSceneRoles);
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
@@ -4767,10 +4253,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
         marchFeatures.Enable(kFeaturePolicyStencilTiles);
     }
 
-    // R896: the material-capable recipe tape is a declared, generated member
-    // (RecipeEditBindings.glsl, sdi-variants axis VIXEN_UBER_RECIPE_MATERIAL), wired by name
-    // from the RecipeTapeBuffer provider above. Same condition as the march splice: the editor
-    // override or a registered MaterialId output selects the variant from the initial build.
+    // R896: the material-capable recipe side-channel selects the generated material-id path.
+    // R894 keeps tape lowering CPU/editor-only; the GPU field always carries literal operands.
     if (ForceProceduralMaterialVariant() ||
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
         marchFeatures.Enable(kFeatureRecipeMaterial);
@@ -4990,8 +4474,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const SdiStageCommon lightingCommon{deviceNode, commandPoolNode,
                                         presentationTargetNode, frameSyncNode};
     // R896: every lighting splice consumer compiles the material-capable recipe variant when
-    // the registry needs it (its splice has no editor override), and then declares the
-    // RecipeTapeBuffer member; the wire plan carries the same axis so the tape is bound.
+    // the registry needs it. R894 removes the tape member from the GPU interface.
     SdiFeatureSet lightingRecipeFeatures;
     const bool lightingRecipeMaterial =
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
@@ -5961,7 +5444,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     }
     // W-SPLIT: the re-split accumulate — standalone bindings, full wire (no
     // SceneBindings push block to hand-wire; its SDI has zero push members,
-    // the ProbeApply/RecipeInstanceBucketing precedent). Every member
+    // the ProbeApply precedent). Every member
     // (HitRecordBuffer, BodyInstanceBuffer, HitAccumTable, HitAccumParamsSSBO)
     // already has a registry provider — HitRecordBuffer/BodyInstanceBuffer
     // from the march's own scene providers above, HitAccumTable/

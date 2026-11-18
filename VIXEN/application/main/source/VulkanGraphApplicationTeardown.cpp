@@ -1,4 +1,5 @@
 #include "VulkanGraphApplication.h"
+#include "EnvironmentFlags.h"
 #include "Nodes/DeviceNode.h"
 #include "Nodes/StorageBufferNode.h"
 #include "Nodes/PhotonCellParamsConfigNode.h"
@@ -41,7 +42,7 @@ void VulkanGraphApplication::DeInitialize() {
     // Inc1 M4 Task 6b: flush the perf CSV before any teardown — RecordFrame already copied
     // every value it needs out of the nodes each tick, so this has no ordering dependency on
     // renderGraph/engine_ below; no-op unless VIXEN_PERF_CSV was set.
-    if (hitAccumEnabled_ && std::getenv("VIXEN_HIT_ACCUM_PROBE_LOG")) {
+    if (hitAccumEnabled_ && VIXEN_DIAGNOSTIC_ENV("VIXEN_HIT_ACCUM_PROBE_LOG")) {
         RunHitAccumDiagReadback();
     }
     if (auto* photonParams = static_cast<PhotonCellParamsConfigNode*>(
@@ -93,68 +94,11 @@ void VulkanGraphApplication::DeInitialize() {
     // NOTE: RenderGraph destructor handles cache saving automatically
     // This ensures all node-owned Vulkan resources (buffers, images, views, shaders) are destroyed
     // while the VkDevice is still valid.
-    // Note: ConstantNode's cleanup callback will destroy the shader via registered callback
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: destroy the specialized per-recipe Vulkan
-    // objects (VkShaderModule/VkDescriptorPool -- destroying the pool also frees every
-    // VkDescriptorSet allocated from it) BEFORE the render graph/device teardown below, same
-    // "while the VkDevice is still valid" ordering rule as every node's own CleanupImpl.
-    // These are NOT node-owned resources (built directly via Vulkan calls in PreTick, outside
-    // the RenderGraph node system entirely -- see RunRecipeBucketedDispatchPreTick's own
-    // comment for why), so nothing else in the graph's teardown chain destroys them; skipping
-    // this was a real gap found live (VUID-vkDestroyDevice-device-05137, one per leaked
-    // pool/set, during this milestone's own gate run).
-    if ((!recipeSpecializedPipelineCache_.empty() || !bucketShadePipelineCache_.empty()) && renderGraph) {
-        if (auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"))) {
-            if (auto* device = deviceInst->GetVulkanDevice()) {
-                // Wait for every in-flight command buffer to finish before destroying these
-                // pools -- found live (VUID-vkDestroyDescriptorPool-descriptorPool-00303) that
-                // the last frame's dispatch could still be executing when teardown reaches here.
-                vkDeviceWaitIdle(device->device);
-                for (auto& [recipeId, cached] : recipeSpecializedPipelineCache_) {
-                    if (cached.descriptorPool != VK_NULL_HANDLE) {
-                        vkDestroyDescriptorPool(device->device, cached.descriptorPool, nullptr);
-                    }
-                    if (cached.shaderModule != VK_NULL_HANDLE) {
-                        vkDestroyShaderModule(device->device, cached.shaderModule, nullptr);
-                    }
-                    // descriptorSetLayout/pipeline/pipelineLayout are owned by CashSystem's
-                    // caches (DescriptorSetLayoutCacher's BuildDescriptorSetLayoutFromReflection
-                    // is a one-off convenience helper -- its returned layout is NOT cacher-owned,
-                    // but ComputePipelineCacher DOES own pipeline/pipelineLayout via MainCacher,
-                    // torn down by the graph's own MainCacher cleanup below). The layout built by
-                    // the one-off helper has no owner anywhere else, so destroy it here too.
-                    if (cached.descriptorSetLayout != VK_NULL_HANDLE) {
-                        vkDestroyDescriptorSetLayout(device->device, cached.descriptorSetLayout, nullptr);
-                    }
-                }
-                for (auto& [recipeId, cached] : bucketShadePipelineCache_) {
-                    if (cached.descriptorPool != VK_NULL_HANDLE) {
-                        vkDestroyDescriptorPool(device->device, cached.descriptorPool, nullptr);
-                    }
-                    if (cached.shaderModule != VK_NULL_HANDLE) {
-                        vkDestroyShaderModule(device->device, cached.shaderModule, nullptr);
-                    }
-                    if (cached.descriptorSetLayout != VK_NULL_HANDLE) {
-                        vkDestroyDescriptorSetLayout(device->device, cached.descriptorSetLayout, nullptr);
-                    }
-                }
-                if (mainLogger) VIXEN_LOG_INFO(mainLogger, "[DeInitialize] Destroyed " +
-                    std::to_string(recipeSpecializedPipelineCache_.size()) +
-                    " specialized recipe pipeline(s) and " +
-                    std::to_string(bucketShadePipelineCache_.size()) +
-                    " bucket-shade pipeline(s) (shader modules + descriptor pools/layouts)");
-            }
-        }
-        recipeSpecializedPipelineCache_.clear();
-        bucketShadePipelineCache_.clear();
-    }
-
     // E11-T1: PolicyStencilTileBuffer readback — app-level (not a node's own
     // CleanupImpl) because the tile buffer and RayTraceBuffer's [PolicyStencil]
     // print (VoxelGridNode::CleanupImpl) are owned by different nodes with no
     // shared access; renderGraph->GetInstanceByName is still valid here, the
-    // same pattern RunRecipeBucketedDispatchPreTick's skipMaskNode CPU publication
-    // uses (this file, ~line 750), and this is the last point before
+    // same pattern as other app-level diagnostic readbacks; this is the last point before
     // engine_.reset() destroys every node (including this one).
     if (std::getenv("VIXEN_POLICY_STENCIL_TILES") && renderGraph) {
         if (auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"))) {

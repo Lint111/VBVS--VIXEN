@@ -378,13 +378,6 @@
       ]
     },
     {
-      "name": "RecipeInstanceBucketing",
-      "source": "RecipeInstanceBucketing.comp",
-      "variants": [
-        []
-      ]
-    },
-    {
       "name": "HiZDownsample",
       "source": "HiZDownsample.comp",
       "variants": [

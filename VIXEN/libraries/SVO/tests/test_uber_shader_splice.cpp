@@ -214,7 +214,7 @@ TEST(UberShaderSplice, NeutralRecipeKeepsPreMaterialShaderDigest) {
     EXPECT_EQ(spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1"), std::string::npos);
 }
 
-TEST(UberShaderSplice, MaterialRecipeCarriesTapeAndCompiles) {
+TEST(UberShaderSplice, MaterialRecipeUsesLiteralOperandsAndCompiles) {
     const std::string raw = ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH);
     ASSERT_FALSE(raw.empty());
 
@@ -237,19 +237,15 @@ TEST(UberShaderSplice, MaterialRecipeCarriesTapeAndCompiles) {
 
     const auto result = CompileSource(spliced);
     ASSERT_TRUE(result.success) << result.errorMessage;
-    // The tape is a reflected member at its generated binding, and no other resource shares it.
+    // The CPU/editor witness remains available, but the GPU material variant must not expose
+    // a recipe tape binding or a tape operand read.
+    EXPECT_EQ(spliced.find("recipeTape"), std::string::npos);
+    EXPECT_EQ(spliced.find("TAPE_OPERANDS"), std::string::npos);
     ASSERT_TRUE(result.bundle && result.bundle->reflectionData);
     const auto& bindings = result.bundle->reflectionData->descriptorSets;
-    uint32_t tapeBinding = UINT32_MAX;
     for (const auto& [set, list] : bindings) {
         for (const auto& b : list) {
-            if (b.name == "RecipeTapeBuffer") tapeBinding = b.binding;
-        }
-    }
-    ASSERT_NE(tapeBinding, UINT32_MAX) << "RecipeTapeBuffer missing from the material variant";
-    for (const auto& [set, list] : bindings) {
-        for (const auto& b : list) {
-            if (b.name != "RecipeTapeBuffer") EXPECT_NE(b.binding, tapeBinding) << b.name << " aliases the recipe tape";
+            EXPECT_NE(b.name, "RecipeTapeBuffer");
         }
     }
 }
