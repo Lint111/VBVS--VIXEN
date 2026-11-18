@@ -269,17 +269,25 @@
         "member": "ResolvedRadiance"
       },
       "push": {
-        "size": 8,
+        "size": 12,
         "fields": [
           {
-            "name": "_ExtentX",
+            "name": "frameTargets",
             "offset": 0,
+            "size": 4,
+            "source": "argument",
+            "kind": "frame_targets",
+            "member": "*"
+          },
+          {
+            "name": "_ExtentX",
+            "offset": 4,
             "size": 4,
             "source": "extent"
           },
           {
             "name": "_ExtentY",
-            "offset": 4,
+            "offset": 8,
             "size": 4,
             "source": "extent"
           }
@@ -287,23 +295,12 @@
       },
       "arguments": [
         {
-          "name": "frameTargets",
-          "kind": "frame_targets",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 2,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "singleton": true,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
           "name": "meter",
           "kind": "Vixen.Codegen.Gpu.ExposureMeterState",
           "member": "*",
           "form": "storage",
           "access": "in",
-          "binding": 3,
+          "binding": 2,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
           "singleton": false,
           "accessKind": "ComputeStorageRead"
@@ -314,7 +311,7 @@
           "member": "*",
           "form": "storage",
           "access": "in",
-          "binding": 4,
+          "binding": 3,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
           "singleton": false,
           "accessKind": "ComputeStorageRead"
