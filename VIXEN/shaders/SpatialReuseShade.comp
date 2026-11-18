@@ -88,11 +88,11 @@ VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(VXB_LightingConfigSSBO);
 // M10 shadow diagnostic: needs write access to stash the per-pixel shadow-trace
 // result into the target pixel's FrameHitPayload._pad0[] (read back by CornellDiag).
 // Off-by-default; the production build keeps this buffer readonly.
-layout(std430, binding = VXB_FrameHitPayloadBuffer) buffer FrameHitPayloadBuffer {
+layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 #else
-layout(std430, binding = VXB_FrameHitPayloadBuffer) readonly buffer FrameHitPayloadBuffer {
+layout(std430, binding = VXB_HitRecordBuffer) readonly buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 #endif

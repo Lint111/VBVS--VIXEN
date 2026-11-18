@@ -36,7 +36,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 // moved here from the wave — see main()'s classification block below) and
 // reads every other field to accumulate. Binding numbers are per-shader (no
 // SceneBindings namespace to collide with here).
-layout(std430, binding = 0) buffer FrameHitPayloadBuffer {
+layout(std430, binding = 0) buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 

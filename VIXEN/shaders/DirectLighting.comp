@@ -62,7 +62,7 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 #include "Generated/RenderSystemTypes.glsl"
 #include "FrameHitPayloadAccess.glsl"
 
-layout(std430, binding = VXB_FrameHitPayloadBuffer) readonly buffer FrameHitPayloadBuffer {
+layout(std430, binding = VXB_HitRecordBuffer) readonly buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 

@@ -5,7 +5,7 @@
 #include "FrameHitPayloadAccess.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
-layout(std430, binding = 0) readonly buffer FrameHitPayloadBuffer { FrameHitPayload hits[]; };
+layout(std430, binding = 0) readonly buffer HitRecordBuffer { FrameHitPayload hits[]; };
 layout(r32f, binding = 1) uniform writeonly image2D viewDepthImage;
 layout(r32f, binding = 2) uniform writeonly image2D normalizedDepthImage;
 

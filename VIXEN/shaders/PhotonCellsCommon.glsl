@@ -63,7 +63,7 @@ layout(std430, binding = 0) buffer PhotonCellTable {
 layout(std430, binding = 1) readonly buffer PhotonCellParamsBuffer {
     PhotonCellParams photonCellParams;
 };
-layout(std430, binding = 2) readonly buffer FrameHitPayloadBuffer {
+layout(std430, binding = 2) readonly buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(3);

@@ -77,7 +77,7 @@ VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(VXB_LightingConfigSSBO);
 
 // NON-readonly by design: this wave is the bitmask writer (RMW of shadowVisibility
 // only — every other field is the march's, preserved untouched).
-layout(std430, binding = VXB_FrameHitPayloadBuffer) buffer FrameHitPayloadBuffer {
+layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 
