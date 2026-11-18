@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 namespace Vixen::Gpu {
-struct MiningBeamGpu {
+struct alignas(16) MiningBeamGpu {
     uint32_t sourceInstanceIndex;
     uint32_t targetInstanceIndex;
     float radius;
@@ -32,7 +32,7 @@ static_assert(offsetof(MiningBeamGpu, targetLocalOffsetX) == 32, "targetLocalOff
 static_assert(offsetof(MiningBeamGpu, _pad0) == 44, "_pad0@44");
 static_assert(offsetof(MiningBeamGpu, colorX) == 48, "colorX@48");
 static_assert(offsetof(MiningBeamGpu, _pad1) == 60, "_pad1@60");
-struct MiningBeamBuffer {
+struct alignas(16) MiningBeamBuffer {
     uint32_t beamCount;
     uint32_t enabled;
     uint32_t _pad0;

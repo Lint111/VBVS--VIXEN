@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <glm/glm.hpp>
 namespace yeroket::render {
 struct alignas(16) Camera {
     std::array<float, 3> position;

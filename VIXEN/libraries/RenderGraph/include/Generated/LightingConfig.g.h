@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 namespace Vixen::Gpu {
-struct LightingConfig {
+struct alignas(16) LightingConfig {
     float exposureCompensationEV;
     uint8_t _pad0[12];
     float skyColorX;
