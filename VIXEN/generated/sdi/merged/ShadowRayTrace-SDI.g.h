@@ -101,17 +101,8 @@ namespace Set0 {
         static constexpr const char* FEATURES[1] = {"VIXEN_GPU_TRACE_HOOKS"};
     };
 
-    struct Binding9 {
-        static constexpr const char* NAME = "InstanceSkipMaskBuffer";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 9;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
     struct Binding10 {
-        static constexpr const char* NAME = "MaterialBuffer";
+        static constexpr const char* NAME = "InstanceSkipMaskBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 10;
         static constexpr uint32_t COUNT = 1;
@@ -120,7 +111,7 @@ namespace Set0 {
     };
 
     struct Binding11 {
-        static constexpr const char* NAME = "MipPoolBuffer";
+        static constexpr const char* NAME = "MaterialBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 11;
         static constexpr uint32_t COUNT = 1;
@@ -129,7 +120,7 @@ namespace Set0 {
     };
 
     struct Binding12 {
-        static constexpr const char* NAME = "OccupancyGridBuffer";
+        static constexpr const char* NAME = "MipPoolBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 12;
         static constexpr uint32_t COUNT = 1;
@@ -138,7 +129,7 @@ namespace Set0 {
     };
 
     struct Binding13 {
-        static constexpr const char* NAME = "OctreeConfigsSSBO";
+        static constexpr const char* NAME = "OccupancyGridBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 13;
         static constexpr uint32_t COUNT = 1;
@@ -146,10 +137,19 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding15 {
+    struct Binding14 {
+        static constexpr const char* NAME = "OctreeConfigsSSBO";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 14;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr uint32_t FEATURE_COUNT = 0;
+    };
+
+    struct Binding16 {
         static constexpr const char* NAME = "RayTraceBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 15;
+        static constexpr uint32_t BINDING = 16;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadWrite;
         static constexpr uint32_t FEATURE_COUNT = 0;
@@ -162,7 +162,7 @@ namespace Set0 {
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 1;
-        static constexpr const char* FEATURES[1] = {"VIXEN_UBER_RECIPE_TAPE"};
+        static constexpr const char* FEATURES[1] = {"VIXEN_UBER_RECIPE_MATERIAL"};
     };
 
     struct Binding22 {
@@ -204,12 +204,12 @@ using ESVOBuffer = Set0::Binding5;
 using GlyphOutlineBuffer = Set0::Binding6;
 using GlyphOutlineFlatBuffer = Set0::Binding7;
 using InstanceIterDebugBuffer = Set0::Binding8;
-using InstanceSkipMaskBuffer = Set0::Binding9;
-using MaterialBuffer = Set0::Binding10;
-using MipPoolBuffer = Set0::Binding11;
-using OccupancyGridBuffer = Set0::Binding12;
-using OctreeConfigsSSBO = Set0::Binding13;
-using RayTraceBuffer = Set0::Binding15;
+using InstanceSkipMaskBuffer = Set0::Binding10;
+using MaterialBuffer = Set0::Binding11;
+using MipPoolBuffer = Set0::Binding12;
+using OccupancyGridBuffer = Set0::Binding13;
+using OctreeConfigsSSBO = Set0::Binding14;
+using RayTraceBuffer = Set0::Binding16;
 using RecipeTapeBuffer = Set0::Binding18;
 using ShadowRayRequestBuffer = Set0::Binding22;
 using ShadowRayResultBuffer = Set0::Binding23;
@@ -346,7 +346,7 @@ struct MemberInfo {
 };
 
 inline constexpr const char* const kFeatures_Set0_Binding8[] = {"VIXEN_GPU_TRACE_HOOKS"};
-inline constexpr const char* const kFeatures_Set0_Binding18[] = {"VIXEN_UBER_RECIPE_TAPE"};
+inline constexpr const char* const kFeatures_Set0_Binding18[] = {"VIXEN_UBER_RECIPE_MATERIAL"};
 
 inline constexpr MemberInfo MEMBERS[] = {
     {"BodyInstanceBuffer", false, 0, 0, 0, Access::ReadOnly, 0, nullptr},
@@ -358,12 +358,12 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"GlyphOutlineBuffer", false, 0, 6, 0, Access::ReadOnly, 0, nullptr},
     {"GlyphOutlineFlatBuffer", false, 0, 7, 0, Access::ReadOnly, 0, nullptr},
     {"InstanceIterDebugBuffer", false, 0, 8, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding8},
-    {"InstanceSkipMaskBuffer", false, 0, 9, 0, Access::ReadOnly, 0, nullptr},
-    {"MaterialBuffer", false, 0, 10, 0, Access::ReadOnly, 0, nullptr},
-    {"MipPoolBuffer", false, 0, 11, 0, Access::ReadOnly, 0, nullptr},
-    {"OccupancyGridBuffer", false, 0, 12, 0, Access::ReadOnly, 0, nullptr},
-    {"OctreeConfigsSSBO", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
-    {"RayTraceBuffer", false, 0, 15, 0, Access::ReadWrite, 0, nullptr},
+    {"InstanceSkipMaskBuffer", false, 0, 10, 0, Access::ReadOnly, 0, nullptr},
+    {"MaterialBuffer", false, 0, 11, 0, Access::ReadOnly, 0, nullptr},
+    {"MipPoolBuffer", false, 0, 12, 0, Access::ReadOnly, 0, nullptr},
+    {"OccupancyGridBuffer", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
+    {"OctreeConfigsSSBO", false, 0, 14, 0, Access::ReadOnly, 0, nullptr},
+    {"RayTraceBuffer", false, 0, 16, 0, Access::ReadWrite, 0, nullptr},
     {"RecipeTapeBuffer", false, 0, 18, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding18},
     {"ShadowRayRequestBuffer", false, 0, 22, 0, Access::ReadOnly, 0, nullptr},
     {"ShadowRayResultBuffer", false, 0, 23, 0, Access::WriteOnly, 0, nullptr},
@@ -387,7 +387,7 @@ inline constexpr MemberInfo MEMBERS[] = {
 struct Metadata {
     static constexpr const char* PROGRAM_NAME = "ShadowRayTrace";
     static constexpr uint32_t NUM_MEMBERS = 33;
-    static constexpr uint32_t NUM_FEATURES = 3;
+    static constexpr uint32_t NUM_FEATURES = 2;
 };
 
 } // namespace ShadowRayTrace
