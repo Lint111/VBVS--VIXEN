@@ -534,7 +534,6 @@ private:
     Vixen::SVO::Recipe::RecipeEditSet pendingProceduralEditMode_;
     Vixen::SVO::Recipe::RecipeEditSet liveProceduralEditMode_;
     void PublishProceduralRecipeTables();
-    void StageProceduralRecipeOperands();
     void ExpireProceduralRecipeEdits();
     void MarkProceduralShaderLibsDirty();            // drain GPU, then mark the libraries for recompile
     void PollProceduralShaderSwap();                 // per update tick: swap when every precompile finished
@@ -863,6 +862,7 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    void StageProceduralRecipeOperands();
     [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
         return proceduralShaderPrecompileBuilding_;
     }
