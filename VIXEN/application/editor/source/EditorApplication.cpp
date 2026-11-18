@@ -2786,8 +2786,8 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
             // A first material (or clearing the last one) changes the instruction shape. Refresh
             // the live tape before the asynchronous shader swap so BodyOctreeSceneNode can grow
             // or recreate its operand allocation while the old pipeline keeps rendering.
-            RefreshProceduralRecipeOperands();
-            logger_->Info("[EditorApplication] structural recipe edit refreshed procedural tape before shader compile");
+            StageProceduralRecipeOperands();
+            logger_->Info("[EditorApplication] structural recipe edit staged procedural tape for shader swap");
             TraceEditorLatency("shader_request", "begin", updateTick_);
             RecompileProceduralShader();
             TraceEditorLatency("shader_request", "end", updateTick_);
@@ -2969,6 +2969,8 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         inst.material.recipeParams[i] = snapshot.parameterValues[i];
     SetBodyInstances({inst});
     TraceEditorLatency("publish", "end", updateTick_);
+    previewRevisionRequested_ = snapshot.revision;
+    previewRevisionSerial_ = RecipeEditSerial();
 
     if (entry.parameterValues.size() != snapshot.parameterValues.size() ||
          !std::equal(snapshot.parameterValues.begin(), snapshot.parameterValues.end(),
@@ -4480,7 +4482,10 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
             {"diagnostic", {{"code", lastEditorDiagnosticCode_}, {"message", lastEditorError_}}},
             {"editor", {{"documentRevision", documentRevision},
                          {"coverageRevision", coverageRevision},
-                         {"coverageReady", coverageReady}}},
+                         {"coverageReady", coverageReady},
+                         {"previewRevisionRequested", previewRevisionRequested_},
+                         {"previewRevisionPresented", previewRevisionPresented_},
+                         {"previewRevisionFrame", RecipePreviewFrame()}}},
             {"group", {{"open", channelGroupOpen_}, {"label", channelGroupLabel_}}},
             {"frame", channelPresentedFrame_}
         }.dump();

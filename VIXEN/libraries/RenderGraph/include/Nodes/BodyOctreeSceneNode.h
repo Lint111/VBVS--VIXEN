@@ -233,10 +233,14 @@ public:
     // Runtime operand tape for material-capable procedural fields. A material-only edit refreshes
     // this SSBO and leaves the generated shader/pipeline untouched.
     void SetRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
+    void StageRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
+    void CommitStagedRecipeTape();
 
     // R864.1: publish the edit-mode operand/meta/occupancy generation. The operand table is
     // RecipeTapeBuffer; metadata is RecipeMetaBuffer and occupancy remains OccupancyGridBuffer.
     void SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables);
+    void StageRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables);
+    void CommitStagedRecipeGpuTables();
     uint64_t RecipeGpuTablesPublished() const { return recipeTablesPublished_; }
 
     /**
@@ -621,6 +625,7 @@ private:
     uint32_t       recipeChunkCount_    = 0;
     std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> recipeChunkBoxes_;
     std::vector<YkRecipeGpuTapeInstruction> recipeTape_;
+    std::optional<Vixen::SVO::Recipe::RecipeGpuTables> stagedRecipeGpuTables_;
     VkBuffer       recipeTapeBuffer_     = VK_NULL_HANDLE;
     VkDeviceMemory recipeTapeMemory_     = VK_NULL_HANDLE;
     VkDeviceSize    recipeTapeCapacity_  = 0;

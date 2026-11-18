@@ -944,6 +944,13 @@ void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
     PublishProceduralRecipeTables();
 }
 
+void VulkanGraphApplication::StageProceduralRecipeOperands() {
+    const bool wasDeferred = deferProceduralRecipeTables_;
+    deferProceduralRecipeTables_ = true;
+    PublishProceduralRecipeTables();
+    deferProceduralRecipeTables_ = wasDeferred;
+}
+
 void VulkanGraphApplication::PublishProceduralRecipeTables() {
     if (!renderGraph || !bodyOctreeSceneNode_.IsValid()) return;
     auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
@@ -1024,6 +1031,7 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
     // cacher key, so the swap's RecompileDirtyNodes finds them instead of compiling on the frame thread.
     const auto pipelineNodes = renderGraph->GetInstancesOfType<Vixen::RenderGraph::ComputePipelineNodeType>();
     deferProceduralRecipeTables_ = true;
+    proceduralShaderPrecompileBuilding_ = true;
     pendingProceduralEditMode_ = proceduralEditMode_;
     for (const auto handle : proceduralShaderLibNodes_) {
         auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
@@ -1038,6 +1046,7 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
         lib->BeginPrecompile(std::move(warmers));
     }
     deferProceduralRecipeTables_ = false;
+    proceduralShaderPrecompileBuilding_ = false;
     proceduralShapeDirty_ = false;
     proceduralSwapPending_ = true;
 }
@@ -1162,6 +1171,10 @@ void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
             bodyScene->SetRecipeGpuTables(std::move(*stagedProceduralRecipeTables_));
         }
         stagedProceduralRecipeTables_.reset();
+    }
+    if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+            renderGraph->GetInstance(bodyOctreeSceneNode_))) {
+        bodyScene->CommitStagedRecipeGpuTables();
     }
     for (const auto handle : proceduralShaderLibNodes_)
         renderGraph->MarkNodeNeedsRecompile(handle);

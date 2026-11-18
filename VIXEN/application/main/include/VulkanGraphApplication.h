@@ -523,6 +523,7 @@ private:
     std::vector<NodeHandle> proceduralShaderLibNodes_;
     bool lockstepProceduralRecompile_ = false;
     bool proceduralSwapPending_ = false;             // precompiles running; swap at the next update tick when done
+    bool proceduralShaderPrecompileBuilding_ = false;
     bool proceduralShapeDirty_ = false;
     bool refreshRecipeTablesAfterAnalysis_ = false;
     bool deferProceduralRecipeTables_ = false;
@@ -533,6 +534,7 @@ private:
     Vixen::SVO::Recipe::RecipeEditSet pendingProceduralEditMode_;
     Vixen::SVO::Recipe::RecipeEditSet liveProceduralEditMode_;
     void PublishProceduralRecipeTables();
+    void StageProceduralRecipeOperands();
     void ExpireProceduralRecipeEdits();
     void MarkProceduralShaderLibsDirty();            // drain GPU, then mark the libraries for recompile
     void PollProceduralShaderSwap();                 // per update tick: swap when every precompile finished
@@ -861,6 +863,9 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
+        return proceduralShaderPrecompileBuilding_;
+    }
     void EndProceduralRecipeEdits();
     void SetProceduralEditIdleSeconds(double seconds) { proceduralEditIdleSeconds_ = seconds; }
     [[nodiscard]] bool IsProceduralRecipeInEditMode(uint32_t recipeId) const {
