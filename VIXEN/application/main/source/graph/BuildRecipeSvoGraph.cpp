@@ -2724,17 +2724,12 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             };
 
             const Vixen::SVO::BodyInstanceGpu& star = starBodies.front();
-            Vixen::Gpu::Light starLight{};
             const glm::vec3 starPosition = Vixen::SVO::TransformPoint(
                 star.transform.localToWorld, glm::vec3(0.0f));
-            starLight.direction_or_positionX = starPosition.x;
-            starLight.direction_or_positionY = starPosition.y;
-            starLight.direction_or_positionZ = starPosition.z;
-            starLight.kind = 1u;  // point
-            starLight.radianceX = star.material.color[0] * star.material.recipeParams[3];
-            starLight.radianceY = star.material.color[1] * star.material.recipeParams[3];
-            starLight.radianceZ = star.material.color[2] * star.material.recipeParams[3];
-            starLight.range = kStarLightRange;
+            const auto starLight = MakePointLight(starPosition.x, starPosition.y, starPosition.z,
+                star.material.color[0] * star.material.recipeParams[3],
+                star.material.color[1] * star.material.recipeParams[3],
+                star.material.color[2] * star.material.recipeParams[3], kStarLightRange);
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(starBodies));

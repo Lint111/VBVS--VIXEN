@@ -866,9 +866,8 @@ void VulkanGraphApplication::Update() {
         // GEOMETRIC mismatch (a uniform scale/unit bug would give a CONSTANT ratio), not a math
         // bug. Root cause: the assumed point doesn't equal the real per-pixel bestWorldPos. Fixed
         // by mapping hit_record_buffer (ALSO host-visible/host-coherent, per StorageBufferNode --
-        // same read pattern) and reading each pixel's OWN HitRecord.worldPos (offset 64 in the
-        // generated FrameHitPayload layout, see HitRecord.glsl's field-offset comment) to compute
-        // the brute-force reference AT THE SAME POINT each pixel's own RIS estimate is for --
+        // same read pattern) and reading each pixel's OWN generated FrameHitPayload.position
+        // (offset 64) to compute the brute-force reference AT THE SAME POINT each pixel's own RIS estimate is for --
         // genuinely apples-to-apples, no assumed geometry.
         //
         // Read from ONLY the buffer frameParity says is CURRENT this frame (mirrors the
@@ -1528,9 +1527,9 @@ void VulkanGraphApplication::Update() {
 
         // Cornell demo M1 root-cause hunt (VIXEN_DDGI_CORNELL_BAKED_DEMO=1): decisive GPU
         // readback of the actual traced world-space hit positions, reusing hit_record_buffer
-        // (already populated by BodyInstanceRayMarch.comp -- see HitRecord.glsl, worldPos at
-        // byte offset 64) exactly like the M5 CPU-side HitRecord scan above -- no new shader
-        // binding needed, since HitRecord already carries rayOrigin + rayDir*hitT for every
+        // (already populated by BodyInstanceRayMarch.comp -- generated FrameHitPayload.position
+        // at byte offset 64) exactly like the M5 CPU-side payload scan above -- no new shader
+        // binding needed, since FrameHitPayload already carries rayOrigin + rayDir*hitDistance for every
         // pixel, which is precisely "the actual ray-march transform result" this investigation
         // needs: if the walls are baked at the wrong world scale (renderScale/localToWorld
         // mismatch), the hit positions read back here will disagree with

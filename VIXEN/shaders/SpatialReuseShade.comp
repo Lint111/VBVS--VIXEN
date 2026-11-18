@@ -48,7 +48,7 @@ layout(rgba16f, binding = VXB_sceneRadianceImage) uniform image2D sceneRadianceI
 #include "recipe/SdfCoreKernels.g.glsl"
 
 // W1b (wavefront epoch): this pass NO LONGER TRACES on the default path — the
-// ShadowVisibilityWave answers every shadow question into HitRecord._pad0
+// ShadowVisibilityWave answers every shadow question into FrameHitPayload._pad0
 // before this pass runs (see that shader's header for the _pad0 ledger). The
 // default variant therefore takes only the non-traversal core (pc push block +
 // getRayDir via SceneCommon.glsl); the VIXEN_SHADOW_DBG variant keeps the full
@@ -65,12 +65,9 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 // ============================================================================
 // LIGHTING CONFIG (binding 16)
 // ============================================================================
-#include "Generated/LightingConfig.glsl"
+#include "LightingSupport.glsl"
 #include "LightEvaluation.glsl"
-
-layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigSSBO {
-    LightingConfig lightingConfig;
-};
+VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(VXB_LightingConfigSSBO);
 
 // W1b: the shading math (evalBRDF/normalShading/computeLighting) used to
 // arrive through SceneBindings' shared-include chain; the default variant no
@@ -84,18 +81,19 @@ layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigS
 // ============================================================================
 // HIT RECORD BUFFER (binding 17) — this pass READS ONLY
 // ============================================================================
-#include "HitRecord.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
 #ifdef VIXEN_SHADOW_DBG
 // M10 shadow diagnostic: needs write access to stash the per-pixel shadow-trace
-// result into the target pixel's HitRecord._pad0[] (read back by CornellDiag).
+// result into the target pixel's FrameHitPayload._pad0[] (read back by CornellDiag).
 // Off-by-default; the production build keeps this buffer readonly.
-layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+layout(std430, binding = VXB_FrameHitPayloadBuffer) buffer FrameHitPayloadBuffer {
+    FrameHitPayload hitRecords[];
 };
 #else
-layout(std430, binding = VXB_HitRecordBuffer) readonly buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+layout(std430, binding = VXB_FrameHitPayloadBuffer) readonly buffer FrameHitPayloadBuffer {
+    FrameHitPayload hitRecords[];
 };
 #endif
 
@@ -309,17 +307,17 @@ layout(std430, binding = VXB_HitAccumCellRadiance) readonly buffer HitAccumCellR
 // The retired standalone's own math, verbatim: re-derive the key the fused
 // wave packed for this record, walk the WHOLE probe chain, count-weighted-
 // average every live duplicate (selection-independent — the W3c-3 finding).
-bool CellResolveLookup(HitRecord rec, out vec3 cellMean, out float cellW) {
+bool CellResolveLookup(FrameHitPayload rec, out vec3 cellMean, out float cellW) {
     cellMean = vec3(0.0); cellW = 0.0;
     if (hitAccumParams.primaryCoef <= 0.0) return false;
-    float footprint = rec.hitT * hitAccumParams.primaryCoef + hitAccumParams.primaryBias;
+    float footprint = PayloadHitDistance(rec) * hitAccumParams.primaryCoef + hitAccumParams.primaryBias;
     uint mip = HitAccumSelectMip(footprint, hitAccumParams.detailSize0);
     if (mip == 0u) return false;  // un-engaged: the per-pixel result stands
-    uint instIdx = rec.instanceIndex;
+    uint instIdx = PAYLOAD_INSTANCE_INDEX(rec);
     if (instIdx >= bodyInstances.length()) return false;
     uint recipeId = bodyInstances[instIdx].recipeId;
     float cellSize = HitAccumCellSize(mip, hitAccumParams.detailSize0);
-    ivec3 cell   = HitAccumCellCoord(rec.worldPos, cellSize);
+    ivec3 cell   = HitAccumCellCoord(PAYLOAD_POSITION(rec), cellSize);
     ivec3 anchor = HitAccumAnchorCell(hitAccumParams.camPos.xyz, hitAccumParams.camForward.xyz,
                                       hitAccumParams.primaryCoef, hitAccumParams.detailSize0, mip);
     uint keyLo = HitAccumPackCellKeyLo(cell, anchor);
@@ -574,13 +572,13 @@ void main() {
         : lightingConfig.skyColor * (1.0 - uv.y * lightingConfig.skyGradientSlope);
 
     uint hitRecordIdx = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
-    HitRecord recReadback = hitRecords[hitRecordIdx];
+    FrameHitPayload recReadback = hitRecords[hitRecordIdx];
 
-    bool  anyHitRT      = (recReadback.flags & HITRECORD_FLAG_HIT) != 0u;
-    vec3  bestColor      = recReadback.albedo;
-    vec3  bestNormal     = recReadback.worldNormal;
-    float bestRoughness  = recReadback.roughness;
-    vec3  bestWorldPos   = recReadback.worldPos;
+    bool  anyHitRT      = (PAYLOAD_FLAGS(recReadback) & HITRECORD_FLAG_HIT) != 0u;
+    vec3  bestColor      = PAYLOAD_ALBEDO(recReadback);
+    vec3  bestNormal     = PAYLOAD_NORMAL(recReadback);
+    float bestRoughness  = PAYLOAD_ROUGHNESS(recReadback);
+    vec3  bestWorldPos   = PAYLOAD_POSITION(recReadback);
 
     // GATE INFRASTRUCTURE (M5, permanent -- read by the M5 shade-pass numeric gate):
     // unconditional (not gated by probeGridEnabled) anyHitRT pixel count, disambiguating
@@ -601,15 +599,15 @@ void main() {
         // ceiling light panel only ever acts as a light SOURCE (via the light-tree/DDGI
         // gather below) -- its own camera-visible face renders at whatever the analytic
         // direct-lighting term above gives it, same as any other diffuse surface, so it
-        // never reads as "glowing". recReadback.emission carries WorldHit.emission
-        // (BodyInstanceRayMarch.comp's HitRecord write) -- 0.0 for every non-emissive
+        // never reads as "glowing". PAYLOAD_EMISSION(recReadback) carries WorldHit.emission
+        // (BodyInstanceRayMarch.comp's FrameHitPayload write) -- 0.0 for every non-emissive
         // body, so this is a no-op everywhere else in the scene. Tinted by bestColor
         // (the light body's own instance color, flat white per BuildRenderGraph.cpp's
         // light-body seeding) rather than a bare scalar, matching how every other
         // shading term here composes color * intensity. Purely additive, applied BEFORE
         // ReSTIR/DDGI accumulate their own terms below -- does not touch or double-count
         // against the light-tree's independent emission sampling for indirect bounces.
-        float emission = recReadback.emission;
+        float emission = PAYLOAD_EMISSION(recReadback);
         outColor += bestColor * emission;
     } else {
         // Keep the existing assignment as the exact disabled path. An opt-in image marks valid
@@ -625,19 +623,19 @@ void main() {
 #ifdef VIXEN_SHADOW_DBG
     // M10 shadow diagnostic: for a SINGLE target pixel, re-run the first light's
     // shadow trace with capture armed and stash the result into this pixel's
-    // HitRecord._pad0[0..2] (CornellDiag reads it back at tick 150). Uses the
+    // FrameHitPayload._pad0[0..2] (CornellDiag reads it back at tick 150). Uses the
     // SAME shadowOrigin/lightDir/tmax as computeLightingWithShadows above, so the
     // captured occlusion decision is byte-identical to the one that actually shaded.
     // Does NOT alter outColor. Costs one extra shadow ray for one pixel per frame.
     if (anyHitRT && pixelCoords.x == VIXEN_SHADOW_DBG_PX && pixelCoords.y == VIXEN_SHADOW_DBG_PY
-        && lightingConfig.lightCount > 0u) {
-        Light dlight = lightingConfig.lights[0];
+        && any(greaterThan(lightRadiance(lights[1]), vec3(0.0)))) {
+        Light dlight = lights[1];
         float dLightDistance;
         vec3 dLightDir = lightDirectionAt(dlight, bestWorldPos, dLightDistance);
         float dNdotL = max(dot(bestNormal, dLightDir), 0.0);
         float dOriginBias = storedSdfShadowOriginBias(
-            recReadback.instanceIndex, shadowConfig.biasEpsilon, bestNormal, dLightDir,
-            recReadback.primaryFootprint);
+            PAYLOAD_INSTANCE_INDEX(recReadback), shadowConfig.biasEpsilon, bestNormal, dLightDir,
+            PayloadPrimaryFootprint(recReadback));
         vec3 dShadowOrigin = bestWorldPos + bestNormal * dOriginBias;
         g_shadowDbgArm      = 1;
         g_shadowDbgInst     = -1;
@@ -649,7 +647,8 @@ void main() {
         if (shadowConfig.enabled != 0u && dNdotL > 0.0) {
             if (dlight.kind == 1u) {
                 dOccluded = TraceWorldShadowToPoint(dShadowOrigin, dLightDir, 0.0,
-                    min(shadowConfig.maxShadowDistance, dLightDistance), dlight.direction_or_position);
+                    min(shadowConfig.maxShadowDistance, dLightDistance),
+                    vec3(float(dlight.local.Tx), float(dlight.local.Ty), float(dlight.local.Tz)));
             } else {
                 dOccluded = TraceWorldShadow(dShadowOrigin, dLightDir, 0.0,
                                              shadowConfig.maxShadowDistance);
@@ -663,9 +662,9 @@ void main() {
                      | (uint(g_shadowDbgHops + 1) << 10)         // [10..21] hops
                      | ((uint(g_shadowDbgInst + 1) & 0x3Fu) << 22)   // [22..27] instIdx+1 (0=none)
                      | ((uint(g_shadowDbgLeafKind + 1) & 0x7u) << 28); // [28..30] leafKind+1 (0=none,1=SDF,2=binary,3=proc)
-        hitRecords[hitRecordIdx]._pad2[0] = packed0;
-        hitRecords[hitRecordIdx]._pad2[1] = floatBitsToUint(g_shadowDbgD);
-        hitRecords[hitRecordIdx]._pad2[2] = floatBitsToUint(g_shadowDbgSHitGrid);
+        PAYLOAD_DEBUG_WORD(hitRecords[hitRecordIdx], 0) = packed0;
+        PAYLOAD_DEBUG_WORD(hitRecords[hitRecordIdx], 1) = floatBitsToUint(g_shadowDbgD);
+        PAYLOAD_DEBUG_WORD(hitRecords[hitRecordIdx], 2) = floatBitsToUint(g_shadowDbgSHitGrid);
     }
 #endif
 
@@ -702,15 +701,15 @@ void main() {
                 float shadowFactor = 1.0;
                 if (shadowConfig.enabled != 0u) {
                     // W1b/W2 seam: the reservoir ray's answer arrives via the
-                    // wave in HitRecord.shadowVisibility BIT 4 (bits 0..3 are the
-                    // analytic-light bitmask; see HitRecord.glsl's ledger) —
+                    // wave in FrameHitPayload.shadowVisibility BIT 4 (bits 0..3 are the
+                    // analytic-light bitmask; see FrameHitPayload.glsl's ledger) —
                     // the ray itself is derivable from the combined reservoir
                     // + this record, so no inline trace and no request buffer.
                     // ⚠ Until the wave's reservoir section lands (W2's seam
                     // design), bit 4 is unwritten (0 = occluded) and an
                     // enabled-ReSTIR build gets zero direct-reservoir
                     // contribution — ReSTIR is opt-in-OFF everywhere today.
-                    shadowFactor = ((recReadback.shadowVisibility >> 4) & 1u) != 0u ? 1.0 : 0.0;
+                    shadowFactor = ((PAYLOAD_SHADOW_VISIBILITY(recReadback) >> 4) & 1u) != 0u ? 1.0 : 0.0;
                 }
 
                 float emittedPower = chosen.intensity * chosen.coverage *
@@ -847,7 +846,7 @@ void main() {
         }
 #endif
 #ifdef VIXEN_MINING_BEAM
-        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, recReadback.hitT);
+        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 #endif
         imageStore(sceneRadianceImage, pixelCoords, outStore);
         // The HDR display transform consumes this same-frame post-composite value. Store it
@@ -862,7 +861,7 @@ void main() {
         }
 #endif
 #ifdef VIXEN_MINING_BEAM
-        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, recReadback.hitT);
+        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 #endif
         imageStore(sceneRadianceImage, pixelCoords, outStore);
     }
@@ -870,7 +869,7 @@ void main() {
     // Sampled Lighting Inc3 M2 (KI-023): write this frame's worldPos/hitT into the
     // companion history buffer — moved here verbatim from DirectLighting.comp (M5).
     if (accumulationConfig.reprojectionEnabled != 0u) {
-        imageStore(worldPosHistoryOutput, pixelCoords, vec4(bestWorldPos, recReadback.hitT));
+        imageStore(worldPosHistoryOutput, pixelCoords, vec4(bestWorldPos, PayloadHitDistance(recReadback)));
     }
 #ifdef VIXEN_LEAF_SHADER_CLOCK
     recordLeafShaderClockShade(leafClockStart, uint(clockRealtimeEXT()));

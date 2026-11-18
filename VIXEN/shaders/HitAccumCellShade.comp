@@ -41,7 +41,8 @@
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
-#include "HitRecord.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
 // Occupancy grid + SdfCore kernels + the splice marker MUST precede
 // SceneBindings.glsl (its SdfRecipes/TraceWorld includes reference the spliced
@@ -56,11 +57,9 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 
 #include "SceneBindings.glsl"   // scene SSBOs + TraceWorldShadow (the wave's own set)
 
-#include "Generated/LightingConfig.glsl"
+#include "LightingSupport.glsl"
 #include "LightEvaluation.glsl"
-layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigSSBO {
-    LightingConfig lightingConfig;
-};
+VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(VXB_LightingConfigSSBO);
 
 #include "Generated/ShadowConfig.glsl"
 layout(std430, binding = VXB_ShadowConfigSSBO) readonly buffer ShadowConfigSSBO {
@@ -149,10 +148,8 @@ void main() {
     float roughness = HitAccumToksvigWiden(0.5, rc.toksvigFactor);
     vec3 albedo = rc.avgThroughput;
     vec3 V = normalize(hitAccumParams.camPos.xyz - rc.avgPos);
-    // Ambient base — the per-pixel path's own term (Lighting.glsl's
-    // data-driven overload: ambientIntensity * color), missing at first light
-    // (found live: cells rendered near-black wherever direct light failed).
-    vec3 Lo = albedo * emission + lightingConfig.ambientIntensity * albedo;
+    // Ambient is generated kind 2 at row zero; authored rows follow it.
+    vec3 Lo = albedo * emission;
 
     // The wave's analytic loop at cell scale: NdotL gate BEFORE the trace, one
     // TraceWorldShadow per (cell, light). Self-shadow handling is CELL-scale:
@@ -161,8 +158,12 @@ void main() {
     // cell's own surface — found live: 86% of cells traced fully dark. The
     // trace therefore SKIPS the cell's own footprint via tMin = cellSize (the
     // cone-tracing offset shape) on top of the normal-offset origin.
-    for (uint i = 0u; i < lightingConfig.lightCount; ++i) {
-        Light light = lightingConfig.lights[i];
+    for (uint i = 0u; i < 4u; ++i) {
+        Light light = lights[i];
+        if (light.kind == 2u) {
+            Lo += albedo * lightRadiance(light);
+            continue;
+        }
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, rc.avgPos, distanceToLight);
         float attenuation = lightRangeAttenuation(light, distanceToLight);
@@ -179,12 +180,12 @@ void main() {
                 : shadowConfig.maxShadowDistance;
             bool occluded = light.kind == 1u
                 ? TraceWorldShadowToPoint(shadowOrigin, lightDir, cellSize, maxShadowDistance,
-                                          light.direction_or_position)
+                                          vec3(float(light.local.Tx), float(light.local.Ty), float(light.local.Tz)))
                 : TraceWorldShadow(shadowOrigin, lightDir, cellSize, maxShadowDistance);
             vis = occluded ? 0.0 : 1.0;
         }
         if (vis > 0.0) {
-            Lo += evalBRDF(albedo, roughness, normal, V, lightDir) * light.radiance * attenuation;
+            Lo += evalBRDF(albedo, roughness, normal, V, lightDir) * lightRadiance(light) * attenuation;
         }
     }
 

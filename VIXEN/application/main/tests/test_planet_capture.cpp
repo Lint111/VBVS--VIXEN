@@ -164,7 +164,7 @@ public:
             Planet::SceneLookDeclaration());
         const char* shading = std::getenv("VIXEN_PLANET_SHADING");
         shadingLambert_ = shading && std::string(shading) == "lambert";
-        lighting_->SetParameter(Vixen::RenderGraph::LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM,
+        lighting_->SetParameter(Vixen::RenderGraph::LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
                                 static_cast<uint32_t>(shadingLambert_
                                     ? yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX
                                     : yeroket::render::RenderSystemId::CORE_SHADE_CEL));
@@ -335,7 +335,7 @@ private:
               << ",\"width\":" << state_.width << ",\"height\":" << state_.height
               << ",\"verticalFovDegrees\":" << state_.verticalFovDegrees
               << ",\"shading\":\"" << (shadingLambert_ ? "lambert" : "cel") << "\"" << ",\"exposureMode\":\"fixed\",\"exposureFixedEV100\":" << Planet::kFixedExposureEV100
-              << ",\"lightCapacity\":" << std::size(Vixen::Gpu::LightingConfig{}.lights)
+              << ",\"lightCapacity\":" << std::size(LightingConfigSupportRows{}.lights)
               << ",\"exposureOffset\":" << offsetof(Vixen::Gpu::LightingConfig, exposureCompensationEV)
               << ",\"focus\":\"" << state_.focus << "\",\"sunDirection\":";
         WriteVec(scene, state_.sunDirection);

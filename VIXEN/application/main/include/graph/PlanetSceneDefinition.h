@@ -74,9 +74,9 @@ inline SceneLook SceneLookDeclaration() {
     look.presentationMode = PresentationMode::Presentation;
     // Thresholds keep the R432 defaults (3 bands, softness 0.08): the references fix band VALUES,
     // not the N.L edges, and nothing in them argues for moving the edges.
-    look.cel.shadowThreshold = 0.16f;
-    look.cel.litThreshold = 0.86f;
-    look.cel.rampSoftness = 0.08f;
+    look.cel.shadow_threshold = 0.16f;
+    look.cel.lit_threshold = 0.86f;
+    look.cel.ramp_softness = 0.08f;
     // Dim band: band 0 renders at 20% of the lit band, mid band at ~45% (geometric ramp floor^(1-t)).
     //  * Linear luminance ratios on the reference swatches (bible S51/S55 hulls, Gundam response):
     //    shadow step 1 / lit = 0.207, shadow step 2 / lit = 0.084, mid / lit = 0.462, hull S55 / S51
@@ -87,7 +87,7 @@ inline SceneLook SceneLookDeclaration() {
     //    path, unchanged).
     //  A 14 degree sun gives flat ground N.L = 0.242, ramp 0.117, which is band 0: without the floor
     //  C7 ground rendered black.
-    look.cel.dimBandFloor = 0.2f;
+    look.cel.dim_band_floor = 0.2f;
     // Exposure: fixed, not metered (R670.1); a physical scene keeps one exposure in every state.
     look.exposure.mode = ExposureDeclaration::Mode::Fixed;
     look.exposure.fixedEV100 = kFixedExposureEV100;
@@ -560,15 +560,11 @@ inline std::vector<Vixen::SVO::BodyInstanceGpu> BodyInstances(const ResolvedStat
 }
 
 // Today's single directional light stands in for the sun (D1); the sun recipe is drawn but inert.
-inline std::vector<Vixen::Gpu::Light> Lights(const ResolvedState& state) {
-    Vixen::Gpu::Light sun{};
-    sun.direction_or_positionX = static_cast<float>(state.sunDirection.x);
-    sun.direction_or_positionY = static_cast<float>(state.sunDirection.y);
-    sun.direction_or_positionZ = static_cast<float>(state.sunDirection.z);
-    sun.kind = 0u;
-    sun.radianceX = kSunLightRadiance;
-    sun.radianceY = kSunLightRadiance;
-    sun.radianceZ = kSunLightRadiance;
+inline std::vector<yeroket::render::Light> Lights(const ResolvedState& state) {
+    auto sun = Vixen::RenderGraph::MakeDirectionalLight(
+        static_cast<float>(state.sunDirection.x), static_cast<float>(state.sunDirection.y),
+        static_cast<float>(state.sunDirection.z), kSunLightRadiance, kSunLightRadiance,
+        kSunLightRadiance);
     return {sun};
 }
 

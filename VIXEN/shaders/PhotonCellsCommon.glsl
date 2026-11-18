@@ -52,9 +52,10 @@ struct PhotonCellParams {
 // Keep the standalone shaders on one stable descriptor contract.  Unused
 // interface blocks are dead-stripped by SPIR-V reflection, so clear/fold only
 // expose the table/params bindings while deposit exposes the complete set.
-#include "Generated/LightingConfig.glsl"
+#include "LightingSupport.glsl"
 #include "LightEvaluation.glsl"
-#include "HitRecord.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 #include "Generated/ShadowConfig.glsl"
 layout(std430, binding = 0) buffer PhotonCellTable {
     PhotonCellEntry photonCells[];
@@ -62,12 +63,10 @@ layout(std430, binding = 0) buffer PhotonCellTable {
 layout(std430, binding = 1) readonly buffer PhotonCellParamsBuffer {
     PhotonCellParams photonCellParams;
 };
-layout(std430, binding = 2) readonly buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+layout(std430, binding = 2) readonly buffer FrameHitPayloadBuffer {
+    FrameHitPayload hitRecords[];
 };
-layout(std430, binding = 3) readonly buffer LightingConfigSSBO {
-    LightingConfig lightingConfig;
-};
+VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(3);
 layout(std430, binding = 4) readonly buffer ShadowConfigSSBO {
     ShadowConfig shadowConfig;
 };
@@ -203,20 +202,20 @@ int PhotonCellQuantize(float flux) {
     return int(round(bounded * kPhotonCellFluxScale));
 }
 
-vec3 PhotonCellClampedDiffuseFlux(HitRecord rec) {
-    vec3 flux = rec.albedo * rec.emission;
-    uint lightCount = min(lightingConfig.lightCount, 4u);
-    for (uint i = 0u; i < lightCount; ++i) {
-        Light light = lightingConfig.lights[i];
+vec3 PhotonCellClampedDiffuseFlux(FrameHitPayload rec) {
+    vec3 flux = PAYLOAD_ALBEDO(rec) * PAYLOAD_EMISSION(rec);
+    for (uint i = 0u; i < 4u; ++i) {
+        Light light = lights[i];
+        if (light.kind == 2u) continue;
         float distanceToLight;
-        vec3 lightDir = lightDirectionAt(light, rec.worldPos, distanceToLight);
+        vec3 lightDir = lightDirectionAt(light, PAYLOAD_POSITION(rec), distanceToLight);
         float attenuation = lightRangeAttenuation(light, distanceToLight);
-        float ndotl = max(dot(rec.worldNormal, lightDir), 0.0);
+        float ndotl = max(dot(PAYLOAD_NORMAL(rec), lightDir), 0.0);
         float visibility = 1.0;
         if (shadowConfig.enabled != 0u) {
-            visibility = ((rec.shadowVisibility >> i) & 1u) != 0u ? 1.0 : 0.0;
+            visibility = ((PAYLOAD_SHADOW_VISIBILITY(rec) >> i) & 1u) != 0u ? 1.0 : 0.0;
         }
-        flux += visibility * attenuation * ndotl * (rec.albedo / kPhotonCellPi) * light.radiance;
+        flux += visibility * attenuation * ndotl * (PAYLOAD_ALBEDO(rec) / kPhotonCellPi) * lightRadiance(light);
     }
     return clamp(flux, vec3(0.0), vec3(photonCellParams.misc0.y));
 }

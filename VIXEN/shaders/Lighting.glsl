@@ -6,12 +6,8 @@
 //   - (color, normal, rayDir[, roughness]): hardcoded single directional
 //     light, kept for VoxelRayMarch.comp / VoxelRayMarch_Compressed.comp
 //     (legacy consumers that never wired LightingConfig).
-//   - (color, normal, rayDir, roughness, LightingConfig): data-driven, reads
-//     the light list from a LightingConfig record (Generated/LightingConfig.glsl).
-//     BodyInstanceRayMarch.comp uses this overload as of Sampled Lighting
-//     Inc0 M3. Default LightingConfig content (see LightingConfigNode)
-//     reproduces the hardcoded overload's exact light byte-for-byte, so the
-//     data path is a zero-visual-delta plumbing change.
+// The data-driven render-system face owns the generated light loop. This file
+// retains the fixed-light overload for legacy voxel paths without that face.
 // ============================================================================
 
 #ifndef LIGHTING_GLSL
@@ -48,23 +44,6 @@ vec3 computeLighting(vec3 color, vec3 normal, vec3 rayDir, float roughness) {
 // Passes the default roughness (0.5) to the full function so look is unchanged.
 vec3 computeLighting(vec3 color, vec3 normal, vec3 rayDir) {
     return computeLighting(color, normal, rayDir, 0.5);
-}
-
-// Data-driven overload: shades against every light in the shared config.
-// worldPos is needed to evaluate point-light direction and range falloff.
-vec3 computeLighting(vec3 color, vec3 normal, vec3 rayDir, float roughness,
-                     LightingConfig lighting, vec3 worldPos) {
-    vec3 viewDir = normalize(-rayDir);
-
-    vec3 Lo = lighting.ambientIntensity * color;
-    for (uint i = 0u; i < lighting.lightCount; ++i) {
-        Light light = lighting.lights[i];
-        float distanceToLight;
-        vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
-        Lo += evalBRDF(color, roughness, normal, viewDir, lightDir) * light.radiance *
-              lightRangeAttenuation(light, distanceToLight);
-    }
-    return Lo;
 }
 
 // Alternative shading with configurable light direction

@@ -57,23 +57,13 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 #include "SceneBindings.glsl"   // Sampled Lighting Inc3 M1: scene SSBOs + traversal (KI-018)
 
 // ============================================================================
-// LIGHTING CONFIG (binding 16) — still declared: TraceWorldShadow needs the
-// scene bound, and shadowConfig below gates this pass's OWN visibility ray
-// (cast against the reservoir's chosen sample, see the RIS section).
+// HIT RECORD BUFFER — this pass READS ONLY
 // ============================================================================
-#include "Generated/LightingConfig.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
-layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigSSBO {
-    LightingConfig lightingConfig;
-};
-
-// ============================================================================
-// HIT RECORD BUFFER (binding 17) — this pass READS ONLY
-// ============================================================================
-#include "HitRecord.glsl"
-
-layout(std430, binding = VXB_HitRecordBuffer) readonly buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+layout(std430, binding = VXB_FrameHitPayloadBuffer) readonly buffer FrameHitPayloadBuffer {
+    FrameHitPayload hitRecords[];
 };
 
 // ============================================================================
@@ -209,7 +199,7 @@ ReservoirRecord reservoirBuildFromLightTree(vec3 shadingPos, inout uint rngState
 // MAIN
 // ============================================================================
 // RIS initial candidates + TEMPORAL reservoir reuse ONLY (Sampled Lighting Inc3 M5 split).
-// Reads HitRecord back (written by the march this same frame), builds a fresh reservoir
+// Reads FrameHitPayload back (written by the march this same frame), builds a fresh reservoir
 // from the light-tree cut, folds in the reprojected previous-frame reservoir if valid,
 // and publishes the result into whichever ping-pong buffer is CURRENT this frame. Writes
 // NO image — a pure buffer producer, consumed by SpatialReuseShade.comp's own dispatch.
@@ -226,13 +216,13 @@ void main() {
     vec3 rayDir = getRayDir(uv);
 
     // -----------------------------------------------------------------------
-    // Read back the HitRecord the march wrote this frame.
+    // Read back the FrameHitPayload the march wrote this frame.
     // -----------------------------------------------------------------------
     uint hitRecordIdx = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
-    HitRecord recReadback = hitRecords[hitRecordIdx];
+    FrameHitPayload recReadback = hitRecords[hitRecordIdx];
 
-    bool anyHitRT     = (recReadback.flags & HITRECORD_FLAG_HIT) != 0u;
-    vec3 bestWorldPos = recReadback.worldPos;
+    bool anyHitRT     = (PAYLOAD_FLAGS(recReadback) & HITRECORD_FLAG_HIT) != 0u;
+    vec3 bestWorldPos = PAYLOAD_POSITION(recReadback);
 
     if (!anyHitRT) return;  // nothing to build a reservoir for; SpatialReuseShade.comp's
                              // own reservoir-validity check (current.y==0xFFFFFFFF) skips it

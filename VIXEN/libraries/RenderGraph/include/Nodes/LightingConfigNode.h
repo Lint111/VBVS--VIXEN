@@ -14,6 +14,25 @@
 
 namespace Vixen::RenderGraph {
 
+// The packed upload is a composition of generated schema rows. The renderer
+// and its legacy passes share it as one descriptor while their migrations
+// converge on the same generated Light and CelProfile facets.
+struct LightingConfigSupportRows {
+    yeroket::render::CelProfile cel{};
+    std::uint8_t celToLightsPadding[8]{};
+    yeroket::render::Light lights[4]{};
+    yeroket::render::Uv uv{};
+};
+struct LightingConfigUpload {
+    Vixen::Gpu::LightingConfig lightingConfig{};
+    LightingConfigSupportRows support{};
+};
+static_assert(offsetof(LightingConfigUpload, support) == sizeof(Vixen::Gpu::LightingConfig));
+static_assert(offsetof(LightingConfigUpload, support) + offsetof(LightingConfigSupportRows, lights) ==
+              sizeof(Vixen::Gpu::LightingConfig) + 48u);
+static_assert(sizeof(LightingConfigSupportRows) == 48u + sizeof(yeroket::render::Light) * 4u +
+              sizeof(yeroket::render::Uv));
+
 /**
  * @brief Node type for LightingConfigNode.
  */
@@ -51,21 +70,19 @@ public:
     LookResolver& Look() { return look_; }
     const LookResolver& Look() const { return look_; }
 
-    // R877 L3 support rows are appended to the legacy lighting upload while
-    // the older exposure/sky consumers are migrated.  Generated render
-    // systems bind these rows by offset; they never read LightingConfig's
-    // hand-authored light/cel members.
+    // Generated render support rows share the exposure/sky upload. The GPU
+    // structs are schema-derived; this node packs the emitted rows by offset.
     static constexpr VkDeviceSize RenderSystemProviderOffset() noexcept {
-        return sizeof(Vixen::Gpu::LightingConfig);
+        return offsetof(LightingConfigUpload, support);
     }
     static constexpr VkDeviceSize RenderSystemProviderLightsOffset() noexcept {
-        return RenderSystemProviderOffset() + 48u; // CelProfile plus std430 row padding.
+        return RenderSystemProviderOffset() + offsetof(LightingConfigSupportRows, lights);
     }
     static constexpr VkDeviceSize RenderSystemProviderUvOffset() noexcept {
-        return RenderSystemProviderLightsOffset() + sizeof(yeroket::render::Light) * 4u;
+        return RenderSystemProviderOffset() + offsetof(LightingConfigSupportRows, uv);
     }
     static constexpr VkDeviceSize RenderSystemProviderSize() noexcept {
-        return 48u + sizeof(yeroket::render::Light) * 4u + sizeof(yeroket::render::Uv);
+        return sizeof(LightingConfigSupportRows);
     }
     VkBuffer GetRenderSystemProviderBuffer(uint32_t frameIndex) const {
         return perFrame_.GetUniformBuffer(frameIndex % kRingSize);

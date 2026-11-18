@@ -1,6 +1,6 @@
 // PhotonDeposit.comp — C1 march-side writer.
-// Runs after ShadowVisibilityWave so HitRecord visibility bits are final.
-// No traversal, scene lookup, HitRecord extension, or simulation side effect.
+// Runs after ShadowVisibilityWave so FrameHitPayload visibility bits are final.
+// No traversal, scene lookup, FrameHitPayload extension, or simulation side effect.
 
 #version 460
 
@@ -12,14 +12,14 @@ void main() {
     uint recordIndex = gl_GlobalInvocationID.x;
     if (recordIndex >= hitRecords.length()) return;
 
-    HitRecord rec = hitRecords[recordIndex];
-    if ((rec.flags & HITRECORD_FLAG_HIT) == 0u ||
-        (rec.flags & HITRECORD_FLAG_FAR_FIELD) != 0u) return;
+    FrameHitPayload rec = hitRecords[recordIndex];
+    if ((PAYLOAD_FLAGS(rec) & HITRECORD_FLAG_HIT) == 0u ||
+        (PAYLOAD_FLAGS(rec) & HITRECORD_FLAG_FAR_FIELD) != 0u) return;
 
-    float footprint = rec.hitT * photonCellParams.primaryCoef + photonCellParams.primaryBias;
+    float footprint = PayloadHitDistance(rec) * photonCellParams.primaryCoef + photonCellParams.primaryBias;
     uint level = PhotonCellSelectLevel(footprint, photonCellParams.cellSize0);
     float cellSize = PhotonCellSize(level, photonCellParams.cellSize0);
-    ivec3 cell = PhotonCellCoord(rec.worldPos, cellSize);
+    ivec3 cell = PhotonCellCoord(PAYLOAD_POSITION(rec), cellSize);
     uint slot = PhotonCellClaim(cell, level, PhotonCellGeneration());
     if (slot == ~0u) return;
 

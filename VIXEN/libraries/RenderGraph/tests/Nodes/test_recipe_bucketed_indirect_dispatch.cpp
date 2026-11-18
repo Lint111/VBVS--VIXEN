@@ -58,6 +58,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -69,6 +70,17 @@
 #ifndef SDF_CORE_KERNELS_GLSL_PATH
 #error "SDF_CORE_KERNELS_GLSL_PATH must be defined by CMake"
 #endif
+
+static std::string ReadGeneratedFrameHitPayloadGlsl() {
+    const std::filesystem::path repoRoot = std::filesystem::path(SDF_CORE_KERNELS_GLSL_PATH)
+        .parent_path().parent_path().parent_path().parent_path().parent_path();
+    std::ifstream types(repoRoot / "shaders" / "Generated" / "RenderSystemTypes.glsl");
+    std::ifstream access(repoRoot / "shaders" / "FrameHitPayloadAccess.glsl");
+    if (!types || !access) return {};
+    std::ostringstream combined;
+    combined << types.rdbuf() << '\n' << access.rdbuf();
+    return combined.str();
+}
 
 using Vixen::Vulkan::Resources::VulkanDevice;
 
@@ -701,9 +713,12 @@ TEST_F(RecipeBucketedIndirectDispatchTest, SpecializedPipelineMatchesTier0Sphere
     ASSERT_TRUE(coreFile.good()) << "Cannot open vendored GLSL: " << SDF_CORE_KERNELS_GLSL_PATH;
     std::ostringstream coreSs; coreSs << coreFile.rdbuf();
     const std::string sdfCoreGlsl = coreSs.str();
+    const std::string frameHitPayloadGlsl = ReadGeneratedFrameHitPayloadGlsl();
+    ASSERT_FALSE(frameHitPayloadGlsl.empty()) << "Cannot read generated FrameHitPayload GLSL";
 
     const std::string specializedSrc =
-        Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(entry, kHotRecipeId, sdfCoreGlsl);
+        Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(
+            entry, kHotRecipeId, sdfCoreGlsl, frameHitPayloadGlsl);
 
     ShaderManagement::ShaderCompiler compiler;
     ShaderManagement::CompilationOptions opts;

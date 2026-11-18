@@ -458,25 +458,10 @@ protected:
         }
     }
 
-    // Sampled Lighting Inc0 M3: the same directional-light default LightingConfigNode uploads
-    // in the real graph (MakeDefaultLightingConfig — direction normalize(1,1,-1), white
-    // radiance, ambientIntensity 0.3) — this harness bypasses LightingConfigNode entirely, so
-    // it must write this itself or the shaded output is pure black (lightCount=0).
+    // This harness leaves the remaining exposure/sky config zeroed. BodyInstanceRayMarch no
+    // longer consumes lighting from this record; its generated Light rows are bound elsewhere.
     static Vixen::Gpu::LightingConfig MakeTestDefaultLightingConfig() {
-        Vixen::Gpu::LightingConfig cfg{};
-        cfg.lightCount       = 1u;
-        cfg.ambientIntensity = 0.3f;
-        const float dx = 1.0f, dy = 1.0f, dz = -1.0f;
-        const float invLen = 1.0f / std::sqrt(dx*dx + dy*dy + dz*dz);
-        cfg.lights[0].direction_or_positionX = dx * invLen;
-        cfg.lights[0].direction_or_positionY = dy * invLen;
-        cfg.lights[0].direction_or_positionZ = dz * invLen;
-        cfg.lights[0].kind      = 0u;
-        cfg.lights[0].radianceX = 1.0f;
-        cfg.lights[0].radianceY = 1.0f;
-        cfg.lights[0].radianceZ = 1.0f;
-        cfg.lights[0].range     = 0.0f;
-        return cfg;
+        return {};
     }
 
     void UploadBufferContent(VkDeviceMemory mem, const void* data, size_t size) {

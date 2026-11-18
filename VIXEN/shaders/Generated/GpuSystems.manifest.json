@@ -287,12 +287,23 @@
       },
       "arguments": [
         {
+          "name": "frameTargets",
+          "kind": "frame_targets",
+          "member": "*",
+          "form": "storage",
+          "access": "in",
+          "binding": 2,
+          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
+          "singleton": true,
+          "accessKind": "ComputeStorageRead"
+        },
+        {
           "name": "meter",
           "kind": "Vixen.Codegen.Gpu.ExposureMeterState",
           "member": "*",
           "form": "storage",
           "access": "in",
-          "binding": 2,
+          "binding": 3,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
           "singleton": false,
           "accessKind": "ComputeStorageRead"
@@ -303,7 +314,7 @@
           "member": "*",
           "form": "storage",
           "access": "in",
-          "binding": 3,
+          "binding": 4,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
           "singleton": false,
           "accessKind": "ComputeStorageRead"

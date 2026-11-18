@@ -10,7 +10,7 @@ using VulkanDevice = Vixen::Vulkan::Resources::VulkanDevice;
 // Compile-time slot counts (declared early for reuse)
 namespace LightingConfigNodeCounts {
     static constexpr size_t INPUTS  = 2;  // VULKAN_DEVICE_IN, CURRENT_FRAME_INDEX
-    static constexpr size_t OUTPUTS = 1;  // LIGHTING_CONFIG_BUFFER
+    static constexpr size_t OUTPUTS = 2;  // LIGHTING_CONFIG_BUFFER, PRESENTATION_MODE
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
 
@@ -31,8 +31,9 @@ namespace LightingConfigNodeCounts {
  *   - VULKAN_DEVICE_IN     (VulkanDevice*) - Device for allocation (Dependency)
  *   - CURRENT_FRAME_INDEX  (uint32_t)      - Ring index from FrameSyncNode, read
  *                                            every frame (Execute role)
- * Outputs: 1
- *   - LIGHTING_CONFIG_BUFFER (VkBuffer) - The current frame's ring buffer (emitted per-frame)
+ * Outputs: 2
+ *   - LIGHTING_CONFIG_BUFFER (VkBuffer) - The current frame's config/support ring buffer
+ *   - PRESENTATION_MODE (uint32_t) - The resolved FrameTargets.PresentationMode scalar
  */
 CONSTEXPR_NODE_CONFIG(LightingConfigNodeConfig,
                       LightingConfigNodeCounts::INPUTS,
@@ -43,7 +44,8 @@ CONSTEXPR_NODE_CONFIG(LightingConfigNodeConfig,
     // saturation, cel thresholds, sky, lights) are not parameters: they resolve through LightingConfigNode::Look().
     // The lighting profile carries a generated render-system catalogue index;
     // cel is the profile default and Lambert+GGX remains selectable by index.
-    static constexpr const char* PARAM_DEFAULT_RENDER_SYSTEM = "defaultRenderSystem";
+    // Same wire name as Undertow.Content.Gaia.LightingProfile.default_render_job.
+    static constexpr const char* PARAM_DEFAULT_RENDER_JOB = "default_render_job";
     static constexpr const char* PARAM_CEL_BAND_COUNT = "celBandCount";
     static constexpr const char* PARAM_CEL_LIT_HUE_SHIFT_DEGREES = "celLitHueShiftDegrees";
     static constexpr const char* PARAM_CEL_SHADOW_HUE_SHIFT_DEGREES = "celShadowHueShiftDegrees";
@@ -136,6 +138,9 @@ CONSTEXPR_NODE_CONFIG(LightingConfigNodeConfig,
     OUTPUT_SLOT(LIGHTING_CONFIG_BUFFER, VkBuffer, 0,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
+    OUTPUT_SLOT(PRESENTATION_MODE, uint32_t, 1,
+        SlotNullability::Required,
+        SlotMutability::WriteOnly);
 
     // ----- Constructor: runtime descriptor initialization -----
     LightingConfigNodeConfig() {
@@ -156,6 +161,11 @@ CONSTEXPR_NODE_CONFIG(LightingConfigNodeConfig,
                                                  VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
         INIT_OUTPUT_DESC(LIGHTING_CONFIG_BUFFER, "lighting_config_buffer",
             ResourceLifetime::Transient, lightingConfigBufDesc);
+
+        // FrameTargets.PresentationMode is a schema scalar. It follows the same
+        // per-frame look resolution as the exposure upload, with no GPU buffer.
+        INIT_OUTPUT_DESC(PRESENTATION_MODE, "presentation_mode",
+            ResourceLifetime::Transient, BufferDescription{});
     }
 
     // ----- Compile-time validation -----
@@ -173,6 +183,11 @@ CONSTEXPR_NODE_CONFIG(LightingConfigNodeConfig,
     static_assert(!LIGHTING_CONFIG_BUFFER_Slot::nullable, "LIGHTING_CONFIG_BUFFER must not be nullable");
     static_assert(std::is_same_v<LIGHTING_CONFIG_BUFFER_Slot::Type, VkBuffer>,
                   "LIGHTING_CONFIG_BUFFER must be VkBuffer");
+
+    static_assert(PRESENTATION_MODE_Slot::index == 1, "PRESENTATION_MODE must be at index 1");
+    static_assert(!PRESENTATION_MODE_Slot::nullable, "PRESENTATION_MODE must not be nullable");
+    static_assert(std::is_same_v<PRESENTATION_MODE_Slot::Type, uint32_t>,
+                  "PRESENTATION_MODE must be uint32_t");
 
     VALIDATE_NODE_CONFIG(LightingConfigNodeConfig, LightingConfigNodeCounts);
 };

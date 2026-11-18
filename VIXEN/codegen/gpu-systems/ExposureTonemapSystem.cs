@@ -31,6 +31,7 @@ public static class ExposureTonemapSystem
     public static void Run(
         in Texture2D<Rgba16f> resolvedRadiance,
         ref Texture2D<Rgba8> outputImage,
+        in FrameTargets[] frameTargets,
         in ExposureMeterState[] meter,
         in LightingConfig[] LightingConfigSSBO,
         int i)
@@ -77,7 +78,7 @@ public static class ExposureTonemapSystem
         pixelSeed ^= pixelSeed >> 16;
         // Eight half-LSB spans give the low-gradient sky enough code values to avoid
         // visible plateaus while the zero-mean hash keeps the average luma unchanged.
-        float ditherStep = math.select(0.0f, 8.0f / 255.0f, LightingConfigSSBO[0].presentationMode == 1u);
+        float ditherStep = math.select(0.0f, 8.0f / 255.0f, frameTargets[0].presentationMode == 1u);
         red += ((float)(pixelSeed & 0xffu) / 255.0f - 0.5f) * ditherStep;
         green += ((float)((pixelSeed >> 8) & 0xffu) / 255.0f - 0.5f) * ditherStep;
         blue += ((float)((pixelSeed >> 16) & 0xffu) / 255.0f - 0.5f) * ditherStep;

@@ -678,9 +678,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (forcedRenderSystemFlag != nullptr) {
         if (auto* lighting = static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))) {
             const uint32_t forcedIndex = static_cast<uint32_t>(forcedRenderSystem);
-            lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM, forcedIndex);
+            lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB, forcedIndex);
             mainLogger->Info("[capture-test] " + std::string(forcedRenderSystemFlag)
-                + " defaultRenderSystem index=" + std::to_string(forcedIndex));
+                + " default_render_job index=" + std::to_string(forcedIndex));
         } else {
             mainLogger->Warning("[capture-test] lighting_config node instance unavailable for render-system override");
         }
@@ -692,8 +692,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // header for the separate-vs-extend decision).
     NodeHandle shadowConfigNode = renderGraph->AddNode<ShadowConfigNodeType>("shadow_config");
 
-    // Sampled Lighting Inc1 M3: HitRecord SSBO (binding 17) — one generated FrameHitPayload
-    // (96 B, see shaders/HitRecord.glsl) — per pixel of the offscreen render target. Reuses
+    // Sampled Lighting Inc1 M3: generated FrameHitPayload SSBO (binding 17), 96 B per pixel
+    // of the offscreen render target. Reuses
     // StorageBufferNode (auto-sync P4 M4) rather than a bespoke node: this milestone's whole
     // scope is proving the pack/write/read/unpack round-trips losslessly THROUGH a real SSBO
     // inside BodyInstanceRayMarch.comp's own dispatch (no separate pass yet — that is Task 4's
@@ -1687,8 +1687,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                          " RG16F (default 8x8x8 probe grid)");
     }
 
-    // Sampled Lighting Inc1 M3: HitRecord SSBO sized to the generated FrameHitPayload (96 B, see
-    // shaders/HitRecord.glsl) bytes per pixel of the offscreen render target it is wired to
+    // Sampled Lighting Inc1 M3: generated FrameHitPayload SSBO sized to 96 bytes per pixel of
+    // the offscreen render target it is wired to
     // below (SWAPCHAIN_INFO <- renderTargetNode's RENDER_TARGET), so it always matches
     // outputImage's own extent (including under render-scale).
     auto* hitRecordBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitRecordBufferNode));
@@ -5309,6 +5309,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const SchemaIdentity sceneRadiance{"frame_targets", "SceneRadianceHistoryOutput"};
     const SchemaIdentity resolvedRadiance{"frame_targets", "ResolvedRadiance"};
     const SchemaIdentity outputImage{"frame_targets", "OutputImage"};
+    const SchemaIdentity presentationMode{"frame_targets", "PresentationMode"};
     const SchemaIdentity exposureMeter{"Vixen.Codegen.Gpu.ExposureMeterState", "*"};
     SchemaResourceRegistry frameResources;
     // The exposure meter reads the resolved radiance: the scene radiance itself with `none`, the
@@ -5350,6 +5351,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
         frameResources.ProvideProducer(exposureMeter, exposureReduceNode, taaSelected);
         frameResources.Provide({"Vixen.Gpu.LightingConfig", "*"}, lightingConfigNode,
                                LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER, kSceneRoles);
+        frameResources.Provide(presentationMode, lightingConfigNode,
+                               LightingConfigNodeConfig::PRESENTATION_MODE, SlotRole::Execute);
     }
     generatedSystems_.Allocate(renderGraph, batch, lightingCommon, frameResources);
     if (!exposureReference && taaSelected) {

@@ -155,6 +155,15 @@ public:
         std::memcpy(bytes.data(), mapped, bytes.size());
         return true;
     }
+
+    static bool ReadSupportRows(const LightingConfigNode& node, uint32_t frameIndex,
+                                LightingConfigSupportRows& rows) {
+        if (frameIndex >= node.perFrame_.GetFrameCount()) return false;
+        const auto* mapped = static_cast<const std::byte*>(node.perFrame_.GetUniformBufferMapped(frameIndex));
+        if (!mapped) return false;
+        std::memcpy(&rows, mapped + LightingConfigNode::RenderSystemProviderOffset(), sizeof(rows));
+        return true;
+    }
 };
 
 } // namespace Vixen::RenderGraph
@@ -2613,7 +2622,7 @@ private:
         std::ofstream scene(stem.string() + ".scene.json");
         const auto recipes = Vixen::App::Lookdev::BuildMaterialRecipes(scenario.lighting);
         scene << std::setprecision(9) << "{\"lightCapacity\":"
-              << std::size(Vixen::Gpu::LightingConfig{}.lights)
+              << std::size(Vixen::RenderGraph::LightingConfigSupportRows{}.lights)
               << ",\"exposureOffset\":" << offsetof(Vixen::Gpu::LightingConfig, exposureCompensationEV)
               << ",\"instances\":[";
         const auto* bodyScene = dynamic_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
@@ -2677,13 +2686,50 @@ private:
             captureError_ = "pixel replay needs the device, the body scene and the HitRecord snapshot";
             return false;
         }
-        struct Record {
-            glm::vec3 albedo; float roughness;
-            glm::vec3 worldNormal; float hitT;
-            glm::vec3 worldPos; std::uint32_t flags;
-            std::uint32_t pad0[3]; float primaryFootprint;
+        using Record = yeroket::render::FrameHitPayload;
+        auto wordAt = [](const Record& record, std::size_t offset) {
+            std::uint32_t word = 0;
+            std::memcpy(&word, record._pad0 + offset, sizeof(word));
+            return word;
         };
-        static_assert(sizeof(Record) == 64, "HitRecord.glsl stride");
+        auto flagsOf = [&](const Record& record) { return wordAt(record, 0); };
+        auto instanceIndexOf = [&](const Record& record) { return wordAt(record, 4); };
+        auto hitDistanceOf = [&](const Record& record) {
+            const std::uint32_t bits = wordAt(record, 8);
+            return std::bit_cast<float>(bits);
+        };
+        auto setWordAt = [](Record& record, std::size_t offset, std::uint32_t word) {
+            std::memcpy(record._pad0 + offset, &word, sizeof(word));
+        };
+        auto setHitDistance = [&](Record& record, float distance) {
+            setWordAt(record, 8, std::bit_cast<std::uint32_t>(distance));
+        };
+        auto setFootprint = [](Record& record, float footprint) {
+            const std::uint32_t bits = std::bit_cast<std::uint32_t>(footprint);
+            std::memcpy(record.normal._pad0, &bits, sizeof(bits));
+        };
+        auto setPosition = [](Record& record, const glm::vec3& position) {
+            record.position.value = {position.x, position.y, position.z};
+        };
+        auto setNormal = [](Record& record, const glm::vec3& normal) {
+            record.normal.value = {normal.x, normal.y, normal.z};
+        };
+        auto shadowMaskOf = [](const Record& record) {
+            std::uint32_t mask = 0;
+            std::memcpy(&mask, record._pad2, sizeof(mask));
+            return mask;
+        };
+        auto footprintOf = [](const Record& record) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, record.normal._pad0, sizeof(bits));
+            return std::bit_cast<float>(bits);
+        };
+        auto positionOf = [](const Record& record) {
+            return glm::vec3(record.position.value[0], record.position.value[1], record.position.value[2]);
+        };
+        auto normalOf = [](const Record& record) {
+            return glm::vec3(record.normal.value[0], record.normal.value[1], record.normal.value[2]);
+        };
         std::vector<Record> records(static_cast<std::size_t>(snapshotSize_ / sizeof(Record)));
         void* mapped = nullptr;
         if (vkMapMemory(device->device, snapshotMemory_, 0, snapshotSize_, 0, &mapped) != VK_SUCCESS) {
@@ -2695,16 +2741,27 @@ private:
 
         // The lights are static over a capture; a short capture has not written every ring slot,
         // so take a slot that holds them.
-        Vixen::Gpu::LightingConfig lighting{};
+        Vixen::RenderGraph::LightingConfigSupportRows lighting{};
+        std::uint32_t activeLightCount = 0;
+        std::uint32_t firstActiveLight = static_cast<std::uint32_t>(std::size(lighting.lights));
         for (uint32_t slot = 0; slot < Vixen::RenderGraph::LightingConfigNodeTestAccess::FrameCount(*lighting_); ++slot) {
-            std::array<std::byte, sizeof(Vixen::Gpu::LightingConfig)> lightingBytes{};
-            Vixen::Gpu::LightingConfig candidate{};
-            if (!Vixen::RenderGraph::LightingConfigNodeTestAccess::ReadMappedBytes(*lighting_, slot, lightingBytes)) continue;
-            std::memcpy(&candidate, lightingBytes.data(), sizeof(candidate));
-            if (candidate.lightCount > lighting.lightCount && candidate.lightCount <= 4U) lighting = candidate;
+            Vixen::RenderGraph::LightingConfigSupportRows candidate{};
+            if (!Vixen::RenderGraph::LightingConfigNodeTestAccess::ReadSupportRows(*lighting_, slot, candidate)) continue;
+            std::uint32_t candidateCount = 0;
+            std::uint32_t candidateFirst = static_cast<std::uint32_t>(std::size(candidate.lights));
+            for (std::uint32_t i = 0; i < std::size(candidate.lights); ++i) {
+                if (candidate.lights[i].kind == 2U || candidate.lights[i].intensity <= 0.0f) continue;
+                if (candidateFirst == std::size(candidate.lights)) candidateFirst = i;
+                ++candidateCount;
+            }
+            if (candidateCount > activeLightCount) {
+                lighting = candidate;
+                activeLightCount = candidateCount;
+                firstActiveLight = candidateFirst;
+            }
         }
-        if (lighting.lightCount == 0U) {
-            captureError_ = "no LightingConfig ring slot holds a light for the pixel replay";
+        if (activeLightCount == 0U) {
+            captureError_ = "no generated Light rows are active for the pixel replay";
             return false;
         }
 
@@ -2802,23 +2859,26 @@ private:
             bool occluded = false;
         };
         // ShadowVisibilityWave's analytic phase for one light, from the pixel's own HitRecord.
-        auto replayShadow = [&](const Body& body, const Record& record, const Vixen::Gpu::Light& light) {
+        auto replayShadow = [&](const Body& body, const Record& record, const yeroket::render::Light& light) {
             ShadowRay ray;
-            const glm::vec3 lightVector(light.direction_or_positionX, light.direction_or_positionY,
-                                        light.direction_or_positionZ);
+            const glm::vec3 lightVector = light.kind == 1U
+                ? glm::vec3(static_cast<float>(light.local.Tx), static_cast<float>(light.local.Ty),
+                            static_cast<float>(light.local.Tz))
+                : glm::vec3(static_cast<float>(light.local.M02), static_cast<float>(light.local.M12),
+                            static_cast<float>(light.local.M22));
             float distanceToLight = 0.0f;
             if (light.kind == 1U) {
-                const glm::vec3 toLight = lightVector - record.worldPos;
+                const glm::vec3 toLight = lightVector - positionOf(record);
                 distanceToLight = glm::length(toLight);
                 ray.direction = distanceToLight > 1e-6f ? toLight / distanceToLight : glm::vec3(0.0f);
             } else {
                 ray.direction = glm::normalize(lightVector);
             }
-            ray.nDotL = std::max(glm::dot(record.worldNormal, ray.direction), 0.0f);
+            ray.nDotL = std::max(glm::dot(normalOf(record), ray.direction), 0.0f);
             if (ray.nDotL <= 0.0f) return ray;
             ray.traced = true;
-            ray.bias = std::max(kBiasEpsilon, 4.0f * 0.25f * std::max(record.primaryFootprint, 0.0f));
-            const glm::vec3 origin = record.worldPos + record.worldNormal * ray.bias;
+            ray.bias = std::max(kBiasEpsilon, 4.0f * 0.25f * std::max(footprintOf(record), 0.0f));
+            const glm::vec3 origin = positionOf(record) + normalOf(record) * ray.bias;
             float tmax = kMaxShadowDistance;
             if (light.kind == 1U) tmax = std::min(tmax, distanceToLight);
             RecipeMarchReplayInput in = marchInput(body);
@@ -2852,11 +2912,17 @@ private:
         out << "image " << width << "x" << height << " camera pos=(" << camera.cameraPos.x << ',' << camera.cameraPos.y
             << ',' << camera.cameraPos.z << ") dir=(" << camera.cameraDir.x << ',' << camera.cameraDir.y << ','
             << camera.cameraDir.z << ") fov=" << camera.fov << " primaryCone=" << primaryCone
-            << " secondaryCone=" << secondaryCone << " bias=" << kBiasEpsilon << " lights=" << lighting.lightCount << '\n';
-        for (std::uint32_t i = 0; i < lighting.lightCount && i < 4U; ++i) {
+            << " secondaryCone=" << secondaryCone << " bias=" << kBiasEpsilon << " lights=" << activeLightCount << '\n';
+        for (std::uint32_t i = 0; i < std::size(lighting.lights); ++i) {
             const auto& light = lighting.lights[i];
-            out << "light " << i << " kind=" << light.kind << " dir_or_pos=(" << light.direction_or_positionX << ','
-                << light.direction_or_positionY << ',' << light.direction_or_positionZ << ")\n";
+            if (light.kind == 2U || light.intensity <= 0.0f) continue;
+            const glm::vec3 lightVector = light.kind == 1U
+                ? glm::vec3(static_cast<float>(light.local.Tx), static_cast<float>(light.local.Ty),
+                            static_cast<float>(light.local.Tz))
+                : glm::vec3(static_cast<float>(light.local.M02), static_cast<float>(light.local.M12),
+                            static_cast<float>(light.local.M22));
+            out << "light " << i << " kind=" << light.kind << " dir_or_pos=(" << lightVector.x << ','
+                << lightVector.y << ',' << lightVector.z << ")\n";
         }
 
         const char* cursor = std::getenv("VIXEN_LOOKDEV_REPLAY_PIXELS");
@@ -2873,18 +2939,22 @@ private:
                 continue;
             }
             const Record& record = records[static_cast<std::size_t>(py) * width + px];
-            out << "\n=== pixel (" << px << ',' << py << ") flags=0x" << std::hex << record.flags << " word2=0x"
-                << record.pad0[2] << std::dec << " instance=" << record.pad0[0] << " hitT=" << record.hitT
-                << " footprint=" << record.primaryFootprint << "\n  gpu worldPos=(" << record.worldPos.x << ','
-                << record.worldPos.y << ',' << record.worldPos.z << ") normal=(" << record.worldNormal.x << ','
-                << record.worldNormal.y << ',' << record.worldNormal.z << ")\n";
+            const glm::vec3 worldPosition = positionOf(record);
+            const glm::vec3 worldNormal = normalOf(record);
+            const std::uint32_t flags = flagsOf(record);
+            const std::uint32_t instanceIndex = instanceIndexOf(record);
+            out << "\n=== pixel (" << px << ',' << py << ") flags=0x" << std::hex << flags << " word2=0x"
+                << wordAt(record, 8) << std::dec << " instance=" << instanceIndex << " hitT=" << hitDistanceOf(record)
+                << " footprint=" << footprintOf(record) << "\n  gpu worldPos=(" << worldPosition.x << ','
+                << worldPosition.y << ',' << worldPosition.z << ") normal=(" << worldNormal.x << ','
+                << worldNormal.y << ',' << worldNormal.z << ")\n";
             Body body;
-            if ((record.flags & 1U) == 0U || !bodyOf(record.pad0[0], body)) {
+            if ((flags & 1U) == 0U || !bodyOf(instanceIndex, body)) {
                 out << "  not a registry recipe hit on an axis-aligned uniform instance: no replay\n";
                 continue;
             }
             auto field = fieldOf(body);
-            const glm::vec3 hitLocal = (record.worldPos - body.translation) / body.scale;
+            const glm::vec3 hitLocal = (worldPosition - body.translation) / body.scale;
             const glm::vec3 gradientAtHit = Vixen::SVO::Recipe::MarchReplayDetail::FieldGradient(field, hitLocal);
             out << "  local hit=(" << hitLocal.x << ',' << hitLocal.y << ',' << hitLocal.z << ") field there="
                 << field(hitLocal) << " gradient there=(" << gradientAtHit.x << ',' << gradientAtHit.y << ','
@@ -2897,15 +2967,16 @@ private:
                 << primary.hitT * body.scale << " outsideT(world)=" << primary.outsideT * body.scale << " normal=("
                 << primaryNormal.x << ',' << primaryNormal.y << ',' << primaryNormal.z << ") gradient length/2h="
                 << glm::length(primary.gradient) / 2e-3f << " retreated=" << primary.gradientRetreated
-                << " normal.gpu=" << glm::dot(primaryNormal, record.worldNormal) << '\n';
+                << " normal.gpu=" << glm::dot(primaryNormal, worldNormal) << '\n';
             const std::size_t tail = primary.samples.size() > 6 ? primary.samples.size() - 6 : 0;
             for (std::size_t i = tail; i < primary.samples.size(); ++i)
                 out << "    primary sample " << i << " t(local)=" << primary.samples[i].t << " d=" << primary.samples[i].d
                     << " step=" << primary.samples[i].step << '\n';
 
-            for (std::uint32_t lightIndex = 0; lightIndex < lighting.lightCount && lightIndex < 4U; ++lightIndex) {
+            for (std::uint32_t lightIndex = 0; lightIndex < std::size(lighting.lights); ++lightIndex) {
+                if (lighting.lights[lightIndex].kind == 2U || lighting.lights[lightIndex].intensity <= 0.0f) continue;
                 const ShadowRay ray = replayShadow(body, record, lighting.lights[lightIndex]);
-                const bool gpuVisible = (record.pad0[2] >> lightIndex) & 1U;
+                const bool gpuVisible = (shadowMaskOf(record) >> lightIndex) & 1U;
                 out << "  light " << lightIndex << ": gpu " << (gpuVisible ? "visible" : "occluded") << ", NdotL=" << ray.nDotL;
                 if (!ray.traced) {
                     out << ", not traced (faces away)\n";
@@ -2957,11 +3028,12 @@ private:
                         const RecipeMarchReplay sub = replayPrimaryAt(body, fx, fy);
                         if (!sub.hit) continue;
                         Record subRecord{};
-                        subRecord.hitT = sub.hitT * body.scale;
-                        subRecord.worldPos = camera.cameraPos + cameraRay(fx, fy) * subRecord.hitT;
-                        subRecord.worldNormal = glm::normalize(sub.gradient);
-                        subRecord.primaryFootprint = subRecord.hitT * primaryCone;
-                        const ShadowRay subRay = replayShadow(body, subRecord, lighting.lights[0]);
+                        const float hitDistance = sub.hitT * body.scale;
+                        setHitDistance(subRecord, hitDistance);
+                        setPosition(subRecord, camera.cameraPos + cameraRay(fx, fy) * hitDistance);
+                        setNormal(subRecord, glm::normalize(sub.gradient));
+                        setFootprint(subRecord, hitDistance * primaryCone);
+                        const ShadowRay subRay = replayShadow(body, subRecord, lighting.lights[firstActiveLight]);
                         const float lit = subRay.traced && !subRay.occluded ? subRay.nDotL : 0.0f;
                         grey[static_cast<std::size_t>(sy) * side + sx] = static_cast<unsigned char>(40.0f + 215.0f * lit);
                     }
@@ -2985,25 +3057,27 @@ private:
                     if (x < 0 || y < 0 || x >= width || y >= height) { out << " .. "; continue; }
                     const Record& other = records[static_cast<std::size_t>(y) * width + x];
                     Body otherBody;
-                    if ((other.flags & 1U) == 0U || !bodyOf(other.pad0[0], otherBody)) { out << " .. "; continue; }
+                    const glm::vec3 otherPosition = positionOf(other);
+                    const glm::vec3 otherNormal = normalOf(other);
+                    if ((flagsOf(other) & 1U) == 0U || !bodyOf(instanceIndexOf(other), otherBody)) { out << " .. "; continue; }
                     // Surface of the capture hit: W wall (normal across z), else a +z face above (T),
                     // below (P) or at (=) the height of this pixel's hit; ? other.
-                    const float otherZ = (other.worldPos.z - otherBody.translation.z) / otherBody.scale;
-                    const float hitZ = (record.worldPos.z - body.translation.z) / body.scale;
-                    out << (std::abs(other.worldNormal.z) < 0.5f ? 'W'
-                            : other.worldNormal.z < 0.9f ? '?' : otherZ > hitZ + 0.5f ? 'T' : otherZ < hitZ - 0.5f ? 'P' : '=');
+                    const float otherZ = (otherPosition.z - otherBody.translation.z) / otherBody.scale;
+                    const float hitZ = (worldPosition.z - body.translation.z) / body.scale;
+                    out << (std::abs(otherNormal.z) < 0.5f ? 'W'
+                            : otherNormal.z < 0.9f ? '?' : otherZ > hitZ + 0.5f ? 'T' : otherZ < hitZ - 0.5f ? 'P' : '=');
                     const RecipeMarchReplay otherPrimary = replayPrimary(otherBody, x, y);
                     ++compared;
                     if (otherPrimary.hit) {
-                        const float dt = std::abs(otherPrimary.hitT * otherBody.scale - other.hitT);
-                        const float nn = glm::dot(glm::normalize(otherPrimary.gradient), other.worldNormal);
+                        const float dt = std::abs(otherPrimary.hitT * otherBody.scale - hitDistanceOf(other));
+                        const float nn = glm::dot(glm::normalize(otherPrimary.gradient), otherNormal);
                         if (dt < 1e-3f && nn > 0.999f) ++hitAgree;
                         worstT = std::max(worstT, dt);
                         worstNormal = std::min(worstNormal, nn);
                     }
-                    const ShadowRay otherRay = lighting.lightCount > 0U
-                        ? replayShadow(otherBody, other, lighting.lights[0]) : ShadowRay{};
-                    const char gpuBit = (other.pad0[2] & 1U) ? 'V' : 'O';
+                    const ShadowRay otherRay = activeLightCount > 0U
+                        ? replayShadow(otherBody, other, lighting.lights[firstActiveLight]) : ShadowRay{};
+                    const char gpuBit = (shadowMaskOf(other) & (1U << firstActiveLight)) ? 'V' : 'O';
                     if (!otherRay.traced) { out << gpuBit << "- "; continue; }
                     ++shadowCompared;
                     const char cpuBit = otherRay.occluded ? 'O' : 'V';

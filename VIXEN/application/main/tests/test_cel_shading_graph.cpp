@@ -118,7 +118,7 @@ public:
 
         if (completedFrames_ == 1u) {
             if (action_ == CaptureAction::ModeSwitch) {
-                lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM,
+                lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
                     static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX));
             } else {
                 lighting->SetParameter(LightingConfigNodeConfig::PARAM_CEL_BAND_COUNT,
@@ -137,7 +137,7 @@ public:
         if (action_ == CaptureAction::ModeSwitch) {
             if (completedFrames_ == 2u) {
                 if (!Capture("lambert-ggx")) return false;
-                lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM,
+                lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
                     static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL));
             } else if (completedFrames_ == 3u) {
                 if (!Capture("cel")) return false;

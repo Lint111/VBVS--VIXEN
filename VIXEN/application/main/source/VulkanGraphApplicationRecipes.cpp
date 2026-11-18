@@ -45,6 +45,24 @@
 #include <sstream>
 #include <typeindex>
 
+namespace {
+
+const std::string& RecipeFrameHitPayloadGlsl() {
+    static const std::string source = [] {
+        const std::filesystem::path shaderDir =
+            Vixen::RenderGraph::ResolveShaderSourceDir(VIXEN_SHADER_SOURCE_DIR);
+        std::ifstream types(shaderDir / "Generated" / "RenderSystemTypes.glsl");
+        std::ifstream access(shaderDir / "FrameHitPayloadAccess.glsl");
+        if (!types || !access) return std::string{};
+        std::ostringstream combined;
+        combined << types.rdbuf() << '\n' << access.rdbuf();
+        return combined.str();
+    }();
+    return source;
+}
+
+} // namespace
+
 void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
     if (!renderGraph) return;
     auto* targetNode = renderGraph->GetInstanceByName("compute_render_target");
@@ -287,12 +305,18 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             std::ifstream coreFile(corePath);
             std::ostringstream coreBuf;
             coreBuf << coreFile.rdbuf();
+            const std::string& frameHitPayloadGlsl = RecipeFrameHitPayloadGlsl();
+            if (frameHitPayloadGlsl.empty()) {
+                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] generated FrameHitPayload GLSL is unavailable");
+                continue;
+            }
 
             // W2c: when the bucket-shade pass owns material, the march compiles LEAN —
             // no gradient taps; the per-recipe shade kernel (queued after all march
             // passes below) computes the identical normal on the final winner.
             const std::string source = Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(
-                *entry, recipeId, coreBuf.str(), /*emitGradientNormal=*/!bucketedShadeEnabled_,
+                *entry, recipeId, coreBuf.str(), frameHitPayloadGlsl,
+                /*emitGradientNormal=*/!bucketedShadeEnabled_,
                 proceduralRecipes_.GlyphInstanceBase(recipeId));
 
             // AddStageFromSpirv is a stub in this codebase today (ShaderBundleBuilder.cpp's own
@@ -550,8 +574,14 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             std::ifstream coreFile(corePath);
             std::ostringstream coreBuf;
             coreBuf << coreFile.rdbuf();
+            const std::string& frameHitPayloadGlsl = RecipeFrameHitPayloadGlsl();
+            if (frameHitPayloadGlsl.empty()) {
+                if (mainLogger) mainLogger->Error("[BucketShade] generated FrameHitPayload GLSL is unavailable");
+                continue;
+            }
             const std::string source = Vixen::SVO::Recipe::EmitSpecializedRecipeShadeShader(
-                *entry, shadeRecipeId, coreBuf.str(), proceduralRecipes_.GlyphInstanceBase(shadeRecipeId));
+                *entry, shadeRecipeId, coreBuf.str(), frameHitPayloadGlsl,
+                proceduralRecipes_.GlyphInstanceBase(shadeRecipeId));
             ShaderManagement::CompilationOptions opts;
             opts.validateSpirv = false;
             ShaderManagement::ShaderBundleBuilder bundleBuilder;
@@ -979,7 +1009,7 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
 
     const uint32_t systemIndex = lightingNode
         ? lightingNode->GetParameterValue<uint32_t>(
-              LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM,
+              LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
               static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL))
         : static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL);
     if (systemIndex >= static_cast<uint32_t>(yeroket::render::RenderSystemId::Count)) {
@@ -1287,7 +1317,7 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
     vkUpdateDescriptorSets(device->device, 1, &currentRadianceWrite, 0, nullptr);
 
     const uint32_t systemIndex = lightingNode->GetParameterValue<uint32_t>(
-        LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM,
+        LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
         static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL));
     if (systemIndex >= static_cast<uint32_t>(yeroket::render::RenderSystemId::Count)) {
         throw std::runtime_error("[R796] lighting profile selected an unknown render-system catalogue index: " +

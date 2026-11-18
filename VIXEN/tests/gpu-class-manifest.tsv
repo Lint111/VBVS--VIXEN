@@ -1034,7 +1034,7 @@ HitAccumMirror.Toksvig_DisagreementShortensAvgDir_EndToEnd	cpu	test_hit_accumula
 HitAccumMirror.Toksvig_MonotoneInDisagreement_NeverNarrows	cpu	test_hit_accumulation_mirror	ec0b71c8ebcb	no GPU action in a passing run
 HitAccumMirror.Toksvig_PerfectAgreementNeverWidens	cpu	test_hit_accumulation_mirror	ec0b71c8ebcb	no GPU action in a passing run
 HitRecordReadbackTest.HitRecordMatchesShaderColorAndIdOutput	gpu	test_rendergraph_criticalnodes_gpurender1	e3c3d9d5eed5	first: vkCreateInstance; seen: vkCreateInstance,vkCreateDevice,vkAllocateMemory,vkQueueSubmit
-HitRecordSdiParity.ReflectedLayoutMatchesCppMirror	cpu	test_rendergraph_criticalnodes_sdiparity	72d4d3eec6f4	no GPU action in a passing run
+HitRecordSdiParity.ReflectedLayoutMatchesGeneratedPayload	cpu	test_rendergraph_criticalnodes_sdiparity	72d4d3eec6f4	no GPU action in a passing run
 HlslIngestion.GeneratedKernelsCompileToSpirv	cpu	test_hlsl_ingestion	6c8d62e33af7	no GPU action in a passing run
 HostBudgetManagerTest.ConcurrentStackAllocations	cpu	test_resource_management	c1c5d8750d75	no GPU action in a passing run
 HostBudgetManagerTest.FrameReset	cpu	test_resource_management	c1c5d8750d75	no GPU action in a passing run

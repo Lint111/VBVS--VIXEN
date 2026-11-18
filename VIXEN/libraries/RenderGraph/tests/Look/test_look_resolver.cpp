@@ -158,16 +158,15 @@ TEST(LookResolver, DiscreteChannelsNeverBlend) {
     resolver.Set(handle, Contribute(LookLayer::Volume, volume, 0.6f));
     EXPECT_EQ(resolver.Resolve().skyMode, 1u);
 
-    LookLightSet lights;
-    lights.lightCount = 1;
-    lights.ambientIntensity = 0.04f;
+    LookLightSet lights = LookLightSet::From({}, 0.04f);
     PartialLook lit;
     lit.lights = lights;
     resolver.Add(Contribute(LookLayer::Flow, lit, 0.3f));
     EXPECT_FALSE(resolver.Resolve().lights.has_value());
     resolver.Add(Contribute(LookLayer::Flow, lit, 1.0f));
     ASSERT_TRUE(resolver.Resolve().lights.has_value());
-    EXPECT_EQ(resolver.Resolve().lights->ambientIntensity, 0.04f);
+    EXPECT_EQ(resolver.Resolve().lights->lights[0].kind, 2u);
+    EXPECT_FLOAT_EQ(resolver.Resolve().lights->lights[0].intensity, 0.04f);
 }
 
 TEST(LookResolver, FixedExposureSetsOnlyTheWindowAndSnapsWhenTheWindowIsClosed) {
@@ -224,10 +223,11 @@ TEST(LookResolver, SlotsReplaceInPlaceAndKeepTheirLayer) {
 }
 
 TEST(LookResolver, LightSetClipsToCapacityAndDefaultsMissingScales) {
-    std::vector<Vixen::Gpu::Light> lights(6);
+    std::vector<yeroket::render::Light> lights(6);
     const LookLightSet set = LookLightSet::From(lights, 0.2f, {2.0f});
     EXPECT_EQ(set.lightCount, 4u);
-    EXPECT_EQ(set.celSpillPurposeScales[0], 2.0f);
-    EXPECT_EQ(set.celSpillPurposeScales[1], 1.0f);
-    EXPECT_EQ(set.ambientIntensity, 0.2f);
+    EXPECT_EQ(set.lights[0].kind, 2u);
+    EXPECT_FLOAT_EQ(set.lights[0].intensity, 0.2f);
+    EXPECT_FLOAT_EQ(set.lights[1].spill_purpose, 2.0f);
+    EXPECT_FLOAT_EQ(set.lights[2].spill_purpose, 1.0f);
 }

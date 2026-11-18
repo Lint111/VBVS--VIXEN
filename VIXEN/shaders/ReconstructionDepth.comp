@@ -1,10 +1,11 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
 
-#include "HitRecord.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
-layout(std430, binding = 0) readonly buffer HitRecordBuffer { HitRecord hits[]; };
+layout(std430, binding = 0) readonly buffer FrameHitPayloadBuffer { FrameHitPayload hits[]; };
 layout(r32f, binding = 1) uniform writeonly image2D viewDepthImage;
 layout(r32f, binding = 2) uniform writeonly image2D normalizedDepthImage;
 
@@ -25,12 +26,12 @@ void main() {
     float viewDepth = 1.0e30;
     float normalizedDepth = pc.depthEncoding.z;
     if (index < hits.length()) {
-        HitRecord hit = hits[index];
+        FrameHitPayload hit = hits[index];
         // worldPos = ray origin + hitT * normalized primary direction. Projecting
         // that displacement onto cameraDir removes the off-axis ray-distance factor.
-        float z = dot(hit.worldPos - pc.cameraPos, pc.cameraDir);
-        bool valid = (hit.flags & HITRECORD_FLAG_HIT) != 0u &&
-                     hit.hitT >= 0.0 && hit.hitT < 1.0e30 &&
+        float z = dot(PAYLOAD_POSITION(hit) - pc.cameraPos, pc.cameraDir);
+        bool valid = (PAYLOAD_FLAGS(hit) & HITRECORD_FLAG_HIT) != 0u &&
+                     PayloadHitDistance(hit) >= 0.0 && PayloadHitDistance(hit) < 1.0e30 &&
                      z > 0.0 && !isnan(z) && !isinf(z);
         if (valid) {
             // Solve inverse-projection's z/w equation for NDC z at view z = -z.
