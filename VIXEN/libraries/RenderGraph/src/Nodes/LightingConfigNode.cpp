@@ -7,9 +7,12 @@
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "Generated/LightingConfig.g.h"
+#include "Generated/RenderSystems.g.h"
+#include <glm/glm.hpp>
 #include "Look/LookResolver.h"
 #include "VulkanDevice.h"
 #include <algorithm>
+#include <cstddef>
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
@@ -23,6 +26,82 @@ using namespace Vixen::Vulkan::Resources;
 const uint32_t LightingConfigNode::kRingSize = FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
 
 namespace {
+
+struct RenderSystemProviderData {
+    yeroket::render::CelProfile cel{};
+    std::uint8_t celToLightsPadding[8]{};
+    yeroket::render::Light lights[4]{};
+    yeroket::render::Uv uv{};
+};
+static_assert(sizeof(RenderSystemProviderData) == LightingConfigNode::RenderSystemProviderSize(),
+              "render-system provider rows must remain tightly packed");
+
+void SetDirectionalPlacement(yeroket::render::Light& light, float x, float y, float z) {
+    light.local.M02 = x;
+    light.local.M12 = y;
+    light.local.M22 = z;
+}
+
+void SetPointPlacement(yeroket::render::Light& light, float x, float y, float z) {
+    light.local.Tx = x;
+    light.local.Ty = y;
+    light.local.Tz = z;
+}
+
+RenderSystemProviderData MakeRenderSystemProviderData(const Vixen::Gpu::LightingConfig& cfg) {
+    RenderSystemProviderData data{};
+    data.cel.band_count = cfg.celBandCount;
+    data.cel.shadow_threshold = cfg.celShadowThreshold;
+    data.cel.lit_threshold = cfg.celLitThreshold;
+    data.cel.ramp_softness = cfg.celRampSoftness;
+    data.cel.lit_hue_shift = cfg.celLitHueShiftDegrees;
+    data.cel.shadow_hue_shift = cfg.celShadowHueShiftDegrees;
+    data.cel.band_falloff_start = cfg.celBandFalloffStart;
+    data.cel.band_falloff_end = cfg.celBandFalloffEnd;
+    data.cel.light_spill_scale = cfg.celLightSpillScale;
+    data.cel.dim_band_floor = cfg.dimBandFloor;
+
+    // Keep authored light indices identical to ShadowVisibility.bits.  If the
+    // authored set leaves a spare row, append ambient as a generated kind-2
+    // light; this preserves all four declared light slots and keeps the
+    // generated support record authoritative for both rows.
+    const uint32_t sourceCount = std::min<uint32_t>(cfg.lightCount, 4u);
+    for (uint32_t source = 0; source < sourceCount; ++source) {
+        auto& dst = data.lights[source];
+        const auto& src = cfg.lights[source];
+        dst.kind = src.kind;
+        dst.intensity = 1.0f;
+        dst.range = src.range;
+        dst.spill_purpose = cfg.celSpillPurposeScales[source];
+        dst.color = {src.radianceX, src.radianceY, src.radianceZ};
+        if (src.kind == 1u) {
+            SetPointPlacement(dst, src.direction_or_positionX,
+                              src.direction_or_positionY, src.direction_or_positionZ);
+        } else {
+            SetDirectionalPlacement(dst, src.direction_or_positionX,
+                                    src.direction_or_positionY, src.direction_or_positionZ);
+    }
+    uint32_t ambientSlot = sourceCount;
+    if (sourceCount == 4u) {
+        for (uint32_t source = 0u; source < sourceCount; ++source) {
+            const auto& authored = cfg.lights[source];
+            if (authored.radianceX == 0.0f && authored.radianceY == 0.0f &&
+                authored.radianceZ == 0.0f) {
+                ambientSlot = source;
+                break;
+            }
+        }
+    }
+    if (ambientSlot < 4u) {
+        auto& ambient = data.lights[ambientSlot];
+        ambient.kind = 2u;
+        ambient.intensity = cfg.ambientIntensity;
+        ambient.color = {1.0f, 1.0f, 1.0f};
+    }
+    }
+    data.uv.value = {0.5f, 0.5f};
+    return data;
+}
 
 // Default content: the single directional light Lighting.glsl previously
 // hardcoded (direction normalize(1,1,-1), white radiance, ambientIntensity
@@ -99,7 +178,8 @@ void LightingConfigNode::TypedCompileImpl(TypedCompileContext& ctx) {
         throw std::runtime_error("[LightingConfigNode] VULKAN_DEVICE_IN is null");
     }
 
-    static constexpr VkDeviceSize kBufferSize = sizeof(Vixen::Gpu::LightingConfig);
+    static constexpr VkDeviceSize kBufferSize = sizeof(Vixen::Gpu::LightingConfig) +
+        LightingConfigNode::RenderSystemProviderSize();
 
     // FR-7-style: the ring buffers are persistent across recompile — only create once.
     if (!perFrame_.IsInitialized()) {
@@ -145,12 +225,11 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         cfg.lightCount = 0u;
     }
 
-    const uint32_t requestedMode = GetParameterValue<uint32_t>(
-        LightingConfigNodeConfig::PARAM_SHADING_MODE,
-        LightingConfigNodeConfig::SHADING_MODE_CEL);
-    cfg.shadingMode = requestedMode == LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX
-        ? LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX
-        : LightingConfigNodeConfig::SHADING_MODE_CEL;
+    const uint32_t celSystem = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL);
+    const uint32_t systemCount = static_cast<uint32_t>(yeroket::render::RenderSystemId::Count);
+    const uint32_t requestedSystem = GetParameterValue<uint32_t>(
+        LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM, celSystem);
+    cfg.defaultRenderSystem = requestedSystem < systemCount ? requestedSystem : celSystem;
     cfg.celBandCount = std::clamp(GetParameterValue<uint32_t>(
         LightingConfigNodeConfig::PARAM_CEL_BAND_COUNT,
         LightingConfigNodeConfig::DEFAULT_CEL_BAND_COUNT), 2u, 5u);
@@ -222,10 +301,14 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     cfg.skyGradientSlope = ClampFinite(
         look.skyGradientSlope, LightingConfigNodeConfig::DEFAULT_SKY_GRADIENT_SLOPE, 0.0f, 1.0f);
 
+    const RenderSystemProviderData providers = MakeRenderSystemProviderData(cfg);
+
     // Upload into this frame's ring buffer (host-coherent: no flush needed).
     void* mapped = perFrame_.GetUniformBufferMapped(frameIndex);
     if (mapped) {
         std::memcpy(mapped, &cfg, sizeof(cfg));
+        std::memcpy(static_cast<std::byte*>(mapped) + RenderSystemProviderOffset(),
+                    &providers, sizeof(providers));
     }
 
     // Emit THIS frame's buffer so the descriptor binds the freshly written data.

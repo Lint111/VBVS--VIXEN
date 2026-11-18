@@ -23,7 +23,7 @@
 //
 // Downstream: ShadowVisibilityWave's reservoir phase derives the chosen
 // sample's shadow ray from (this pass's combined reservoir + the HitRecord)
-// and answers HitRecord._pad0[2] bit 4; SpatialReuseShade's apply recomputes
+// and answers HitRecord.shadowVisibility bit 4; SpatialReuseShade's apply recomputes
 // the contribution deterministically. ALL ReSTIR randomness lives in
 // DirectLighting (RIS + temporal draws) and HERE (spatial draws) — every pass
 // after this one is deterministic (the RNG-confinement seam W1a established).

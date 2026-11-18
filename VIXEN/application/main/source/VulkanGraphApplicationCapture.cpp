@@ -11,8 +11,10 @@
 #include "Nodes/PhotonCellTableNode.h"
 #include "Debug/RenderTargetReadback.h"
 #include "HitAccumulation.h"
+#include "Generated/RenderSystems.g.h"
 
 #include <cmath>
+#include <cstddef>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -116,14 +118,19 @@ void VulkanGraphApplication::RunHitAccumDiagReadback(uint64_t sampleFrame) {
             std::unordered_map<uint64_t, uint32_t> cpuKeys;  // (hi<<32|lo) -> count
             if (void* rmapped = hrBufDiag->MapForReadback(devDiag)) {
                 const auto* bytes = reinterpret_cast<const uint8_t*>(rmapped);
-                const size_t recCount = static_cast<size_t>(hrBufDiag->GetSizeBytes()) / 64u;
+                constexpr size_t kHitRecordStride = sizeof(yeroket::render::FrameHitPayload);
+                constexpr size_t kHitRecordFlagsOffset = offsetof(yeroket::render::FrameHitPayload, roughness) + sizeof(float);
+                constexpr size_t kHitRecordHitTOffset = kHitRecordFlagsOffset + sizeof(uint32_t) * 2u;
+                constexpr size_t kHitRecordInstanceOffset = kHitRecordFlagsOffset + sizeof(uint32_t);
+                constexpr size_t kHitRecordWorldPosOffset = offsetof(yeroket::render::FrameHitPayload, position);
+                const size_t recCount = static_cast<size_t>(hrBufDiag->GetSizeBytes()) / kHitRecordStride;
                 for (size_t i = 0; i < recCount; ++i) {
-                    const uint8_t* rec = bytes + i * 64u;
-                    const uint32_t flags = *reinterpret_cast<const uint32_t*>(rec + 44);
+                    const uint8_t* rec = bytes + i * kHitRecordStride;
+                    const uint32_t flags = *reinterpret_cast<const uint32_t*>(rec + kHitRecordFlagsOffset);
                     if ((flags & 0x1u) == 0u) continue;
-                    const float hitT = *reinterpret_cast<const float*>(rec + 28);
-                    const glm::vec3 worldPos = *reinterpret_cast<const glm::vec3*>(rec + 32);
-                    const uint32_t instIdx = *reinterpret_cast<const uint32_t*>(rec + 48);
+                    const float hitT = *reinterpret_cast<const float*>(rec + kHitRecordHitTOffset);
+                    const glm::vec3 worldPos = *reinterpret_cast<const glm::vec3*>(rec + kHitRecordWorldPosOffset);
+                    const uint32_t instIdx = *reinterpret_cast<const uint32_t*>(rec + kHitRecordInstanceOffset);
                     if (instIdx >= instancesDiag.size()) continue;
                     const float footprint = hitT * coef + bias;
                     ++cpuHit;

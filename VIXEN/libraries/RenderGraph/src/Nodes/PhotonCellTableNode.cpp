@@ -8,9 +8,11 @@
 #include "VulkanDevice.h"
 
 #include "PhotonCells.h"
+#include "Generated/RenderSystems.g.h"
 
 #include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <string>
@@ -65,7 +67,10 @@ void PhotonCellTableNode::RunDiagnostic(StorageBufferNode& hitRecords,
 
     std::unordered_map<uint64_t, uint32_t> cpuCounts;
     uint32_t cpuTotal = 0;
-    constexpr size_t kHitRecordBytes = 64u;
+    constexpr size_t kHitRecordBytes = sizeof(yeroket::render::FrameHitPayload);
+    constexpr size_t kHitRecordFlagsOffset = offsetof(yeroket::render::FrameHitPayload, roughness) + sizeof(float);
+    constexpr size_t kHitRecordHitTOffset = kHitRecordFlagsOffset + sizeof(uint32_t) * 2u;
+    constexpr size_t kHitRecordWorldPosOffset = offsetof(yeroket::render::FrameHitPayload, position);
     const float primaryCoef = params.PrimaryCoef();
     if (void* mapped = hitRecords.MapForReadback(device)) {
         const auto* bytes = reinterpret_cast<const uint8_t*>(mapped);
@@ -76,10 +81,10 @@ void PhotonCellTableNode::RunDiagnostic(StorageBufferNode& hitRecords,
             uint32_t flags = 0;
             float hitT = 0.0f;
             glm::vec3 worldPos{0.0f};
-            std::memcpy(&flags, record + 44, sizeof(flags));
+            std::memcpy(&flags, record + kHitRecordFlagsOffset, sizeof(flags));
             if ((flags & 0x1u) == 0u || (flags & 0x4u) != 0u) continue;
-            std::memcpy(&hitT, record + 28, sizeof(hitT));
-            std::memcpy(&worldPos, record + 32, sizeof(worldPos));
+            std::memcpy(&hitT, record + kHitRecordHitTOffset, sizeof(hitT));
+            std::memcpy(&worldPos, record + kHitRecordWorldPosOffset, sizeof(worldPos));
             const CellKey cell = MakeCellKey(worldPos, hitT * primaryCoef +
                                                        params.PrimaryBias(),
                                               params.CellSize0());

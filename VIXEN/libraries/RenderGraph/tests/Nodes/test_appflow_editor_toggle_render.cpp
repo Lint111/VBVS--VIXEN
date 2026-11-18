@@ -120,16 +120,22 @@ PushConstants MakeCamera(const glm::vec3& eye, const glm::vec3& target, uint32_t
 
 // KI-018 (commit 784adff7) moved ray-march results from outputImage to HitRecordBuffer;
 // mirror the shader's std430 record so this gate reads the current geometry output.
-struct HitRecordCpu {
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    uint32_t _pad0[4];
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
+    float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 constexpr uint32_t kHitRecordFlagHit = 0x1u;
 
 std::vector<uint8_t> HitRecordsToRgb(const std::vector<HitRecordCpu>& records) {

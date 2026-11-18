@@ -19,21 +19,19 @@
 // LightingConfig precedent.
 //
 // std430 layout (see test_hitrecord_sdi_parity.cpp for the SPIR-V-reflection-
-// vs-C++-mirror drift-guard proof). vec3's base alignment is 16 B but its SIZE
-// is only 12 B, so a scalar immediately following a vec3 packs into that vec3's
-// trailing 4 B instead of starting a new 16 B slot — every field below is
-// tightly packed on that rule, not naively 16-aligned per field:
-//   0  albedo       vec3   (12 B)
-//   12 roughness    float  (fills albedo's trailing 4 B)
-//   16 worldNormal  vec3   (12 B; starts fresh at 16 since offset 16 already
-//                           satisfies vec3's 16 B alignment)
-//   28 hitT         float  (fills worldNormal's trailing 4 B)
-//   32 worldPos     vec3   (12 B; offset 32 already 16-aligned)
-//   44 flags        uint   (fills worldPos's trailing 4 B)
-//   48 _pad0        uint[3]  (explicit pad -> 60 B)
-//   60 primaryFootprint float (the camera-ray footprint at the winning hit,
-//                              occupying the final word of the existing 64 B stride)
-// Total: 64 bytes/element.
+// vs-C++-mirror drift-guard proof). This is the generated FrameHitPayload
+// contract: the legacy hit metadata lives in padding words while the declared
+// channels occupy their generated offsets. Every camera pixel is therefore one
+// 96-byte payload, with no hand-written bridge between the march and generated
+// render-system dispatch.
+//   0  albedo             vec3 + pad
+//   16 roughness          float + flags + instanceIndex + hitT
+//   32 worldNormal        vec3 + primaryFootprint
+//   48 emission           float + reserved words
+//   64 worldPos           vec3 + explicit std430 row pad
+//   80 shadowVisibility.bits
+//   84 _pad2              uint[3]
+// Total: 96 bytes/element (the generated FrameHitPayload stride).
 //
 // flags: bit0 (0x1) = hit/miss (1 = TraceWorld found a hit; 0 = sky/miss).
 // bit1 (0x2) = CELL_RESOLVED (W-LEAN L1): the pixel's blend weight saturates
@@ -47,20 +45,12 @@
 // camera ray coefficient. Shadow stages use it to scale their normal offset;
 // their secondary raySizeCoef is an independent traversal coefficient.
 //
-// _pad0 usage (MASTER ledger — ShadowVisibilityWave.comp carries a mirror):
-// [0] = winning instance index (M3 round 3; the Cornell diagnostics read it
-// back, and W2's recipe-bucketed shade resolves pixel->instance->recipe
-// through it). [1] = M11.2: floatBitsToUint(WorldHit.emission) -- the winning
-// instance's emission intensity, so SpatialReuseShade.comp can add a self-lit
-// term at the primary hit without re-deriving it from bodyInstances[] a
-// second time. [2] has split ownership: bits 0..3 = ShadowVisibilityWave's
-// analytic-light bitmask (bit i = light i unoccluded), bit 4 = its ReSTIR
-// reservoir-ray answer, bits 5..7 reserved, and bits 8..15 = the primary
-// policy stencil (regime bits 8..10, VIRTUAL bit 11, MATERIALIZED bit 12,
-// bits 13..15 reserved). The march owns bits 8..15; both shadow phases use
-// masked RMWs and own only bits 0..4. (VIXEN_SHADOW_DBG's
-// debug packing reuses all three under #ifdef, but that path never coexists
-// with a real frame's [0]/[1]/[2] content.)
+// shadowVisibility: bits 0..3 = ShadowVisibilityWave's analytic-light bitmask
+// (bit i = light i unoccluded), bit 4 = its ReSTIR reservoir-ray answer, bits
+// 5..7 reserved, and bits 8..15 = the primary policy stencil (regime bits
+// 8..10, VIRTUAL bit 11, MATERIALIZED bit 12, bits 13..15 reserved). The
+// march owns bits 8..15; both shadow phases use masked RMWs and own only bits
+// 0..4. The final three words are diagnostic-only storage for VIXEN_SHADOW_DBG.
 // ============================================================================
 
 #ifndef HITRECORD_GLSL
@@ -81,13 +71,19 @@
 #define HITRECORD_FLAG_SHADOW_TRACE_EXHAUSTED 0x10u
 struct HitRecord {
     vec3  albedo;
+    uint  _albedoPad;
     float roughness;
-    vec3  worldNormal;
-    float hitT;
-    vec3  worldPos;
     uint  flags;
-    uint  _pad0[3];
+    uint  instanceIndex;
+    float hitT;
+    vec3  worldNormal;
     float primaryFootprint;
+    float emission;
+    uint  _pad1[3];
+    vec3  worldPos;
+    uint  _worldPosPad;
+    uint  shadowVisibility;
+    uint  _pad2[3];
 };
 
 #endif // HITRECORD_GLSL

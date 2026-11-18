@@ -97,16 +97,22 @@ using PushConstants = ::ShaderInterface::BodyInstanceRayMarch::PushBlock;
 // test_hitrecord_readback.cpp/test_body_instance_raymarch_render.cpp already
 // established.
 // ---------------------------------------------------------------------------
-struct HitRecordCpu {
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    uint32_t _pad0[4];  // std430 tail padding — see test_hitrecord_readback.cpp's identical mirror
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
+    float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 
 constexpr uint32_t kHitRecordFlagHit = 0x1u;
 
@@ -382,7 +388,7 @@ protected:
         // HitRecordCpu comment; colorImg/binding 0 is never written post-KI-018).
         VkBuffer dummyHitRecord = VK_NULL_HANDLE;
         VkDeviceMemory dummyHitRecordMem = VK_NULL_HANDLE;
-        const VkDeviceSize hitRecordBufSize = VkDeviceSize(w) * VkDeviceSize(h) * 64;
+        const VkDeviceSize hitRecordBufSize = VkDeviceSize(w) * VkDeviceSize(h) * sizeof(HitRecordCpu);
         CreateHostBuffer(hitRecordBufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyHitRecord, dummyHitRecordMem, true);
 
         // Recipe-Live-App-Bucketed-Dispatch Inc4 M1: InstanceSkipMaskBuffer (binding 35) placeholder.

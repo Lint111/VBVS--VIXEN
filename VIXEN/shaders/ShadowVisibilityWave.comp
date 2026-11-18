@@ -77,7 +77,7 @@ layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigS
 
 #include "HitRecord.glsl"
 
-// NON-readonly by design: this wave is the bitmask writer (RMW of _pad0[2]
+// NON-readonly by design: this wave is the bitmask writer (RMW of shadowVisibility
 // only — every other field is the march's, preserved untouched).
 layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
     HitRecord hitRecords[];
@@ -112,7 +112,7 @@ uint waveSlot() { return gl_GlobalInvocationID.x; }
 // RESERVOIR PHASE (wavefront W2a) — a SECOND dispatch of this program, as its
 // own compiled variant, running post-SpatialReuseGather: derives the combined
 // reservoir's chosen-sample shadow ray from (combined reservoir + HitRecord),
-// traces it, and answers _pad0[2] BIT 4 — the analytic phase (the default
+// traces it, and answers shadowVisibility BIT 4 — the analytic phase (the default
 // variant, bits 0..3) already ran earlier in the frame and is preserved by
 // RMW here. Dispatched ONLY when the reservoir path is enabled (same CPU gate
 // as the gather). Trace formula is VERBATIM the pre-split inline shade's
@@ -172,7 +172,7 @@ void main() {
 #endif
     if (shadowConfig.enabled != 0u) {
         float originBias = storedSdfShadowOriginBias(
-            hitRecords[slot]._pad0[0], shadowConfig.biasEpsilon, worldNormal, lightDir,
+            hitRecords[slot].instanceIndex, shadowConfig.biasEpsilon, worldNormal, lightDir,
             hitRecords[slot].primaryFootprint);
         vec3 shadowOrigin = worldPos + worldNormal * originBias;
         float lightDist = sqrt(dist2);
@@ -188,9 +188,9 @@ void main() {
     if (visible) {
         // RMW: preserve every non-owned bit (including the policy stencil in
         // bits 8..15), set only the reservoir answer in bit 4.
-        uint beforeWord = hitRecords[slot]._pad0[2];
+        uint beforeWord = hitRecords[slot].shadowVisibility;
         uint afterWord = beforeWord | 0x10u;
-        hitRecords[slot]._pad0[2] = afterWord;
+        hitRecords[slot].shadowVisibility = afterWord;
 #ifdef VIXEN_POLICY_STENCIL
         recordPolicyStencilReservoir(beforeWord, afterWord);
 #endif
@@ -243,9 +243,9 @@ void main() {
             uint tileIdx = policyStencilTileIndex(pixelX, pixelY);
             if (tileIdx < tileWords.length() && tileWords[tileIdx] == 0u) {
                 incrPolicyStencilTileSkip();
-                uint beforeWord = hitRecords[slot]._pad0[2];
+                uint beforeWord = hitRecords[slot].shadowVisibility;
                 uint afterWord = (beforeWord & ~0xFu) | 0xFu;
-                hitRecords[slot]._pad0[2] = afterWord;
+                hitRecords[slot].shadowVisibility = afterWord;
 #ifdef VIXEN_POLICY_STENCIL
                 recordPolicyStencilAnalytic(beforeWord, afterWord);
 #endif
@@ -299,7 +299,7 @@ void main() {
             if (NdotL <= 0.0 || attenuation <= 0.0) continue;
 
             float originBias = storedSdfShadowOriginBias(
-                hitRecords[slot]._pad0[0], shadowConfig.biasEpsilon, worldNormal, lightDir,
+                hitRecords[slot].instanceIndex, shadowConfig.biasEpsilon, worldNormal, lightDir,
                 hitRecords[slot].primaryFootprint);
             vec3 shadowOrigin = worldPos + worldNormal * originBias;
             float maxShadowDistance = shadowConfig.maxShadowDistance;
@@ -325,9 +325,9 @@ void main() {
     #ifdef VIXEN_LEAF_SHADER_CLOCK
     recordLeafShaderClockWave(leafClockStart, uint(clockRealtimeEXT()));
     #endif
-    uint beforeWord = hitRecords[slot]._pad0[2];
+    uint beforeWord = hitRecords[slot].shadowVisibility;
     uint afterWord = (beforeWord & ~0xFu) | (visBits & 0xFu);
-    hitRecords[slot]._pad0[2] = afterWord;
+    hitRecords[slot].shadowVisibility = afterWord;
 #ifdef VIXEN_POLICY_STENCIL
     recordPolicyStencilAnalytic(beforeWord, afterWord);
 #endif

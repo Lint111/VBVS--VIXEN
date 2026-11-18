@@ -19,6 +19,7 @@
 #include <cmath>    // std::tan for the LOD ray-cone (raySizeCoef) computation
 #include <cstdlib>  // Environment switches used by the existing optional render paths.
 #include <fstream>  // Inc0 M5: read BodyInstanceRayMarch.comp's raw source for the recipe splice
+#include <filesystem>
 #include <sstream>  // Inc0 M5: rdbuf() into a string for the splice
 #include <iostream> // Round-5 [ComposedBackend] boot print (mirrors VoxelGridNode.cpp's [FarFieldCount])
 #include <mutex>    // Baked-Perf M7 Task 7.1: serializes calls into Gaia's shared ChunkAllocator
@@ -51,6 +52,9 @@
 #include "merged/DirectLighting-SDI.g.h"          // Semantic-wiring S1: lighting passes each cite their OWN interface
 #include "merged/ExposureTonemapReference-SDI.g.h"
 #include "Nodes/GeneratedSystemStage.h"            // renderbridge S1: generated GPU systems from the composition manifest
+#include <glm/glm.hpp>
+#include "Generated/RenderSystems.g.h"              // R877 L3: profile render-system vocabulary
+#include "Generated/RenderSystemProviderTable.h"    // R877 L3: plan-keyed VIXEN providers
 #include "merged/SpatialReuseShade-SDI.g.h"
 #include "merged/ExposureMeter-SDI.g.h"
 #include "merged/ExposureReduce-SDI.g.h"
@@ -518,6 +522,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
     }
     renderGraph->SetSceneCostConfiguration({SceneCostIdentity(), SceneCostQualityProfile(renderPathConfig)});
 
+    // R877 L3: the generated metadata is the load-time contract for every
+    // VIXEN-owned resource row.  Fail with a located R796 error if the pinned
+    // plan and this consumer table drift; no binding may disappear through a
+    // best-effort descriptor map.
+    std::filesystem::path renderSystemPlanPath;
+#ifdef VIXEN_SHADER_SOURCE_DIR
+    renderSystemPlanPath = std::filesystem::path(ShaderSourceDir()) / "Generated" / "RenderSystems.g.json";
+#else
+    renderSystemPlanPath = std::filesystem::path("shaders") / "Generated" / "RenderSystems.g.json";
+#endif
+    const auto renderSystemProviderValidation =
+        yeroket::render::RenderSystemProviderTable::ValidateJsonPlan(renderSystemPlanPath);
+    if (!renderSystemProviderValidation) {
+        mainLogger->Error(renderSystemProviderValidation.message);
+        throw std::runtime_error(renderSystemProviderValidation.message);
+    }
+    mainLogger->Info("[R877] render-system provider table validated binding plan "
+                     + std::string(yeroket::render::kRenderBindingPlanFingerprint));
+
     // S0: opt into the UI-only RmlUi demo graph via env var, leaving the voxel path untouched.
     if (Vixen::Core::Env::Enabled("VIXEN_UI_DEMO")) {
         mainLogger->Info("VIXEN_UI_DEMO set - building UI-only RmlUi demo graph");
@@ -641,18 +664,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
         }
     }
 #if defined(VIXEN_CAPTURE_TEST_HOOKS)
-    // The native capture witness compares the preserved Lambert+GGX path with the
-    // lane's untouched baseline. Product hosts select this same mode through the
-    // node parameter; this environment hook exists only in BUILD_TESTS binaries.
+    // The native migration witness selects the generated catalogue index through
+    // the same lighting-profile row used by product content.
+    const char* forcedRenderSystemFlag = nullptr;
+    yeroket::render::RenderSystemId forcedRenderSystem = yeroket::render::RenderSystemId::CORE_SHADE_CEL;
     if (Vixen::Core::Env::Enabled("VIXEN_TEST_CELSHADE_LAMBERT_GGX")) {
+        forcedRenderSystemFlag = "VIXEN_TEST_CELSHADE_LAMBERT_GGX";
+        forcedRenderSystem = yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX;
+    } else if (Vixen::Core::Env::Enabled("VIXEN_TEST_CELSHADE_UNLIT")) {
+        forcedRenderSystemFlag = "VIXEN_TEST_CELSHADE_UNLIT";
+        forcedRenderSystem = yeroket::render::RenderSystemId::CORE_SHADE_UNLIT;
+    }
+    if (forcedRenderSystemFlag != nullptr) {
         if (auto* lighting = static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))) {
-            lighting->SetParameter(LightingConfigNodeConfig::PARAM_SHADING_MODE,
-                                   LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX);
-            const uint32_t selectedMode = lighting->GetParameterValue<uint32_t>(
-                LightingConfigNodeConfig::PARAM_SHADING_MODE, UINT32_MAX);
-            mainLogger->Info("[capture-test] shadingMode parameter=" + std::to_string(selectedMode));
+            const uint32_t forcedIndex = static_cast<uint32_t>(forcedRenderSystem);
+            lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_SYSTEM, forcedIndex);
+            mainLogger->Info("[capture-test] " + std::string(forcedRenderSystemFlag)
+                + " defaultRenderSystem index=" + std::to_string(forcedIndex));
         } else {
-            mainLogger->Warning("[capture-test] lighting_config node instance unavailable for mode override");
+            mainLogger->Warning("[capture-test] lighting_config node instance unavailable for render-system override");
         }
     }
 #endif
@@ -662,8 +692,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // header for the separate-vs-extend decision).
     NodeHandle shadowConfigNode = renderGraph->AddNode<ShadowConfigNodeType>("shadow_config");
 
-    // Sampled Lighting Inc1 M3: HitRecord SSBO (binding 17) — one HitRecord (64 B, see
-    // shaders/HitRecord.glsl) per pixel of the offscreen render target. Reuses the generic
+    // Sampled Lighting Inc1 M3: HitRecord SSBO (binding 17) — one generated FrameHitPayload
+    // (96 B, see shaders/HitRecord.glsl) — per pixel of the offscreen render target. Reuses
     // StorageBufferNode (auto-sync P4 M4) rather than a bespoke node: this milestone's whole
     // scope is proving the pack/write/read/unpack round-trips losslessly THROUGH a real SSBO
     // inside BodyInstanceRayMarch.comp's own dispatch (no separate pass yet — that is Task 4's
@@ -974,7 +1004,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle probeApplyReadGatherer      = renderGraph->AddNode<BufferSyncGathererNodeType>("probe_apply_read_gatherer");
 
     // W1b (wavefront epoch): the DERIVED-REQUEST shadow wave — answers the
-    // production per-pixel-per-light shadow question into HitRecord._pad0[2]
+    // production per-pixel-per-light shadow question into HitRecord.shadowVisibility
     // between the march (record producer) and the shade pass (record
     // consumer), so SpatialReuseShade's default variant never traces. NO
     // request/result buffers exist (the user bandwidth ruling: derivable rays
@@ -990,7 +1020,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // W2a (wavefront epoch): the ReSTIR seam — SpatialReuseGather (the spatial
     // fold, split out of the shade; ALL spatial RNG) + the wave's RESERVOIR
     // PHASE (a second dispatch of the same program as its own compiled
-    // variant, answering _pad0[2] bit 4 post-gather). B1's conditional-creation
+    // variant, answering shadowVisibility bit 4 post-gather). B1's conditional-creation
     // shape: the reservoir path opt-in (ResolveReservoirEnabled — the SAME
     // accessor that fills ReservoirConfig.reservoirEnabled) creates the whole
     // node set or none of it, so the default path's graph is UNCHANGED, not
@@ -1257,6 +1287,15 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle recipeBucketingMaxBucketsConstant{};
     NodeHandle recipeBucketingMaxMembersConstant{};
     NodeHandle recipeBucketingViewProjConstant{};
+    NodeHandle renderSystemDispatch = renderGraph->AddNode<ComputeStageNodeType>("render_system_dispatch");
+    static_cast<ComputeStageNode*>(renderGraph->GetInstance(renderSystemDispatch))
+        ->SetExternalCommandRecorder([this](auto& context, VkCommandBuffer commandBuffer,
+                                             uint32_t, uint32_t frameIndex) {
+            auto* outputTarget = context.In(ComputeStageNodeConfig::IMAGE_WRITE);
+            const VkImageView outputView = outputTarget ? outputTarget->GetCurrentView() : VK_NULL_HANDLE;
+            const VkImage outputImage = outputTarget ? outputTarget->GetCurrentImage() : VK_NULL_HANDLE;
+            return RecordGeneratedRenderSystemDispatch(commandBuffer, frameIndex, outputView, outputImage);
+        });
 
     if (recipeBucketedDispatchEnabled) {
         mainLogger->Info("[BuildRenderGraph] VIXEN_RECIPE_BUCKETED_DISPATCH set -- wiring the "
@@ -1349,6 +1388,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     recipeBucketMetaBuffer_ = recipeBucketMetaBuffer;
     recipeBucketingViewProjConstant_ = recipeBucketingViewProjConstant;
     recipeSpecializedDispatch_ = recipeSpecializedDispatch;
+    renderSystemDispatch_ = renderSystemDispatch;
     instanceSkipMaskBuffer_ = instanceSkipMaskBuffer;
 
     // --- Raster-proxy B1: occlusion-probe chain — DEFAULT ON (ruling 2026-08-04) ---
@@ -1647,12 +1687,12 @@ void VulkanGraphApplication::BuildRenderGraph() {
                          " RG16F (default 8x8x8 probe grid)");
     }
 
-    // Sampled Lighting Inc1 M3: HitRecord SSBO sized to sizeof(HitRecord) (64 B, see
+    // Sampled Lighting Inc1 M3: HitRecord SSBO sized to the generated FrameHitPayload (96 B, see
     // shaders/HitRecord.glsl) bytes per pixel of the offscreen render target it is wired to
     // below (SWAPCHAIN_INFO <- renderTargetNode's RENDER_TARGET), so it always matches
     // outputImage's own extent (including under render-scale).
     auto* hitRecordBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitRecordBufferNode));
-    hitRecordBuffer->SetParameter(StorageBufferNodeConfig::PARAM_BYTES_PER_PIXEL, 64u);
+    hitRecordBuffer->SetParameter(StorageBufferNodeConfig::PARAM_BYTES_PER_PIXEL, 96u);
 
     // GB1 (z-bin): one header per 8x8 tile, kTileRankWordCapacity rank words per tile
     // (word-major), and one InstanceOrder entry per rankable instance. Shared with the view
@@ -3738,6 +3778,31 @@ void VulkanGraphApplication::BuildRenderGraph() {
         // every consumer below; B1 retains ownership of the high mask words.
     }
 
+    // R877 L3: the generated render-system face is a real graph submit even
+    // though its Vulkan pipeline is compiled lazily from the generated GLSL.
+    // The graph supplies lifetime, frame, and ordering; the provider table
+    // supplies the published descriptor bindings at PreTick.
+    batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
+                  renderSystemDispatch, ComputeStageNodeConfig::VULKAN_DEVICE_IN)
+         .Connect(commandPoolNode, CommandPoolNodeConfig::COMMAND_POOL,
+                  renderSystemDispatch, ComputeStageNodeConfig::COMMAND_POOL);
+    connectPresentationImageIndex(renderSystemDispatch, ComputeStageNodeConfig::IMAGE_INDEX);
+    batch.Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
+                  renderSystemDispatch, ComputeStageNodeConfig::CURRENT_FRAME_INDEX)
+         .Connect(frameSyncNode, FrameSyncNodeConfig::IN_FLIGHT_FENCE,
+                  renderSystemDispatch, ComputeStageNodeConfig::IN_FLIGHT_FENCE)
+         .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_SEMAPHORE,
+                  renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_SEMAPHORE_IN)
+         .Connect(frameSyncNode, FrameSyncNodeConfig::TIMELINE_FRAME_BASE,
+                  renderSystemDispatch, ComputeStageNodeConfig::TIMELINE_FRAME_BASE_IN);
+    // The generated ShadedRadiance channel is rgba16f.  Its VIXEN resource is
+    // therefore the scene-radiance history target in every presentation mode;
+    // the legacy rgba8 render target is presentation-only and remains the
+    // destination of the HDR tone-map path.
+    batch.Connect(sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET,
+                  renderSystemDispatch, ComputeStageNodeConfig::IMAGE_WRITE,
+                  SlotRoleModifier(SlotRole::Execute));
+
     // --- Raster-proxy B1 M4: occlusion-probe chain connections (VIXEN_B1_OCCLUSION_CULL) ---
     // Frame order baked by resource hazards alone: HiZ writes the tile image the cull reads
     // (ImageSync pair) and the cull writes the HIGH camera-visibility region of the split
@@ -4614,16 +4679,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            SlotRole::Dependency | SlotRole::Execute | SlotRole::Debug);
     sceneProviders.Provide("idOutputImage", pickIdTargetNode,
                            PickIdTargetNodeConfig::ID_IMAGE_VIEW, SlotRole::Execute);
-    // SpatialReuseShade writes the fp16 intermediate only when the optional tonemap pass is
-    // present. With HDR exposure disabled, preserve the legacy direct-to-rgba8 render target:
-    // it is also the image declared by IMAGE_WRITE and consumed by BlitNode.
-    if (hdrExposureEnabled) {
-        sceneProviders.Provide("sceneRadianceImage", sceneRadianceNode,
-                               SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW, SlotRole::Execute);
-    } else {
-        sceneProviders.Provide("sceneRadianceImage", renderTargetNode,
-                               RenderTargetNodeConfig::CURRENT_VIEW, SlotRole::Execute);
-    }
+    // SpatialReuseShade declares sceneRadianceImage as rgba16f.  Keep this
+    // provider on the generated-format history image even when HDR presentation
+    // is disabled; only the later blit converts it to the display target.
+    sceneProviders.Provide("sceneRadianceImage", sceneRadianceNode,
+                           SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW, SlotRole::Execute);
     sceneProviders.Provide("sceneRadianceHistory", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW, SlotRole::Execute);
     // ExposureMeter consumes the complete post-accumulation scene-linear signal, including
@@ -6236,7 +6296,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         // order two stages). The chain wave → cell_shade → SRS pins: the cell
         // shade sees THIS frame's epoch-stamped table, and the shade's fold
         // reads THIS frame's cell radiance.
-        batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       hitAccumCellShadeNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
         batch.Connect(hitAccumCellShadeNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
@@ -6405,11 +6465,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
                       shadowVisibilityWaveNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 
-    // SpatialReuseShade consumes this frame's visibility bits. When the optional cell shade
-    // exists, the wave → cell-shade → SRS chain below supplies this order; otherwise the
-    // direct ordering edge keeps the shade after the wave for every topology tie-break.
+    // The generated face produces the scene-linear radiance consumed by
+    // SpatialReuseShade.  SRS owns the miss/sky composite and the final
+    // history write, so it must remain after the generated shading dispatch.
     if (!hitAccumResolveEnabled) {
         batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+                      renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE)
+             .Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 
@@ -6467,8 +6529,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // UPSCALED_IMAGE_READ input overrides it when the selected typed upscaler module is present.
     // Keep the fallback bound for both paths so graph validation doesn't depend on which module
     // was selected.
-    batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
-                  blitNode, BlitNodeConfig::IMAGE_READ, SlotRoleModifier(SlotRole::Execute));
+    if (hdrExposureEnabled) {
+        batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
+                      blitNode, BlitNodeConfig::IMAGE_READ, SlotRoleModifier(SlotRole::Execute));
+    } else {
+        batch.Connect(sceneRadianceNode, SceneRadianceNodeConfig::CURRENT_HISTORY_TARGET,
+                      blitNode, BlitNodeConfig::IMAGE_READ, SlotRoleModifier(SlotRole::Execute));
+    }
     if (upscalerModule.has_value()) {
         renderGraph->Connect(*upscalerModule, UpscalerModulePorts::UPSCALED_TARGET,
                              blitNode, BlitNodeConfig::UPSCALED_IMAGE_READ);
@@ -6500,7 +6567,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         batch.Connect(exposureNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       blitNode, BlitNodeConfig::ORDERING_WAIT_SEMAPHORE);
     } else if (!upscalerModule.has_value()) {
-        batch.Connect(spatialReuseNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+        batch.Connect(exposureInputProducer, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
                       blitNode, BlitNodeConfig::ORDERING_WAIT_SEMAPHORE);
     }
 

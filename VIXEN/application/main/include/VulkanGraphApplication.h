@@ -419,6 +419,15 @@ private:
     // is true. See its own definition (VulkanGraphApplication.cpp) for the full account.
     void RunRecipeBucketedDispatchPreTick();
 
+    // R877 L3: generated catalogue dispatch over the existing per-recipe render
+    // buckets. This remains a consumer-side Vulkan binding operation; the body
+    // and output writer are kernel-generated.
+    void RunGeneratedRenderSystemDispatchPreTick();
+    std::string RecordGeneratedRenderSystemDispatch(VkCommandBuffer commandBuffer,
+                                                    uint32_t frameIndex,
+                                                    VkImageView outputView,
+                                                    VkImage outputImage);
+
     // Raster-proxy B1 M4: per-frame push-constant feed for the occlusion-cull pass, called
     // from PreTick() only when b1OcclusionCullEnabled_ is true. Feeds LAST frame's
     // viewProj/cameraPos (the cull reprojects against last frame's depth) + the live
@@ -581,6 +590,7 @@ private:
     static constexpr uint32_t kRecipeBucketingHotnessThreshold = 4;
 
     bool recipeBucketedDispatchEnabled_ = false;
+    NodeHandle renderSystemDispatch_{};
     NodeHandle recipeBucketCountBuffer_{};
     NodeHandle recipeBucketIndicesBuffer_{};
     NodeHandle recipeBucketCoverageMinXBuffer_{};
@@ -661,6 +671,17 @@ private:
     // serializes same-HitRecord passes — ordering inherited, zero graph changes).
     bool bucketedShadeEnabled_ = false;
     std::unordered_map<uint32_t, SpecializedRecipePipeline> bucketShadePipelineCache_;
+    // R877 L3: one generated catalogue dispatch pipeline. Its descriptor rows
+    // are populated from RenderSystemProviderTable and selected per recipe
+    // bucket; no consumer-side system switch or instruction walk.
+    bool renderSystemPipelineReady_ = false;
+    SpecializedRecipePipeline renderSystemPipeline_;
+    std::vector<uint32_t> generatedRenderSystemRecipeIds_;
+    uint32_t generatedRenderSystemIndex_ = 0;
+    uint32_t generatedRenderSystemWidth_ = 0;
+    uint32_t generatedRenderSystemHeight_ = 0;
+    glm::vec3 generatedRenderSystemCameraPosition_{};
+    glm::vec3 generatedRenderSystemCameraDirection_{0.0f, 0.0f, -1.0f};
     // W3b (wavefront epoch, VIXEN_HIT_ACCUM opt-in): the (recipeId, cell@mip)
     // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
     // kHitAccumTableCapacity (sync comment there; the diag readback's occupancy

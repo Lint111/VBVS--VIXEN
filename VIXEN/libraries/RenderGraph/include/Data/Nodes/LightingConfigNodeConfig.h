@@ -41,8 +41,9 @@ CONSTEXPR_NODE_CONFIG(LightingConfigNodeConfig,
 
     // Runtime tuning parameters read by LightingConfigNode::TypedExecuteImpl. The look channels (exposure,
     // saturation, cel thresholds, sky, lights) are not parameters: they resolve through LightingConfigNode::Look().
-    // Lambert+GGX remains selectable with mode 0; cel is the node default (1).
-    static constexpr const char* PARAM_SHADING_MODE = "shadingMode";
+    // The lighting profile carries a generated render-system catalogue index;
+    // cel is the profile default and Lambert+GGX remains selectable by index.
+    static constexpr const char* PARAM_DEFAULT_RENDER_SYSTEM = "defaultRenderSystem";
     static constexpr const char* PARAM_CEL_BAND_COUNT = "celBandCount";
     static constexpr const char* PARAM_CEL_LIT_HUE_SHIFT_DEGREES = "celLitHueShiftDegrees";
     static constexpr const char* PARAM_CEL_SHADOW_HUE_SHIFT_DEGREES = "celShadowHueShiftDegrees";
@@ -52,8 +53,6 @@ CONSTEXPR_NODE_CONFIG(LightingConfigNodeConfig,
     // > 0 pins the adaptation step (deterministic captures); 0 uses graph frame time.
     static constexpr const char* PARAM_EXPOSURE_FIXED_DELTA_SECONDS = "exposureFixedDeltaSeconds";
 
-    static constexpr uint32_t SHADING_MODE_LAMBERT_GGX = 0u;
-    static constexpr uint32_t SHADING_MODE_CEL = 1u;
     static constexpr uint32_t DEFAULT_CEL_BAND_COUNT = 3u;
     static constexpr float DEFAULT_CEL_SHADOW_THRESHOLD = 0.16f;
     static constexpr float DEFAULT_CEL_LIT_THRESHOLD = 0.86f;
