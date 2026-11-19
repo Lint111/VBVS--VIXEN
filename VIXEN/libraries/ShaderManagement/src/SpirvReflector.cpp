@@ -237,6 +237,14 @@ void ExtractBlockMembers(
 
         // Extract stride information
         spirvMember.arrayStride = member.array.stride;
+        // SPIRV-Reflect populates `member.array` for fixed arrays, but runtime
+        // arrays can leave it empty while retaining the ArrayStride decoration
+        // on the array type itself (type_description). Preserve that stride so
+        // SSBO tails such as FrameHitPayload hitRecords[] expose their real
+        // element layout to callers.
+        if (spirvMember.arrayStride == 0 && member.type_description) {
+            spirvMember.arrayStride = member.type_description->traits.array.stride;
+        }
         spirvMember.matrixStride = member.numeric.matrix.stride;
 
         // Check if this is a matrix type by checking matrix stride
