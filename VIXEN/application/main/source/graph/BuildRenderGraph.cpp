@@ -2106,6 +2106,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 }
                 throw;
             }
+            if (Vixen::Core::Env::Enabled("VIXEN_EDITOR_MARCH_DIAGNOSTICS")) {
+                uint64_t spliceHash = 1469598103934665603ull;
+                for (const unsigned char value : splicedSource) {
+                    spliceHash ^= value;
+                    spliceHash *= 1099511628211ull;
+                }
+                const auto registryIds = proceduralRecipes_.Ids();
+                std::string recipeIds;
+                for (const uint32_t recipeId : registryIds) {
+                    if (!recipeIds.empty()) recipeIds += ",";
+                    recipeIds += std::to_string(recipeId);
+                }
+                std::fprintf(stderr,
+                    "[MarchDiag] recipeSplice registryCount=%zu recipeIds=%s materialVariant=%d sourceBytes=%zu fnv64=%016llx\n",
+                    registryIds.size(), recipeIds.c_str(),
+                    ForceProceduralMaterialVariant() ||
+                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                    splicedSource.size(), static_cast<unsigned long long>(spliceHash));
+            }
             if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
                     renderGraph->GetInstance(bodyOctreeSceneNode_))) {
                 bodyScene->SetOccupancyGrid(std::move(occupancyGridBlob));
