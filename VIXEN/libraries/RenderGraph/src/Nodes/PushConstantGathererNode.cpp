@@ -375,6 +375,26 @@ void PushConstantGathererNode::DiscoverPushConstants(VariadicCompileContext& ctx
         fieldInfo.baseType = member.type.baseType;
         fieldInfo.componentType = member.type.componentType;
         fieldInfo.vecSize = member.type.vecSize;
+
+        // A schema singleton can be a one-field struct (for example
+        // FrameTargets { uint presentationMode; }) while its host producer
+        // publishes the scalar field value. Reflection correctly reports the
+        // push member as Struct, but scalar extraction does not support Struct
+        // values. When the struct is exactly one scalar at offset zero, use
+        // that reflected leaf type to pack the provider's scalar bytes into
+        // the enclosing push member.
+        if (member.type.baseType == ShaderManagement::SpirvTypeInfo::BaseType::Struct &&
+            member.members.size() == 1) {
+            const auto& leaf = member.members.front();
+            if (leaf.offset == 0 && leaf.members.empty() && leaf.type.arraySize == 0 &&
+                leaf.type.baseType != ShaderManagement::SpirvTypeInfo::BaseType::Struct &&
+                leaf.type.sizeInBytes == member.type.sizeInBytes) {
+                fieldInfo.size = leaf.type.sizeInBytes;
+                fieldInfo.baseType = leaf.type.baseType;
+                fieldInfo.componentType = leaf.type.componentType;
+                fieldInfo.vecSize = leaf.type.vecSize;
+            }
+        }
         fieldInfo.dynamicInputIndex = pushConstantFields_.size();
 
         pushConstantFields_.push_back(fieldInfo);
