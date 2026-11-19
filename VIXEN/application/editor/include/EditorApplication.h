@@ -303,6 +303,10 @@ private:
     void TranslateCameraInput();
     Vixen::RenderGraph::CameraNode* EditorCamera();   // live lookup, never cached across recompiles
     void SetViewAngle(uint32_t index);
+    void SetLookdevStateIndex(uint32_t index);
+    uint32_t lookdevState_ = 0;
+    uint32_t viewAngle_ = 0;
+    bool viewAngleSelected_ = false;
     // The one parameter-edit path: clamp to the declared range, one ActionStack entry (nothing when unchanged).
     void CommitParameter(Vixen::AppFlow::Generated::FlowActionId actionId, uint32_t index, float value);
     void ApplyCameraFrame();           // FrameAsset: restore the orbit centre/distance fit

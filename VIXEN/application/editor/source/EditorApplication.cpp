@@ -18,7 +18,9 @@
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/CameraNode.h"
 #include "Nodes/InputNode.h"                  // camera input translation reads the live InputState
+#include "Nodes/LightingConfigNode.h"
 #include "Nodes/SwapChainNode.h"
+#include "graph/LookdevSceneDefinition.h"
 #include "Data/Nodes/CameraNodeConfig.h"
 #include "Core/RenderGraph.h"
 #include "Debug/RenderTargetReadback.h"       // shared IRenderTarget -> PNG readback
@@ -1595,6 +1597,10 @@ void EditorApplication::RegisterAppFlowHandlers() {
     rt_.RegisterHandler(FlowActionId::SelectViewAngle1, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) { SetViewAngle(1); });
     rt_.RegisterHandler(FlowActionId::SelectViewAngle2, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) { SetViewAngle(2); });
     rt_.RegisterHandler(FlowActionId::SelectViewAngle3, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) { SetViewAngle(3); });
+    rt_.RegisterHandler(FlowActionId::SelectLookdevState0, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) { SetLookdevStateIndex(0); });
+    rt_.RegisterHandler(FlowActionId::SelectLookdevState1, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) { SetLookdevStateIndex(1); });
+    rt_.RegisterHandler(FlowActionId::SelectLookdevState2, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) { SetLookdevStateIndex(2); });
+    rt_.RegisterHandler(FlowActionId::SelectLookdevState3, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) { SetLookdevStateIndex(3); });
 
     // E3: typed layer edits. Each accepted edit is one ActionStack entry whose inverse restores the exact
     // prior value (the prior program for a placement, so even a hand-authored Transform comes back
@@ -2509,6 +2515,9 @@ void EditorApplication::BuildRenderGraph() {
         ReportEditorError(materialTable_.Diagnostic(), "MaterialTable");
     }
 
+    // Apply the selected editor look to the live lighting resolver without rebuilding shaders.
+    SetLookdevStateIndex(lookdevState_);
+
     if (auto* cameraInst = GetRenderGraph() ? GetRenderGraph()->GetInstanceByName("raymarch_camera") : nullptr) {
         using CC = Vixen::RenderGraph::CameraNodeConfig;
         // Camera control goes through the AppFlow camera actions (TranslateCameraInput), not InputState.
@@ -2603,7 +2612,10 @@ void EditorApplication::ApplyCameraFrame() {
 
     // CameraNode's orbit basis at the editor's default three-quarter view. Keeping the target
     // offset in this basis moves the document into the viewport without moving the document body.
-    constexpr float kDefaultYaw = 0.65f;
+    const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
+    const float kDefaultYaw = viewAngleSelected_
+        ? reviewAngles[std::min<std::size_t>(viewAngle_, reviewAngles.size() - 1)].yawRadians
+        : 0.65f;
     constexpr float kDefaultPitch = 0.55f;
     const glm::vec3 forward{
         -std::cos(kDefaultPitch) * std::sin(kDefaultYaw),
@@ -2644,13 +2656,37 @@ void EditorApplication::ApplyCameraFrame() {
 }
 
 void EditorApplication::SetViewAngle(uint32_t index) {
-    if (index >= Vixen::Editor::kEditorViewAngleYaws.size()) {
+    const auto& angles = Vixen::App::Lookdev::ReviewAngles();
+    if (index >= angles.size()) {
         logger_->Warning("[EditorApplication] SetViewAngle ignored: index " + std::to_string(index) +
-                         " is outside the " + std::to_string(Vixen::Editor::kEditorViewAngleYaws.size()) +
+                         " is outside the " + std::to_string(angles.size()) +
                          " look-dev angles");
         return;
     }
-    if (auto* camera = EditorCamera()) camera->SetOrbitYaw(Vixen::Editor::kEditorViewAngleYaws[index]);
+    if (auto* camera = EditorCamera()) camera->SetOrbitYaw(angles[index].yawRadians);
+    viewAngle_ = index;
+    viewAngleSelected_ = true;
+}
+
+void EditorApplication::SetLookdevStateIndex(uint32_t index) {
+    const auto& presets = Vixen::App::Lookdev::LightingPresets();
+    if (index >= presets.size()) {
+        logger_->Warning("[EditorApplication] look-dev state index " + std::to_string(index) +
+                         " is outside the declared state list");
+        return;
+    }
+    auto* graph = GetRenderGraph();
+    auto* lighting = graph
+        ? dynamic_cast<Vixen::RenderGraph::LightingConfigNode*>(graph->GetInstanceByName("lighting_config"))
+        : nullptr;
+    if (!lighting) {
+        logger_->Warning("[EditorApplication] look-dev state ignored: lighting_config is not live yet");
+        return;
+    }
+    Vixen::App::SetSceneLookLayer(*lighting, Vixen::App::Lookdev::SceneLookFor(presets[index]));
+    Vixen::App::SetSceneLightsLayer(*lighting, Vixen::App::Lookdev::LookLightSetFor(presets[index]));
+    lookdevState_ = index;
+    logger_->Info(std::string("[EDITOR/lookdev] state=") + presets[index].name);
 }
 
 void EditorApplication::TranslateCameraInput() {
@@ -4432,10 +4468,14 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
         const uint64_t coverageRevision = materialCoverage != nullptr ? materialCoverage->revision : 0u;
         const bool coverageReady = materialCoverage != nullptr && !materialCoverage->stale &&
                                    coverageRevision == documentRevision;
+        const auto& lookdevStates = Vixen::App::Lookdev::LightingPresets();
+        const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
         return nlohmann::json{
             {"flowState", EnumRecord(rt_.Current())},
             {"undoDepth", rt_.Stack().UndoDepth()},
             {"redoDepth", rt_.Stack().RedoDepth()},
+            {"lookdevState", lookdevStates[std::min<std::size_t>(lookdevState_, lookdevStates.size() - 1)].name},
+            {"lookdevAngle", reviewAngles[std::min<std::size_t>(viewAngle_, reviewAngles.size() - 1)].name},
             {"views", std::move(views)},
             {"materials", std::move(materials)},
             {"pack", {{"root", pack_.PackRoot()}, {"id", pack_.PackId()}, {"recipes", std::move(recipes)},

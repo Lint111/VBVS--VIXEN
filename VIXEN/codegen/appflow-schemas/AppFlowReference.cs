@@ -49,6 +49,8 @@ namespace Vixen.AppFlow.Reference
         // R872.11/R872.12: material channel edits follow every layer-port action. Their
         // ordinals are declaration-derived; do not add explicit values here.
         SetLayerMaterial, ClearLayerMaterial, SetLayerMaterialFromInput, SetDocumentDefaultMaterial,
+        // R872.4.1: look-dev lighting states are view actions and follow all document edits.
+        SelectLookdevState0, SelectLookdevState1, SelectLookdevState2, SelectLookdevState3,
     }
 
     // Typed key vocabulary (design §3.1/§5.2) — KeyChord{KeyId,KeyMod} is the ONLY boundary;
@@ -1064,19 +1066,30 @@ namespace Vixen.AppFlow.Reference
     [FlowKeyDefault(nameof(FlowAction.FrameAsset), FlowScope.Global)]
     public static class FrameAssetKey { public const KeyId Key = KeyId.F; public const KeyMod Mods = KeyMod.None; }
 
-    // A key default carries no action params, so the four look-dev angles bind through one param-less action each
-    // (AppFlow gap: key defaults cannot carry constant params; see the sn-editorinput1 report).
+    // The number row selects the four lighting states; shifted numbers select the four review angles.
+    [FlowKeyDefault(nameof(FlowAction.SelectLookdevState0), FlowScope.Global)]
+    public static class LookdevState0Key { public const KeyId Key = KeyId.Digit1; public const KeyMod Mods = KeyMod.None; }
+
+    [FlowKeyDefault(nameof(FlowAction.SelectLookdevState1), FlowScope.Global)]
+    public static class LookdevState1Key { public const KeyId Key = KeyId.Digit2; public const KeyMod Mods = KeyMod.None; }
+
+    [FlowKeyDefault(nameof(FlowAction.SelectLookdevState2), FlowScope.Global)]
+    public static class LookdevState2Key { public const KeyId Key = KeyId.Digit3; public const KeyMod Mods = KeyMod.None; }
+
+    [FlowKeyDefault(nameof(FlowAction.SelectLookdevState3), FlowScope.Global)]
+    public static class LookdevState3Key { public const KeyId Key = KeyId.Digit4; public const KeyMod Mods = KeyMod.None; }
+
     [FlowKeyDefault(nameof(FlowAction.SelectViewAngle0), FlowScope.Global)]
-    public static class ViewAngle0Key { public const KeyId Key = KeyId.Digit1; public const KeyMod Mods = KeyMod.None; }
+    public static class ViewAngle0Key { public const KeyId Key = KeyId.Digit1; public const KeyMod Mods = KeyMod.Shift; }
 
     [FlowKeyDefault(nameof(FlowAction.SelectViewAngle1), FlowScope.Global)]
-    public static class ViewAngle1Key { public const KeyId Key = KeyId.Digit2; public const KeyMod Mods = KeyMod.None; }
+    public static class ViewAngle1Key { public const KeyId Key = KeyId.Digit2; public const KeyMod Mods = KeyMod.Shift; }
 
     [FlowKeyDefault(nameof(FlowAction.SelectViewAngle2), FlowScope.Global)]
-    public static class ViewAngle2Key { public const KeyId Key = KeyId.Digit3; public const KeyMod Mods = KeyMod.None; }
+    public static class ViewAngle2Key { public const KeyId Key = KeyId.Digit3; public const KeyMod Mods = KeyMod.Shift; }
 
     [FlowKeyDefault(nameof(FlowAction.SelectViewAngle3), FlowScope.Global)]
-    public static class ViewAngle3Key { public const KeyId Key = KeyId.Digit4; public const KeyMod Mods = KeyMod.None; }
+    public static class ViewAngle3Key { public const KeyId Key = KeyId.Digit4; public const KeyMod Mods = KeyMod.Shift; }
 
     // Settings sub-state — the scoped-override + return-edge live demonstration's home (design §6.3).
     // Reachable via transition index 1 (Editing -> Settings).
