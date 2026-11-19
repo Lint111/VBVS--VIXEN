@@ -2598,7 +2598,7 @@ void EditorApplication::ApplyCameraFrame() {
     constexpr float kViewportMargin = 24.0f;
     const float usableWidth = std::max(1.0f, viewportWidth - 2.0f * kViewportMargin);
     const float usableHeight = std::max(1.0f, viewportHeight - 2.0f * kViewportMargin);
-    const float viewportScale = std::max(windowWidth / usableWidth, windowHeight / usableHeight);
+    const float viewportScale = std::max(viewportWidth / usableWidth, viewportHeight / usableHeight);
     const float distance = std::clamp(framedFitDistance_ * viewportScale, 0.1f, 120.0f);
 
     // CameraNode's orbit basis at the editor's default three-quarter view. Keeping the target
