@@ -94,10 +94,16 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
 
     // LightingConfig is the exposure/sky row only; light and cel data have
     // independent schema-derived rows in the same upload.
-    EXPECT_EQ(static_cast<std::size_t>(lightingConfig->type.sizeInBytes), sizeof(LightingConfig))
-        << "LightingConfig size (" << lightingConfig->type.sizeInBytes
-        << ") != sizeof(LightingConfig) (" << sizeof(LightingConfig) << ")";
-    EXPECT_EQ(lightingConfig->type.sizeInBytes, 80u);
+    // SPIR-V reflection reports occupied bytes through the final member (76).
+    // std430 rounds the struct to its 16-byte alignment for the following
+    // CelProfile row, which is why the C++ upload type is 80 bytes.
+    const std::size_t reflectedExtent = lightingConfig->type.sizeInBytes;
+    const std::size_t cppAlignment = alignof(LightingConfig);
+    const std::size_t roundedExtent =
+        (reflectedExtent + cppAlignment - 1u) / cppAlignment * cppAlignment;
+    EXPECT_EQ(reflectedExtent, 76u);
+    EXPECT_EQ(cppAlignment, 16u);
+    EXPECT_EQ(roundedExtent, sizeof(LightingConfig));
 
     // (b) Top-level field offsets.
     ASSERT_FALSE(lightingConfig->members.empty())
