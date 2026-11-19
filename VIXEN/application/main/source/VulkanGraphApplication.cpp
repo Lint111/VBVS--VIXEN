@@ -176,8 +176,8 @@ bool VulkanGraphApplication::Render() {
                 VulkanDevice* device = deviceNode ? deviceNode->GetVulkanDevice() : nullptr;
                 if (device && bodyScene && cameraNode && hitBuffer && rankBuffer && orderBuffer && target) {
                     vkDeviceWaitIdle(device->device);
-                    auto* widthResource = target->GetOutput(2, 0);
-                    auto* heightResource = target->GetOutput(3, 0);
+                    auto* widthResource = target->GetOutput(3, 0);
+                    auto* heightResource = target->GetOutput(4, 0);
                     const uint32_t imageWidth = widthResource ? widthResource->GetHandle<uint32_t>() : 0u;
                     const uint32_t imageHeight = heightResource ? heightResource->GetHandle<uint32_t>() : 0u;
                     constexpr uint32_t tileSize = 8u;
@@ -251,6 +251,11 @@ bool VulkanGraphApplication::Render() {
                         camera.cameraUp.x, camera.cameraUp.y, camera.cameraUp.z,
                         camera.cameraRight.x, camera.cameraRight.y, camera.cameraRight.z,
                         camera.fov, camera.aspect);
+                    const glm::vec3 orbitCenter = cameraNode->GetOrbitCenterForTest();
+                    const glm::vec3 livePosition = cameraNode->GetCameraPositionForTest();
+                    std::fprintf(stderr, "[MarchDiag] cameraState orbitActive=%d orbitCenter=(%.6g,%.6g,%.6g) livePosition=(%.6g,%.6g,%.6g)\n",
+                        cameraNode->GetOrbitActiveForTest(), orbitCenter.x, orbitCenter.y, orbitCenter.z,
+                        livePosition.x, livePosition.y, livePosition.z);
                     std::fprintf(stderr, "[MarchDiag] invView translation=(%.6g,%.6g,%.6g) viewProj row0=(%.6g,%.6g,%.6g,%.6g) row1=(%.6g,%.6g,%.6g,%.6g)\n",
                         camera.invView[3][0], camera.invView[3][1], camera.invView[3][2],
                         cameraNode->GetCurrentViewProj()[0][0], cameraNode->GetCurrentViewProj()[1][0], cameraNode->GetCurrentViewProj()[2][0], cameraNode->GetCurrentViewProj()[3][0],

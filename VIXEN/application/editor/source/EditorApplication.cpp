@@ -2599,6 +2599,13 @@ void EditorApplication::ApplyCameraFrame() {
     const float worldUp = ndcY * distance * std::tan(kHalfFovRadians);
     framedCenter_ = framedBoundsCenter_ - right * worldRight - up * worldUp;
     framedDistance_ = distance;
+    if (std::getenv("VIXEN_EDITOR_MARCH_DIAGNOSTICS")) {
+        std::fprintf(stderr,
+            "[MarchDiag] frameInput window=%.6gx%.6g viewport=(%.6g,%.6g,%.6g,%.6g) hasViewport=%d boundsCenter=(%.6g,%.6g,%.6g) boundsRadius=%.6g fitDistance=%.6g center=(%.6g,%.6g,%.6g) distance=%.6g\n",
+            windowWidth, windowHeight, viewport.x, viewport.y, viewport.width, viewport.height, hasViewport,
+            framedBoundsCenter_.x, framedBoundsCenter_.y, framedBoundsCenter_.z, framedBoundsRadius_,
+            framedFitDistance_, framedCenter_.x, framedCenter_.y, framedCenter_.z, framedDistance_);
+    }
     // Keep the declarative pose request in sync with the live orbit. CameraNode reapplies present
     // pose parameters during a graph recompile; without these writes a shader splice could restore
     // the old origin-centered request after the viewport-aware frame had already been applied.
