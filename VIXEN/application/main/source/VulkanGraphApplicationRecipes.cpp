@@ -1349,11 +1349,15 @@ std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
     VkImageView outputView, VkImage outputImage) {
     if (!renderSystemPipelineReady_ || renderSystemPipeline_.pipeline == VK_NULL_HANDLE ||
         renderSystemPipeline_.pipelineLayout == VK_NULL_HANDLE) {
-        return "generated render-system pipeline is not ready";
+        // The editor can dirty the graph between Prepare and the first render. In that
+        // frame PreTick has no published target extent yet, so it cannot initialize the
+        // generated pipeline. Let the graph finish recompiling; the next PreTick publishes
+        // the pipeline and this external recorder will dispatch normally.
+        return {};
     }
     if (generatedRenderSystemRecipeIds_.empty() || generatedRenderSystemWidth_ == 0 ||
         generatedRenderSystemHeight_ == 0) {
-        return "generated render-system recipe buckets are empty";
+        return {};
     }
     auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
     auto* device = deviceInst ? deviceInst->GetVulkanDevice() : nullptr;
