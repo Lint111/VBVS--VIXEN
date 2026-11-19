@@ -36,6 +36,7 @@
 
 #include <cstdlib>
 #include <atomic>
+#include <any>
 #include <charconv>
 #include <algorithm>
 #include <array>
@@ -2562,8 +2563,29 @@ void EditorApplication::ApplyCameraFrame() {
     int framebufferWidth = 0;
     int framebufferHeight = 0;
     if (GLFWwindow* window = GetWindowHandle()) glfwGetFramebufferSize(window, &framebufferWidth, &framebufferHeight);
-    const float windowWidth = std::max(1.0f, static_cast<float>(framebufferWidth));
-    const float windowHeight = std::max(1.0f, static_cast<float>(framebufferHeight));
+    float windowWidth = std::max(1.0f, static_cast<float>(framebufferWidth));
+    float windowHeight = std::max(1.0f, static_cast<float>(framebufferHeight));
+    // Hidden/offscreen capture windows are 1x1 while the editor's compute target and panel
+    // layout keep their requested extent. Camera framing must use the same extent that renders
+    // the viewport; mixing a 1x1 GLFW surface with panel pixels moves the orbit center out of
+    // view and clamps the camera to its minimum distance.
+    if (auto* graph = GetRenderGraph()) {
+        if (auto* renderTarget = graph->GetInstanceByName("compute_render_target")) {
+            try {
+                auto* widthResource = renderTarget->GetOutput(3, 0);
+                auto* heightResource = renderTarget->GetOutput(4, 0);
+                const float renderWidth = widthResource ? static_cast<float>(widthResource->GetHandle<uint32_t>()) : 0.0f;
+                const float renderHeight = heightResource ? static_cast<float>(heightResource->GetHandle<uint32_t>()) : 0.0f;
+                if (renderWidth > 1.0f && renderHeight > 1.0f) {
+                    windowWidth = renderWidth;
+                    windowHeight = renderHeight;
+                }
+            } catch (const std::bad_any_cast&) {
+                // Before the first graph compile these outputs do not hold their declared
+                // values yet; the following update retries after the target publishes them.
+            }
+        }
+    }
     const auto viewport = Panels().Frame().viewport;
     const bool hasViewport = viewport.width > 1.0f && viewport.height > 1.0f;
     const float viewportX = hasViewport ? viewport.x : 0.0f;
