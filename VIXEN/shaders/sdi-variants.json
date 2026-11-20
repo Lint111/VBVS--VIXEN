@@ -1,6 +1,6 @@
 {
   "_comment": "Semantic Shader Wiring S0 \u2014 enumerated feature-variant sets per program. Axes listed here are boolean, interface-affecting defines. VIXEN_PRIMARY_JITTER uses the reconstruction-input bindings without changing their interface and is deliberately excluded. Value-defines (VIXEN_SHADOW_DBG_PX/_PY) and interface-invariant toggles (VIXEN_SHADOW_NO_MIP_ANYHIT) are deliberately excluded. VIXEN_COMPOSED_TRAVERSAL and the capability-selected VIXEN_COMPOSED_DDA_FALLBACK are internal branches inside SceneBindings.glsl/RayQueryTraversal.glsl (the W-COMPOSED far-field tier and DDA fallback) and add no bindings/interface to any .comp entrypoint -- confirmed no 'layout(set' inside either branch -- so they are not variant axes here. Regenerate: sdi_tool merge-variants shaders/sdi-variants.json ; verify: ... --check",
-  "_comment_bindings": "R896: descriptor bindings are generated. A program that #includes Generated/<Program>.bindings.g.glsl declares each resource as binding = VXB_<Name>; merge-variants allocates the names densely in ordinal order and writes Generated/<Program>.bindings.g.glsl and <sdiDir>/<Program>-Bindings.g.h. bindingLiteralRatchet counts hand-picked `binding = <digit>` sites reachable from these programs and may only go down. VIXEN_UBER_RECIPE_MATERIAL is the material-capable recipe variant (RecipeEditBindings.glsl).",
+  "_comment_bindings": "R896: descriptor bindings are generated. A program that #includes Generated/<Program>.bindings.g.glsl declares each resource as binding = VXB_<Name>; merge-variants allocates the names densely in ordinal order and writes Generated/<Program>.bindings.g.glsl and <sdiDir>/<Program>-Bindings.g.h. bindingLiteralRatchet counts hand-picked `binding = <digit>` sites reachable from these programs and may only go down. VIXEN_UBER_RECIPE_TAPE/_MATERIAL/_EDIT are the recipe tape variants (RecipeEditBindings.glsl): TAPE gates RecipeTapeBuffer, EDIT gates RecipeMetaBuffer. The bare TAPE variant is listed so the tape member's derived predicate is TAPE alone (a wire plan that pre-wires the tape before the registry needs MATERIAL still binds it).",
   "sdiDir": "../generated/sdi/merged",
   "includePaths": [
     ".",
@@ -116,7 +116,20 @@
           "VIXEN_RECONSTRUCTION_INPUTS"
         ],
         [
+          "VIXEN_UBER_RECIPE_TAPE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
           "VIXEN_UBER_RECIPE_MATERIAL"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
+          "VIXEN_UBER_RECIPE_EDIT"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
+          "VIXEN_UBER_RECIPE_MATERIAL",
+          "VIXEN_UBER_RECIPE_EDIT"
         ]
       ]
     },
@@ -132,6 +145,10 @@
           "VIXEN_GPU_TRACE_HOOKS"
         ],
         [
+          "VIXEN_UBER_RECIPE_TAPE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
           "VIXEN_UBER_RECIPE_MATERIAL"
         ]
       ]
@@ -213,6 +230,10 @@
           "VIXEN_SRS_CELL_RESOLVE"
         ],
         [
+          "VIXEN_UBER_RECIPE_TAPE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
           "VIXEN_UBER_RECIPE_MATERIAL"
         ]
       ]
@@ -332,6 +353,10 @@
           "VIXEN_WAVE_SLOT_SWIZZLE"
         ],
         [
+          "VIXEN_UBER_RECIPE_TAPE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
           "VIXEN_UBER_RECIPE_MATERIAL"
         ]
       ]
@@ -366,6 +391,10 @@
           "VIXEN_GPU_TRACE_HOOKS"
         ],
         [
+          "VIXEN_UBER_RECIPE_TAPE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
           "VIXEN_UBER_RECIPE_MATERIAL"
         ]
       ]
@@ -407,6 +436,10 @@
           "VIXEN_GPU_TRACE_HOOKS"
         ],
         [
+          "VIXEN_UBER_RECIPE_TAPE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
           "VIXEN_UBER_RECIPE_MATERIAL"
         ]
       ]
@@ -420,6 +453,10 @@
           "VIXEN_GPU_TRACE_HOOKS"
         ],
         [
+          "VIXEN_UBER_RECIPE_TAPE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_TAPE",
           "VIXEN_UBER_RECIPE_MATERIAL"
         ]
       ]

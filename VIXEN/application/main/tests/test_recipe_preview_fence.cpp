@@ -20,6 +20,7 @@ TEST(RecipePreviewFence, PublishesSerialsInOrderAndWaitsForTheRequestedSerial) {
 
 TEST(RecipePreviewFence, WaitUnblocksWhenAWorkerPublishes) {
     RecipePreviewFence fence;
+    EXPECT_FALSE(fence.Succeeded(4u));
     bool completed = false;
     std::thread publisher([&] {
         std::this_thread::sleep_for(std::chrono::milliseconds(5));

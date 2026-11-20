@@ -104,8 +104,17 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding17 {
+    struct Binding16 {
         static constexpr const char* NAME = "LightTreeBufferSSBO";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 16;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr uint32_t FEATURE_COUNT = 0;
+    };
+
+    struct Binding17 {
+        static constexpr const char* NAME = "LightingConfigSSBO";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 17;
         static constexpr uint32_t COUNT = 1;
@@ -113,17 +122,18 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding18 {
-        static constexpr const char* NAME = "LightingConfigSSBO";
+    struct Binding19 {
+        static constexpr const char* NAME = "MiningBeamBodyInstanceBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 18;
+        static constexpr uint32_t BINDING = 19;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
+        static constexpr uint32_t FEATURE_COUNT = 1;
+        static constexpr const char* FEATURES[1] = {"VIXEN_MINING_BEAM"};
     };
 
     struct Binding20 {
-        static constexpr const char* NAME = "MiningBeamBodyInstanceBuffer";
+        static constexpr const char* NAME = "MiningBeamBufferSSBO";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 20;
         static constexpr uint32_t COUNT = 1;
@@ -133,7 +143,7 @@ namespace Set0 {
     };
 
     struct Binding21 {
-        static constexpr const char* NAME = "MiningBeamBufferSSBO";
+        static constexpr const char* NAME = "MiningBeamInstanceTransformBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 21;
         static constexpr uint32_t COUNT = 1;
@@ -142,39 +152,29 @@ namespace Set0 {
         static constexpr const char* FEATURES[1] = {"VIXEN_MINING_BEAM"};
     };
 
-    struct Binding22 {
-        static constexpr const char* NAME = "MiningBeamInstanceTransformBuffer";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 22;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 1;
-        static constexpr const char* FEATURES[1] = {"VIXEN_MINING_BEAM"};
-    };
-
-    struct Binding25 {
+    struct Binding24 {
         static constexpr const char* NAME = "OctreeConfigsSSBO";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 25;
+        static constexpr uint32_t BINDING = 24;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 1;
         static constexpr const char* FEATURES[1] = {"VIXEN_MINING_BEAM"};
     };
 
-    struct Binding27 {
+    struct Binding26 {
         static constexpr const char* NAME = "PrevCameraConfigSSBO";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 27;
+        static constexpr uint32_t BINDING = 26;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding28 {
+    struct Binding27 {
         static constexpr const char* NAME = "ProbeGridConfigReadSSBO";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 28;
+        static constexpr uint32_t BINDING = 27;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
@@ -291,14 +291,14 @@ using HitAccumCellRadiance = Set0::Binding10;
 using HitAccumParamsSSBO = Set0::Binding11;
 using HitAccumTable = Set0::Binding12;
 using HitRecordBuffer = Set0::Binding13;
-using LightTreeBufferSSBO = Set0::Binding17;
-using LightingConfigSSBO = Set0::Binding18;
-using MiningBeamBodyInstanceBuffer = Set0::Binding20;
-using MiningBeamBufferSSBO = Set0::Binding21;
-using MiningBeamInstanceTransformBuffer = Set0::Binding22;
-using OctreeConfigsSSBO = Set0::Binding25;
-using PrevCameraConfigSSBO = Set0::Binding27;
-using ProbeGridConfigReadSSBO = Set0::Binding28;
+using LightTreeBufferSSBO = Set0::Binding16;
+using LightingConfigSSBO = Set0::Binding17;
+using MiningBeamBodyInstanceBuffer = Set0::Binding19;
+using MiningBeamBufferSSBO = Set0::Binding20;
+using MiningBeamInstanceTransformBuffer = Set0::Binding21;
+using OctreeConfigsSSBO = Set0::Binding24;
+using PrevCameraConfigSSBO = Set0::Binding26;
+using ProbeGridConfigReadSSBO = Set0::Binding27;
 using ReservoirConfigSSBO = Set0::Binding32;
 using ShadowConfigSSBO = Set0::Binding36;
 using SpatialReservoirDebugBuffer = Set0::Binding37;
@@ -453,10 +453,10 @@ inline constexpr const char* const kFeatures_Set0_Binding1[] = {"VIXEN_SRS_CELL_
 inline constexpr const char* const kFeatures_Set0_Binding10[] = {"VIXEN_SRS_CELL_RESOLVE"};
 inline constexpr const char* const kFeatures_Set0_Binding11[] = {"VIXEN_SRS_CELL_RESOLVE"};
 inline constexpr const char* const kFeatures_Set0_Binding12[] = {"VIXEN_SRS_CELL_RESOLVE"};
+inline constexpr const char* const kFeatures_Set0_Binding19[] = {"VIXEN_MINING_BEAM"};
 inline constexpr const char* const kFeatures_Set0_Binding20[] = {"VIXEN_MINING_BEAM"};
 inline constexpr const char* const kFeatures_Set0_Binding21[] = {"VIXEN_MINING_BEAM"};
-inline constexpr const char* const kFeatures_Set0_Binding22[] = {"VIXEN_MINING_BEAM"};
-inline constexpr const char* const kFeatures_Set0_Binding25[] = {"VIXEN_MINING_BEAM"};
+inline constexpr const char* const kFeatures_Set0_Binding24[] = {"VIXEN_MINING_BEAM"};
 
 inline constexpr MemberInfo MEMBERS[] = {
     {"AccumulationConfigSSBO", false, 0, 0, 0, Access::ReadOnly, 0, nullptr},
@@ -468,14 +468,14 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"HitAccumParamsSSBO", false, 0, 11, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding11},
     {"HitAccumTable", false, 0, 12, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding12},
     {"HitRecordBuffer", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
-    {"LightTreeBufferSSBO", false, 0, 17, 0, Access::ReadOnly, 0, nullptr},
-    {"LightingConfigSSBO", false, 0, 18, 0, Access::ReadOnly, 0, nullptr},
-    {"MiningBeamBodyInstanceBuffer", false, 0, 20, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding20},
-    {"MiningBeamBufferSSBO", false, 0, 21, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding21},
-    {"MiningBeamInstanceTransformBuffer", false, 0, 22, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding22},
-    {"OctreeConfigsSSBO", false, 0, 25, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding25},
-    {"PrevCameraConfigSSBO", false, 0, 27, 0, Access::ReadOnly, 0, nullptr},
-    {"ProbeGridConfigReadSSBO", false, 0, 28, 0, Access::ReadOnly, 0, nullptr},
+    {"LightTreeBufferSSBO", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
+    {"LightingConfigSSBO", false, 0, 17, 0, Access::ReadOnly, 0, nullptr},
+    {"MiningBeamBodyInstanceBuffer", false, 0, 19, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding19},
+    {"MiningBeamBufferSSBO", false, 0, 20, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding20},
+    {"MiningBeamInstanceTransformBuffer", false, 0, 21, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding21},
+    {"OctreeConfigsSSBO", false, 0, 24, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding24},
+    {"PrevCameraConfigSSBO", false, 0, 26, 0, Access::ReadOnly, 0, nullptr},
+    {"ProbeGridConfigReadSSBO", false, 0, 27, 0, Access::ReadOnly, 0, nullptr},
     {"ReservoirConfigSSBO", false, 0, 32, 0, Access::ReadOnly, 0, nullptr},
     {"ShadowConfigSSBO", false, 0, 36, 0, Access::ReadOnly, 0, nullptr},
     {"SpatialReservoirDebugBuffer", false, 0, 37, 0, Access::ReadOnly, 0, nullptr},
@@ -507,7 +507,7 @@ inline constexpr MemberInfo MEMBERS[] = {
 struct Metadata {
     static constexpr const char* PROGRAM_NAME = "SpatialReuseShade";
     static constexpr uint32_t NUM_MEMBERS = 43;
-    static constexpr uint32_t NUM_FEATURES = 4;
+    static constexpr uint32_t NUM_FEATURES = 5;
 };
 
 } // namespace SpatialReuseShade

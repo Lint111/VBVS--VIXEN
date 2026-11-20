@@ -150,6 +150,42 @@ TEST(BodyInstanceRtTransform, CopiesLocalToWorldRowsWithoutTranspose) {
         << "VkTransformMatrixKHR must receive localToWorld's row-major 3x4 bytes directly";
 }
 
+TEST(BodyOctreeRecipeTapeGeneration, StagesAndCommitsOneLatestGeneration) {
+    BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
+    auto nodeBase = nodeType.CreateInstance("recipe_tape_generation");
+    ASSERT_NE(nodeBase, nullptr);
+    auto* node = dynamic_cast<BodyOctreeSceneNode*>(nodeBase.get());
+    ASSERT_NE(node, nullptr);
+
+    const auto tape = [](std::size_t count) {
+        return std::vector<YkRecipeGpuTapeInstruction>(count);
+    };
+
+    node->SetRecipeTape(tape(2));
+    EXPECT_EQ(node->RecipeTapeInstructionCount(), 2u);
+
+    node->StageRecipeTape(tape(5));
+    EXPECT_TRUE(node->HasStagedRecipeGpuTables());
+    EXPECT_EQ(node->RecipeTapeInstructionCount(), 2u)
+        << "staging must not change the generation visible to consumers";
+
+    node->StageRecipeTape(tape(3));
+    node->CommitStagedRecipeTape();
+    EXPECT_FALSE(node->HasStagedRecipeGpuTables());
+    EXPECT_EQ(node->RecipeTapeInstructionCount(), 3u)
+        << "a second stage before commit must replace the pending generation";
+
+    node->StageRecipeTape(tape(1));
+    node->CommitStagedRecipeTape();
+    EXPECT_EQ(node->RecipeTapeInstructionCount(), 1u)
+        << "a smaller committed tape must be visible as one generation";
+
+    node->StageRecipeTape(tape(7));
+    node->CommitStagedRecipeTape();
+    EXPECT_EQ(node->RecipeTapeInstructionCount(), 7u)
+        << "a larger committed tape must be visible as one generation";
+}
+
 // ---------------------------------------------------------------------------
 // Lifetime-test harness fixture
 // ---------------------------------------------------------------------------

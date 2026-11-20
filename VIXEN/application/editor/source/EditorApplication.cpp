@@ -67,6 +67,8 @@
 #endif
 
 namespace {
+constexpr uint32_t kEditorBakeResolution = 64u;
+
 std::chrono::seconds EditorReadbackTimeout() {
     constexpr uint64_t kDefaultSeconds = 90;
     constexpr uint64_t kMaximumSeconds = 600;
@@ -101,6 +103,7 @@ const EditorNodeLabel* ProducerNodeLabel(std::string_view opcode) {
         {"MaterialRef", "Material", "Material"},
         {"Attach", "Surface", "Surface"},
         {"ReadParam", "Input", "Input"},
+        {"Instance", "Place on points", "Placement"},
     };
     for (const auto& label : kLabels)
         if (label.opcode == opcode) return &label;
@@ -455,13 +458,110 @@ void AppendPngBytes(void* context, void* data, int size) {
 
 void ApplyEditorPreviewBounds(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
                               const Vixen::Editor::EditorDocumentModel& document) {
-    // The one bounds rule lives in the model (it also sizes new primitives).
+    // Bounds are derived from the fully expanded procedural tape. In particular, this is after
+    // the set service has replaced Instance with the actual element placements, so framing never
+    // uses the producer's conservative set-capacity envelope.
     std::array<float, 3> center{};
     float radius = 0.0f;
     document.DeriveBoundsOf(entry, center, radius);
     entry.boundCenter = glm::vec3(center[0], center[1], center[2]);
     entry.boundRadius = radius;
     entry.stepRelaxation = 0.9f;
+}
+
+bool HasDrawableEditorProgram(const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    for (const auto& instruction : entry.bytecode) {
+        switch (static_cast<SdfOpCode>(instruction.opCode)) {
+            case SdfOpCode::PushParam:
+            case SdfOpCode::ReadParam:
+            case SdfOpCode::MaterialRef:
+            case SdfOpCode::Attach:
+                continue;
+            default:
+                return true;
+        }
+    }
+    return false;
+}
+
+bool DeriveEditorLayerBounds(const Vixen::Editor::EditorDocumentModel& document,
+                             uint32_t layerIndex,
+                             const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                             glm::vec3& center, float& radius) {
+    Vixen::Editor::EditableDocumentLayer layer;
+    Vixen::Editor::DocumentDiagnostic diagnostic;
+    if (!document.GetLayer(layerIndex, layer, diagnostic)) return false;
+
+    std::vector<Vixen::SVO::Recipe::SdfInstruction> geometryProgram;
+    geometryProgram.reserve(layer.program.size());
+    for (const auto& instruction : layer.program) {
+        const auto opcode = static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode);
+        if (opcode == Vixen::SVO::Recipe::SdfOpCode::MaterialRef ||
+            opcode == Vixen::SVO::Recipe::SdfOpCode::Attach) continue;
+        geometryProgram.push_back(instruction);
+    }
+    const auto parameters = std::span<const float>(snapshot.parameterValues.data(),
+                                                   snapshot.parameterValues.size());
+    auto bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
+        geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), parameters);
+    if (!bounds.ok) {
+        bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
+            geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), parameters,
+            kEditorBakeResolution);
+    }
+    if (!bounds.ok || !std::isfinite(bounds.radius) || bounds.radius <= 0.0f) return false;
+    center = bounds.center;
+    radius = bounds.radius;
+    return true;
+}
+
+bool DeriveEditorDrawnBounds(const Vixen::Editor::EditorDocumentModel& document,
+                            const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                            glm::vec3& center, float& radius) {
+    std::optional<uint32_t> hullIndex;
+    for (uint32_t layerIndex = 0u; layerIndex < document.LayerCount(); ++layerIndex) {
+        const auto state = document.GetLayerSetState(layerIndex);
+        if (!state.producer) continue;
+        const uint32_t producerId = document.LayerId(layerIndex);
+        for (const auto& wire : document.Wires()) {
+            if (wire.readerLayerId != producerId || wire.input != "surface") continue;
+            uint32_t sourceIndex = 0u;
+            if (document.LayerIndexForId(wire.sourceLayerId, sourceIndex)) hullIndex = sourceIndex;
+            break;
+        }
+        if (hullIndex.has_value()) break;
+    }
+    if (!hullIndex.has_value() || !DeriveEditorLayerBounds(document, *hullIndex, snapshot, center, radius))
+        return false;
+
+    float elementRadius = 0.0f;
+    for (uint32_t layerIndex = 0u; layerIndex < document.LayerCount(); ++layerIndex) {
+        Vixen::Editor::EditableDocumentLayer consumer;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (!document.GetLayer(layerIndex, consumer, diagnostic)) continue;
+        const bool hasInstance = std::any_of(consumer.program.begin(), consumer.program.end(), [](const auto& instruction) {
+            return static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==
+                   Vixen::SVO::Recipe::SdfOpCode::Instance;
+        });
+        if (!hasInstance) continue;
+        const uint32_t consumerId = document.LayerId(layerIndex);
+        for (const auto& wire : document.Wires()) {
+            if (wire.readerLayerId != consumerId || wire.input != "element") continue;
+            uint32_t elementIndex = 0u;
+            if (document.LayerIndexForId(wire.sourceLayerId, elementIndex)) {
+                glm::vec3 elementCenter{};
+                float candidateRadius = 0.0f;
+                if (DeriveEditorLayerBounds(document, elementIndex, snapshot,
+                                            elementCenter, candidateRadius)) {
+                    elementRadius = std::max(elementRadius, candidateRadius);
+                }
+            }
+            break;
+        }
+    }
+    radius += elementRadius;
+    return true;
 }
 
 bool SameProgram(const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& a,
@@ -556,13 +656,39 @@ void EditorApplication::RefreshLayersView() {
             }
             return text;
         };
-        row.readsMark = reads.empty() ? "" : "R " + std::to_string(reads.size());
-        row.readByMark = readBy.empty() ? "" : "B " + std::to_string(readBy.size());
+        row.readsMark = reads.empty() ? "" : "reads " + join(reads);
+        row.readByMark = readBy.empty() ? "" : "read by " + join(readBy);
         row.dependencyTitle = "reads: " + (reads.empty() ? std::string("none") : join(reads)) +
                               "; read by: " + (readBy.empty() ? std::string("none") : join(readBy));
         const auto warnings = doc_.LayerWarnings(row.id);
         row.warningMark = warnings.empty() ? "" : "!";
         row.warningTitle = join(warnings);
+        const auto setState = doc_.GetLayerSetState(i);
+        row.setStatus = setState.status;
+        row.setStatusStale = setState.producer && setState.stale;
+        if (setState.offSpine) {
+            if (!row.readByMark.empty()) row.readByMark += " · ";
+            row.readByMark += "not drawn by itself";
+        }
+        if (setState.producer) {
+            // A set producer is represented by the Points kind chip below. Its
+            // graph op is not a user-facing combine/provide operation, so don't
+            // render a second "Provide" chip beside that kind.
+            row.op.clear();
+            row.opTitle = "Points";
+            std::ostringstream setTitle;
+            setTitle << "Points · class " << setState.capacityClass
+                     << " · eval " << setState.producerEvaluations
+                     << " · recompute " << setState.recomputeMs << " ms";
+            if (setState.stale) setTitle << " · current plan pending";
+            if (!row.warningTitle.empty()) setTitle << " · " << row.warningTitle;
+            row.warningTitle = setTitle.str();
+        }
+        if (!setState.diagnostic.empty()) {
+            if (!row.warningTitle.empty()) row.warningTitle += "; ";
+            row.warningTitle += setState.diagnostic;
+            row.warningMark = "!";
+        }
         if (row.id == lastLayerDiagnosticId_) row.diagnostic = lastLayerDiagnostic_;
         Vixen::Editor::DocumentDiagnostic materialDiagnostic;
         std::string material;
@@ -799,12 +925,19 @@ void EditorApplication::RefreshLayersView() {
                             bool hasChoice = false;
                             for (uint32_t sourceIndex = 0u;
                                  sourceIndex < selectedLayer_; ++sourceIndex) {
-                                if (doc_.View().layers[sourceIndex].header->op != 4u) continue;
+                                const auto sourceState = doc_.GetLayerSetState(sourceIndex);
+                                const bool publishesSet = sourceState.producer;
+                                const bool publishesField = doc_.View().layers[sourceIndex].header->op == 4u &&
+                                                            !sourceState.producer;
+                                const bool wanted = argument.source == Vixen::SVO::Recipe::SdfArgumentSource::SetPort
+                                    ? publishesSet : publishesField;
+                                if (!wanted) continue;
                                 hasChoice = true;
                                 const uint32_t sourceId = doc_.LayerId(sourceIndex);
+                                const std::string publishedKind = publishesSet ? "points" : "field";
                                 graphData.portChoices.push_back({
                                     static_cast<int>(nodeIndex), argument.name,
-                                    doc_.LayerName(sourceIndex) + "." + portName,
+                                    doc_.LayerName(sourceIndex) + " · " + publishedKind,
                                     "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-wire-" +
                                         argument.name + "-" + std::to_string(sourceId) + "-" + portName,
                                     "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-wire-" +
@@ -813,9 +946,16 @@ void EditorApplication::RefreshLayersView() {
                                         existing->output == portName});
                             }
                             if (existing != nullptr && !hasChoice) {
+                                uint32_t existingSourceIndex = 0u;
+                                const auto existingState = doc_.LayerIndexForId(existing->sourceLayerId, existingSourceIndex)
+                                    ? doc_.GetLayerSetState(existingSourceIndex) : Vixen::Editor::LayerSetState{};
+                                const std::string existingKind = existingState.producer
+                                    ? "points" : (existingSourceIndex < doc_.LayerCount() &&
+                                                   doc_.View().layers[existingSourceIndex].header->op == 4u
+                                                       ? "field" : "unavailable");
                                 graphData.portChoices.push_back({
                                     static_cast<int>(nodeIndex), argument.name,
-                                    layerNameForId(existing->sourceLayerId) + "." + existing->output,
+                                    layerNameForId(existing->sourceLayerId) + " · " + existingKind,
                                     {},
                                     "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-wire-" +
                                         argument.name + "-remove",
@@ -823,7 +963,9 @@ void EditorApplication::RefreshLayersView() {
                             }
                             const std::string emptyReason = hasChoice || existing != nullptr
                                 ? std::string()
-                                : std::string("no layer below provides a ") + PortArgumentKind(argument.source);
+                                : std::string("needs ") +
+                                    (argument.source == Vixen::SVO::Recipe::SdfArgumentSource::SetPort
+                                         ? "points" : "an element");
                             graphData.arguments.push_back({static_cast<int>(nodeIndex), argument.name, "",
                                                            argument.label, 0.0f, false, 0.0f, 0.0f, 0.0f,
                                                            false, false, true, PortArgumentKind(argument.source),
@@ -921,15 +1063,16 @@ void EditorApplication::RefreshLayersView() {
                                                std::move(materialTextColor)});
                 }
                 for (uint32_t sourceIndex = 0u; sourceIndex < selectedLayer_; ++sourceIndex) {
-                    if (doc_.View().layers[sourceIndex].header->op != 4u) continue;
+                    const auto sourceState = doc_.GetLayerSetState(sourceIndex);
+                    if (doc_.View().layers[sourceIndex].header->op != 4u || sourceState.producer) continue;
                     graphData.readPortChoices.push_back({
-                        static_cast<int>(nodePickerNode_), {}, doc_.LayerName(sourceIndex) + ".field",
+                        static_cast<int>(nodePickerNode_), {}, doc_.LayerName(sourceIndex) + " · field",
                         "layer-" + std::to_string(doc_.LayerId(selectedLayer_)) + "-node-" +
                             std::to_string(nodePickerNode_) + "-read-" + doc_.LayerName(sourceIndex) + ".field",
                         {}, false});
                 }
                 if (graphData.readPortChoices.empty()) {
-                    graphData.readPortEmptyReason = "no layer below provides a Field";
+                    graphData.readPortEmptyReason = "needs an element";
                 }
                 // The catalogue is the only source for domain choices. The generated rewrite is
                 // tried for every contiguous pair; only candidates accepted by its validation are published.
@@ -1588,6 +1731,37 @@ void EditorApplication::RegisterAppFlowHandlers() {
         if (auto* camera = EditorCamera(); camera && delta) camera->ZoomBy(*delta);
     });
     rt_.RegisterHandler(FlowActionId::FrameAsset, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
+        // FrameAsset is an authoring action over the current document, not a replay of the
+        // bounds captured when the file was opened.  Use the field producer's material hull and
+        // grow it by the wired element extent; set points are positions on that hull, so the
+        // expanded tape's sampling envelope would be a looser and less honest frame.
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        const auto snapshot = doc_.CaptureBakeSnapshot();
+        uint32_t documentDefaultMaterial = 0u;
+        if (doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true,
+                                      documentDefaultMaterial, diagnostic)) {
+            glm::vec3 drawnCenter{};
+            float drawnRadius = 0.0f;
+            if (DeriveEditorDrawnBounds(doc_, snapshot, drawnCenter, drawnRadius)) {
+                const auto frame = Vixen::Editor::FitEditorCameraToWorldBounds(
+                    drawnCenter, drawnRadius, /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
+                logger_->Info("[EditorApplication] FrameAsset hull+element bounds center=" +
+                              std::to_string(drawnCenter.x) + "," +
+                              std::to_string(drawnCenter.y) + "," +
+                              std::to_string(drawnCenter.z) + " radius=" +
+                              std::to_string(drawnRadius) + " distance=" +
+                              std::to_string(frame.distance));
+                framedBoundsCenter_ = frame.center;
+                framedBoundsRadius_ = frame.worldRadius;
+                framedFitDistance_ = frame.distance;
+                framedCenter_ = frame.center;
+                framedDistance_ = frame.distance;
+                hasFrame_ = true;
+            } else {
+                logger_->Warning("[EditorApplication] FrameAsset could not derive hull+element bounds; retaining previous fit");
+            }
+        }
         ApplyCameraFrame();
     });
     rt_.RegisterHandler(FlowActionId::SetViewAngle, [this](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
@@ -2602,8 +2776,10 @@ void EditorApplication::ApplyCameraFrame() {
     const float viewportWidth = hasViewport ? viewport.width : windowWidth;
     const float viewportHeight = hasViewport ? viewport.height : windowHeight;
 
-    // The original document fit is conservative for the full swapchain. Scale it by the tighter
-    // viewport dimension and leave a visible margin so the derived bound never meets a panel edge.
+    // FitEditorCameraToWorldBounds already uses the camera's vertical FOV. The viewport is an
+    // overlay on the same projection, so use the smaller ratio only for the small framebuffer
+    // margin; taking the larger ratio would apply the narrow center-panel width twice and make a
+    // correctly derived hull look tiny.
     constexpr float kViewportMargin = 24.0f;
     const float usableWidth = std::max(1.0f, viewportWidth - 2.0f * kViewportMargin);
     const float usableHeight = std::max(1.0f, viewportHeight - 2.0f * kViewportMargin);
@@ -2760,8 +2936,17 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         ReportEditorError(materialError, "MaterialTable");
         return false;
     }
+    for (uint32_t layerIndex = 0u; layerIndex < doc_.LayerCount(); ++layerIndex) {
+        const auto state = doc_.GetLayerSetState(layerIndex);
+        if (!state.producer) continue;
+        logger_->Info("[EditorApplication] set-plan layer=" + doc_.LayerName(layerIndex) +
+                      " status=" + state.status +
+                      " eval=" + std::to_string(state.producerEvaluations) +
+                      " recomputeMs=" + std::to_string(state.recomputeMs));
+    }
     entry.defaultMaterialId = documentDefaultMaterial;
     ApplyEditorPreviewBounds(entry, doc_);
+    const bool hasDrawableProgram = HasDrawableEditorProgram(entry);
     TraceEditorLatency("flatten", "end", updateTick_);
     TraceEditorLatency("registry", "begin", updateTick_);
 
@@ -2802,11 +2987,12 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
             RefreshProceduralRecipeOperands();
             logger_->Info("[EditorApplication] material edit refreshed procedural tape without shader compile");
         } else {
-            // A first material (or clearing the last one) changes the instruction shape. Refresh
-            // the live tape before the asynchronous shader swap so BodyOctreeSceneNode can grow
-            // or recreate its operand allocation while the old pipeline keeps rendering.
-            RefreshProceduralRecipeOperands();
-            logger_->Info("[EditorApplication] structural recipe edit refreshed procedural tape before shader compile");
+            // A first material (or clearing the last one) changes the instruction shape. Keep
+            // the old tape live until the replacement shader is installed; publishing the new
+            // tape while the old source is still bound can make the viewport read mismatched
+            // instruction/register layout and expose the cleared grey target.
+            StageProceduralRecipeOperands();
+            logger_->Info("[EditorApplication] structural recipe edit staged procedural tape for shader swap");
             TraceEditorLatency("shader_request", "begin", updateTick_);
             RecompileProceduralShader();
             TraceEditorLatency("shader_request", "end", updateTick_);
@@ -2986,7 +3172,18 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     inst.material.recipeId = kEditorProceduralRecipeId;
     for (size_t i = 0; i < snapshot.parameterValues.size(); ++i)
         inst.material.recipeParams[i] = snapshot.parameterValues[i];
-    SetBodyInstances({inst});
+    // An unresolved/disabled set consumer expands to the neutral PushParam program. Do not
+    // submit that neutral field as a body: the body bounds would then fill the whole viewport
+    // with a flat grey rectangle. An empty instance list lets the normal editor background show
+    // while the layer rows retain their located "no surface" state.
+    if (hasDrawableProgram) {
+        SetBodyInstances({inst});
+    } else {
+        SetBodyInstances({});
+        logger_->Info("[EditorApplication] preview has no drawable surface; showing empty scene");
+    }
+    previewRevisionRequested_ = snapshot.revision;
+    previewRevisionSerial_ = RecipeEditSerial();
     TraceEditorLatency("publish", "end", updateTick_);
 
     if (entry.parameterValues.size() != snapshot.parameterValues.size() ||
@@ -3034,7 +3231,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     // though SetRecipePool just above already marked the node's recipe dirty for re-materialize;
     // ExecuteImpl re-lands both on the next Execute. Called every ApplyDocumentToScene, i.e. after
     // every edit (see Update()'s dirty_ tail), so residency re-lands after each Rematerialize too.
-    RequestBodyBrickResidency(true);
+    if (hasDrawableProgram) RequestBodyBrickResidency(true);
 
     return true;
 }
@@ -3165,6 +3362,8 @@ bool EditorApplication::SaveDocument() {
         }
     }
     lastSavedPath_ = outPath;
+    // R864.1 fallback: saving ends the edit session; the active recipe re-bakes in the background.
+    EndProceduralRecipeEdits();
     lastSavedProgram_ = std::move(canonical.bytecode);
     lastSavedParameters_ = snapshot.parameterValues;
     lastSavedMask_ = doc_.EnabledMask();
@@ -4470,6 +4669,14 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
                                    coverageRevision == documentRevision;
         const auto& lookdevStates = Vixen::App::Lookdev::LightingPresets();
         const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
+        const uint64_t previewFrame = RecipePreviewFrame();
+        const bool previewWasPresented = previewRevisionSerial_ != 0 &&
+            RecipePreviewSerial() >= previewRevisionSerial_ &&
+            RecipePreviewSucceeded(previewRevisionSerial_) &&
+            previewFrame != 0 && previewFrame <= channelPresentedFrame_;
+        if (previewWasPresented) {
+            previewRevisionPresented_ = std::max(previewRevisionPresented_, previewRevisionRequested_);
+        }
         return nlohmann::json{
             {"flowState", EnumRecord(rt_.Current())},
             {"undoDepth", rt_.Stack().UndoDepth()},
@@ -4484,7 +4691,10 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
             {"diagnostic", {{"code", lastEditorDiagnosticCode_}, {"message", lastEditorError_}}},
             {"editor", {{"documentRevision", documentRevision},
                          {"coverageRevision", coverageRevision},
-                         {"coverageReady", coverageReady}}},
+                         {"coverageReady", coverageReady},
+                         {"previewRevisionRequested", previewRevisionRequested_},
+                         {"previewRevisionPresented", previewRevisionPresented_},
+                         {"previewRevisionFrame", RecipePreviewFrame()}}},
             {"group", {{"open", channelGroupOpen_}, {"label", channelGroupLabel_}}},
             {"frame", channelPresentedFrame_}
         }.dump();
