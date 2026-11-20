@@ -39,4 +39,7 @@ public struct LightingConfig
     public float lookSaturation;
     // Scheduler-derived frame seed, carried in the existing per-frame lighting ring.
     public uint frameSeed;
+
+    // The selected legacy shade mode shares the config's remaining tail padding.
+    public uint defaultRenderSystem;
 }

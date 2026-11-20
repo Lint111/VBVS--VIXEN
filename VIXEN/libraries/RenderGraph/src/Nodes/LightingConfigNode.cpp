@@ -197,6 +197,8 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     cfg.exposureSpeedDown = ClampFinite(look.exposureSpeedDown, exposureDefaults.speedDown, 0.0f, 100.0f);
     cfg.lookSaturation = ClampFinite(look.saturation, 1.0f, 0.0f, 2.0f);
     cfg.frameSeed = frameIndex;
+    cfg.defaultRenderSystem = GetParameterValue<uint32_t>(
+        LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB, 0u);
     // Adaptation advances by this frame's step: a pinned step keeps captures
     // deterministic, otherwise the graph's frame time keeps it rate independent.
     const float fixedDeltaSeconds = ReadClampedFloat(

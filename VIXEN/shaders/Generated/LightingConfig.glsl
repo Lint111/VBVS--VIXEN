@@ -16,5 +16,6 @@ struct LightingConfig {
     float exposureDeltaSeconds;
     float lookSaturation;
     uint frameSeed;
+    uint defaultRenderSystem;
 };
 #endif // LIGHTINGCONFIG_GLSL

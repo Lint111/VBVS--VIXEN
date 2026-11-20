@@ -21,6 +21,7 @@ struct alignas(16) LightingConfig {
     float exposureDeltaSeconds;
     float lookSaturation;
     uint32_t frameSeed;
+    uint32_t defaultRenderSystem;
 };
 static_assert(sizeof(LightingConfig) == 80, "LightingConfig std430 size");
 static_assert(offsetof(LightingConfig, exposureCompensationEV) == 0, "exposureCompensationEV@0");
@@ -37,4 +38,5 @@ static_assert(offsetof(LightingConfig, exposureSpeedDown) == 60, "exposureSpeedD
 static_assert(offsetof(LightingConfig, exposureDeltaSeconds) == 64, "exposureDeltaSeconds@64");
 static_assert(offsetof(LightingConfig, lookSaturation) == 68, "lookSaturation@68");
 static_assert(offsetof(LightingConfig, frameSeed) == 72, "frameSeed@72");
+static_assert(offsetof(LightingConfig, defaultRenderSystem) == 76, "defaultRenderSystem@76");
 } // namespace Vixen::Gpu
