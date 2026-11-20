@@ -961,13 +961,6 @@ void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
     PublishProceduralRecipeTables();
 }
 
-void VulkanGraphApplication::StageProceduralRecipeOperands() {
-    const bool wasDeferred = deferProceduralRecipeTables_;
-    deferProceduralRecipeTables_ = true;
-    PublishProceduralRecipeTables();
-    deferProceduralRecipeTables_ = wasDeferred;
-}
-
 void VulkanGraphApplication::PublishProceduralRecipeTables() {
     if (!renderGraph || !bodyOctreeSceneNode_.IsValid()) return;
     auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(

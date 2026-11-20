@@ -265,7 +265,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
             }
             out << "{ float baseDistance = sdfRecipe_" << id << "(p, params";
             if (usesTape) out << ", " << tapeBase << "u";
-            if (usesDeclarePosition(entry)) out << ", unusedDeclaredPos";
+            if (RecipeUsesDeclaredPosition(entry->bytecode)) out << ", unusedDeclaredPos";
             if (materialVariant) out << ", materialId";
             out << "); float planDistance = 0.0; uint planClauses = 0u; "
                 << "if (!EvalRecipeTape(" << planTapeBases[index] << "u, " << planTapeCounts[index]
@@ -286,7 +286,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
         }
         out << "return sdfRecipe_" << id << "(p, params";
         if (usesTape) out << ", " << tapeBase << "u";
-        if (usesDeclarePosition(entry)) {
+        if (RecipeUsesDeclaredPosition(entry->bytecode)) {
             out << ", unusedDeclaredPos";
         }
         if (materialVariant) out << ", materialId";
