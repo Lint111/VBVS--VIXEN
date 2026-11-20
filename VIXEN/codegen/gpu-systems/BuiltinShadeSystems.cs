@@ -111,7 +111,7 @@ public static class ShadeCelSystem
         float resultB = 0.0f;
         for (int i = 0; i < lights.Length; ++i)
         {
-            Light light = lights[i];
+            LightGpuFacet light = lights[i];
             float lightR = light.radiance[0];
             float lightG = light.radiance[1];
             float lightB = light.radiance[2];
@@ -291,7 +291,7 @@ public static class ShadeLambertGgxSystem
         float resultB = 0.0f;
         for (int i = 0; i < lights.Length; ++i)
         {
-            Light light = lights[i];
+            LightGpuFacet light = lights[i];
             float lightR = light.radiance[0];
             float lightG = light.radiance[1];
             float lightB = light.radiance[2];
