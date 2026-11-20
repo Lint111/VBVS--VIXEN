@@ -1881,7 +1881,7 @@ public:
                 ? (recipePreview
                     ? recipeScene.frameCenter + recipeFrame.center
                     : (glyphScene.frameMin + glyphScene.frameMax) * 0.5f)
-                : glm::vec3(5.0f);
+                : Vixen::App::Lookdev::kStageAnchor;
             const float orbitCenterX = orbitCenter.x;
             const float orbitCenterY = orbitCenter.y;
             const float orbitCenterZ = orbitCenter.z;

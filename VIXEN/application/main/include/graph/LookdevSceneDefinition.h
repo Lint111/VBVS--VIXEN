@@ -386,7 +386,7 @@ inline std::vector<MaterialRecipe> BuildMaterialRecipes(
         const bool hullRecipe = materialTable != nullptr && materialTable->Loaded() &&
                                 material == Material::Hull;
         entry.boundCenter = hullRecipe ? glm::vec3(static_cast<float>(kResolution) * 0.5f)
-                                       : glm::vec3(5.0f);
+                                       : kStageAnchor;
         entry.boundRadius = hullRecipe ? 26.0f : 9.0f;
         entry.stepRelaxation = 0.9f;
         entry.bytecode.reserve(primitives.size() * 2 - 1);
