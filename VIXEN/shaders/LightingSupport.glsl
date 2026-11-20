@@ -14,6 +14,7 @@ layout(std430, binding = bindingValue) readonly buffer LightingConfigSSBO { \
     CelProfile celProfile; \
     uint _celToLightsPadding[2]; \
     Light lights[RENDER_LIGHTS_CAPACITY]; \
+    float lightSpillPurpose[RENDER_LIGHTS_CAPACITY]; \
     Uv lightUv; \
 }
 

@@ -91,6 +91,7 @@ RenderSystemProviderData MakeRenderSystemProviderData(
     using yeroket::render::Light;
     const auto project = [&data](uint32_t row, const Light& source) {
         data.lights[row] = yeroket::render::ProjectLightGpuFacet(source);
+        data.lightSpillPurpose[row] = source.spill_purpose;
     };
     if (IsCornellDemo() && !look.lights) {
         Light ambient{};

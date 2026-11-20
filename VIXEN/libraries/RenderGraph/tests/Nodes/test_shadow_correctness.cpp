@@ -1422,8 +1422,10 @@ LightingConfigCpu MakeLighting(const glm::vec3& lightDir) {
     ambient.intensity = 0.05f;  // low ambient so shadowed vs lit is visually decisive
     ambient.color = {1.0f, 1.0f, 1.0f};
     cfg.support.lights[0] = yeroket::render::ProjectLightGpuFacet(ambient);
+    cfg.support.lightSpillPurpose[0] = ambient.spill_purpose;
     cfg.support.lights[1] = yeroket::render::ProjectLightGpuFacet(MakeDirectionalLight(
         lightDir.x, lightDir.y, lightDir.z, 1.0f, 1.0f, 1.0f));
+    cfg.support.lightSpillPurpose[1] = 1.0f;
     return cfg;
 }
 
@@ -1436,9 +1438,11 @@ LightingConfigCpu MakePointLighting(const glm::vec3& lightPosition, const glm::v
     ambient.intensity = ambientIntensity;
     ambient.color = {1.0f, 1.0f, 1.0f};
     cfg.support.lights[0] = yeroket::render::ProjectLightGpuFacet(ambient);
+    cfg.support.lightSpillPurpose[0] = ambient.spill_purpose;
     cfg.support.lights[1] = yeroket::render::ProjectLightGpuFacet(MakePointLight(
         lightPosition.x, lightPosition.y, lightPosition.z,
         radiance.x, radiance.y, radiance.z, range));
+    cfg.support.lightSpillPurpose[1] = 1.0f;
     return cfg;
 }
 
@@ -1572,6 +1576,7 @@ void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
         const auto light = lighting.support.lights[1];
         for (uint32_t i = 1; i <= last; ++i) {
             lighting.support.lights[i] = light;
+            lighting.support.lightSpillPurpose[i] = lighting.support.lightSpillPurpose[1];
             if (i != last)
                 lighting.support.lights[i].radiance = {0.0f, 0.0f, 0.0f};
         }
@@ -1665,6 +1670,7 @@ TEST_F(ShadowCorrectnessTest, CelPointLightFalloffRemainsLocalThroughLastSlot) {
             const auto light = lighting.support.lights[1];
             for (uint32_t i = 1; i <= slot; ++i) {
                 lighting.support.lights[i] = light;
+                lighting.support.lightSpillPurpose[i] = 4.0f;
                 if (i != slot) lighting.support.lights[i].radiance = {0.0f, 0.0f, 0.0f};
             }
             lighting.support.cel.band_count = 4u;

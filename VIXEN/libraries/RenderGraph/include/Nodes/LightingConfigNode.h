@@ -21,6 +21,7 @@ struct LightingConfigSupportRows {
     yeroket::render::CelProfile cel{};
     std::uint8_t celToLightsPadding[8]{};
     yeroket::render::LightGpuFacet lights[yeroket::render::RENDER_LIGHTS_CAPACITY]{};
+    float lightSpillPurpose[yeroket::render::RENDER_LIGHTS_CAPACITY]{};
     yeroket::render::Uv uv{};
 };
 struct LightingConfigUpload {
@@ -30,9 +31,13 @@ struct LightingConfigUpload {
 static_assert(offsetof(LightingConfigUpload, support) == sizeof(Vixen::Gpu::LightingConfig));
 static_assert(offsetof(LightingConfigUpload, support) + offsetof(LightingConfigSupportRows, lights) ==
               sizeof(Vixen::Gpu::LightingConfig) + 48u);
-static_assert(sizeof(LightingConfigSupportRows) == 48u + sizeof(yeroket::render::LightGpuFacet) *
-              yeroket::render::RENDER_LIGHTS_CAPACITY +
-              sizeof(yeroket::render::Uv));
+static_assert(offsetof(LightingConfigSupportRows, lightSpillPurpose) == 48u +
+              sizeof(yeroket::render::LightGpuFacet) * yeroket::render::RENDER_LIGHTS_CAPACITY);
+static_assert(offsetof(LightingConfigSupportRows, uv) ==
+              ((offsetof(LightingConfigSupportRows, lightSpillPurpose) +
+                sizeof(float) * yeroket::render::RENDER_LIGHTS_CAPACITY + 7u) & ~7u));
+static_assert(sizeof(LightingConfigSupportRows) ==
+              ((offsetof(LightingConfigSupportRows, uv) + sizeof(yeroket::render::Uv) + 15u) & ~15u));
 
 /**
  * @brief Node type for LightingConfigNode.

@@ -648,7 +648,7 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
         vec3 lightSpectrum = max(radiance, vec3(0.0));
         float peakRadiance = max(max(lightSpectrum.r, lightSpectrum.g), lightSpectrum.b);
         vec3 celLightColor = lightSpectrum / max(peakRadiance, 1.0);
-        const float purposeScale = 1.0;
+        float purposeScale = clamp(lightSpillPurpose[i], 0.0, 4.0);
         float spill = clamp(luminosity * purposeScale * celProfile.light_spill_scale * attenuation,
                             0.0, 1.0);
         float spilledNdotL = clamp(NdotL + spill * (1.0 - NdotL), 0.0, 1.0);

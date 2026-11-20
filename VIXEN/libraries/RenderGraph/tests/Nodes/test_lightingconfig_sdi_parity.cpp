@@ -23,6 +23,7 @@
 
 #include "Generated/LightingConfig.g.h"
 #include "Generated/RenderSystems.g.h"
+#include "Nodes/LightingConfigNode.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -158,4 +159,14 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
         EXPECT_EQ(static_cast<std::size_t>(sm->offset), f.cppOffset)
             << "offset drift on generated Light field '" << f.name << "'";
     }
+
+    const SpirvStructMember* spillPurposes = FindMember(*refl, "lightSpillPurpose");
+    ASSERT_NE(spillPurposes, nullptr) << "CPU-authored spill-purpose sidecar is missing";
+    EXPECT_EQ(spillPurposes->offset, 288u);
+    EXPECT_EQ(spillPurposes->arrayStride, sizeof(float));
+    const SpirvStructMember* uv = FindMember(*refl, "lightUv");
+    ASSERT_NE(uv, nullptr) << "generated Uv support row is missing";
+    EXPECT_EQ(uv->offset,
+              offsetof(Vixen::RenderGraph::LightingConfigUpload, support) +
+              offsetof(Vixen::RenderGraph::LightingConfigSupportRows, uv));
 }
