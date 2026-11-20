@@ -3170,10 +3170,9 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     // The viewport is always the crisp procedural field. The stored bake above is an off-screen
     // coverage producer only; it never becomes the editor instance's geometry provider.
     Vixen::SVO::BodyInstanceGpu inst{};
-    // RecipeBakeConfig stores an object-centered document at grid center (32,32,32), while the
-    // stored octree's fixed local frame maps that center to world (5,5,5). Use the normalized
-    // document scale (10/64 * 6.4 = 1), then move both the body and its camera bounds to the
-    // shared look-dev turntable anchor so authored service lights reach the preview.
+    // RecipeBakeConfig stores an object-centered document at grid center (32,32,32). Use the
+    // normalized document scale (10/64 * 6.4 = 1), then move both the body and its camera bounds
+    // to the runtime recipe-preview stage anchor so authored service lights reach the preview.
     auto bodyPlacement = Vixen::Editor::PlaceEditorBody(
         entry.boundCenter, entry.boundRadius, /*storedProvider=*/false,
         10.0f, static_cast<int>(kEditorBakeResolution), kEditorStoredRenderScale,

@@ -111,9 +111,9 @@ inline const std::array<ReviewAngle, 4>& ReviewAngles() {
 inline constexpr int kResolution = 64;
 inline constexpr int kBrickDepth = 3;
 inline constexpr float kWorldSpan = 10.0f;
-// The runtime look-dev turntable is centered at the midpoint of the 10-unit
-// scene span; the editor and recipe preview share that stage anchor.
-inline constexpr glm::vec3 kStageAnchor{kWorldSpan * 0.5f};
+// vx11 recipe previews place their object at (5, 2.4, 5); keep document previews
+// on that authored stage while the ordinary capture camera keeps its (5,5,5) target.
+inline constexpr glm::vec3 kStageAnchor{kWorldSpan * 0.5f, 2.4f, kWorldSpan * 0.5f};
 inline constexpr glm::vec3 kFloodlightGridPosition{39.0f, 36.0f, 25.0f};
 inline constexpr glm::vec3 kNightFloodlightGridPosition{47.0f, 26.0f, 16.0f};
 inline constexpr glm::vec3 kWindowLightGridPosition{32.0f, 37.0f, 20.0f};
