@@ -489,7 +489,7 @@ struct RecipePreviewSceneBundle {
     uint32_t numericRecipeId = 0;
     Vixen::SVO::RecipeRegistry::RecipeEntry entry;
     std::array<float, 6> params{};
-    glm::vec3 frameCenter{5.0f, 2.4f, 5.0f};
+    glm::vec3 frameCenter = Vixen::App::Lookdev::kStageAnchor;
     float scale = 0.08f;
     float boundRadius = 0.0f;
     bool boundsDerived = false;
@@ -756,9 +756,9 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
 
     const bool editorDocumentPlacement = std::filesystem::path(sourcePath).extension() == ".vxd";
     if (editorDocumentPlacement) {
-        // The editor previews VDC1 documents at the document origin with unit scale. Match that
-        // placement so the authored look-dev lights see the same world-space hull as in-editor.
-        scene.frameCenter = glm::vec3(0.0f);
+        // VDC1 documents keep their document-space geometry, but the look-dev turntable stages
+        // each preview at the same authored anchor as the ordinary recipe preview.
+        scene.frameCenter = Vixen::App::Lookdev::kStageAnchor;
         scene.scale = 1.0f;
     }
     if (!ParseRecipeParams(scene.params, error) || !ParseRecipeScale(scene.scale, error)) return false;

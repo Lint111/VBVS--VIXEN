@@ -1744,6 +1744,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
             glm::vec3 drawnCenter{};
             float drawnRadius = 0.0f;
             if (DeriveEditorDrawnBounds(doc_, snapshot, drawnCenter, drawnRadius)) {
+                drawnCenter += Vixen::App::Lookdev::kStageAnchor;
                 const auto frame = Vixen::Editor::FitEditorCameraToWorldBounds(
                     drawnCenter, drawnRadius, /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
                 logger_->Info("[EditorApplication] FrameAsset hull+element bounds center=" +
@@ -3171,14 +3172,14 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     Vixen::SVO::BodyInstanceGpu inst{};
     // RecipeBakeConfig stores an object-centered document at grid center (32,32,32), while the
     // stored octree's fixed local frame maps that center to world (5,5,5). Use the normalized
-    // document scale (10/64 * 6.4 = 1) and translate that center back to the editor's origin.
-    // This makes the stored body's screen-space bounds identical to the procedural body's bounds;
-    // the camera and both providers therefore share one document-space frame when materials are
-    // added or removed.
-    const auto bodyPlacement = Vixen::Editor::PlaceEditorBody(
+    // document scale (10/64 * 6.4 = 1), then move both the body and its camera bounds to the
+    // shared look-dev turntable anchor so authored service lights reach the preview.
+    auto bodyPlacement = Vixen::Editor::PlaceEditorBody(
         entry.boundCenter, entry.boundRadius, /*storedProvider=*/false,
         10.0f, static_cast<int>(kEditorBakeResolution), kEditorStoredRenderScale,
         kEditorRecipeUnitsPerVoxel);
+    bodyPlacement.origin += Vixen::App::Lookdev::kStageAnchor;
+    bodyPlacement.worldCenter += Vixen::App::Lookdev::kStageAnchor;
     Vixen::SVO::SetInstanceTranslationScale(inst, bodyPlacement.origin, bodyPlacement.renderScale);
     inst.material.color[0] = 1.0f; inst.material.color[1] = 1.0f; inst.material.color[2] = 1.0f;
     inst.material.octreeIndex = 0u;
