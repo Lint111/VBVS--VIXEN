@@ -248,7 +248,7 @@ namespace Set0 {
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 46;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadWrite;
+        static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
@@ -483,7 +483,7 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"probeVisibilityAtlasRead", false, 0, 42, 0, Access::ReadOnly, 0, nullptr},
     {"sceneRadianceHistory", false, 0, 44, 0, Access::ReadOnly, 0, nullptr},
     {"sceneRadianceHistoryOutput", false, 0, 45, 0, Access::WriteOnly, 0, nullptr},
-    {"sceneRadianceImage", false, 0, 46, 0, Access::ReadWrite, 0, nullptr},
+    {"sceneRadianceImage", false, 0, 46, 0, Access::WriteOnly, 0, nullptr},
     {"skySphereImage", false, 0, 47, 0, Access::ReadOnly, 0, nullptr},
     {"worldPosHistoryImage", false, 0, 48, 0, Access::ReadOnly, 0, nullptr},
     {"worldPosHistoryOutput", false, 0, 49, 0, Access::WriteOnly, 0, nullptr},
