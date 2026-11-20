@@ -551,7 +551,6 @@ private:
     uint64_t recipeEditCoveredSerial_ = 0;
     uint64_t recipeCompilePendingSerial_ = 0;
     bool recipeCompileFailureForced_ = false;
-    bool proceduralShaderPrecompileBuilding_ = false;
     std::vector<PendingRecipePreviewFrame> pendingRecipePreviewFrames_;
     RecipePreviewFence recipePreviewFence_;
     std::atomic<uint64_t> recipePreviewFrame_{0};
@@ -867,7 +866,6 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
-    void StageProceduralRecipeOperands();
     [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
         return proceduralShaderPrecompileBuilding_;
     }
