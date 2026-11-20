@@ -180,7 +180,7 @@ constexpr uint32_t kGlyphSdfRtlPairRecipeId = kGlyphSdfRecipeId + 1U;
 constexpr uint32_t kSdfFilterNonTextRecipeId = 0x5344464eu; // SDFN
 constexpr uint32_t kExposureRoomRecipeId = 0x524f4f4du; // ROOM
 constexpr uint32_t kExposureRoomPadRecipeId = 0x524f4f50u; // ROOP
-constexpr float kCaptureFovDegrees = Vixen::App::Lookdev::kReviewVerticalFovDegrees;
+constexpr float kCaptureFovDegrees = 45.0f;
 // World scale of an analytic recipe instance; the stored twin is derived from it, never hand-tuned.
 constexpr float kAnalyticInstanceScale = 0.30f;
 constexpr float kFrameMargin = 1.25f;            // framing slack around the content bounds
@@ -1857,7 +1857,10 @@ public:
         // requested, keep its six FORMAT_STORED_SDF instances and frame the
         // central displaced-sphere recipe (world center 64,64,64) for the capture.
         const bool storedSdfScene = std::getenv("VIXEN_BRICKMAP_SCENE") != nullptr;
-        camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_FOV, kCaptureFovDegrees);
+        const float cameraFovDegrees = recipePreview
+            ? Vixen::App::Lookdev::kReviewVerticalFovDegrees
+            : kCaptureFovDegrees;
+        camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_FOV, cameraFovDegrees);
         if (exposureRoom) {
             // Posed per frame in Render(); no orbit parameter is set, so the camera stays fixed.
         } else if (storedSdfScene) {
@@ -1876,7 +1879,7 @@ public:
                     recipeScene.entry.boundCenter, recipeScene.boundRadius, glm::vec3(0.0f),
                     static_cast<int>(recipeScene.entry.bakeResolution),
                     static_cast<float>(recipeScene.entry.bakeResolution), recipeScene.scale,
-                    kCaptureFovDegrees);
+                    cameraFovDegrees);
             const glm::vec3 orbitCenter = framedScene
                 ? (recipePreview
                     ? recipeScene.frameCenter + recipeFrame.center
