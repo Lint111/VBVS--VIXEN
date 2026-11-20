@@ -906,7 +906,8 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
                 LightingConfigNode::RenderSystemProviderUvOffset()};
             const VkDeviceSize ranges[4] = {
                 VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
-                sizeof(yeroket::render::Light) * 4u, sizeof(yeroket::render::Uv)};
+                sizeof(yeroket::render::LightGpuFacet) * yeroket::render::RENDER_LIGHTS_CAPACITY,
+                sizeof(yeroket::render::Uv)};
             const uint32_t bindings[4] = {hitProvider->binding, profileProvider->binding,
                                           lightProvider->binding, uvProvider->binding};
             for (uint32_t row = 0; row < 4u; ++row) {
@@ -1252,7 +1253,8 @@ void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
                 LightingConfigNode::RenderSystemProviderUvOffset()};
             const VkDeviceSize ranges[4] = {
                 VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
-                sizeof(yeroket::render::Light) * 4u, sizeof(yeroket::render::Uv)};
+                sizeof(yeroket::render::LightGpuFacet) * yeroket::render::RENDER_LIGHTS_CAPACITY,
+                sizeof(yeroket::render::Uv)};
             const uint32_t bindings[4] = {hitProvider->binding, profileProvider->binding,
                                           lightProvider->binding, uvProvider->binding};
             for (uint32_t row = 0; row < 4u; ++row) {

@@ -718,8 +718,8 @@ protected:
 
         // The fixture uses the same packed schema-derived rows as production.
         const auto& generatedCel = lighting.support.cel;
-        const std::array<yeroket::render::Light, 4> generatedLights = [&] {
-            std::array<yeroket::render::Light, 4> rows{};
+        const std::array<yeroket::render::LightGpuFacet, yeroket::render::RENDER_LIGHTS_CAPACITY> generatedLights = [&] {
+            std::array<yeroket::render::LightGpuFacet, yeroket::render::RENDER_LIGHTS_CAPACITY> rows{};
             std::copy(std::begin(lighting.support.lights), std::end(lighting.support.lights), rows.begin());
             return rows;
         }();
@@ -1417,12 +1417,13 @@ namespace {
 LightingConfigCpu MakeLighting(const glm::vec3& lightDir) {
     LightingConfigCpu cfg{};
     cfg.support.cel = {3u, 0.16f, 0.86f, 0.08f, 18.0f, -18.0f, 0.0f, 0.0f, 0.012f, 0.0f};
-    cfg.support.lights[0].kind = 2u;
-    cfg.support.lights[0].intensity = 0.05f;  // low ambient so shadowed vs lit is visually decisive
-    cfg.support.lights[0].spill_purpose = 1.0f;
-    cfg.support.lights[0].color = {1.0f, 1.0f, 1.0f};
-    cfg.support.lights[1] = MakeDirectionalLight(
-        lightDir.x, lightDir.y, lightDir.z, 1.0f, 1.0f, 1.0f);
+    yeroket::render::Light ambient{};
+    ambient.kind = 2u;
+    ambient.intensity = 0.05f;  // low ambient so shadowed vs lit is visually decisive
+    ambient.color = {1.0f, 1.0f, 1.0f};
+    cfg.support.lights[0] = yeroket::render::ProjectLightGpuFacet(ambient);
+    cfg.support.lights[1] = yeroket::render::ProjectLightGpuFacet(MakeDirectionalLight(
+        lightDir.x, lightDir.y, lightDir.z, 1.0f, 1.0f, 1.0f));
     return cfg;
 }
 
@@ -1430,13 +1431,14 @@ LightingConfigCpu MakePointLighting(const glm::vec3& lightPosition, const glm::v
                                     float range, float ambientIntensity) {
     LightingConfigCpu cfg{};
     cfg.support.cel = {3u, 0.16f, 0.86f, 0.08f, 18.0f, -18.0f, 0.0f, 0.0f, 0.012f, 0.0f};
-    cfg.support.lights[0].kind = 2u;
-    cfg.support.lights[0].intensity = ambientIntensity;
-    cfg.support.lights[0].spill_purpose = 1.0f;
-    cfg.support.lights[0].color = {1.0f, 1.0f, 1.0f};
-    cfg.support.lights[1] = MakePointLight(
+    yeroket::render::Light ambient{};
+    ambient.kind = 2u;
+    ambient.intensity = ambientIntensity;
+    ambient.color = {1.0f, 1.0f, 1.0f};
+    cfg.support.lights[0] = yeroket::render::ProjectLightGpuFacet(ambient);
+    cfg.support.lights[1] = yeroket::render::ProjectLightGpuFacet(MakePointLight(
         lightPosition.x, lightPosition.y, lightPosition.z,
-        radiance.x, radiance.y, radiance.z, range);
+        radiance.x, radiance.y, radiance.z, range));
     return cfg;
 }
 
@@ -1570,9 +1572,8 @@ void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
         const auto light = lighting.support.lights[1];
         for (uint32_t i = 1; i <= last; ++i) {
             lighting.support.lights[i] = light;
-            lighting.support.lights[i].spill_purpose = 1.0f;
             if (i != last)
-                lighting.support.lights[i].color = {0.0f, 0.0f, 0.0f};
+                lighting.support.lights[i].radiance = {0.0f, 0.0f, 0.0f};
         }
     }
 
@@ -1647,7 +1648,7 @@ TEST_F(ShadowCorrectnessTest, RegisteredRecipesCastAndReceiveThroughLastDeclared
     VerifyDirectionalShadow(true);
 }
 
-TEST_F(ShadowCorrectnessTest, CelPointLightFalloffAndPurposeRemainLocalThroughLastSlot) {
+TEST_F(ShadowCorrectnessTest, CelPointLightFalloffRemainsLocalThroughLastSlot) {
     // Hold albedo, normal, band and view angle constant. Radial distance is the
     // only changing input, so other scene lights cannot conceal broken falloff.
     constexpr uint32_t width = 8, height = 8;
@@ -1664,8 +1665,7 @@ TEST_F(ShadowCorrectnessTest, CelPointLightFalloffAndPurposeRemainLocalThroughLa
             const auto light = lighting.support.lights[1];
             for (uint32_t i = 1; i <= slot; ++i) {
                 lighting.support.lights[i] = light;
-                lighting.support.lights[i].spill_purpose = 4.0f;
-                if (i != slot) lighting.support.lights[i].color = {0.0f, 0.0f, 0.0f};
+                if (i != slot) lighting.support.lights[i].radiance = {0.0f, 0.0f, 0.0f};
             }
             lighting.support.cel.band_count = 4u;
             lighting.support.cel.shadow_threshold = 0.2f;
@@ -1717,9 +1717,9 @@ TEST_F(ShadowCorrectnessTest, EmissivePointLightFacesThreeBodiesTowardTheStar) {
         starCenter + glm::vec3(23.0f, -14.0f, -25.0f),
     };
     const glm::vec3 configuredPosition(
-        static_cast<float>(lighting.support.lights[1].local.Tx),
-        static_cast<float>(lighting.support.lights[1].local.Ty),
-        static_cast<float>(lighting.support.lights[1].local.Tz));
+        lighting.support.lights[1].direction_or_position.x,
+        lighting.support.lights[1].direction_or_position.y,
+        lighting.support.lights[1].direction_or_position.z);
 
     constexpr uint32_t kW = 8, kH = 8;
     const auto centerLuma = [](const std::vector<uint8_t>& rgba) {

@@ -225,9 +225,10 @@ TEST(LookResolver, SlotsReplaceInPlaceAndKeepTheirLayer) {
 TEST(LookResolver, LightSetClipsToCapacityAndDefaultsMissingScales) {
     std::vector<yeroket::render::Light> lights(6);
     const LookLightSet set = LookLightSet::From(lights, 0.2f, {2.0f});
-    EXPECT_EQ(set.lightCount, 4u);
+    EXPECT_EQ(set.lightCount, 5u);
     EXPECT_EQ(set.lights[0].kind, 2u);
     EXPECT_FLOAT_EQ(set.lights[0].intensity, 0.2f);
     EXPECT_FLOAT_EQ(set.lights[1].spill_purpose, 2.0f);
     EXPECT_FLOAT_EQ(set.lights[2].spill_purpose, 1.0f);
+    EXPECT_FLOAT_EQ(set.lights[4].spill_purpose, 1.0f);
 }

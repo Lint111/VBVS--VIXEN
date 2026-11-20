@@ -623,14 +623,14 @@ float celBandValue(float NdotL, float pixelFootprint, uint bandCount, CelProfile
 vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
                                    uint visBits, ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 shadowColor = celHueShiftRgb(color, celProfile.shadow_hue_shift);
-    float ambientIntensity = lights[0].kind == 2u ? lights[0].intensity : 0.0;
+    float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
     vec3 Lo = ambientIntensity * shadowColor;
     uint bandCount = celBandCountAtDistance(celProfile, length(worldPos - pc.cameraPos));
     float litSideThreshold = mix(celProfile.shadow_threshold, celProfile.lit_threshold, 0.3);
 
-    for (uint i = 0u; i < 4u; ++i) {
+    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
         Light light = lights[i];
-        if (light.kind == 2u || light.intensity <= 0.0) continue;
+        if (light.kind == 2u) continue;
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
         float attenuation = lightRangeAttenuation(light, distanceToLight);
@@ -648,7 +648,7 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
         vec3 lightSpectrum = max(radiance, vec3(0.0));
         float peakRadiance = max(max(lightSpectrum.r, lightSpectrum.g), lightSpectrum.b);
         vec3 celLightColor = lightSpectrum / max(peakRadiance, 1.0);
-        float purposeScale = clamp(light.spill_purpose, 0.0, 4.0);
+        const float purposeScale = 1.0;
         float spill = clamp(luminosity * purposeScale * celProfile.light_spill_scale * attenuation,
                             0.0, 1.0);
         float spilledNdotL = clamp(NdotL + spill * (1.0 - NdotL), 0.0, 1.0);
@@ -672,11 +672,11 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
 vec3 computeLambertGgxLightingWithShadows(vec3 color, float roughness, vec3 normal,
                                           vec3 worldPos, vec3 rayDir, uint visBits) {
     vec3 viewDir = normalize(-rayDir);
-    float ambientIntensity = lights[0].kind == 2u ? lights[0].intensity : 0.0;
+    float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
     vec3 Lo = ambientIntensity * color;
-    for (uint i = 0u; i < 4u; ++i) {
+    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
         Light light = lights[i];
-        if (light.kind == 2u || light.intensity <= 0.0) continue;
+        if (light.kind == 2u) continue;
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
         float attenuation = lightRangeAttenuation(light, distanceToLight);
@@ -807,7 +807,7 @@ void main() {
             if (dlight.kind == 1u) {
                 dOccluded = TraceWorldShadowToPoint(dShadowOrigin, dLightDir, 0.0,
                     min(shadowConfig.maxShadowDistance, dLightDistance),
-                    vec3(float(dlight.local.Tx), float(dlight.local.Ty), float(dlight.local.Tz)));
+                    dlight.direction_or_position);
             } else {
                 dOccluded = TraceWorldShadow(dShadowOrigin, dLightDir, 0.0,
                                              shadowConfig.maxShadowDistance);

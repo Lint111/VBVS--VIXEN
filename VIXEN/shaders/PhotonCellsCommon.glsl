@@ -204,7 +204,7 @@ int PhotonCellQuantize(float flux) {
 
 vec3 PhotonCellClampedDiffuseFlux(FrameHitPayload rec) {
     vec3 flux = PAYLOAD_ALBEDO(rec) * PAYLOAD_EMISSION(rec);
-    for (uint i = 0u; i < 4u; ++i) {
+    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
         Light light = lights[i];
         if (light.kind == 2u) continue;
         float distanceToLight;

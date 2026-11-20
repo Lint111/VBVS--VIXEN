@@ -158,7 +158,7 @@ void main() {
     // cell's own surface — found live: 86% of cells traced fully dark. The
     // trace therefore SKIPS the cell's own footprint via tMin = cellSize (the
     // cone-tracing offset shape) on top of the normal-offset origin.
-    for (uint i = 0u; i < 4u; ++i) {
+    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
         Light light = lights[i];
         if (light.kind == 2u) {
             Lo += albedo * lightRadiance(light);
@@ -180,7 +180,7 @@ void main() {
                 : shadowConfig.maxShadowDistance;
             bool occluded = light.kind == 1u
                 ? TraceWorldShadowToPoint(shadowOrigin, lightDir, cellSize, maxShadowDistance,
-                                          vec3(float(light.local.Tx), float(light.local.Ty), float(light.local.Tz)))
+                                          light.direction_or_position)
                 : TraceWorldShadow(shadowOrigin, lightDir, cellSize, maxShadowDistance);
             vis = occluded ? 0.0 : 1.0;
         }

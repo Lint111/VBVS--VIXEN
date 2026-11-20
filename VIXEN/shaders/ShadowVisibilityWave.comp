@@ -284,7 +284,7 @@ void main() {
         float cameraRows = sqrt(float(hitRecords.length()) / max(pc.aspect, 1e-6));
         float cameraPixelCone = 2.0 * tan(radians(pc.fov) * 0.5 / max(cameraRows, 1.0));
         float shadowFootprintBase = max(PayloadHitDistance(hitRecords[slot]), 0.0) * cameraPixelCone;
-        for (uint i = 0u; i < 4u; ++i) {
+        for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
             Light light = lights[i];
             if (light.kind == 2u) continue;
             float distanceToLight;
@@ -305,7 +305,7 @@ void main() {
             if (light.kind == 1u) maxShadowDistance = min(maxShadowDistance, distanceToLight);
             bool occluded = light.kind == 1u
                 ? TraceWorldShadowToPoint(shadowOrigin, lightDir, 0.0, maxShadowDistance,
-                                          vec3(float(light.local.Tx), float(light.local.Ty), float(light.local.Tz)),
+                                          light.direction_or_position,
                                           shadowFootprintBase, cameraPixelCone)
                 : TraceWorldShadow(shadowOrigin, lightDir, 0.0, maxShadowDistance,
                                    shadowFootprintBase, cameraPixelCone);

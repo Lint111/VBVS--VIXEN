@@ -11,6 +11,7 @@ using yeroket::render::Camera;
 using yeroket::render::CelProfile;
 using yeroket::render::FrameHitPayload;
 using yeroket::render::Light;
+using yeroket::render::LightGpuFacet;
 using yeroket::render::Uv;
 using yeroket::render::RenderSystemId;
 using yeroket::render::RenderSystemProviderTable;
@@ -65,17 +66,18 @@ TEST(RenderSystemProviderTable, NativeWriterMatchesTheGeneratedDispatchFace) {
     cel.lit_hue_shift = 18.0f;
     cel.shadow_hue_shift = -18.0f;
     cel.light_spill_scale = 0.012f;
-    std::array<Light, 2> lights{};
-    lights[0].kind = 2u;
-    lights[0].intensity = 0.1f;
-    lights[0].color = {1.0f, 1.0f, 1.0f};
-    lights[1].kind = 0u;
-    lights[1].intensity = 1.0f;
-    lights[1].spill_purpose = 1.0f;
-    lights[1].local.M02 = 0.0;
-    lights[1].local.M12 = 0.0;
-    lights[1].local.M22 = 1.0;
-    lights[1].color = {1.0f, 0.9f, 0.8f};
+    std::array<LightGpuFacet, 2> lights{};
+    Light ambient{};
+    ambient.kind = 2u;
+    ambient.intensity = 0.1f;
+    ambient.color = {1.0f, 1.0f, 1.0f};
+    lights[0] = yeroket::render::ProjectLightGpuFacet(ambient);
+    Light directional{};
+    directional.kind = 0u;
+    directional.intensity = 1.0f;
+    directional.local.M22 = 1.0;
+    directional.color = {1.0f, 0.9f, 0.8f};
+    lights[1] = yeroket::render::ProjectLightGpuFacet(directional);
     Uv uv{{0.5f, 0.5f}};
 
     for (const RenderSystemId system : {RenderSystemId::CORE_SHADE_CEL,

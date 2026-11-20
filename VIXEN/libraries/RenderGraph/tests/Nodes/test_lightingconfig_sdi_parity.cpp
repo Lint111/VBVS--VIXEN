@@ -71,7 +71,7 @@ const SpirvStructMember* FindSubMember(const SpirvStructMember& parent, const st
 // the packed block consumed by SpatialReuseShade.
 TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
     using yeroket::render::CelProfile;
-    using yeroket::render::Light;
+    using yeroket::render::LightGpuFacet;
     using Vixen::Gpu::LightingConfig;
 
     const std::vector<uint32_t> spirv = ReadSpirv(GLSL_CEL_SHADE_SPV);
@@ -142,21 +142,19 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
     EXPECT_EQ(lights->offset, 128u);
     ASSERT_FALSE(lights->members.empty())
         << "SpirvReflector did not recurse into the generated Light struct";
-    EXPECT_EQ(static_cast<std::size_t>(lights->arrayStride), sizeof(Light))
+    EXPECT_EQ(static_cast<std::size_t>(lights->arrayStride), sizeof(LightGpuFacet))
         << "generated Light array stride drift";
 
     struct LightField { const char* name; std::size_t cppOffset; };
     const LightField lightFields[] = {
-        {"kind", offsetof(Light, kind)},
-        {"intensity", offsetof(Light, intensity)},
-        {"range", offsetof(Light, range)},
-        {"spill_purpose", offsetof(Light, spill_purpose)},
-        {"local", offsetof(Light, local)},
-        {"color", offsetof(Light, color)},
+        {"direction_or_position", offsetof(LightGpuFacet, direction_or_position)},
+        {"kind", offsetof(LightGpuFacet, kind)},
+        {"radiance", offsetof(LightGpuFacet, radiance)},
+        {"range", offsetof(LightGpuFacet, range)},
     };
     for (const auto& f : lightFields) {
         const SpirvStructMember* sm = FindSubMember(*lights, f.name);
-        ASSERT_NE(sm, nullptr) << "shader Light is missing field '" << f.name << "'";
+        ASSERT_NE(sm, nullptr) << "shader LightGpuFacet is missing field '" << f.name << "'";
         EXPECT_EQ(static_cast<std::size_t>(sm->offset), f.cppOffset)
             << "offset drift on generated Light field '" << f.name << "'";
     }

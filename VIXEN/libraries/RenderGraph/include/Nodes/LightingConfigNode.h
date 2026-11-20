@@ -16,11 +16,11 @@ namespace Vixen::RenderGraph {
 
 // The packed upload is a composition of generated schema rows. The renderer
 // and its legacy passes share it as one descriptor while their migrations
-// converge on the same generated Light and CelProfile facets.
+// converge on the generated Light GPU facet and CelProfile row.
 struct LightingConfigSupportRows {
     yeroket::render::CelProfile cel{};
     std::uint8_t celToLightsPadding[8]{};
-    yeroket::render::Light lights[4]{};
+    yeroket::render::LightGpuFacet lights[yeroket::render::RENDER_LIGHTS_CAPACITY]{};
     yeroket::render::Uv uv{};
 };
 struct LightingConfigUpload {
@@ -30,7 +30,8 @@ struct LightingConfigUpload {
 static_assert(offsetof(LightingConfigUpload, support) == sizeof(Vixen::Gpu::LightingConfig));
 static_assert(offsetof(LightingConfigUpload, support) + offsetof(LightingConfigSupportRows, lights) ==
               sizeof(Vixen::Gpu::LightingConfig) + 48u);
-static_assert(sizeof(LightingConfigSupportRows) == 48u + sizeof(yeroket::render::Light) * 4u +
+static_assert(sizeof(LightingConfigSupportRows) == 48u + sizeof(yeroket::render::LightGpuFacet) *
+              yeroket::render::RENDER_LIGHTS_CAPACITY +
               sizeof(yeroket::render::Uv));
 
 /**
@@ -53,7 +54,8 @@ public:
  *
  * The default content is a single directional light matching Lighting.glsl's
  * previously-hardcoded default. Hosts replace the shared light set (and every other look
- * channel) through a Look() layer without graph rewiring; the light capacity remains four.
+ * channel) through a Look() layer without graph rewiring; the upload carries authored capacity
+ * plus its ambient row.
  *
  * Lifecycle: the ring buffers persist across graph recompile; released on
  * FinalTeardown (see CleanupImpl).

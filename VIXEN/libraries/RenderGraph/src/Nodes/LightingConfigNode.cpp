@@ -86,26 +86,33 @@ RenderSystemProviderData MakeRenderSystemProviderData(
     data.cel.dim_band_floor = ClampFinite(
         look.dimBandFloor, LightingConfigNodeConfig::DEFAULT_DIM_BAND_FLOOR, 0.0f, 0.95f);
 
-    // The generated Light rows are the renderer's canonical lighting payload.
-    // Ambient occupies row zero; authored sources follow in stable order.
+    // The CPU Light records retain Transform. The generated facet projector packs
+    // each row into the renderer's 32-byte upload ABI at this boundary.
+    using yeroket::render::Light;
+    const auto project = [&data](uint32_t row, const Light& source) {
+        data.lights[row] = yeroket::render::ProjectLightGpuFacet(source);
+    };
     if (IsCornellDemo() && !look.lights) {
-        auto& ambient = data.lights[0];
+        Light ambient{};
         ambient.kind = 2u;
         ambient.intensity = 0.3f;
         ambient.spill_purpose = 1.0f;
         ambient.color = {1.0f, 1.0f, 1.0f};
+        project(0u, ambient);
     } else if (look.lights) {
         const auto& set = *look.lights;
-        const uint32_t count = std::min<uint32_t>(set.lightCount, 4u);
-        for (uint32_t i = 0; i < count; ++i) data.lights[i] = set.lights[i];
+        const uint32_t count = std::min<uint32_t>(set.lightCount,
+            yeroket::render::RENDER_LIGHTS_CAPACITY);
+        for (uint32_t i = 0; i < count; ++i) project(i, set.lights[i]);
     } else {
         const float invLen = 1.0f / std::sqrt(3.0f);
-        auto& ambient = data.lights[0];
+        Light ambient{};
         ambient.kind = 2u;
         ambient.intensity = 0.3f;
         ambient.spill_purpose = 1.0f;
         ambient.color = {1.0f, 1.0f, 1.0f};
-        data.lights[1] = MakeDirectionalLight(invLen, invLen, -invLen, 1.0f, 1.0f, 1.0f);
+        project(0u, ambient);
+        project(1u, MakeDirectionalLight(invLen, invLen, -invLen, 1.0f, 1.0f, 1.0f));
     }
     data.uv.value = {0.5f, 0.5f};
     return data;

@@ -13,6 +13,7 @@
 
 using Vixen::Gpu::LightingConfig;
 using yeroket::render::Light;
+using yeroket::render::LightGpuFacet;
 
 TEST(LightingConfigParity, ExposureSkyLayout) {
     EXPECT_EQ(sizeof(LightingConfig), 80u);
@@ -42,6 +43,18 @@ TEST(LightingConfigParity, RenderLightIsSchemaDerivedAndArrayReady) {
     EXPECT_EQ(offsetof(Light, color), 112u);
     EXPECT_TRUE(std::is_standard_layout_v<Light>);
     EXPECT_TRUE(std::is_trivially_copyable_v<Light>);
+}
+
+TEST(LightingConfigParity, RenderLightGpuFacetMatchesVx11PackedStd430Layout) {
+    EXPECT_EQ(sizeof(LightGpuFacet), 32u);
+    EXPECT_EQ(offsetof(LightGpuFacet, direction_or_position), 0u);
+    EXPECT_EQ(offsetof(LightGpuFacet, kind), 12u);
+    EXPECT_EQ(offsetof(LightGpuFacet, radiance), 16u);
+    EXPECT_EQ(offsetof(LightGpuFacet, range), 28u);
+    EXPECT_EQ(yeroket::render::RENDER_LIGHTS_CAPACITY, 5u);
+    EXPECT_EQ(yeroket::render::RENDER_LIGHTS_AUTHORED_CAPACITY, 4u);
+    EXPECT_TRUE(std::is_standard_layout_v<LightGpuFacet>);
+    EXPECT_TRUE(std::is_trivially_copyable_v<LightGpuFacet>);
 }
 
 TEST(LightingConfigParity, ExposureSkyConfigIsTriviallyCopyable) {

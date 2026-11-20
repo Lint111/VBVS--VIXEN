@@ -20,6 +20,20 @@ public struct Uv { public float2 value; }
 public struct Camera { public float3 position; public float3 direction; }
 public struct ShadedRadiance { public float3 value; }
 
+// Render-only GPU facet. The source Light kind remains the CPU record; these
+// declarations derive the compact std430 row and upload projection from it.
+[GpuFacet(typeof(Light), AdditionalRows = 1, SourceOnlyFields = new[] { "spill_purpose" })]
+public struct LightGpuFacet
+{
+    [GpuProjection("local", "M02", "M12", "M22", SelectorField = "kind", SelectorValue = 1u,
+        AlternateX = "Tx", AlternateY = "Ty", AlternateZ = "Tz")]
+    public float3 direction_or_position;
+    [GpuFacetField("kind")] public uint kind;
+    [GpuProjection("color", "X", "Y", "Z", ScalarField = "intensity")]
+    public float3 radiance;
+    [GpuFacetField("range")] public float range;
+}
+
 [KernelSystem("core:shade-unlit", Emit = KernelEmitTargets.Glsl)]
 [Relaxed("visual-only built-in unlit shading parity")]
 public static class ShadeUnlitSystem
@@ -40,7 +54,7 @@ public static class ShadeCelSystem
 {
     [Update]
     public static void Run(in Color color, in Normal normal, in Position position,
-                           in Camera camera, in CelProfile profile, in Light[] lights,
+                           in Camera camera, in CelProfile profile, in LightGpuFacet[] lights,
                            in ShadowVisibility shadow, in Uv uv,
                            ref ShadedRadiance radiance)
     {
@@ -98,9 +112,9 @@ public static class ShadeCelSystem
         for (int i = 0; i < lights.Length; ++i)
         {
             Light light = lights[i];
-            float lightR = light.color.X * light.intensity;
-            float lightG = light.color.Y * light.intensity;
-            float lightB = light.color.Z * light.intensity;
+            float lightR = light.radiance[0];
+            float lightG = light.radiance[1];
+            float lightB = light.radiance[2];
             if (light.kind == 2)
             {
                 resultR += shadowR * math.max(lightR, 0.0f);
@@ -114,9 +128,9 @@ public static class ShadeCelSystem
             float distanceToLight = 0.0f;
             if (light.kind == 1)
             {
-                lightX = (float)light.local.Tx - position.value[0];
-                lightY = (float)light.local.Ty - position.value[1];
-                lightZ = (float)light.local.Tz - position.value[2];
+                lightX = light.direction_or_position[0] - position.value[0];
+                lightY = light.direction_or_position[1] - position.value[1];
+                lightZ = light.direction_or_position[2] - position.value[2];
                 distanceToLight = math.sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
                 if (distanceToLight > 1e-6f)
                 {
@@ -128,9 +142,9 @@ public static class ShadeCelSystem
             }
             else
             {
-                lightX = (float)light.local.M02;
-                lightY = (float)light.local.M12;
-                lightZ = (float)light.local.M22;
+                lightX = light.direction_or_position[0];
+                lightY = light.direction_or_position[1];
+                lightZ = light.direction_or_position[2];
                 float lightLength = math.sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
                 if (lightLength > 1e-6f)
                 {
@@ -190,24 +204,24 @@ public static class ShadeCelSystem
             float downLightZ = lightZ;
             if (light.kind == 1)
             {
-                leftLightX = (float)light.local.Tx - leftPosition.value[0];
-                leftLightY = (float)light.local.Ty - leftPosition.value[1];
-                leftLightZ = (float)light.local.Tz - leftPosition.value[2];
+                leftLightX = light.direction_or_position[0] - leftPosition.value[0];
+                leftLightY = light.direction_or_position[1] - leftPosition.value[1];
+                leftLightZ = light.direction_or_position[2] - leftPosition.value[2];
                 float leftDistance = math.sqrt(leftLightX * leftLightX + leftLightY * leftLightY + leftLightZ * leftLightZ);
                 if (leftDistance > 1e-6f) { leftLightX /= leftDistance; leftLightY /= leftDistance; leftLightZ /= leftDistance; }
-                rightLightX = (float)light.local.Tx - rightPosition.value[0];
-                rightLightY = (float)light.local.Ty - rightPosition.value[1];
-                rightLightZ = (float)light.local.Tz - rightPosition.value[2];
+                rightLightX = light.direction_or_position[0] - rightPosition.value[0];
+                rightLightY = light.direction_or_position[1] - rightPosition.value[1];
+                rightLightZ = light.direction_or_position[2] - rightPosition.value[2];
                 float rightDistance = math.sqrt(rightLightX * rightLightX + rightLightY * rightLightY + rightLightZ * rightLightZ);
                 if (rightDistance > 1e-6f) { rightLightX /= rightDistance; rightLightY /= rightDistance; rightLightZ /= rightDistance; }
-                upLightX = (float)light.local.Tx - upPosition.value[0];
-                upLightY = (float)light.local.Ty - upPosition.value[1];
-                upLightZ = (float)light.local.Tz - upPosition.value[2];
+                upLightX = light.direction_or_position[0] - upPosition.value[0];
+                upLightY = light.direction_or_position[1] - upPosition.value[1];
+                upLightZ = light.direction_or_position[2] - upPosition.value[2];
                 float upDistance = math.sqrt(upLightX * upLightX + upLightY * upLightY + upLightZ * upLightZ);
                 if (upDistance > 1e-6f) { upLightX /= upDistance; upLightY /= upDistance; upLightZ /= upDistance; }
-                downLightX = (float)light.local.Tx - downPosition.value[0];
-                downLightY = (float)light.local.Ty - downPosition.value[1];
-                downLightZ = (float)light.local.Tz - downPosition.value[2];
+                downLightX = light.direction_or_position[0] - downPosition.value[0];
+                downLightY = light.direction_or_position[1] - downPosition.value[1];
+                downLightZ = light.direction_or_position[2] - downPosition.value[2];
                 float downDistance = math.sqrt(downLightX * downLightX + downLightY * downLightY + downLightZ * downLightZ);
                 if (downDistance > 1e-6f) { downLightX /= downDistance; downLightY /= downDistance; downLightZ /= downDistance; }
             }
@@ -229,7 +243,7 @@ public static class ShadeCelSystem
             float celLightR = math.max(lightR, 0.0f) / math.max(peakRadiance, 1.0f);
             float celLightG = math.max(lightG, 0.0f) / math.max(peakRadiance, 1.0f);
             float celLightB = math.max(lightB, 0.0f) / math.max(peakRadiance, 1.0f);
-            float purposeScale = math.clamp(light.spill_purpose, 0.0f, 4.0f);
+            const float purposeScale = 1.0f;
             float spill = math.clamp(luminosity * purposeScale * profile.light_spill_scale * attenuation, 0.0f, 1.0f);
             float spilledNdotL = math.clamp(ndotl + spill * (1.0f - ndotl), 0.0f, 1.0f);
             float thresholdSpan = math.max(profile.lit_threshold - profile.shadow_threshold, 1e-4f);
@@ -264,7 +278,7 @@ public static class ShadeLambertGgxSystem
     [Update]
     public static void Run(in Camera camera, in Color color, in Normal normal,
                            in Roughness roughness, in Position position,
-                           in Light[] lights, in ShadowVisibility shadow,
+                           in LightGpuFacet[] lights, in ShadowVisibility shadow,
                            ref ShadedRadiance radiance)
     {
         float viewX = camera.position[0] - position.value[0];
@@ -278,9 +292,9 @@ public static class ShadeLambertGgxSystem
         for (int i = 0; i < lights.Length; ++i)
         {
             Light light = lights[i];
-            float lightR = light.color.X * light.intensity;
-            float lightG = light.color.Y * light.intensity;
-            float lightB = light.color.Z * light.intensity;
+            float lightR = light.radiance[0];
+            float lightG = light.radiance[1];
+            float lightB = light.radiance[2];
             if (light.kind == 2)
             {
                 resultR += color.value[0] * math.max(lightR, 0.0f);
@@ -294,18 +308,18 @@ public static class ShadeLambertGgxSystem
             float distanceToLight = 0.0f;
             if (light.kind == 1)
             {
-                lightX = (float)light.local.Tx - position.value[0];
-                lightY = (float)light.local.Ty - position.value[1];
-                lightZ = (float)light.local.Tz - position.value[2];
+                lightX = light.direction_or_position[0] - position.value[0];
+                lightY = light.direction_or_position[1] - position.value[1];
+                lightZ = light.direction_or_position[2] - position.value[2];
                 distanceToLight = math.sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
                 if (distanceToLight > 1e-6f) { lightX /= distanceToLight; lightY /= distanceToLight; lightZ /= distanceToLight; }
                 else { lightX = 0.0f; lightY = 0.0f; lightZ = 0.0f; }
             }
             else
             {
-                lightX = (float)light.local.M02;
-                lightY = (float)light.local.M12;
-                lightZ = (float)light.local.M22;
+                lightX = light.direction_or_position[0];
+                lightY = light.direction_or_position[1];
+                lightZ = light.direction_or_position[2];
                 float lightLength = math.sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
                 if (lightLength > 1e-6f) { lightX /= lightLength; lightY /= lightLength; lightZ /= lightLength; }
             }

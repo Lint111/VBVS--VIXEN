@@ -18,10 +18,10 @@ namespace Vixen::RenderGraph {
 
 enum class LookLayer : uint8_t { Scene = 0, Volume = 1, Flow = 2, DevOverride = 3 };
 
-// The light set is one discrete channel. Ambient is represented by generated
-// Light kind 2, followed by at most three authored sources (capacity four).
+// The CPU light set is one discrete channel. The generated GPU facet reserves
+// one leading ambient row and leaves the full authored Lights capacity intact.
 struct LookLightSet {
-    std::array<yeroket::render::Light, 4> lights{};
+    std::array<yeroket::render::Light, yeroket::render::RENDER_LIGHTS_CAPACITY> lights{};
     uint32_t lightCount = 0;
 
     static LookLightSet From(const std::vector<yeroket::render::Light>& lights, float ambientIntensity,
@@ -32,7 +32,8 @@ struct LookLightSet {
         ambient.intensity = ambientIntensity;
         ambient.spill_purpose = 1.0f;
         ambient.color = {1.0f, 1.0f, 1.0f};
-        const uint32_t authoredCount = static_cast<uint32_t>(std::min(lights.size(), set.lights.size() - 1u));
+        const uint32_t authoredCount = static_cast<uint32_t>(std::min<std::size_t>(
+            lights.size(), yeroket::render::RENDER_LIGHTS_AUTHORED_CAPACITY));
         for (uint32_t i = 0; i < authoredCount; ++i) {
             set.lights[i + 1u] = lights[i];
             set.lights[i + 1u].spill_purpose = i < celSpillPurposeScales.size()
