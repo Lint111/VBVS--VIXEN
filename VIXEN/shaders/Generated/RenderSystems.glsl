@@ -5,6 +5,22 @@
 layout(binding = 2, rgba16f) uniform writeonly image2D CORE_SHADE_CEL_SHADEDRADIANCE_IMAGE;
 layout(binding = 2, rgba16f) uniform writeonly image2D CORE_SHADE_LAMBERT_GGX_SHADEDRADIANCE_IMAGE;
 layout(binding = 2, rgba16f) uniform writeonly image2D CORE_SHADE_UNLIT_SHADEDRADIANCE_IMAGE;
+struct Camera {
+    vec3 position;
+    uint _pad0[1];
+    vec3 direction;
+    uint _pad1[1];
+};
+// std430 layout SHA-256: 3bbc57850c37598c5be988c6990b2495d6fa1311a6ae328bbdd9bafe05db75f4
+const uint CAMERA_LAYOUT_HASH[8] = uint[8](
+    0x3bbc5785u,
+    0x0c37598cu,
+    0x5be988c6u,
+    0x990b2495u,
+    0xd6fa1311u,
+    0xa6ae328bu,
+    0xbdd9bafeu,
+    0x05db75f4u);
 struct CelProfile {
     uint band_count;
     float shadow_threshold;
@@ -111,6 +127,20 @@ const uint ROUGHNESS_LAYOUT_HASH[8] = uint[8](
     0x9e96bfd2u,
     0xbeb2b0aau,
     0xeb9dab4du);
+struct ShadedRadiance {
+    vec3 value;
+    uint _pad0[1];
+};
+// std430 layout SHA-256: b5dd651deb1bb6139f57e86b0e3e6a9f6cf5b91a441135639785cb6423fa72a9
+const uint SHADEDRADIANCE_LAYOUT_HASH[8] = uint[8](
+    0xb5dd651du,
+    0xeb1bb613u,
+    0x9f57e86bu,
+    0x0e3e6a9fu,
+    0x6cf5b91au,
+    0x44113563u,
+    0x9785cb64u,
+    0x23fa72a9u);
 struct ShadowVisibility {
     uint bits;
 };
