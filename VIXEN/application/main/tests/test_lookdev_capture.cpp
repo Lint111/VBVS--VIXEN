@@ -174,7 +174,7 @@ constexpr uint32_t kDefaultFramesPerScenario = 2 * kRingSlotCount;
 constexpr double kDefaultProcessBudgetMs = 300000.0; // Cold-driver dzn compile is ~100 s; see reports/capturespeed.md.
 constexpr double kBudgetReferencePixels = 500.0 * 500.0; // The default window the 300 s budget was measured at.
 constexpr double kMaxScaledProcessBudgetMs = 900000.0;   // Same ceiling the registered high-resolution CTests set.
-constexpr float kPitchRadians = Vixen::App::Lookdev::kReviewPitchRadians;
+constexpr float kCapturePitchRadians = 0.45f;
 constexpr uint32_t kGlyphSdfRecipeId = 0x47594c50u; // GLYP
 constexpr uint32_t kGlyphSdfRtlPairRecipeId = kGlyphSdfRecipeId + 1U;
 constexpr uint32_t kSdfFilterNonTextRecipeId = 0x5344464eu; // SDFN
@@ -1857,9 +1857,14 @@ public:
         // requested, keep its six FORMAT_STORED_SDF instances and frame the
         // central displaced-sphere recipe (world center 64,64,64) for the capture.
         const bool storedSdfScene = std::getenv("VIXEN_BRICKMAP_SCENE") != nullptr;
+        // The regular capture camera remains byte-compatible with vx11; document previews use the
+        // editor's review pose so the VDC1 preview can be compared directly to the viewport.
         const float cameraFovDegrees = recipePreview
             ? Vixen::App::Lookdev::kReviewVerticalFovDegrees
             : kCaptureFovDegrees;
+        const float cameraPitchRadians = recipePreview
+            ? Vixen::App::Lookdev::kReviewPitchRadians
+            : kCapturePitchRadians;
         camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_FOV, cameraFovDegrees);
         if (exposureRoom) {
             // Posed per frame in Render(); no orbit parameter is set, so the camera stays fixed.
@@ -1898,7 +1903,7 @@ public:
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_ORBIT_CENTER_Z, orbitCenterZ);
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_ORBIT_DISTANCE, orbitDistance);
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_YAW, scenarios_.front().yawRadians);
-            camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_PITCH, kPitchRadians);
+            camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_PITCH, cameraPitchRadians);
             if (const char* shiftText = std::getenv("VIXEN_LOOKDEV_CAPTURE_LOOK_SHIFT")) {
                 char* end = nullptr;
                 const float shiftX = std::strtof(shiftText, &end);
@@ -2181,7 +2186,9 @@ public:
             const auto& next = scenarios_[scenarioIndex_];
             if (!next.posed) {
                 camera_->SetYawForTest(next.yawRadians);
-                camera_->SetPitchForTest(kPitchRadians);
+                camera_->SetPitchForTest(RecipePreviewRequested()
+                    ? Vixen::App::Lookdev::kReviewPitchRadians
+                    : kCapturePitchRadians);
             }
             Vixen::App::SetSceneLightsLayer(*lighting_, LightSetFor(next.lighting));
             sceneLook_.exposure.compensationEV = next.lighting.exposureCompensationEV;
