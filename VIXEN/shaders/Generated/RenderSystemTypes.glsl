@@ -50,64 +50,22 @@ const uint EMISSION_LAYOUT_HASH[8] = uint[8](
     0x4e400c78u,
     0x413cf27fu,
     0xb88972fbu);
-struct Float3 {
-    float X;
-    float Y;
-    float Z;
-};
-// std430 layout SHA-256: 1d08da3d138a59558d0ecc87d40c3aff7e8c397740879cd7a1ee681e186e35f6
-const uint FLOAT3_LAYOUT_HASH[8] = uint[8](
-    0x1d08da3du,
-    0x138a5955u,
-    0x8d0ecc87u,
-    0xd40c3affu,
-    0x7e8c3977u,
-    0x40879cd7u,
-    0xa1ee681eu,
-    0x186e35f6u);
-struct Transform {
-    double M00;
-    double M01;
-    double M02;
-    double Tx;
-    double M10;
-    double M11;
-    double M12;
-    double Ty;
-    double M20;
-    double M21;
-    double M22;
-    double Tz;
-};
-// std430 layout SHA-256: aee6b562c3d47fb73a213821ce76560a997a36aa1503ac7137e4df517ae99be6
-const uint TRANSFORM_LAYOUT_HASH[8] = uint[8](
-    0xaee6b562u,
-    0xc3d47fb7u,
-    0x3a213821u,
-    0xce76560au,
-    0x997a36aau,
-    0x1503ac71u,
-    0x37e4df51u,
-    0x7ae99be6u);
-struct Light {
+struct LightGpuFacet {
+    vec3 direction_or_position;
     uint kind;
-    float intensity;
+    vec3 radiance;
     float range;
-    float spill_purpose;
-    Transform local;
-    Float3 color;
-    uint _pad0[1];
 };
-// std430 layout SHA-256: 766d27895ca552d92436b0eaea40e0171e2681fc07d5570dfcba44b9bef4ee92
-const uint LIGHT_LAYOUT_HASH[8] = uint[8](
-    0x766d2789u,
-    0x5ca552d9u,
-    0x2436b0eau,
-    0xea40e017u,
-    0x1e2681fcu,
-    0x07d5570du,
-    0xfcba44b9u,
-    0xbef4ee92u);
+// std430 layout SHA-256: 92c233acaf9513d088def08cb7f59811f917e91da2b7d71ba14928f04023445a
+const uint LIGHTGPUFACET_LAYOUT_HASH[8] = uint[8](
+    0x92c233acu,
+    0xaf9513d0u,
+    0x88def08cu,
+    0xb7f59811u,
+    0xf917e91du,
+    0xa2b7d71bu,
+    0xa14928f0u,
+    0x4023445au);
 struct Normal {
     vec3 value;
     uint _pad0[1];
@@ -175,6 +133,8 @@ const uint UV_LAYOUT_HASH[8] = uint[8](
     0x3f2127e3u,
     0xdf89f555u,
     0xcd4f26f8u);
+#define Light LightGpuFacet
+const uint RENDER_LIGHTS_CAPACITY = 5u;
 struct FrameHitPayload {
     Color color;
     Roughness roughness;

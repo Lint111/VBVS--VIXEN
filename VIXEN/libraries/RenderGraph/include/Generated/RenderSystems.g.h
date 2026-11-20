@@ -108,6 +108,18 @@ static_assert(offsetof(Light, spill_purpose) == 12, "render record std430 offset
 static_assert(offsetof(Light, local) == 16, "render record std430 offset");
 static_assert(offsetof(Light, color) == 112, "render record std430 offset");
 inline constexpr char LIGHT_LAYOUT_HASH[] = "766d27895ca552d92436b0eaea40e0171e2681fc07d5570dfcba44b9bef4ee92";
+struct alignas(16) LightGpuFacet {
+    std::array<float, 3> direction_or_position;
+    std::uint32_t kind;
+    std::array<float, 3> radiance;
+    float range;
+};
+static_assert(sizeof(LightGpuFacet) == 32, "render record std430 size");
+static_assert(offsetof(LightGpuFacet, direction_or_position) == 0, "render record std430 offset");
+static_assert(offsetof(LightGpuFacet, kind) == 12, "render record std430 offset");
+static_assert(offsetof(LightGpuFacet, radiance) == 16, "render record std430 offset");
+static_assert(offsetof(LightGpuFacet, range) == 28, "render record std430 offset");
+inline constexpr char LIGHTGPUFACET_LAYOUT_HASH[] = "92c233acaf9513d088def08cb7f59811f917e91da2b7d71ba14928f04023445a";
 struct alignas(16) Normal {
     std::array<float, 3> value;
     std::uint8_t _pad0[4];
@@ -147,6 +159,22 @@ struct alignas(8) Uv {
 static_assert(sizeof(Uv) == 8, "render record std430 size");
 static_assert(offsetof(Uv, value) == 0, "render record std430 offset");
 inline constexpr char UV_LAYOUT_HASH[] = "13309a816e8cd19cb40b874e5f9cad5ed5ff2d5d3f2127e3df89f555cd4f26f8";
+inline LightGpuFacet ProjectLightGpuFacet(const Light& source) noexcept {
+    LightGpuFacet result{};
+    if (static_cast<std::uint32_t>(source.kind) == 1u) {
+        result.direction_or_position = {static_cast<float>(source.local.Tx), static_cast<float>(source.local.Ty), static_cast<float>(source.local.Tz)};
+    } else {
+        result.direction_or_position = {static_cast<float>(source.local.M02), static_cast<float>(source.local.M12), static_cast<float>(source.local.M22)};
+    }
+    result.kind = source.kind;
+    if (true) {
+        result.radiance = {static_cast<float>(source.color.X) * static_cast<float>(source.intensity), static_cast<float>(source.color.Y) * static_cast<float>(source.intensity), static_cast<float>(source.color.Z) * static_cast<float>(source.intensity)};
+    }
+    result.range = source.range;
+    return result;
+}
+inline constexpr std::uint32_t RENDER_LIGHTS_CAPACITY = 5u;
+inline constexpr std::uint32_t RENDER_LIGHTS_AUTHORED_CAPACITY = 4u;
 struct RenderSystemFrameInputs {
     std::uint32_t frame{};
     Camera camera{};
@@ -262,7 +290,7 @@ inline constexpr std::array<RenderSystemDispatchEntry, 3> kRenderSystemDispatch 
     {1u, "core:shade-lambert-ggx"},
     {2u, "core:shade-unlit"},
 }};
-inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const Position& position, const Camera& camera, const CelProfile& profile, std::span<const Light> lights, const ShadowVisibility& shadow, const Uv& uv, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
+inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const Position& position, const Camera& camera, const CelProfile& profile, std::span<const LightGpuFacet> lights, const ShadowVisibility& shadow, const Uv& uv, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
     float red = glm::max(color.value[0], 0.0f);
     float green = glm::max(color.value[1], 0.0f);
     float blue = glm::max(color.value[2], 0.0f);
@@ -321,10 +349,10 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
     float resultB = 0.0f;
     for (int32_t i = 0; i < static_cast<int32_t>(lights.size()); ++i)
     {
-        Light light = lights[i];
-        float lightR = light.color.X * light.intensity;
-        float lightG = light.color.Y * light.intensity;
-        float lightB = light.color.Z * light.intensity;
+        LightGpuFacet light = lights[i];
+        float lightR = light.radiance[0];
+        float lightG = light.radiance[1];
+        float lightB = light.radiance[2];
         if (light.kind == 2)
         {
             resultR += shadowR * glm::max(lightR, 0.0f);
@@ -338,9 +366,9 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
         float distanceToLight = 0.0f;
         if (light.kind == 1)
         {
-            lightX = (float)light.local.Tx - position.value[0];
-            lightY = (float)light.local.Ty - position.value[1];
-            lightZ = (float)light.local.Tz - position.value[2];
+            lightX = light.direction_or_position[0] - position.value[0];
+            lightY = light.direction_or_position[1] - position.value[1];
+            lightZ = light.direction_or_position[2] - position.value[2];
             distanceToLight = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
             if (distanceToLight > 1e-6f)
             {
@@ -357,9 +385,9 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
         }
         else
         {
-            lightX = (float)light.local.M02;
-            lightY = (float)light.local.M12;
-            lightZ = (float)light.local.M22;
+            lightX = light.direction_or_position[0];
+            lightY = light.direction_or_position[1];
+            lightZ = light.direction_or_position[2];
             float lightLength = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
             if (lightLength > 1e-6f)
             {
@@ -422,9 +450,9 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
         float downLightZ = lightZ;
         if (light.kind == 1)
         {
-            leftLightX = (float)light.local.Tx - leftPosition.value[0];
-            leftLightY = (float)light.local.Ty - leftPosition.value[1];
-            leftLightZ = (float)light.local.Tz - leftPosition.value[2];
+            leftLightX = light.direction_or_position[0] - leftPosition.value[0];
+            leftLightY = light.direction_or_position[1] - leftPosition.value[1];
+            leftLightZ = light.direction_or_position[2] - leftPosition.value[2];
             float leftDistance = glm::sqrt(leftLightX * leftLightX + leftLightY * leftLightY + leftLightZ * leftLightZ);
             if (leftDistance > 1e-6f)
             {
@@ -432,9 +460,9 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
                 leftLightY /= leftDistance;
                 leftLightZ /= leftDistance;
             }
-            rightLightX = (float)light.local.Tx - rightPosition.value[0];
-            rightLightY = (float)light.local.Ty - rightPosition.value[1];
-            rightLightZ = (float)light.local.Tz - rightPosition.value[2];
+            rightLightX = light.direction_or_position[0] - rightPosition.value[0];
+            rightLightY = light.direction_or_position[1] - rightPosition.value[1];
+            rightLightZ = light.direction_or_position[2] - rightPosition.value[2];
             float rightDistance = glm::sqrt(rightLightX * rightLightX + rightLightY * rightLightY + rightLightZ * rightLightZ);
             if (rightDistance > 1e-6f)
             {
@@ -442,9 +470,9 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
                 rightLightY /= rightDistance;
                 rightLightZ /= rightDistance;
             }
-            upLightX = (float)light.local.Tx - upPosition.value[0];
-            upLightY = (float)light.local.Ty - upPosition.value[1];
-            upLightZ = (float)light.local.Tz - upPosition.value[2];
+            upLightX = light.direction_or_position[0] - upPosition.value[0];
+            upLightY = light.direction_or_position[1] - upPosition.value[1];
+            upLightZ = light.direction_or_position[2] - upPosition.value[2];
             float upDistance = glm::sqrt(upLightX * upLightX + upLightY * upLightY + upLightZ * upLightZ);
             if (upDistance > 1e-6f)
             {
@@ -452,9 +480,9 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
                 upLightY /= upDistance;
                 upLightZ /= upDistance;
             }
-            downLightX = (float)light.local.Tx - downPosition.value[0];
-            downLightY = (float)light.local.Ty - downPosition.value[1];
-            downLightZ = (float)light.local.Tz - downPosition.value[2];
+            downLightX = light.direction_or_position[0] - downPosition.value[0];
+            downLightY = light.direction_or_position[1] - downPosition.value[1];
+            downLightZ = light.direction_or_position[2] - downPosition.value[2];
             float downDistance = glm::sqrt(downLightX * downLightX + downLightY * downLightY + downLightZ * downLightZ);
             if (downDistance > 1e-6f)
             {
@@ -480,7 +508,7 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
         float celLightR = glm::max(lightR, 0.0f) / glm::max(peakRadiance, 1.0f);
         float celLightG = glm::max(lightG, 0.0f) / glm::max(peakRadiance, 1.0f);
         float celLightB = glm::max(lightB, 0.0f) / glm::max(peakRadiance, 1.0f);
-        float purposeScale = glm::clamp(light.spill_purpose, 0.0f, 4.0f);
+        const float purposeScale = 1.0f;
         float spill = glm::clamp(luminosity * purposeScale * profile.light_spill_scale * attenuation, 0.0f, 1.0f);
         float spilledNdotL = glm::clamp(ndotl + spill * (1.0f - ndotl), 0.0f, 1.0f);
         float thresholdSpan = glm::max(profile.lit_threshold - profile.shadow_threshold, 1e-4f);
@@ -507,7 +535,7 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
     radiance.value[2] = resultB;
 }
 
-inline void CORE_SHADE_CEL_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const FrameHitPayload& hit, const Camera& camera, const CelProfile& profile, std::span<const Light> lights, const Uv& uv, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
+inline void CORE_SHADE_CEL_DISPATCH_ENTRY(std::span<float> _renderOutput, std::size_t pixel, const FrameHitPayload& hit, const Camera& camera, const CelProfile& profile, std::span<const LightGpuFacet> lights, const Uv& uv, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
 
     const Color color = hit.color;
     const Normal normal = hit.normal;
@@ -515,9 +543,9 @@ inline void CORE_SHADE_CEL_DISPATCH_ENTRY(std::span<float> output, std::size_t p
     const ShadowVisibility shadow = hit.shadowVisibility;
     ShadedRadiance radiance{};
     CORE_SHADE_CEL_BODY(color, normal, position, camera, profile, lights, shadow, uv, radiance, hit, _renderNeighbourhood);
-    CORE_SHADE_CEL_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
+    CORE_SHADE_CEL_Write_SHADEDRADIANCE(_renderOutput, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
-inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color, const Normal& normal, const Roughness& roughness, const Position& position, std::span<const Light> lights, const ShadowVisibility& shadow, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
+inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color, const Normal& normal, const Roughness& roughness, const Position& position, std::span<const LightGpuFacet> lights, const ShadowVisibility& shadow, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
     float viewX = camera.position[0] - position.value[0];
     float viewY = camera.position[1] - position.value[1];
     float viewZ = camera.position[2] - position.value[2];
@@ -533,10 +561,10 @@ inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color
     float resultB = 0.0f;
     for (int32_t i = 0; i < static_cast<int32_t>(lights.size()); ++i)
     {
-        Light light = lights[i];
-        float lightR = light.color.X * light.intensity;
-        float lightG = light.color.Y * light.intensity;
-        float lightB = light.color.Z * light.intensity;
+        LightGpuFacet light = lights[i];
+        float lightR = light.radiance[0];
+        float lightG = light.radiance[1];
+        float lightB = light.radiance[2];
         if (light.kind == 2)
         {
             resultR += color.value[0] * glm::max(lightR, 0.0f);
@@ -550,9 +578,9 @@ inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color
         float distanceToLight = 0.0f;
         if (light.kind == 1)
         {
-            lightX = (float)light.local.Tx - position.value[0];
-            lightY = (float)light.local.Ty - position.value[1];
-            lightZ = (float)light.local.Tz - position.value[2];
+            lightX = light.direction_or_position[0] - position.value[0];
+            lightY = light.direction_or_position[1] - position.value[1];
+            lightZ = light.direction_or_position[2] - position.value[2];
             distanceToLight = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
             if (distanceToLight > 1e-6f)
             {
@@ -569,9 +597,9 @@ inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color
         }
         else
         {
-            lightX = (float)light.local.M02;
-            lightY = (float)light.local.M12;
-            lightZ = (float)light.local.M22;
+            lightX = light.direction_or_position[0];
+            lightY = light.direction_or_position[1];
+            lightZ = light.direction_or_position[2];
             float lightLength = glm::sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
             if (lightLength > 1e-6f)
             {
@@ -627,7 +655,7 @@ inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color
     radiance.value[2] = resultB;
 }
 
-inline void CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const FrameHitPayload& hit, const Camera& camera, std::span<const Light> lights, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
+inline void CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(std::span<float> _renderOutput, std::size_t pixel, const FrameHitPayload& hit, const Camera& camera, std::span<const LightGpuFacet> lights, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
 
     const Color color = hit.color;
     const Normal normal = hit.normal;
@@ -636,7 +664,7 @@ inline void CORE_SHADE_LAMBERT_GGX_DISPATCH_ENTRY(std::span<float> output, std::
     const ShadowVisibility shadow = hit.shadowVisibility;
     ShadedRadiance radiance{};
     CORE_SHADE_LAMBERT_GGX_BODY(camera, color, normal, roughness, position, lights, shadow, radiance, hit, _renderNeighbourhood);
-    CORE_SHADE_LAMBERT_GGX_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
+    CORE_SHADE_LAMBERT_GGX_Write_SHADEDRADIANCE(_renderOutput, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
 inline void CORE_SHADE_UNLIT_BODY(const Color& color, const Emission& emission, ShadedRadiance& radiance, const FrameHitPayload& _renderHit, const RenderSystemNeighbourhood& _renderNeighbourhood) noexcept {
     radiance.value[0] = color.value[0] * (1.0f + emission.value);
@@ -644,13 +672,13 @@ inline void CORE_SHADE_UNLIT_BODY(const Color& color, const Emission& emission, 
     radiance.value[2] = color.value[2] * (1.0f + emission.value);
 }
 
-inline void CORE_SHADE_UNLIT_DISPATCH_ENTRY(std::span<float> output, std::size_t pixel, const FrameHitPayload& hit, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
+inline void CORE_SHADE_UNLIT_DISPATCH_ENTRY(std::span<float> _renderOutput, std::size_t pixel, const FrameHitPayload& hit, const RenderSystemNeighbourhood& _renderNeighbourhood = {}) noexcept {
 
     const Color color = hit.color;
     const Emission emission = hit.emission;
     ShadedRadiance radiance{};
     CORE_SHADE_UNLIT_BODY(color, emission, radiance, hit, _renderNeighbourhood);
-    CORE_SHADE_UNLIT_Write_SHADEDRADIANCE(output, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
+    CORE_SHADE_UNLIT_Write_SHADEDRADIANCE(_renderOutput, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
-inline constexpr char kRenderBindingPlanFingerprint[] = "302340bb8e2bc5f8a7c73e889e1bd9936e6252255c2b91d468fb78f3a36c6e5c";
+inline constexpr char kRenderBindingPlanFingerprint[] = "cd764523f58363717c6ea1f13f8ddbe4a4e35e35a7f5bcacd54943f8bb820962";
 } // namespace yeroket::render
