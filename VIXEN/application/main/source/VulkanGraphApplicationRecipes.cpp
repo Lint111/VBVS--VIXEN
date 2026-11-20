@@ -961,6 +961,13 @@ void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
     PublishProceduralRecipeTables();
 }
 
+void VulkanGraphApplication::StageProceduralRecipeOperands() {
+    const bool wasDeferred = deferProceduralRecipeTables_;
+    deferProceduralRecipeTables_ = true;
+    PublishProceduralRecipeTables();
+    deferProceduralRecipeTables_ = wasDeferred;
+}
+
 void VulkanGraphApplication::PublishProceduralRecipeTables() {
     if (!renderGraph || !bodyOctreeSceneNode_.IsValid()) return;
     auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
@@ -1006,6 +1013,9 @@ void VulkanGraphApplication::PublishProceduralRecipeTables() {
                     loweredTape.size() * sizeof(YkRecipeGpuTapeInstruction));
     }
     if (deferProceduralRecipeTables_ || proceduralSwapPending_) {
+        // The BodyOctreeSceneNode is the sole owner of the staged generation. Keeping the
+        // complete tape/meta/occupancy table together prevents an earlier application-level
+        // snapshot from overwriting the generation produced by the shader precompile.
         bodyScene->StageRecipeGpuTables(std::move(tables));
         return;
     }

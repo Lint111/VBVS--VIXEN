@@ -81,6 +81,29 @@ TEST(ChannelFormat, RuntimeMaterialTableLoadsPackRowsInDeclarationOrder) {
     EXPECT_EQ(table.BuildGpuBuffer().size(), 64u * sizeof(GPUMaterial));
     std::filesystem::remove_all(root, ec);
 }
+
+TEST(ChannelFormat, RuntimeMaterialTableUsesPackOrderWithoutFrozenContentIds) {
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "vixen-edmat2-standalone-material-table-test";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "core", ec);
+    ASSERT_FALSE(ec);
+    {
+        std::ofstream out(root / "core" / "materials.utdl");
+        out << "namespace core { type: material\n"
+               "{ id: hull_metal_major, color_hex: \"#2A3234\", default_edge_smoothness: 24, visibility: 0 }\n"
+               "{ id: emissive_trim, color_hex: \"#F3D7AD\", default_edge_smoothness: 96, visibility: 0 }\n}\n";
+    }
+    const RuntimeMaterialTable table = RuntimeMaterialTable::LoadFromPackRoot(root.string());
+    ASSERT_TRUE(table.Loaded()) << table.Diagnostic();
+    EXPECT_EQ(table.GlobalRefFor("core:hull_metal_major"), 1u);
+    EXPECT_EQ(table.GlobalRefFor("core:emissive_trim"), 2u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(1u), 1u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(2u), 2u);
+    std::filesystem::remove_all(root, ec);
+}
+
 TEST(ChannelFormat, OctreeConfigStillMatchesShaderStride) {
     EXPECT_EQ(sizeof(OctreeConfig), 432u);
 }

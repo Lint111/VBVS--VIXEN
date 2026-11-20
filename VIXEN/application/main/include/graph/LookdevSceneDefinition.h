@@ -87,11 +87,16 @@ struct LightingPreset {
     float floodIntensity;
 };
 
-// Shared labels and yaw values for the editor's review-angle selectors.
+// The editor and the capture harness share the same review pose. Keeping the angle labels beside
+// LightingPresets() makes the look-dev stage one declaration rather than two independently-tuned
+// camera lists.
 struct ReviewAngle {
     const char* name;
     float yawRadians;
 };
+
+inline constexpr float kReviewPitchRadians = 0.55f;
+inline constexpr float kReviewVerticalFovDegrees = 60.0f;
 
 inline const std::array<ReviewAngle, 4>& ReviewAngles() {
     static const std::array<ReviewAngle, 4> angles{{

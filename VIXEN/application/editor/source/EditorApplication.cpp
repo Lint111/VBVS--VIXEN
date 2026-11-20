@@ -2680,6 +2680,11 @@ void EditorApplication::BuildRenderGraph() {
     // R766: the editor's panels (DeclarePanels) were mounted on the UI node by the base graph build's
     // panel dock; there is no hard-wired editor document to re-point any more.
 
+    // R872.4.1: the look-dev lighting state is a live resolver contribution. It is intentionally
+    // applied after the production graph exists and before the document preview is rendered; no
+    // document mutation, undo entry, or shader graph rebuild is involved.
+    SetLookdevStateIndex(lookdevState_);
+
     if (!materialTable_.Loaded() && pack_.PackRoot().empty()) {
         materialTable_ = Vixen::SVO::RuntimeMaterialTable::Neutral(
             "material table unavailable: the editor is rendering a loose document");
@@ -2696,7 +2701,7 @@ void EditorApplication::BuildRenderGraph() {
         using CC = Vixen::RenderGraph::CameraNodeConfig;
         // Camera control goes through the AppFlow camera actions (TranslateCameraInput), not InputState.
         cameraInst->SetParameter(CC::PARAM_INPUT_DRIVEN, false);
-        cameraInst->SetParameter(CC::PARAM_FOV, 60.0f);
+        cameraInst->SetParameter(CC::PARAM_FOV, Vixen::App::Lookdev::kReviewVerticalFovDegrees);
         // The capture test asks for a top-down view so the layer toggle changes visible pixels.
         // Interactive sessions use a stable three-quarter angle so depth and transforms read clearly.
         if (const char* captureCamera = std::getenv("VIXEN_EDITOR_TEST_CAMERA");
@@ -2705,7 +2710,7 @@ void EditorApplication::BuildRenderGraph() {
             cameraInst->SetParameter(CC::PARAM_PITCH, 1.45f);
         } else {
             cameraInst->SetParameter(CC::PARAM_YAW, 0.65f);
-            cameraInst->SetParameter(CC::PARAM_PITCH, 0.55f);
+            cameraInst->SetParameter(CC::PARAM_PITCH, Vixen::App::Lookdev::kReviewPitchRadians);
         }
     }
 
@@ -2799,7 +2804,8 @@ void EditorApplication::ApplyCameraFrame() {
         -std::cos(kDefaultPitch) * std::cos(kDefaultYaw)};
     const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
     const glm::vec3 up = glm::normalize(glm::cross(right, forward));
-    constexpr float kHalfFovRadians = 60.0f * (3.14159265358979323846f / 360.0f);
+    const float kHalfFovRadians = Vixen::App::Lookdev::kReviewVerticalFovDegrees *
+        (3.14159265358979323846f / 360.0f);
     const float aspect = windowWidth / windowHeight;
     const float targetPixelX = viewportX + viewportWidth * 0.5f;
     const float targetPixelY = viewportY + viewportHeight * 0.5f;
@@ -2859,7 +2865,15 @@ void EditorApplication::SetLookdevStateIndex(uint32_t index) {
         logger_->Warning("[EditorApplication] look-dev state ignored: lighting_config is not live yet");
         return;
     }
-    Vixen::App::SetSceneLookLayer(*lighting, Vixen::App::Lookdev::SceneLookFor(presets[index]));
+    auto sceneLook = Vixen::App::Lookdev::SceneLookFor(presets[index]);
+    // Capture-only determinism seam: presentation dithering is intentionally frame-seeded in
+    // the interactive viewport, but a byte-identity witness needs an unchanged cell to remain
+    // unchanged across readbacks.  The look values and lighting rows are otherwise identical.
+    if (const char* deterministic = std::getenv("VIXEN_EDITOR_DETERMINISTIC_LOOKDEV");
+        deterministic && std::string_view(deterministic) == "1") {
+        sceneLook.presentationMode = Vixen::App::PresentationMode::Canonical;
+    }
+    Vixen::App::SetSceneLookLayer(*lighting, sceneLook);
     Vixen::App::SetSceneLightsLayer(*lighting, Vixen::App::Lookdev::LookLightSetFor(presets[index]));
     lookdevState_ = index;
     logger_->Info(std::string("[EDITOR/lookdev] state=") + presets[index].name);
@@ -3666,8 +3680,13 @@ void EditorApplication::RefreshStatusView() {
     Vixen::App::EditorStatusData status;
     status.document = !openRecipeId_.empty() ? openRecipeId_
         : std::filesystem::path(documentPath_).filename().string();
-    status.message = !lastEditorError_.empty()
+    const auto& presets = Vixen::App::Lookdev::LightingPresets();
+    const auto& angles = Vixen::App::Lookdev::ReviewAngles();
+    const std::string lookdevLabel = std::string(presets[std::min<std::size_t>(lookdevState_, presets.size() - 1)].name) +
+        " · " + angles[std::min<std::size_t>(viewAngle_, angles.size() - 1)].name;
+    const std::string baseMessage = !lastEditorError_.empty()
         ? "[" + lastEditorDiagnosticCode_ + "] " + lastEditorError_ : statusMessage_;
+    status.message = lookdevLabel + (baseMessage.empty() ? std::string{} : " · " + baseMessage);
     status.flowState = std::string(magic_enum::enum_name(rt_.Current()));
     status.undoDepth = static_cast<uint32_t>(rt_.Stack().UndoDepth());
     status.redoDepth = static_cast<uint32_t>(rt_.Stack().RedoDepth());

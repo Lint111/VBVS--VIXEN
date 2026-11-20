@@ -454,6 +454,7 @@ private:
     int width, height;                               // Window dimensions
     UpdateEnvironmentFlags updateEnvironmentFlags_{}; // Update() demo gates, captured at startup
     PresentationTarget presentationTarget_ = PresentationTarget::Window;
+    uint32_t zeroExtentSurfaceRetries_ = 0;
     RenderPathConfig renderPathConfig_{};
 
     // ====== Shutdown Management ======
@@ -523,6 +524,7 @@ private:
     std::vector<NodeHandle> proceduralShaderLibNodes_;
     bool lockstepProceduralRecompile_ = false;
     bool proceduralSwapPending_ = false;             // precompiles running; swap at the next update tick when done
+    bool proceduralShaderPrecompileBuilding_ = false;
     bool proceduralShapeDirty_ = false;
     bool refreshRecipeTablesAfterAnalysis_ = false;
     bool deferProceduralRecipeTables_ = false;
@@ -865,6 +867,7 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    void StageProceduralRecipeOperands();
     [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
         return proceduralShaderPrecompileBuilding_;
     }

@@ -49,7 +49,7 @@ namespace Vixen.AppFlow.Reference
         // R872.11/R872.12: material channel edits follow every layer-port action. Their
         // ordinals are declaration-derived; do not add explicit values here.
         SetLayerMaterial, ClearLayerMaterial, SetLayerMaterialFromInput, SetDocumentDefaultMaterial,
-        // R872.4.1: look-dev lighting states are view actions and follow all document edits.
+        // R872.4.1: look-dev state selectors follow document edits; their ordinals are declaration-derived.
         SelectLookdevState0, SelectLookdevState1, SelectLookdevState2, SelectLookdevState3,
     }
 
@@ -1066,7 +1066,8 @@ namespace Vixen.AppFlow.Reference
     [FlowKeyDefault(nameof(FlowAction.FrameAsset), FlowScope.Global)]
     public static class FrameAssetKey { public const KeyId Key = KeyId.F; public const KeyMod Mods = KeyMod.None; }
 
-    // The number row selects the four lighting states; shifted numbers select the four review angles.
+    // Plain numbers select lighting states; shifted numbers select review angles. These
+    // parameterless actions follow the declaration-derived ordinal contract.
     [FlowKeyDefault(nameof(FlowAction.SelectLookdevState0), FlowScope.Global)]
     public static class LookdevState0Key { public const KeyId Key = KeyId.Digit1; public const KeyMod Mods = KeyMod.None; }
 
