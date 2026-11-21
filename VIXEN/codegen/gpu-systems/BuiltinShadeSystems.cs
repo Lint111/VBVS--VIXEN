@@ -158,7 +158,8 @@ public static class ShadeCelSystem
                 : 1.0f;
             float ndotl = math.max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
             if (ndotl <= 0.0f || attenuation <= 0.0f) continue;
-            float shadowFactor = ((shadow.bits >> (uint)i) & 1u) != 0u ? 1.0f : 0.0f;
+            // Row zero is ambient; authored rows map to compact analytic bits.
+            float shadowFactor = ((shadow.bits >> (uint)(i - 1)) & 1u) != 0u ? 1.0f : 0.0f;
             if (shadowFactor <= 0.0f) continue;
 
             Uv leftUv = uv;
@@ -326,7 +327,8 @@ public static class ShadeLambertGgxSystem
             float attenuation = light.kind == 1 ? (light.range <= 0.0f || distanceToLight >= light.range ? 0.0f : math.pow(1.0f - distanceToLight / light.range, 2.0f)) : 1.0f;
             float ndotl = math.max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
             if (ndotl <= 0.0f || attenuation <= 0.0f) continue;
-            float shadowFactor = ((shadow.bits >> (uint)i) & 1u) != 0u ? 1.0f : 0.0f;
+            // Row zero is ambient; authored rows map to compact analytic bits.
+            float shadowFactor = ((shadow.bits >> (uint)(i - 1)) & 1u) != 0u ? 1.0f : 0.0f;
             if (shadowFactor <= 0.0f) continue;
             float halfwayX = viewX + lightX;
             float halfwayY = viewY + lightY;

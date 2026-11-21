@@ -639,7 +639,8 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
 
         float shadowFactor = 1.0;
         if (shadowConfig.enabled != 0u) {
-            shadowFactor = ((visBits >> i) & 1u) != 0u ? 1.0 : 0.0;
+            // Ambient is row 0; authored rows 1..4 map to analytic bits 0..3.
+            shadowFactor = ((visBits >> (i - 1u)) & 1u) != 0u ? 1.0 : 0.0;
         }
         if (shadowFactor <= 0.0) continue;
 
@@ -684,7 +685,8 @@ vec3 computeLambertGgxLightingWithShadows(vec3 color, float roughness, vec3 norm
         if (NdotL <= 0.0 || attenuation <= 0.0) continue;
         float shadowFactor = 1.0;
         if (shadowConfig.enabled != 0u) {
-            shadowFactor = ((visBits >> i) & 1u) != 0u ? 1.0 : 0.0;
+            // Ambient is row 0; authored rows 1..4 map to analytic bits 0..3.
+            shadowFactor = ((visBits >> (i - 1u)) & 1u) != 0u ? 1.0 : 0.0;
         }
         Lo += evalBRDF(color, roughness, normal, viewDir, lightDir) * lightRadiance(light) *
               shadowFactor * attenuation;
@@ -861,7 +863,7 @@ void main() {
                 if (shadowConfig.enabled != 0u) {
                     // W1b/W2 seam: the reservoir ray's answer arrives via the
                     // wave in FrameHitPayload.shadowVisibility BIT 4 (bits 0..3 are the
-                    // analytic-light bitmask; see FrameHitPayload.glsl's ledger) —
+                    // authored-light bitmask (rows 1..4 map to bits 0..3) —
                     // the ray itself is derivable from the combined reservoir
                     // + this record, so no inline trace and no request buffer.
                     // ⚠ Until the wave's reservoir section lands (W2's seam

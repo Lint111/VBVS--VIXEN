@@ -2750,7 +2750,9 @@ private:
             std::uint32_t candidateCount = 0;
             std::uint32_t candidateFirst = static_cast<std::uint32_t>(std::size(candidate.lights));
             for (std::uint32_t i = 0; i < std::size(candidate.lights); ++i) {
-                if (candidate.lights[i].kind == 2U || candidate.lights[i].intensity <= 0.0f) continue;
+                const auto& light = candidate.lights[i];
+                if (light.kind == 2U ||
+                    (light.radiance[0] == 0.0f && light.radiance[1] == 0.0f && light.radiance[2] == 0.0f)) continue;
                 if (candidateFirst == std::size(candidate.lights)) candidateFirst = i;
                 ++candidateCount;
             }
@@ -2859,13 +2861,10 @@ private:
             bool occluded = false;
         };
         // ShadowVisibilityWave's analytic phase for one light, from the pixel's own HitRecord.
-        auto replayShadow = [&](const Body& body, const Record& record, const yeroket::render::Light& light) {
+        auto replayShadow = [&](const Body& body, const Record& record, const yeroket::render::LightGpuFacet& light) {
             ShadowRay ray;
-            const glm::vec3 lightVector = light.kind == 1U
-                ? glm::vec3(static_cast<float>(light.local.Tx), static_cast<float>(light.local.Ty),
-                            static_cast<float>(light.local.Tz))
-                : glm::vec3(static_cast<float>(light.local.M02), static_cast<float>(light.local.M12),
-                            static_cast<float>(light.local.M22));
+            const glm::vec3 lightVector(light.direction_or_position[0], light.direction_or_position[1],
+                                        light.direction_or_position[2]);
             float distanceToLight = 0.0f;
             if (light.kind == 1U) {
                 const glm::vec3 toLight = lightVector - positionOf(record);
@@ -2915,12 +2914,10 @@ private:
             << " secondaryCone=" << secondaryCone << " bias=" << kBiasEpsilon << " lights=" << activeLightCount << '\n';
         for (std::uint32_t i = 0; i < std::size(lighting.lights); ++i) {
             const auto& light = lighting.lights[i];
-            if (light.kind == 2U || light.intensity <= 0.0f) continue;
-            const glm::vec3 lightVector = light.kind == 1U
-                ? glm::vec3(static_cast<float>(light.local.Tx), static_cast<float>(light.local.Ty),
-                            static_cast<float>(light.local.Tz))
-                : glm::vec3(static_cast<float>(light.local.M02), static_cast<float>(light.local.M12),
-                            static_cast<float>(light.local.M22));
+            if (light.kind == 2U ||
+                (light.radiance[0] == 0.0f && light.radiance[1] == 0.0f && light.radiance[2] == 0.0f)) continue;
+            const glm::vec3 lightVector(light.direction_or_position[0], light.direction_or_position[1],
+                                        light.direction_or_position[2]);
             out << "light " << i << " kind=" << light.kind << " dir_or_pos=(" << lightVector.x << ','
                 << lightVector.y << ',' << lightVector.z << ")\n";
         }
@@ -2974,7 +2971,9 @@ private:
                     << " step=" << primary.samples[i].step << '\n';
 
             for (std::uint32_t lightIndex = 0; lightIndex < std::size(lighting.lights); ++lightIndex) {
-                if (lighting.lights[lightIndex].kind == 2U || lighting.lights[lightIndex].intensity <= 0.0f) continue;
+                const auto& light = lighting.lights[lightIndex];
+                if (light.kind == 2U ||
+                    (light.radiance[0] == 0.0f && light.radiance[1] == 0.0f && light.radiance[2] == 0.0f)) continue;
                 const ShadowRay ray = replayShadow(body, record, lighting.lights[lightIndex]);
                 const bool gpuVisible = (shadowMaskOf(record) >> lightIndex) & 1U;
                 out << "  light " << lightIndex << ": gpu " << (gpuVisible ? "visible" : "occluded") << ", NdotL=" << ray.nDotL;

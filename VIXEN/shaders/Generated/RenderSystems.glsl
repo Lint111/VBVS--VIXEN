@@ -358,7 +358,7 @@ void CORE_SHADE_CEL_BODY(in Color color, in Normal normal, in Position position,
         {
             continue;
         }
-        float shadowFactor = (((shadow.bits >> uint(i)) & 1u) != 0u ? 1.0 : 0.0);
+        float shadowFactor = (((shadow.bits >> uint((i - 1))) & 1u) != 0u ? 1.0 : 0.0);
         if (shadowFactor <= 0.0)
         {
             continue;
@@ -574,7 +574,7 @@ void CORE_SHADE_LAMBERT_GGX_BODY(in Camera camera, in Color color, in Normal nor
         {
             continue;
         }
-        float shadowFactor = (((shadow.bits >> uint(i)) & 1u) != 0u ? 1.0 : 0.0);
+        float shadowFactor = (((shadow.bits >> uint((i - 1))) & 1u) != 0u ? 1.0 : 0.0);
         if (shadowFactor <= 0.0)
         {
             continue;

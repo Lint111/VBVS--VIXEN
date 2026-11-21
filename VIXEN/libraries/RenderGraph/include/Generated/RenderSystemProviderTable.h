@@ -150,7 +150,7 @@ public:
         const HitPayload& hit,
         const Camera& camera,
         const CelProfile& celProfile,
-        std::span<const Light> lights,
+        std::span<const LightGpuFacet> lights,
         const Uv& uv,
         const RenderSystemNeighbourhood& neighbourhood = {}) noexcept {
         switch (system) {

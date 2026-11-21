@@ -1723,9 +1723,9 @@ TEST_F(ShadowCorrectnessTest, EmissivePointLightFacesThreeBodiesTowardTheStar) {
         starCenter + glm::vec3(23.0f, -14.0f, -25.0f),
     };
     const glm::vec3 configuredPosition(
-        lighting.support.lights[1].direction_or_position.x,
-        lighting.support.lights[1].direction_or_position.y,
-        lighting.support.lights[1].direction_or_position.z);
+        lighting.support.lights[1].direction_or_position[0],
+        lighting.support.lights[1].direction_or_position[1],
+        lighting.support.lights[1].direction_or_position[2]);
 
     constexpr uint32_t kW = 8, kH = 8;
     const auto centerLuma = [](const std::vector<uint8_t>& rgba) {
