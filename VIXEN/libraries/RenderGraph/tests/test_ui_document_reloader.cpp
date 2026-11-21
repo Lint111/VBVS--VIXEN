@@ -242,13 +242,15 @@ TEST_F(UiDocumentReloaderTest, KitFragmentsAreDependenciesOfEveryDocumentAndABro
     Write("kit/button.rml", "<span part=\"icon\"></span><span part=\"label\" class=\"ut-label\"></span><span part=\"reason\" class=\"ut-reason\"></span>\n");
     // TouchFragments opens every registered kit fragment on each document load. Provide the
     // unused fragments too, so their missing-file diagnostics do not make the initial reload fail.
-    for (const char* name : {"disclosure", "number-field", "choice-group", "status-line"})
+    for (const char* name : {"disclosure", "toggle", "number-field", "choice-group", "status-line"})
         Write((std::string("kit/") + name + ".rml").c_str(), "");
     UiKit::Registry kit([&](const std::string& asset) { return (dir_ / "kit" / fs::path(asset).filename()).string(); });
     kit.Register();
     reloader_->SetLoadPrelude([&] { kit.TouchFragments(); });
 
-    ASSERT_TRUE(Reload()) << "the unchanged document reloads, now with the fragments recorded";
+    ASSERT_TRUE(Reload()) << "the unchanged document reloads, now with the fragments recorded; "
+                          << (results_.empty() ? "no captured RmlUi errors"
+                                               : results_.front().file + ": " + results_.front().message);
     bool watchesFragment = false;
     for (const auto& file : watch_.files) watchesFragment = watchesFragment || file.path == fragment("button.rml");
     EXPECT_TRUE(watchesFragment) << "the document uses no kit element, yet the fragment is its dependency";
