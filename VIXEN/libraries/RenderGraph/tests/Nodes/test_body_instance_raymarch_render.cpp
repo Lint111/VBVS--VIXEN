@@ -48,6 +48,7 @@
 #include "VulkanDevice.h"
 
 #include "ShellOctreeGpu.h"   // Vixen::SVO::BodyInstanceGpu
+#include "Nodes/InstanceOcclusionCullMirror.h"  // camera visibility skip-mask word layout
 #include "Recipe/RecipeBaker.h"
 #include "TestVkValidation.h"
 #include "TestVulkanDeviceShell.h"
@@ -1489,7 +1490,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, PickSelectionReturnsInstanceForTwoBodiesA
 }
 
 // ---------------------------------------------------------------------------
-// Recipe-Live-App-Bucketed-Dispatch Inc4 M1: per-instance skip mechanism proof.
+// Raster-proxy B1 M3: per-instance camera-visibility skip-mask proof.
 //
 // Reuses RenderMultiKindBodiesProvesStrideFix's exact 3-body side-by-side scene
 // (kind0=red star, kind1=green planet, kind2=gray/white moon octree, octreeIndex
@@ -1498,8 +1499,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, PickSelectionReturnsInstanceForTwoBodiesA
 //   (a) skip mask unset (nullptr) — sanity re-check that all 3 kinds render (this
 //       is redundant with the sibling test but cheap insurance against a scene-
 //       setup regression masquerading as an exclusion-mechanism failure below).
-//   (b) skip mask excluding instance index 1 (the green "planet") — instIdx 1's
-//       bit set in word 0 (1u << 1 = 0x2u), instIdx 0 and 2 left unset.
+//   (b) camera-visibility mask excluding instance index 1 (the green "planet") —
+//       instIdx 1's bit set in the B1 camera-visibility region, instIdx 0 and 2 left unset.
 // Proof: with instance 1 excluded, green pixels must collapse to ~0 (that body is
 // never marched — TraceWorld's isInstanceSkipped early-continue fires for it) while
 // red (kind 0) and gray (kind 2) pixel counts must stay materially unchanged versus
@@ -1590,8 +1591,9 @@ TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
     ASSERT_GT(greenBase, 500) << "baseline: kind 1 (instIdx 1) did not render";
     ASSERT_GT(grayBase,  500) << "baseline: kind 2 (instIdx 2) did not render";
 
-    // (b) Exclude instance index 1 (the green planet): bit 1 of word 0 set (1u << 1 = 0x2u).
-    const std::vector<uint32_t> skipMask = {0x2u};
+    // (b) Exclude instance index 1 in the surviving B1 camera-visibility region.
+    std::vector<uint32_t> skipMask(Vixen::RenderGraph::Mirror::kCameraVisibilityMaskWordBase + 1u, 0u);
+    skipMask[Vixen::RenderGraph::Mirror::kCameraVisibilityMaskWordBase] = 0x2u;
     std::vector<uint8_t> rgbaSkip; double renderMsSkip = 0.0;
     std::vector<HitRecordCpu> hitRecordsSkip;
     ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
@@ -1602,7 +1604,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
     classify(hitRecordsSkip, kW, kH, redSkip, greenSkip, graySkip, anySkip);
     std::printf("[SKIPMASK] instance 1 excluded: red=%d green=%d gray=%d\n", redSkip, greenSkip, graySkip);
 
-    // The exclusion proof: instance 1 (green) must vanish; instances 0/2 (red/gray) must be
+    // The camera-visibility exclusion proof: instance 1 (green) must vanish; instances 0/2 (red/gray) must be
     // BYTE-IDENTICAL pixel counts to baseline. Both dispatches share the same camera, octree
     // data, and push constants -- isInstanceSkipped()'s early-continue on instance 1 cannot
     // perturb any other instance's traversal (each instance loop iteration is independent, no
