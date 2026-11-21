@@ -248,9 +248,13 @@ TEST_F(UiDocumentReloaderTest, KitFragmentsAreDependenciesOfEveryDocumentAndABro
     kit.Register();
     reloader_->SetLoadPrelude([&] { kit.TouchFragments(); });
 
-    ASSERT_TRUE(Reload()) << "the unchanged document reloads, now with the fragments recorded; "
-                          << (results_.empty() ? "no captured RmlUi errors"
-                                               : results_.front().file + ": " + results_.front().message);
+    const bool reloadedWithFragments = Reload();
+    if (!reloadedWithFragments) {
+        if (results_.empty()) std::fprintf(stderr, "reload failed without captured RmlUi errors\n");
+        for (const auto& result : results_)
+            std::fprintf(stderr, "reload result: %s:%d: %s\n", result.file.c_str(), result.line, result.message.c_str());
+    }
+    ASSERT_TRUE(reloadedWithFragments) << "the unchanged document reloads, now with the fragments recorded";
     bool watchesFragment = false;
     for (const auto& file : watch_.files) watchesFragment = watchesFragment || file.path == fragment("button.rml");
     EXPECT_TRUE(watchesFragment) << "the document uses no kit element, yet the fragment is its dependency";
