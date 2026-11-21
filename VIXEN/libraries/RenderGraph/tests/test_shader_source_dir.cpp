@@ -26,11 +26,17 @@ TEST(ShaderSourceDir, EmptyOverrideIsIgnored) {
 TEST(ShaderSourceDir, ExistingOverrideWins) {
     const auto dir = std::filesystem::temp_directory_path();
     Vixen::Core::Env::ScopedEnvironment guard(kVar, dir.string().c_str());
+#if UNDERSET_NATIVE_BENCHMARK
     EXPECT_EQ(ResolveShaderSourceDir("/compiled/shaders"), dir.string());
+#else
+    EXPECT_EQ(ResolveShaderSourceDir("/compiled/shaders"), "/compiled/shaders")
+        << "Release builds without UNDERSET_NATIVE_BENCHMARK must ignore diagnostic env controls";
+#endif
 }
 
 TEST(ShaderSourceDir, MissingOverrideDirectoryThrowsWithFix) {
     Vixen::Core::Env::ScopedEnvironment guard(kVar, "/nonexistent/vixen/shaders");
+#if UNDERSET_NATIVE_BENCHMARK
     try {
         ResolveShaderSourceDir("/compiled/shaders");
         FAIL() << "expected a throw";
@@ -39,4 +45,8 @@ TEST(ShaderSourceDir, MissingOverrideDirectoryThrowsWithFix) {
         EXPECT_NE(msg.find("/nonexistent/vixen/shaders"), std::string::npos);
         EXPECT_NE(msg.find("Fix:"), std::string::npos);
     }
+#else
+    EXPECT_EQ(ResolveShaderSourceDir("/compiled/shaders"), "/compiled/shaders")
+        << "Release builds without UNDERSET_NATIVE_BENCHMARK must ignore diagnostic env controls";
+#endif
 }
