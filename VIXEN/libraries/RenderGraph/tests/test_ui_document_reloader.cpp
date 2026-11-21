@@ -240,6 +240,10 @@ TEST_F(UiDocumentReloaderTest, KitFragmentsAreDependenciesOfEveryDocumentAndABro
     fs::create_directories(dir_ / "kit");
     const auto fragment = [&](const char* name) { return (dir_ / "kit" / name).string(); };
     Write("kit/button.rml", "<span part=\"icon\"></span><span part=\"label\" class=\"ut-label\"></span><span part=\"reason\" class=\"ut-reason\"></span>\n");
+    // TouchFragments opens every registered kit fragment on each document load. Provide the
+    // unused fragments too, so their missing-file diagnostics do not make the initial reload fail.
+    for (const char* name : {"disclosure", "number-field", "choice-group", "status-line"})
+        Write((std::string("kit/") + name + ".rml").c_str(), "");
     UiKit::Registry kit([&](const std::string& asset) { return (dir_ / "kit" / fs::path(asset).filename()).string(); });
     kit.Register();
     reloader_->SetLoadPrelude([&] { kit.TouchFragments(); });
