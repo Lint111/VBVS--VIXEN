@@ -264,7 +264,13 @@ TEST_F(UiDocumentReloaderTest, KitFragmentsAreDependenciesOfEveryDocumentAndABro
 
     Rml::ElementDocument* before = doc_;
     Write("t.rml", Document("<ut-button id=\"kit-button\" label=\"x\"/>"));
-    ASSERT_TRUE(Reload());
+    const bool loadedButton = Reload();
+    if (!loadedButton) {
+        if (results_.empty()) std::fprintf(stderr, "button reload failed without captured RmlUi errors\n");
+        for (const auto& result : results_)
+            std::fprintf(stderr, "button reload result: %s:%d: %s\n", result.file.c_str(), result.line, result.message.c_str());
+    }
+    ASSERT_TRUE(loadedButton);
     ASSERT_NE(doc_->GetElementById("kit-button"), nullptr);
     EXPECT_EQ(doc_->GetElementById("kit-button")->GetInnerRML().find("PRE"), std::string::npos);
     Write("kit/button.rml", "<span class=\"pre\">PRE</span><span part=\"icon\"></span><span part=\"label\" class=\"ut-label\"></span><span part=\"reason\" class=\"ut-reason\"></span>\n");
