@@ -91,3 +91,119 @@ No SPT task ID was assigned in this brief. No task is closed. The R879 pixel-par
 - proposed: Pinned kernel provider setup should resolve the declared checkout
 - proposed: Kernel suite should provision the exact KernelDispatch pin
 - proposed: Queue diagnostic reuse should account for changed provider roots
+
+# cx-r879rs2 — Round 3 (R879.9)
+
+## Status
+
+**PASS: R879.9 is implemented and the requested vx11 pixel parity is restored without re-golden.** The derived GPU facet is 32 bytes, has the old std430 offsets, and is projected from the CPU Light row at upload. The upload capacity is five rows: ambient plus all four authored lights. The six unaccepted shading commits remain reverted by `2ba25b3c2265644a82d09afe69c614bcc2ea15a6`; the vx11 shading path is active.
+
+VIXEN code commit: `5ab55c5b1b06f8816b6b76efffb0b2e2a01a0679` (visibility row-to-bit correction and Light-facet test/provider updates). The previous projected-facet VIXEN commits end at `9a70bbdad3f98ee336220d3aa2ffd50e668236d4`. Kernel generator commits are `3a2f36294`, `5ad63cde9`, and `36955975e`; the kernel branch is at `716b1520377f70421f129777052bef31c7bbbc93`. The required upstreams were already ancestors: VIXEN `origin/wave/authoring-convergence` at `4a129b60e`, kernel `origin/main` at `9fbcf7a50`.
+
+## R879.9 implementation
+
+The kernel generator accepts declared GPU projections from source fields and emits projection code at upload. The Light declarations project the Transform position for point lights and direction for directional lights, and project radiance from color times intensity. The full Transform stays CPU-only.
+
+Generated `LightGpuFacet` is 32 bytes with `direction_or_position@0`, `kind@12`, `radiance@16`, and `range@28`. The generated C++ includes matching std430 `static_assert(sizeof/offsetof)` checks. Kernel generator tests cover emitted and computed projections plus the Light layout. VIXEN carries `RENDER_LIGHTS_AUTHORED_CAPACITY=4` and `RENDER_LIGHTS_CAPACITY=5`; row 0 is ambient, so all four authored rows fit.
+
+The final five-row upload exposed an old analytic-shadow bit collision: row 0 is ambient, while visibility bit 4 belongs to ReSTIR. The analytic writer and both legacy/generated shade consumers now map authored rows 1–4 to bits 0–3, leaving bit 4 reserved. This makes the fourth authored light's visibility valid and preserves the vx11 output. The incidental hand-maintained row-to-bit mapping is proposed for consolidation.
+
+The six shading commits remain candidates for a separate owner-reviewed change:
+
+- `83713eb2fed8f8ffa2684349f02e15a4ac6b8e4e` — declared built-in shading vocabulary and changed the legacy shader contract.
+- `4986523b2c2c76c4326e23ca3c0339e7199961d8` — added generated shading provider bindings.
+- `e7099113faf48404323f483ef9ebedcd8e0ee976` — enabled generated shading on the default graph.
+- `9eba5fb0d74b75408a0e27597f29c2bb503fe2c2` — added generated cel and Lambert+GGX bodies.
+- `c0b3594ef5567bce4fb97e50c04aeb76ca28aaed` — changed generated shade graph ordering.
+- `78aede62b9f40bb640d82ad296d94b74f14d2315` — changed sky-composite ordering.
+
+## Pixel parity
+
+No golden files were changed.
+
+- Look-dev: **16/16 byte-identical** to `reports/lookdev-visual/captures-shadow-on`, including all four night-service angles.
+- GlyphSdf: **20/20 byte-identical** to `reports/glyphsdf-visual/reference-hashes.sha256`.
+- 1080p load: **8/8 non-regolden frames match vx11**. Compared the new run at `/mnt/c/vixen-native/r879rs2-round3/r879rs2/.tmp/r879rs2-load-evidence/load1080p-r3/hashes.csv` to `/mnt/c/vixen-native/tilebinorder1/.tmp/cx-tilebinorder1-round2-load-vx11-repeat/load-1080p-vx11-repeat/hashes.csv`.
+
+| Frame | Current FNV-1a64 | vx11 FNV-1a64 | Result |
+| ---: | --- | --- | --- |
+| 59 | `6ffec7e6deaf2236` | `6ffec7e6deaf2236` | match |
+| 179 | `27b2310658057265` | `27b2310658057265` | match |
+| 239 | `6c95db1c543d523` | `6c95db1c543d523` | match |
+| 299 | `b31d6b6c1f6bf254` | `b31d6b6c1f6bf254` | match |
+| 419 | `9c445e325d9b9525` | `9c445e325d9b9525` | match |
+| 480 | `79c1d647e9066be9` | `79c1d647e9066be9` | match |
+| 570 | `8c10638f41c05637` | `8c10638f41c05637` | match |
+| 689 | `9692747d0d8752ea` | `9692747d0d8752ea` | match |
+
+Known re-golden frames, excluded from parity:
+
+| Frame | Current FNV-1a64 | vx11 FNV-1a64 |
+| ---: | --- | --- |
+| 779 | `6f82098719a82bbc` | `e8c375fd39b89072` |
+| 869 | `d1e97b5734a673c1` | `9d6d75635641ffff` |
+| 959 | `6f6859b73e3cc3dd` | `8318cbec1cf57ccf` |
+
+The first load invocation exited 1 before rendering because its batch file called `%VIXEN_ROOT%\VIXEN\tools\run-load-scenario.bat`, which does not exist in the synchronized native clone. Correcting the path to `%VIXEN_ROOT%\tools\run-load-scenario.bat` made the queued run exit 0. The failure and recovery are recorded in queue logs `1795220754-gpu-r3-load1080p-parity-vx11.log` and `1795220861-gpu-r3-load1080p-parity-vx11-retry.log`; the root-path issue has an SPT proposal.
+
+## GPU and kernel verification
+
+- VIXEN `render_systems_regen`, `render_systems_check`, and `gpu_systems_check`: passed after regeneration.
+- Affected GPU split set: **24/24 passed** — 5 ShadowCorrectness, 12 per-state PlanetCapture, and 7 CelShading cases. CelShading includes the formerly red `ModeSwitch`, now passing. Queue logs: `1795215557-gpu-r3-final-lookdev-glyph-affected-gpu.log` (first 17 cases) and `1795220201-gpu-r3-celshading-affected-gpu.log` (7/7).
+- The redundant `Application.PlanetCapture.RendersStatesDeterministically` aggregate started after the first 17 passes. The queue watchdog stopped that payload after 4314 seconds (idle CPU 4200 seconds, output idle 180 seconds; queue exit 75 / payload exit 143). VIXEN's CMake contract labels this 12-state aggregate `native` and excludes it from the split runner; each of its 12 states passed as a separate test. This is a queue-stopped aggregate, not a test failure. Log: `1795215557-gpu-r3-final-lookdev-glyph-affected-gpu.log`.
+- Kernel SG: **1518 passed, 0 skipped**. Log: `/home/liory/.local/state/undertow/undertow-box-logs/1795202537-test-r879rs2:sg-suite.log`.
+- Kernel CG: full run had **3894 passed, 2 skipped, 1 failed**. The sole failure was the timing assertion `CachedJobsSpawnNoChildAndReportOnlyLookupCpu` (expected under 200 ms; measured 1387 ms) in `/home/liory/.local/state/undertow/undertow-box-logs/1795202780-test-r879rs2:cg-suite.log`. Its focused rerun passed 1/1; all remaining CG tests passed. The timing sensitivity is recorded as an SPT proposal.
+- Lane preflight: **green, all gates** for kernel tip `716b1520377f70421f129777052bef31c7bbbc93`, Undertow `origin/main-wave` `93a1f61881b4bf541262889efb1b505b31524d47`, and launcher `origin/main` `4f143d032415eda6569db900b443cc466b76c3bb`. Report: `.tmp/r879rs2-lane-preflight/20261121T003950Z-3499976/report.md`.
+
+## SPT disposition
+
+No SPT task ID was assigned. R879.9 and pixel parity are complete; the earlier Light projection capability proposal is answered by the owner's ruling and this implementation. No re-golden was performed.
+
+## CONSOLIDATION ISSUES (non-facade deltas this lane needed)
+
+- proposed: Fresh VIXEN native lane needs a configure-first target path
+- proposed: Native VIXEN codegen leaves tracked output that blocks the next sync
+- proposed: Generated render payload needs an include-safe shader source
+- proposed: Render payload metadata access needs a schema contract
+- proposed: CodegenTool should allow multiple compatible generation modules in one invocation
+- proposed: VIXEN codegen check needs an explicit configure gate
+- proposed: VIXEN native sync must account for untracked generated outputs
+- proposed: VIXEN codegen checks depend on runtime service linkage
+- proposed: Render-system C++ codegen fixtures need the GLM include contract
+- proposed: Generated std430 alignment needs a warning contract for CPU aggregates
+- proposed: Shadow GPU fixture must include the LightingConfig upload declaration
+- proposed: Direct VIXEN recovery should share the provisioned Windows toolchain
+- proposed: Direct native configure through WSL mapping needs a bounded fast path
+- proposed: Native build admission should not hold CPU tokens while waiting to reconfigure
+- proposed: Native GPU queue identity retries should be reported as infrastructure
+- proposed: Generated singleton GPU inputs need renderer provider binding
+- proposed: Generated render dispatch needs a first-frame readiness contract
+- proposed: GPU queue admission calls an undefined PowerShell path helper
+- proposed: SpirvReflector must expose runtime SSBO array stride
+- proposed: Native GPU suite batch entry mishandles grouped CTest regex
+- proposed: Push constant packing must derive scalar leaves from singleton schema structs
+- proposed: Lane preflight should create its configured scratch root
+- proposed: Legacy shade needs a declared mode in the shared lighting config
+- proposed: Paired kernel suite should generate the schema source manifest
+- proposed: Main-wave paired suite needs its completion gate helper
+- proposed: Pinned kernel provider setup should resolve the declared checkout
+- proposed: Kernel suite should provision the exact KernelDispatch pin
+- proposed: Queue diagnostic reuse should account for changed provider roots
+- proposed: Queue identity RPC timed out before test admission
+- proposed: Packed Light facet needs a declarative per-light sidecar projection
+- proposed: VIXEN native lane checkout needs an isolated dirty-tree recovery path
+- proposed: SPT propose brief needs the required tier tag
+- proposed: Native ccache provisioning can hold first configure indefinitely
+- proposed: Direct native FetchContent cache must use the mapped drive path
+- proposed: Direct Windows builds on mapped WSL trees cannot write MSVC PCH outputs
+- proposed: Native builds need to run from the VIXEN CMake preset directory
+- proposed: CodegenTool cache-hit CPU assertion is sensitive to suite load
+- proposed: Native SDI merge drift check dominates fresh VIXEN target builds
+- proposed: GPU capture replay helpers assume uploaded Light rows retain CPU Transform
+- proposed: Render-system provider table hard-codes authored Light in dispatch ABI
+- proposed: Queue native build wrapper calls a missing GPU PowerShell helper
+- proposed: Queue should recover resident-core timeouts without warning from build lanes
+- proposed: Authored light visibility bits should derive from light rows
+- proposed: VIXEN native helper should expose its configured build directory
+- proposed: Native CTest cancellation must stop its descendant process tree
+- proposed: Native load runner path should resolve from lane root
