@@ -773,6 +773,11 @@ if(TARGET ShaderManagement AND TARGET VulkanResources)
 else()
     target_link_libraries(test_rayquery_feasibility PRIVATE GTest::gtest_main)
 endif()
+# The shader directory is a build input, not something to derive from __FILE__: under the shared
+# compiler cache the compiler is given a relative source path, so __FILE__ is not a path the test
+# can open (base-reds 140).
+target_compile_definitions(test_rayquery_feasibility PRIVATE
+    VIXEN_SHADERS_DIR="${CMAKE_SOURCE_DIR}/shaders")
 set_target_properties(test_rayquery_feasibility PROPERTIES FOLDER "Tests/SVO Tests")
 
 vixen_gtest_discover_tests(SVO test_rayquery_feasibility GPU)
