@@ -4,6 +4,8 @@
 
 #include "ScopedEnvironment.h"
 #include <gtest/gtest.h>
+#include <ComputePipelineCacher.h>
+#include <DescriptorSetLayoutCacher.h>
 #include <PipelineCacher.h>
 #include <SharedPipelineCacheStore.h>
 #include <RuntimeCachePaths.h>
@@ -12,6 +14,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 namespace {
 
@@ -195,4 +198,177 @@ TEST(SharedPipelineCacheStore, PathFollowsTheSharedCacheEnvironment) {
     EXPECT_EQ(path.parent_path().parent_path().parent_path(), sandbox.root);
     EXPECT_EQ(path.filename().string(), "graphics.bin");
     SetEnvironment("VIXEN_SHARED_CACHE_DIR", "");
+}
+
+// ---- One blob per pipeline (entries) ------------------------------------------------------------
+
+namespace {
+
+std::vector<uint8_t> EntryBlob(uint8_t fill, size_t extraBytes = 64) {
+    auto blob = MakeHeader(VK_PIPELINE_CACHE_HEADER_VERSION_ONE, 0x1002, 0x744C, 0x42, extraBytes);
+    std::fill(blob.begin() + 32, blob.end(), fill);
+    return blob;
+}
+
+size_t FileCount(const std::filesystem::path& directory) {
+    size_t count = 0;
+    for (const auto& item : std::filesystem::directory_iterator(directory)) {
+        (void)item;
+        ++count;
+    }
+    return count;
+}
+
+}  // namespace
+
+TEST(SharedPipelineCacheEntry, PathIsThePipelineKeyUnderTheDeviceAndKindAndNamesNoTree) {
+    SharedStoreSandbox sandbox;
+    SetEnvironment("VIXEN_SHARED_CACHE_DIR", sandbox.root.string().c_str());
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+
+    const auto first = CashSystem::SharedPipelineCacheEntryPath(props, "compute", 0x0123456789abcdefull);
+    EXPECT_EQ(first.filename().string(), "0123456789abcdef.bin");
+    EXPECT_EQ(first.parent_path().filename().string(), "compute");
+    EXPECT_EQ(first.parent_path().parent_path(), CashSystem::SharedPipelineCachePath(props, "compute").parent_path());
+    EXPECT_NE(first, CashSystem::SharedPipelineCacheEntryPath(props, "compute", 0x0123456789abcdeeull));
+    EXPECT_NE(first, CashSystem::SharedPipelineCacheEntryPath(props, "graphics", 0x0123456789abcdefull));
+
+    // Another build tree (its own runtime cache directory) resolves the same entry.
+    SetEnvironment("VIXEN_CACHE_DIR", (sandbox.root / "tree-b" / "runtime-cache").string().c_str());
+    EXPECT_EQ(first, CashSystem::SharedPipelineCacheEntryPath(props, "compute", 0x0123456789abcdefull));
+    SetEnvironment("VIXEN_CACHE_DIR", "");
+    SetEnvironment("VIXEN_SHARED_CACHE_DIR", "");
+}
+
+TEST(SharedPipelineCacheEntry, StoresOnlyWhatTheDriverAdded) {
+    SharedStoreSandbox sandbox;
+    auto props = MakeProps(0x1002, 0x744C, 0x42);
+    props.driverVersion = 7;
+    const auto path = sandbox.root / "compute" / "00000000000000aa.bin";
+    const auto compiled = EntryBlob(0x11);
+
+    // Nothing was loaded (seed size 0): the driver compiled the pipeline, the entry is stored.
+    EXPECT_EQ(CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", compiled, 0, 0),
+              CashSystem::PipelineCacheEntryPersist::Stored);
+    std::vector<uint8_t> loaded;
+    ASSERT_EQ(CashSystem::LoadSharedPipelineCacheBlob(path, props, "compute", loaded), CashSystem::CacheFileStatus::Loaded);
+    EXPECT_EQ(loaded, compiled);
+
+    // A warm run reads the entry and the driver returns the same bytes: the file is not touched.
+    // An older write time would be replaced by a rewrite, so it proves there was none.
+    const auto stamped = std::filesystem::last_write_time(path) - std::chrono::hours(48);
+    std::filesystem::last_write_time(path, stamped);
+    EXPECT_EQ(CashSystem::StorePipelineCacheEntryBlob(
+                  path, props, "compute", loaded, loaded.size(), CashSystem::CacheChecksum64(loaded.data(), loaded.size())),
+              CashSystem::PipelineCacheEntryPersist::Unchanged);
+    EXPECT_EQ(std::filesystem::last_write_time(path), stamped);
+
+    // Same size, different bytes (the driver recompiled): stored again.
+    const auto recompiled = EntryBlob(0x22);
+    ASSERT_EQ(recompiled.size(), loaded.size());
+    EXPECT_EQ(CashSystem::StorePipelineCacheEntryBlob(
+                  path, props, "compute", recompiled, loaded.size(), CashSystem::CacheChecksum64(loaded.data(), loaded.size())),
+              CashSystem::PipelineCacheEntryPersist::Stored);
+    ASSERT_EQ(CashSystem::LoadSharedPipelineCacheBlob(path, props, "compute", loaded), CashSystem::CacheFileStatus::Loaded);
+    EXPECT_EQ(loaded, recompiled);
+    EXPECT_EQ(FileCount(path.parent_path()), 1u) << "a write left a temporary file beside the entry";
+}
+
+TEST(SharedPipelineCacheEntry, ABlobForAnotherDriverIsNeverStored) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    const auto path = sandbox.root / "compute" / "00000000000000bb.bin";
+    const auto otherUuid = MakeHeader(VK_PIPELINE_CACHE_HEADER_VERSION_ONE, 0x1002, 0x744C, 0x99, 64);
+    std::string reason;
+    EXPECT_EQ(CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", otherUuid, 0, 0, &reason),
+              CashSystem::PipelineCacheEntryPersist::Failed);
+    EXPECT_FALSE(reason.empty());
+    EXPECT_FALSE(std::filesystem::exists(path));
+}
+
+TEST(SharedPipelineCacheEntry, ACorruptEntryIsRejectedAndReplacedByTheNextStore) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    const auto path = sandbox.root / "compute" / "00000000000000cc.bin";
+    ASSERT_EQ(CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", EntryBlob(0x33), 0, 0),
+              CashSystem::PipelineCacheEntryPersist::Stored);
+    {
+        std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(-1, std::ios::end);
+        file.put('\x7f');
+    }
+    std::vector<uint8_t> loaded;
+    EXPECT_EQ(CashSystem::LoadSharedPipelineCacheBlob(path, props, "compute", loaded), CashSystem::CacheFileStatus::Rejected);
+
+    // Nothing usable was loaded, so the pipeline's fresh driver data replaces the entry.
+    const auto fresh = EntryBlob(0x44);
+    EXPECT_EQ(CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", fresh, 0, 0),
+              CashSystem::PipelineCacheEntryPersist::Stored);
+    ASSERT_EQ(CashSystem::LoadSharedPipelineCacheBlob(path, props, "compute", loaded), CashSystem::CacheFileStatus::Loaded);
+    EXPECT_EQ(loaded, fresh);
+}
+
+// Several GPU test processes create the same pipeline at once (ctest -j with a cold store).
+TEST(SharedPipelineCacheEntry, ConcurrentWritersOfOneEntryPublishOneCompleteBlob) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    const auto path = sandbox.root / "compute" / "00000000000000dd.bin";
+    constexpr int kWriters = 8;
+    constexpr int kRounds = 20;
+    std::vector<std::thread> writers;
+    std::atomic<int> failed{0};
+    for (int writer = 0; writer < kWriters; ++writer) {
+        writers.emplace_back([&, writer] {
+            const auto blob = EntryBlob(static_cast<uint8_t>(writer + 1), 64 * 1024);
+            for (int round = 0; round < kRounds; ++round) {
+                if (CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", blob, 0, 0) !=
+                    CashSystem::PipelineCacheEntryPersist::Stored) {
+                    failed.fetch_add(1);
+                }
+            }
+        });
+    }
+    for (auto& writer : writers) writer.join();
+
+    // A writer may lose the publish to another writer (the file is replaced while open); what is
+    // published must still be one writer's whole blob, with no temporary left behind.
+    std::vector<uint8_t> loaded;
+    ASSERT_EQ(CashSystem::LoadSharedPipelineCacheBlob(path, props, "compute", loaded), CashSystem::CacheFileStatus::Loaded);
+    ASSERT_EQ(loaded.size(), 32u + 64u * 1024u);
+    const uint8_t fill = loaded[32];
+    EXPECT_GE(fill, 1);
+    EXPECT_LE(fill, kWriters);
+    EXPECT_EQ(loaded, EntryBlob(fill, 64 * 1024));
+    EXPECT_EQ(FileCount(path.parent_path()), 1u) << "a writer left a temporary file beside the entry";
+    EXPECT_LT(failed.load(), kWriters * kRounds) << "no writer ever published";
+}
+
+// ---- Cachers with nothing to persist ------------------------------------------------------------
+
+// "Some caches failed to save" was logged by every shutdown: DescriptorSetLayoutCacher answered
+// "failed" where it meant "nothing to persist".
+TEST(CacherWithoutPayload, DescriptorSetLayoutCacherSaveSucceedsAndPublishesNoFile) {
+    SharedStoreSandbox sandbox;
+    const auto path = sandbox.root / "DescriptorSetLayoutCacher.cache";
+    CashSystem::DescriptorSetLayoutCacher cacher;
+    EXPECT_TRUE(cacher.SerializeToFile(path));
+    EXPECT_FALSE(std::filesystem::exists(path));
+    EXPECT_EQ(FileCount(sandbox.root), 0u);
+}
+
+// The compute cacher used to write the whole device pipeline cache into the tree at every shutdown
+// and read it back at every start. It has no per-tree payload now, and the save removes the blob an
+// older build left behind so no later start reads it.
+TEST(CacherWithoutPayload, ComputePipelineCacherSaveRemovesTheWholeDeviceBlobOfAnOlderBuild) {
+    SharedStoreSandbox sandbox;
+    const auto path = sandbox.root / "ComputePipelineCacher.cache";
+    {
+        std::ofstream stale(path, std::ios::binary);
+        stale << "whole-device pipeline cache blob written by an older build";
+    }
+    ASSERT_TRUE(std::filesystem::exists(path));
+    CashSystem::ComputePipelineCacher cacher;
+    EXPECT_TRUE(cacher.SerializeToFile(path));
+    EXPECT_FALSE(std::filesystem::exists(path));
+    EXPECT_EQ(FileCount(sandbox.root), 0u);
 }

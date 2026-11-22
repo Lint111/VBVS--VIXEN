@@ -110,6 +110,96 @@ bool PersistPipelineCacheToSharedStore(
     return SaveSharedPipelineCacheBlob(SharedPipelineCachePath(props, kind), props, kind, blob, reason);
 }
 
+std::filesystem::path SharedPipelineCacheEntryPath(
+    const VkPhysicalDeviceProperties& props, std::string_view kind, uint64_t pipelineKey) {
+    char entryName[24];
+    std::snprintf(entryName, sizeof(entryName), "%016llx.bin", static_cast<unsigned long long>(pipelineKey));
+    // <device directory>/<kind>.bin is the whole-device blob; the entries sit beside it in <kind>/.
+    return SharedPipelineCachePath(props, kind).replace_extension() / entryName;
+}
+
+PipelineCacheEntry OpenPipelineCacheEntry(
+    VkDevice device,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    uint64_t pipelineKey,
+    std::string* reason
+) {
+    PipelineCacheEntry entry;
+    entry.path = SharedPipelineCacheEntryPath(props, kind, pipelineKey);
+    if (device == VK_NULL_HANDLE) {
+        SetReason(reason, "no device");
+        return entry;
+    }
+
+    std::vector<uint8_t> blob;
+    std::string loadReason;
+    const auto status = LoadSharedPipelineCacheBlob(entry.path, props, kind, blob, &loadReason);
+    if (status == CacheFileStatus::Loaded) {
+        VkPipelineCacheCreateInfo seeded{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+        seeded.initialDataSize = blob.size();
+        seeded.pInitialData = blob.data();
+        if (vkCreatePipelineCache(device, &seeded, nullptr, &entry.cache) == VK_SUCCESS) {
+            entry.seedSize = blob.size();
+            entry.seedChecksum = CacheChecksum64(blob.data(), blob.size());
+            return entry;
+        }
+        entry.cache = VK_NULL_HANDLE;
+        SetReason(reason, "vkCreatePipelineCache rejected the stored entry " + entry.path.string());
+    } else if (status != CacheFileStatus::Missing) {
+        SetReason(reason, "invalid entry " + entry.path.string() + ": " + loadReason);
+    }
+
+    VkPipelineCacheCreateInfo empty{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    if (vkCreatePipelineCache(device, &empty, nullptr, &entry.cache) != VK_SUCCESS) {
+        entry.cache = VK_NULL_HANDLE;
+        SetReason(reason, "vkCreatePipelineCache failed for an empty cache");
+    }
+    return entry;
+}
+
+PipelineCacheEntryPersist StorePipelineCacheEntryBlob(
+    const std::filesystem::path& path,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    const std::vector<uint8_t>& blob,
+    size_t seedSize,
+    uint64_t seedChecksum,
+    std::string* reason
+) {
+    if (blob.size() == seedSize && CacheChecksum64(blob.data(), blob.size()) == seedChecksum) {
+        return PipelineCacheEntryPersist::Unchanged;
+    }
+    return SaveSharedPipelineCacheBlob(path, props, kind, blob, reason)
+        ? PipelineCacheEntryPersist::Stored
+        : PipelineCacheEntryPersist::Failed;
+}
+
+PipelineCacheEntryPersist PersistPipelineCacheEntry(
+    VkDevice device,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    const PipelineCacheEntry& entry,
+    std::string* reason
+) {
+    if (device == VK_NULL_HANDLE || entry.cache == VK_NULL_HANDLE) {
+        SetReason(reason, "no pipeline cache to persist");
+        return PipelineCacheEntryPersist::Failed;
+    }
+    size_t size = 0;
+    if (vkGetPipelineCacheData(device, entry.cache, &size, nullptr) != VK_SUCCESS || size == 0) {
+        SetReason(reason, "pipeline cache has no data");
+        return PipelineCacheEntryPersist::Failed;
+    }
+    std::vector<uint8_t> blob(size);
+    if (vkGetPipelineCacheData(device, entry.cache, &size, blob.data()) != VK_SUCCESS) {
+        SetReason(reason, "vkGetPipelineCacheData failed");
+        return PipelineCacheEntryPersist::Failed;
+    }
+    blob.resize(size);
+    return StorePipelineCacheEntryBlob(entry.path, props, kind, blob, entry.seedSize, entry.seedChecksum, reason);
+}
+
 VkPipelineCache CreatePipelineCacheFromSharedStore(
     VkDevice device,
     const VkPhysicalDeviceProperties& props,

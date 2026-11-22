@@ -42,6 +42,57 @@ bool PersistPipelineCacheToSharedStore(
     std::string_view kind,
     std::string* reason = nullptr);
 
+// ---- One blob per pipeline ----------------------------------------------------------------------
+// A whole-device blob holds every pipeline any run ever compiled, and each process pays for all of
+// it: read at start, written back at shutdown (405 MB per process for the compute kind on ws,
+// 2026-11-22). An entry holds the driver data of one pipeline, named by that pipeline's content
+// key, so a process reads only the pipelines it creates and writes only the ones the driver
+// compiled. The key carries no path, tree or process identity: every build tree shares the entries.
+// The driver still validates an entry against the real pipeline, so a wrong entry is a miss.
+//   <SharedDeviceCacheDirectory>/pipeline-cache/Device_<vendor>_<device>/<kind>/<key>.bin
+
+std::filesystem::path SharedPipelineCacheEntryPath(
+    const VkPhysicalDeviceProperties& props, std::string_view kind, uint64_t pipelineKey);
+
+struct PipelineCacheEntry {
+    VkPipelineCache cache = VK_NULL_HANDLE;  // owned by the caller: vkDestroyPipelineCache when done
+    std::filesystem::path path;
+    size_t seedSize = 0;        // bytes loaded from the store; 0 = the cache started empty
+    uint64_t seedChecksum = 0;  // CacheChecksum64 of those bytes
+    bool Seeded() const noexcept { return seedSize != 0; }
+};
+
+// A VkPipelineCache for one pipeline, seeded from its entry when a valid one exists and empty
+// otherwise. `cache` stays VK_NULL_HANDLE only when the driver cannot create a pipeline cache.
+// A present but invalid entry is reported in `reason` and replaced by the next persist.
+PipelineCacheEntry OpenPipelineCacheEntry(
+    VkDevice device,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    uint64_t pipelineKey,
+    std::string* reason = nullptr);
+
+enum class PipelineCacheEntryPersist : uint8_t { Unchanged, Stored, Failed };
+
+// Stores `blob` at `path` unless it is byte-equal (size and checksum) to the seed it was loaded
+// from. No device needed: the decision and the write are the whole function.
+PipelineCacheEntryPersist StorePipelineCacheEntryBlob(
+    const std::filesystem::path& path,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    const std::vector<uint8_t>& blob,
+    size_t seedSize,
+    uint64_t seedChecksum,
+    std::string* reason = nullptr);
+
+// Reads the entry's cache after the pipeline was created and stores it when the driver added to it.
+PipelineCacheEntryPersist PersistPipelineCacheEntry(
+    VkDevice device,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    const PipelineCacheEntry& entry,
+    std::string* reason = nullptr);
+
 // A cache seeded from the shared store, or VK_NULL_HANDLE when there is no valid blob.
 VkPipelineCache CreatePipelineCacheFromSharedStore(
     VkDevice device,

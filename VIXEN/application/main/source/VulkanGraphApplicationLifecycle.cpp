@@ -474,7 +474,9 @@ void VulkanGraphApplication::CompileRenderGraph() {
                               std::to_string(pipeProbe.marchOrdinal) + " wave_create=" +
                               std::to_string(pipeProbe.waveOrdinal) + " march_vkcache=" +
                               std::to_string(pipeProbe.marchVkCacheNonNull) + " wave_vkcache=" +
-                              std::to_string(pipeProbe.waveVkCacheNonNull));
+                              std::to_string(pipeProbe.waveVkCacheNonNull) + " entries_seeded=" +
+                              std::to_string(pipeProbe.entriesSeeded) + " entries_stored=" +
+                              std::to_string(pipeProbe.entriesStored));
         }
     }
 

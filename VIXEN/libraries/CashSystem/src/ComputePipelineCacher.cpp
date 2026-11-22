@@ -27,9 +27,15 @@ constexpr std::string_view kSharedCacheKind = "compute";
 namespace {
 std::atomic<unsigned> g_computeCreateCounter{0};
 ComputePipelineCreationProbe g_computeCreationProbe{};
+std::atomic<unsigned> g_entriesSeeded{0};
+std::atomic<unsigned> g_entriesStored{0};
 } // namespace
 
-const ComputePipelineCreationProbe& GetComputePipelineCreationProbe() { return g_computeCreationProbe; }
+const ComputePipelineCreationProbe& GetComputePipelineCreationProbe() {
+    g_computeCreationProbe.entriesSeeded = g_entriesSeeded.load(std::memory_order_relaxed);
+    g_computeCreationProbe.entriesStored = g_entriesStored.load(std::memory_order_relaxed);
+    return g_computeCreationProbe;
+}
 
 // ============================================================================
 // PUBLIC API
@@ -118,8 +124,8 @@ void ComputePipelineCacher::Cleanup() {
             // Don't destroy cache (shared, owned by PipelineCacher or DeviceNode)
         });
 
-        // The compute cacher owns its VkPipelineCache (created lazily, persisted by
-        // SerializePayloadToFile); no other cacher shares it.
+        // The compute cacher owns its VkPipelineCache (created lazily, never persisted); no other
+        // cacher shares it.
         if (const VkPipelineCache owned = m_globalCache.exchange(VK_NULL_HANDLE, std::memory_order_acq_rel);
             owned != VK_NULL_HANDLE) {
             vkDestroyPipelineCache(m_device->device, owned, nullptr);
@@ -218,7 +224,16 @@ void ComputePipelineCacher::CreateComputePipeline(
         pipelineInfo.flags |= VK_PIPELINE_CREATE_CAPTURE_STATISTICS_BIT_KHR;
     }
 
-    const VkPipelineCache cacheToUse = SharedPipelineCache();
+    // This pipeline's own driver data, from the shared store when a run on this device and driver
+    // already compiled it (any build tree), empty otherwise.
+    std::string entryReason;
+    const PipelineCacheEntry entry = OpenPipelineCacheEntry(
+        m_device->device, m_device->gpuProperties, kSharedCacheKind, ComputeKey(ci), &entryReason);
+    if (!entryReason.empty()) {
+        std::cerr << "[ComputePipelineCacher] pipeline cache entry for " << ci.shaderKey << ": " << entryReason
+                  << " (the driver compiles this pipeline and the entry is rewritten)\n";
+    }
+    const VkPipelineCache cacheToUse = entry.cache;
 
 #if UNDERSET_NATIVE_BENCHMARK
     const bool timePipeline = std::getenv("VIXEN_PHASE_TIMING") != nullptr;
@@ -237,13 +252,37 @@ void ComputePipelineCacher::CreateComputePipeline(
         std::fprintf(stderr, "[PHASE] stage=vkCreateComputePipelines shader=%s ms=%.3f warm_cache=%d\n",
             ci.shaderKey.c_str(),
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - createStart).count(),
-            m_warmCacheLoaded.load(std::memory_order_acquire) ? 1 : 0);
+            entry.Seeded() ? 1 : 0);
     }
 #endif
 
+    // Keep what the driver compiled now, not at shutdown: a killed run still leaves the entry, and
+    // shutdown has nothing left to write. An entry the driver did not add to is not rewritten.
+    if (entry.cache != VK_NULL_HANDLE) {
+        if (entry.Seeded()) g_entriesSeeded.fetch_add(1, std::memory_order_relaxed);
+        if (result == VK_SUCCESS) {
+            std::string persistReason;
+            switch (PersistPipelineCacheEntry(
+                        m_device->device, m_device->gpuProperties, kSharedCacheKind, entry, &persistReason)) {
+                case PipelineCacheEntryPersist::Stored:
+                    g_entriesStored.fetch_add(1, std::memory_order_relaxed);
+                    break;
+                case PipelineCacheEntryPersist::Failed:
+                    std::cerr << "[ComputePipelineCacher] pipeline cache entry for " << ci.shaderKey
+                              << " was not stored at " << entry.path.string() << ": " << persistReason << '\n';
+                    break;
+                case PipelineCacheEntryPersist::Unchanged:
+                    break;
+            }
+        }
+        vkDestroyPipelineCache(m_device->device, entry.cache, nullptr);
+    }
+
     VK_CHECK_THROW(result, "[ComputePipelineCacher::CreateComputePipeline] Failed to create compute pipeline: " + std::to_string(result));
 
-    wrapper.cache = cacheToUse;
+    // The handle published on the node's PIPELINE_CACHE slot. It is not the cache the pipeline was
+    // created with (that was this pipeline's entry, released above).
+    wrapper.cache = SharedPipelineCache();
 
     LOG_DEBUG("[ComputePipelineCacher::CreateComputePipeline] Created VkPipeline: " + std::to_string(reinterpret_cast<uint64_t>(wrapper.pipeline)));
 
@@ -260,24 +299,14 @@ VkPipelineCache ComputePipelineCacher::SharedPipelineCache() {
     if (!m_device) {
         return VK_NULL_HANDLE;
     }
-    // Seed from the device/driver-keyed shared store before falling back to an empty cache.
-    std::string seedReason;
-    VkPipelineCache created = CreatePipelineCacheFromSharedStore(
-        m_device->device, m_device->gpuProperties, kSharedCacheKind, &seedReason);
-    const bool seeded = created != VK_NULL_HANDLE;
-    if (!seeded) {
-        LOG_INFO("[ComputePipelineCacher] Shared pipeline cache not used: " + seedReason);
-        VkPipelineCacheCreateInfo cacheInfo{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-        if (vkCreatePipelineCache(m_device->device, &cacheInfo, nullptr, &created) != VK_SUCCESS) {
-            return VK_NULL_HANDLE;
-        }
+    // Empty and never persisted: driver data lives in the per-pipeline entries of the shared store.
+    VkPipelineCache created = VK_NULL_HANDLE;
+    VkPipelineCacheCreateInfo cacheInfo{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
+    if (vkCreatePipelineCache(m_device->device, &cacheInfo, nullptr, &created) != VK_SUCCESS) {
+        return VK_NULL_HANDLE;
     }
     VkPipelineCache expected = VK_NULL_HANDLE;
     if (m_globalCache.compare_exchange_strong(expected, created, std::memory_order_acq_rel)) {
-        if (seeded) {
-            m_warmCacheLoaded.store(true, std::memory_order_release);
-            LOG_INFO("[ComputePipelineCacher] Seeded pipeline cache from the shared store");
-        }
         return created;
     }
     vkDestroyPipelineCache(m_device->device, created, nullptr);
@@ -367,100 +396,19 @@ void ComputePipelineCacher::LogPipelineExecutableStatistics(const std::string& s
 }
 
 // ============================================================================
-// SERIALIZATION: the VkPipelineCache blob (driver-compiled pipelines) is what is worth persisting
+// SERIALIZATION: none. Each pipeline's driver data is stored when the pipeline is created
+// (CreateComputePipeline -> PersistPipelineCacheEntry), so there is no per-tree file and nothing to
+// write at shutdown.
 // ============================================================================
 
-bool ComputePipelineCacher::SerializePayloadToFile(const std::filesystem::path& path) const {
-    const VkPipelineCache cache = m_globalCache.load(std::memory_order_acquire);
-    if (!m_device || cache == VK_NULL_HANDLE) return true;
-
-    size_t cacheSize = 0;
-    if (vkGetPipelineCacheData(m_device->device, cache, &cacheSize, nullptr) != VK_SUCCESS || cacheSize == 0) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to size pipeline cache data");
-        return false;
-    }
-    std::vector<uint8_t> cacheData(cacheSize);
-    if (vkGetPipelineCacheData(m_device->device, cache, &cacheSize, cacheData.data()) != VK_SUCCESS) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to read pipeline cache data");
-        return false;
-    }
-    cacheData.resize(cacheSize);
-
-    std::ofstream file(path, std::ios::binary);
-    if (!file) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to open cache file for writing: " + path.string());
-        return false;
-    }
-    CacheWriter writer(file);
-    const uint32_t version = 1;
-    writer.WritePod(version);
-    writer.WriteVector(cacheData);
-    if (!writer.Ok()) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to write pipeline cache file");
-        return false;
-    }
-    LOG_INFO("[ComputePipelineCacher] Serialized compute pipeline cache (" + std::to_string(cacheSize) +
-             " bytes) to " + path.string());
-    PersistWarmState();
+bool ComputePipelineCacher::SerializePayloadToFile(const std::filesystem::path& /*path*/) const {
+    // No payload: the codec then publishes no file and removes the whole-device blob an older build
+    // left in this tree's runtime cache.
     return true;
 }
 
-void ComputePipelineCacher::PersistWarmState() const {
-    const VkPipelineCache cache = m_globalCache.load(std::memory_order_acquire);
-    if (!m_device || cache == VK_NULL_HANDLE) return;
-    std::string reason;
-    if (PersistPipelineCacheToSharedStore(m_device->device, cache, m_device->gpuProperties, kSharedCacheKind, &reason)) {
-        LOG_INFO("[ComputePipelineCacher] Persisted pipeline cache to the shared store");
-    } else {
-        LOG_INFO("[ComputePipelineCacher] Shared pipeline cache not persisted: " + reason);
-    }
-}
-
-bool ComputePipelineCacher::DeserializePayloadFromFile(const std::filesystem::path& path, void* /*device*/) {
-    if (!std::filesystem::exists(path)) {
-        LOG_INFO("[ComputePipelineCacher] No compute pipeline cache at " + path.string() + " (first run)");
-        return true;
-    }
-    if (!m_device) return false;
-
-    std::ifstream file(path, std::ios::binary);
-    if (!file) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to open cache file: " + path.string());
-        return false;
-    }
-    CacheReader reader(file);
-    uint32_t version = 0;
-    if (!reader.ReadPod(version) || version != 1) {
-        LOG_ERROR("[ComputePipelineCacher] Unsupported cache version: " + std::to_string(version));
-        return false;
-    }
-    constexpr size_t kMaxPipelineCacheBytes = 1u << 30;
-    std::vector<uint8_t> cacheData;
-    if (!reader.ReadVector(cacheData, kMaxPipelineCacheBytes) || cacheData.empty()) {
-        LOG_ERROR("[ComputePipelineCacher] Invalid or oversized cache data in file");
-        return false;
-    }
-    if (!PipelineCacheBlobMatchesDevice(cacheData, m_device->gpuProperties)) {
-        LOG_INFO("[ComputePipelineCacher] Pipeline cache is for another device/driver — regenerating: " + path.string());
-        return true;
-    }
-
-    VkPipelineCacheCreateInfo cacheInfo{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
-    cacheInfo.initialDataSize = cacheData.size();
-    cacheInfo.pInitialData = cacheData.data();
-    VkPipelineCache loaded = VK_NULL_HANDLE;
-    if (vkCreatePipelineCache(m_device->device, &cacheInfo, nullptr, &loaded) != VK_SUCCESS) {
-        LOG_ERROR("[ComputePipelineCacher] Failed to create pipeline cache from file");
-        return false;
-    }
-    VkPipelineCache expected = VK_NULL_HANDLE;
-    if (!m_globalCache.compare_exchange_strong(expected, loaded, std::memory_order_acq_rel)) {
-        vkDestroyPipelineCache(m_device->device, loaded, nullptr);
-        return true;
-    }
-    m_warmCacheLoaded.store(true, std::memory_order_release);
-    LOG_INFO("[ComputePipelineCacher] Loaded compute pipeline cache from " + path.string() + " (" +
-             std::to_string(cacheData.size()) + " bytes)");
+bool ComputePipelineCacher::DeserializePayloadFromFile(const std::filesystem::path& /*path*/, void* /*device*/) {
+    // A file here is the whole-device blob of an older build. It is not used; the next save removes it.
     return true;
 }
 

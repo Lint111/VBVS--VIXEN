@@ -110,14 +110,16 @@ void DescriptorSetLayoutCacher::Cleanup() {
     LOG_INFO("Cleanup complete");
 }
 
-bool DescriptorSetLayoutCacher::SerializePayloadToFile(const std::filesystem::path& path) const {
-    // Descriptor layouts are created from reflection data, no need to serialize
-    return false;
+bool DescriptorSetLayoutCacher::SerializePayloadToFile(const std::filesystem::path& /*path*/) const {
+    // Descriptor layouts are created from reflection data: there is no payload. True without a
+    // payload file is the codec's "nothing to persist"; false is a failed save, which every
+    // shutdown used to report ("Some caches failed to save").
+    return true;
 }
 
-bool DescriptorSetLayoutCacher::DeserializePayloadFromFile(const std::filesystem::path& path, void* device) {
-    // Descriptor layouts are created from reflection data, no need to deserialize
-    return false;
+bool DescriptorSetLayoutCacher::DeserializePayloadFromFile(const std::filesystem::path& /*path*/, void* /*device*/) {
+    // Nothing is ever stored for this cacher, so there is nothing to parse.
+    return true;
 }
 
 std::vector<VkDescriptorSetLayoutBinding> DescriptorSetLayoutCacher::ExtractBindingsFromBundle(
