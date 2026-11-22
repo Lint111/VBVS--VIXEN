@@ -193,6 +193,46 @@ The serial capture set took 614 s in this run, against 543 s earlier: the GPU wa
 other jobs (rendering took 2.5 to 4.2 s per process instead of 1.3 s), so that number does not
 measure these commits.
 
+## 5c. CMake configure (`19369a1bb`) and the launcher line count (`6e253110f`)
+
+Configure was 16 h of the week. CMake's own profiler (`--profiling-format=google-trace`,
+evidence `cfg-existing.json`, `cfg-empty.json`) on ws:
+
+| | reconfigure, nothing changed | configure into an empty build directory |
+|---|---|---|
+| total | 96 s | 169 s |
+| FetchContent sub-builds | 63 s | 107 s |
+| try_compile / try_run | 8 s | 37 s |
+| generate | 10 s | 7 s |
+| everything else | about 15 s | about 18 s |
+
+FetchContent generated, configured and built one small sub-project per dependency on every
+configure (16 of them, 2.5 to 5.5 s each), also when nothing had to be fetched, and `build.bat`
+configures before every build. Policy CMP0168 (CMake 3.30) makes FetchContent populate in the
+CMake process and skip an already populated dependency. It was unset because the root
+`cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)` is written with two dots: that is not a
+version range, so every policy newer than 3.15 is unset at the root. `19369a1bb` sets CMP0168 in
+`dependencies/CMakeLists.txt` only; the typo itself is left for its own lane, because fixing it
+flips every policy up to 4.2 at once.
+
+Same tree, queued (`fb-vixenvel1:focused:cmake-configure-direct-fetch`):
+
+| | before | after |
+|---|---|---|
+| reconfigure of an unchanged tree | 84 s + 12 s generate | 22.6 / 20.5 s + 6.5 s generate |
+| job wall of a configure-only call | 102 s | 47 to 51 s |
+
+The first configure after the change re-populates the dependencies once (151 s), and the build
+after it ran all 1,330 edges once because the dependency sources got new timestamps. Checks on
+that build (`fb-vixenvel1:focused:direct-fetch-checks`): native CTest `-R Native\.` 16 of 16,
+`test_pipeline_cache_header` 24 of 24, `test_cache_codec` 12 of 12, the 38 look-dev capture tests
+pass, all 137 PNGs byte-equal to the base tree's, look-dev 16 of 16 and GlyphSdf 19 of 20 against
+vx12. The node was at load 140 during that run (ws was unreachable over ssh twice), so its
+1,275 s for the capture set is not a measurement.
+
+`6e253110f` brings `tools/vixen-native.sh` back to its 484 lines (R903). The branch's net shell
+change is +22 lines, all in `VIXEN/cmake/tests/test_vixen_native_launcher.sh` (four new cases).
+
 ## 6. Resident GPU capture host: measured, not built
 
 After section 2 a capture process costs about 4.9 s: start 0.5 s, graph compile 2.2 s (0.7 s of it
@@ -212,6 +252,8 @@ VIXEN `lane-fbvixenvel1`, in order:
 - `dd62396d6` fix(ui): frame counter format.
 - `e5cc12a7b` perf(build): SDI include directory exists from configure time.
 - `07ffa0c07`, `067c80484`, `3555056c7`, `d3b173e72`: the follow-ups of section 5b.
+- `6e253110f` refactor(native): launcher back at 484 lines. `19369a1bb` perf(build): FetchContent
+  populates in process (section 5c).
 
 After landing: existing native trees re-run CMake and compile once into the new cache namespace;
 the whole-device blob `%LOCALAPPDATA%\VIXEN\cache\pipeline-cache\Device_*\compute.bin` and its
@@ -232,7 +274,13 @@ No SPT task was assigned to this lane.
 - A `vixen-native.sh` call still spends about 10 s scanning the checkout's 4,006 tracked files over
   the Windows drive bridge. Removing it needs a change notification from the Windows side, or a
   scan by a Windows-side git with its own index file.
-- CMake configure is 250 s in a fresh tree and 134 s on average in an existing one (16 h per week).
+- The root `cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)` has two dots, so every policy
+  newer than 3.15 is unset at the root. Fixing it changes many policies at once and needs a
+  compile-command diff.
+- A brand-new tree still fetches all 16 dependencies (about 107 s of its first configure). A
+  per-pin shared source store removes that; it is cx-vxdeps1's item.
+- The capability probe (`try_run`, 4.4 s) and the first-time compiler checks (32 s in an empty
+  build directory) are the next configure costs.
 - The suite runner does not forward `VIXEN_GPU_STOP_ON_FAILURE` through `vixen-native.sh`.
 - box-queue master 28280b2 prints `with-test-lock.sh: line 18320: _gpu_powershell_path: command not
   found` every 30 s during a GPU job (the job still runs).
