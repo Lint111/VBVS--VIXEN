@@ -18,6 +18,7 @@
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/CameraNode.h"
 #include "Nodes/InputNode.h"                  // camera input translation reads the live InputState
+#include "graph/LookdevSceneDefinition.h"
 #include "Nodes/SwapChainNode.h"
 #include "Data/Nodes/CameraNodeConfig.h"
 #include "Core/RenderGraph.h"
@@ -2899,16 +2900,14 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     // The viewport is always the crisp procedural field. The stored bake above is an off-screen
     // coverage producer only; it never becomes the editor instance's geometry provider.
     Vixen::SVO::BodyInstanceGpu inst{};
-    // RecipeBakeConfig stores an object-centered document at grid center (32,32,32), while the
-    // stored octree's fixed local frame maps that center to world (5,5,5). Use the normalized
-    // document scale (10/64 * 6.4 = 1) and translate that center back to the editor's origin.
-    // This makes the stored body's screen-space bounds identical to the procedural body's bounds;
-    // the camera and both providers therefore share one document-space frame when materials are
-    // added or removed.
-    const auto bodyPlacement = Vixen::Editor::PlaceEditorBody(
+    // Keep document previews on the same authored stage as runtime recipe previews so the
+    // service lights reach the hull. Frame the camera from that translated body center as well.
+    auto bodyPlacement = Vixen::Editor::PlaceEditorBody(
         entry.boundCenter, entry.boundRadius, /*storedProvider=*/false,
         10.0f, static_cast<int>(kEditorBakeResolution), kEditorStoredRenderScale,
         kEditorRecipeUnitsPerVoxel);
+    bodyPlacement.origin += Vixen::App::Lookdev::kStageAnchor;
+    bodyPlacement.worldCenter += Vixen::App::Lookdev::kStageAnchor;
     Vixen::SVO::SetInstanceTranslationScale(inst, bodyPlacement.origin, bodyPlacement.renderScale);
     inst.material.color[0] = 1.0f; inst.material.color[1] = 1.0f; inst.material.color[2] = 1.0f;
     inst.material.octreeIndex = 0u;

@@ -563,7 +563,7 @@ struct RecipePreviewSceneBundle {
     uint32_t numericRecipeId = 0;
     Vixen::SVO::RecipeRegistry::RecipeEntry entry;
     std::array<float, 6> params{};
-    glm::vec3 frameCenter{5.0f, 2.4f, 5.0f};
+    glm::vec3 frameCenter = Vixen::App::Lookdev::kStageAnchor;
     float scale = 0.08f;
     float boundRadius = 0.0f;
     bool boundsDerived = false;
@@ -813,6 +813,14 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error)
     scene.sourcePath = sourcePath;
     scene.numericRecipeId = RecipePreviewNumericId(scene.recipeId);
     if (!LoadRecipeFile(sourcePath, scene.entry, scene.params, error)) return false;
+
+    const bool editorDocumentPlacement = std::filesystem::path(sourcePath).extension() == ".vxd";
+    if (editorDocumentPlacement) {
+        // VDC1 geometry is already expressed in document-space units and belongs at the
+        // authored stage anchor, unlike pack recipes whose scale is supplied by the caller.
+        scene.frameCenter = Vixen::App::Lookdev::kStageAnchor;
+        scene.scale = 1.0f;
+    }
 
     if (!ParseRecipeParams(scene.params, error) || !ParseRecipeScale(scene.scale, error)) return false;
     if (!LoadRecipeGlyphRows(scene.entry, scene.recipeId, sourcePath, error)) return false;
