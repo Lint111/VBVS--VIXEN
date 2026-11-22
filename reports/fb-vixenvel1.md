@@ -158,6 +158,41 @@ two new cases (one commit in the checkout; a rewritten lane branch is followed) 
 in files this lane rebuilt). The cold Release build of the tip has 22 warnings, all in files this
 lane did not change; the vx12 tree's last build has 23.
 
+## 5b. Follow-ups after the controller's review (`07ffa0c07` .. `d3b173e72`)
+
+- `d3b173e72` fix(cache): the look-dev capture runner fails the test when the capture process
+  reports a failed cache save, so no cacher's save can fail unnoticed again
+  (`test_run_lookdev_capture_args` covers both log lines). A sweep removes the temporaries of
+  writers that no longer run (`<name>.tmp.<pid>.<stamp>.<seq>`, owner process gone) from the
+  pipeline cache store, once per process; the first capture after the build removed the eight
+  leaked `compute.bin.tmp.*` files (1.2 GB) on ws. This commit also records that `32ac25a5e`
+  replaces lane-gputest1's `ce53f9087`.
+- `07ffa0c07` test(build): two more hazard cases with the real compiler: a changed header reached
+  through `<...>` and `/external:I`, and two trees compiled without `/showIncludes`. Both sound.
+- `3555056c7` perf(cache): `ShaderModuleCacher` keeps no per-tree file. Its callers hand the SPIR-V
+  in, and that SPIR-V comes from ShaderManagement's own cache, which is already one file per entry
+  in the shared cache. The file only cost a rewrite at every exit and one `VkShaderModule` per
+  stored entry at every start. `shader_hits=0 shader_misses=0` was not a cache that never hits:
+  the counters are compiled out of non-benchmark builds, and the line now says `not-counted`.
+- `067c80484` perf(native): a checkout already at the lane tip is scanned once and not moved.
+
+Measured on ws (`fb-vixenvel1:focused:followup-checks`):
+
+| | before | after |
+|---|---|---|
+| `vixen-native.sh prepare`, checkout already at the tip | 52 s (two scans, fetch, checkout, reset) | 9.3 to 10.5 s (one scan) |
+| job wall of one 4-angle capture through `vixen-native.sh bat` | 47 s | 18 s |
+| cache save at capture exit | 0.2 to 0.6 s | 0.1 s |
+| per-tree runtime cache | `ShaderModuleCacher.cache` 9.4 MB and growing | no such file |
+
+Checks at `d3b173e72`: native CTest `-R Native\.` 16 of 16 (the compiler cache tests with six
+hazard cases, the launcher test with 34 cases, the capture runner test); `test_pipeline_cache_header`
+24 of 24, `test_cache_codec` 12 of 12; the 38 look-dev capture tests pass and all 137 PNGs are
+byte-equal to the base tree's; look-dev 16 of 16 and GlyphSdf 19 of 20 equal the vx12 references.
+The serial capture set took 614 s in this run, against 543 s earlier: the GPU was shared with
+other jobs (rendering took 2.5 to 4.2 s per process instead of 1.3 s), so that number does not
+measure these commits.
+
 ## 6. Resident GPU capture host: measured, not built
 
 After section 2 a capture process costs about 4.9 s: start 0.5 s, graph compile 2.2 s (0.7 s of it
@@ -176,6 +211,7 @@ VIXEN `lane-fbvixenvel1`, in order:
 - `30e6728b8` perf(native): depth-1 native checkout. Checks: section 4.
 - `dd62396d6` fix(ui): frame counter format.
 - `e5cc12a7b` perf(build): SDI include directory exists from configure time.
+- `07ffa0c07`, `067c80484`, `3555056c7`, `d3b173e72`: the follow-ups of section 5b.
 
 After landing: existing native trees re-run CMake and compile once into the new cache namespace;
 the whole-device blob `%LOCALAPPDATA%\VIXEN\cache\pipeline-cache\Device_*\compute.bin` and its
@@ -190,14 +226,12 @@ No SPT task was assigned to this lane.
 
 ## CONSOLIDATION ISSUES
 
-- `ShaderModuleCacher.cache` is the same whole-set-per-tree pattern as the compute blob: 2.4 MB to
-  9.4 MB in one evening of captures, rewritten at every exit, while the boot probe reports
-  `shader_hits=0 shader_misses=0`.
 - Capture tests that rebase `VIXEN_CACHE_DIR` / `VIXEN_SHARED_CACHE_DIR` onto the capture root keep
   their pipeline entries, SPIR-V and glyph bakes on a per-job 9P directory: always cold, and the
   atomic rename fails with error 87 (SubmitGuard red in a fresh tree). opus-gputest1 `f16945056`.
-- Every `vixen-native.sh bat` call spends about 35 s before the batch file starts (sync, tree
-  verification, provisioning check): 47 s of job wall for a 14 s capture.
+- A `vixen-native.sh` call still spends about 10 s scanning the checkout's 4,006 tracked files over
+  the Windows drive bridge. Removing it needs a change notification from the Windows side, or a
+  scan by a Windows-side git with its own index file.
 - CMake configure is 250 s in a fresh tree and 134 s on average in an existing one (16 h per week).
 - The suite runner does not forward `VIXEN_GPU_STOP_ON_FAILURE` through `vixen-native.sh`.
 - box-queue master 28280b2 prints `with-test-lock.sh: line 18320: _gpu_powershell_path: command not
