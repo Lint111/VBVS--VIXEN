@@ -146,7 +146,11 @@ do_checkout() {
     [[ ! -e "$dir" ]] || die "$dir exists but is not a git checkout; refusing to touch it"
     mkdir -p "$native_base"
     say "cloning $branch into $dir"
-    git clone --quiet --no-hardlinks --branch "$branch" "$repo_root" "$dir"
+    # One commit, not the history: the checkout is a build input, and copying the whole object store
+    # onto the Windows drive was most of a fresh clone (ws 2026-11-22: 300 s for the 447 MB pack,
+    # 22 s at depth 1, then 106 s to write the 4,006 files either way). The file:// form is what
+    # makes git honour --depth for a local source.
+    git clone --quiet --depth 1 --branch "$branch" "file://$repo_root" "$dir"
     ignore_drvfs_filemode "$dir"
 }
 
@@ -159,13 +163,18 @@ do_sync() {
     fi
     tip="$(git -C "$repo_root" rev-parse "refs/heads/$branch")"
     git -C "$dir" -c core.fileMode=false diff --quiet HEAD -- || die "$dir has uncommitted tracked changes; refusing to move it"
-    # A raw SHA is not an advertised ref, so fetch the branch ref and move to its tip.
-    git -C "$dir" fetch --quiet --no-tags "$repo_root" "+refs/heads/$branch:refs/remotes/vixen-lane/$branch"
-    if [[ "$(git -C "$dir" symbolic-ref --short -q HEAD || true)" != "$branch" ]]; then
-        git -C "$dir" checkout --quiet -B "$branch" "refs/remotes/vixen-lane/$branch" || die "could not switch $dir to $branch"
-    else
-        git -C "$dir" merge --quiet --ff-only "refs/remotes/vixen-lane/$branch" || die "$dir has diverged from $branch (not a fast-forward)"
+    # The checkout holds one commit, so "is HEAD an ancestor of the tip" cannot be asked of it. It
+    # never commits on its own: on the lane branch, HEAD must still be the commit the last sync (or
+    # the clone) left there. Anything else is a commit made in the native checkout.
+    local lane_ref="refs/remotes/vixen-lane/$branch" synced=""
+    if [[ "$(git -C "$dir" symbolic-ref --short -q HEAD || true)" == "$branch" ]]; then
+        synced="$(git -C "$dir" rev-parse -q --verify "$lane_ref" || git -C "$dir" rev-parse -q --verify "refs/remotes/origin/$branch" || true)"
+        [[ -z "$synced" || "$(git -C "$dir" rev-parse HEAD)" == "$synced" ]] \
+            || die "$dir has diverged from $branch (its HEAD is not the commit the last sync left there; the native checkout must not carry its own commits)"
     fi
+    # A raw SHA is not an advertised ref, so fetch the branch ref (its tip commit only) and move to it.
+    git -C "$dir" fetch --quiet --no-tags --depth 1 "file://$repo_root" "+refs/heads/$branch:$lane_ref"
+    git -C "$dir" checkout --quiet -B "$branch" "$lane_ref" || die "could not move $dir to the tip of $branch"
     head="$(git -C "$dir" rev-parse HEAD)"
     [[ "$head" == "$tip" ]] || die "$dir is at $head, expected $tip"
     git -C "$dir" reset --quiet --mixed HEAD

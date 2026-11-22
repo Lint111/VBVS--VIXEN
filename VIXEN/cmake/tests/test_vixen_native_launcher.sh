@@ -99,6 +99,18 @@ check "sync refuses a diverged checkout" \
     bash -c '! "$0" sync >/dev/null 2>&1' "$launcher"
 git -C "$native/lane-a" reset -q --hard HEAD~1
 
+# The checkout is a build input: one commit, however long the lane history is, and it follows the
+# lane branch wherever it goes (a lane that was rebased is not a fast-forward of the old tip).
+check "the native checkout holds only the tip commit" \
+    bash -c 'test "$(git -C "$1/lane-a" rev-list --count HEAD)" = 1 && test "$(git -C "$0" rev-list --count HEAD)" -ge 3' "$lane_repo" "$native"
+git -C "$lane_repo" checkout -q --orphan rewritten
+printf 'rewritten\n' > "$lane_repo/VIXEN/file.txt"
+git -C "$lane_repo" commit -q -am rewritten
+git -C "$lane_repo" branch -q -M rewritten lane-a
+tip="$(git -C "$lane_repo" rev-parse HEAD)"
+check "sync follows a rewritten lane branch (no fast-forward exists)" \
+    bash -c '"$0" sync >/dev/null && test "$(git -C "$1/lane-a" rev-parse HEAD)" = "$2" && test "$(cat "$1/lane-a/VIXEN/file.txt")" = rewritten && test "$(git -C "$1/lane-a" rev-list --count HEAD)" = 1' "$launcher" "$native" "$tip"
+
 check "build provisions when the pinned files are missing, then runs build.bat" \
     bash -c ': > "$FAKE_CALLS"; "$0" build all vixen-ninja VixenApp >/dev/null; mapfile -t c < "$FAKE_CALLS"; test "${#c[@]}" = 2 && [[ "${c[0]}" == "/c "*"build.bat provision" ]] && [[ "${c[1]}" == "/c "*"build.bat all vixen-ninja VixenApp" ]]' "$launcher"
 mkdir -p "$native/lane-a/VIXEN/.win-native-toolchain"
