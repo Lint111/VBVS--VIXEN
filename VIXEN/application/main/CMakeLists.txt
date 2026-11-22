@@ -14,6 +14,11 @@ file(GLOB_RECURSE HPP_FILES ${CMAKE_CURRENT_SOURCE_DIR}/include/*.*)
 # Generated shader / SDI output directories (referenced by the driver's compile).
 set(APP_SHADER_OUTPUT_DIR "${CMAKE_BINARY_DIR}/application/main/generated/shaders")
 set(APP_SDI_OUTPUT_DIR "${CMAKE_BINARY_DIR}/application/main/generated/sdi")
+# The directory is an include directory of CashSystem, RenderGraph and the targets below, and the
+# applications fill it at run time. It must exist before the first compile: the compiler cache
+# hashes whether each include directory exists, so a directory that appears after the first test
+# run gives a fresh tree and a used tree different keys for every unit that names it.
+file(MAKE_DIRECTORY "${APP_SDI_OUTPUT_DIR}")
 
 # FSR3 is an optional provider. The shader compiler is intentionally not tracked in
 # the SDK checkout, so a fresh machine defaults to the provider being absent.
