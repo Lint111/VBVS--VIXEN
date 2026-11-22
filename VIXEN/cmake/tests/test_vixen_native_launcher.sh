@@ -92,7 +92,7 @@ check "sync fast-forwards the existing checkout to the committed tip" \
 fetch_head="$native/lane-a/.git/FETCH_HEAD"
 touch -d '2001-01-01' "$fetch_head"
 check "sync of a checkout already at the tip verifies it without fetching" \
-    bash -c 'out="$("$0" sync)" && [[ "$out" == *"already at the tip"* ]] && test "$(date -r "$1" +%Y)" = 2001' "$launcher" "$fetch_head"
+    bash -c '"$0" sync >/dev/null && test "$(date -r "$1" +%Y)" = 2001' "$launcher" "$fetch_head"
 printf 'dirty\n' > "$native/lane-a/VIXEN/file.txt"
 check "sync refuses a changed checkout even when it is already at the tip" \
     bash -c '! "$0" sync >/dev/null 2>&1 && test "$(cat "$1/lane-a/VIXEN/file.txt")" = dirty' "$launcher" "$native"
