@@ -27,112 +27,112 @@ struct Color {
     vec3 value;
     uint _pad0[1];
 };
-// std430 layout SHA-256: 014bcca7076287812aef26e2404fec60cccb326b603c90db0b95b28fd7203a3a
+// std430 layout SHA-256: 4275f9015cb8aaf50a680d560e83794c756cf2c413e8ca90cb46e6eb890fdcbb
 const uint COLOR_LAYOUT_HASH[8] = uint[8](
-    0x014bcca7u,
-    0x07628781u,
-    0x2aef26e2u,
-    0x404fec60u,
-    0xcccb326bu,
-    0x603c90dbu,
-    0x0b95b28fu,
-    0xd7203a3au);
+    0x4275f901u,
+    0x5cb8aaf5u,
+    0x0a680d56u,
+    0x0e83794cu,
+    0x756cf2c4u,
+    0x13e8ca90u,
+    0xcb46e6ebu,
+    0x890fdcbbu);
 struct Emission {
     float value;
 };
-// std430 layout SHA-256: a46c468d17839d15a41c282180d1f51984a664d14e400c78413cf27fb88972fb
+// std430 layout SHA-256: d31f65430f50e825ac59829fda79037048e3d1ab313d80e92f7acfe2326806c4
 const uint EMISSION_LAYOUT_HASH[8] = uint[8](
-    0xa46c468du,
-    0x17839d15u,
-    0xa41c2821u,
-    0x80d1f519u,
-    0x84a664d1u,
-    0x4e400c78u,
-    0x413cf27fu,
-    0xb88972fbu);
+    0xd31f6543u,
+    0x0f50e825u,
+    0xac59829fu,
+    0xda790370u,
+    0x48e3d1abu,
+    0x313d80e9u,
+    0x2f7acfe2u,
+    0x326806c4u);
 struct LightGpuFacet {
     vec3 direction_or_position;
     uint kind;
     vec3 radiance;
     float range;
 };
-// std430 layout SHA-256: 92c233acaf9513d088def08cb7f59811f917e91da2b7d71ba14928f04023445a
+// std430 layout SHA-256: 0bb30ff75adbf5ce776eabec4e5bff84f803fd5e3fd42f6661c9dc0fab0369b7
 const uint LIGHTGPUFACET_LAYOUT_HASH[8] = uint[8](
-    0x92c233acu,
-    0xaf9513d0u,
-    0x88def08cu,
-    0xb7f59811u,
-    0xf917e91du,
-    0xa2b7d71bu,
-    0xa14928f0u,
-    0x4023445au);
+    0x0bb30ff7u,
+    0x5adbf5ceu,
+    0x776eabecu,
+    0x4e5bff84u,
+    0xf803fd5eu,
+    0x3fd42f66u,
+    0x61c9dc0fu,
+    0xab0369b7u);
 struct Normal {
     vec3 value;
     uint _pad0[1];
 };
-// std430 layout SHA-256: 2e5ad7d56b59928aa5f098ae0f20f63eb56151fa270e5f1df95811084487ea7b
+// std430 layout SHA-256: 39c8c6e87c7c666832a4ac792189556f9a45aeadee166b445889b2a3f89dc8fe
 const uint NORMAL_LAYOUT_HASH[8] = uint[8](
-    0x2e5ad7d5u,
-    0x6b59928au,
-    0xa5f098aeu,
-    0x0f20f63eu,
-    0xb56151fau,
-    0x270e5f1du,
-    0xf9581108u,
-    0x4487ea7bu);
+    0x39c8c6e8u,
+    0x7c7c6668u,
+    0x32a4ac79u,
+    0x2189556fu,
+    0x9a45aeadu,
+    0xee166b44u,
+    0x5889b2a3u,
+    0xf89dc8feu);
 struct Position {
     vec3 value;
     uint _pad0[1];
 };
-// std430 layout SHA-256: 1d419578bb0748dc247f24b16774edc4f112a96eeffe45b0fd4018c62c1b8897
+// std430 layout SHA-256: 60b350ab0c096994fbfe27dceb7f0db042367143d94e1ea58d0c2434e24d1372
 const uint POSITION_LAYOUT_HASH[8] = uint[8](
-    0x1d419578u,
-    0xbb0748dcu,
-    0x247f24b1u,
-    0x6774edc4u,
-    0xf112a96eu,
-    0xeffe45b0u,
-    0xfd4018c6u,
-    0x2c1b8897u);
+    0x60b350abu,
+    0x0c096994u,
+    0xfbfe27dcu,
+    0xeb7f0db0u,
+    0x42367143u,
+    0xd94e1ea5u,
+    0x8d0c2434u,
+    0xe24d1372u);
 struct Roughness {
     float value;
 };
-// std430 layout SHA-256: 44820da47403b059f914ebe0be5c65ff8e6767929e96bfd2beb2b0aaeb9dab4d
+// std430 layout SHA-256: e05a88bcbbe207d589bb463bdb091e51c668b03a548577a88141ca997694ccbc
 const uint ROUGHNESS_LAYOUT_HASH[8] = uint[8](
-    0x44820da4u,
-    0x7403b059u,
-    0xf914ebe0u,
-    0xbe5c65ffu,
-    0x8e676792u,
-    0x9e96bfd2u,
-    0xbeb2b0aau,
-    0xeb9dab4du);
+    0xe05a88bcu,
+    0xbbe207d5u,
+    0x89bb463bu,
+    0xdb091e51u,
+    0xc668b03au,
+    0x548577a8u,
+    0x8141ca99u,
+    0x7694ccbcu);
 struct ShadowVisibility {
     uint bits;
 };
-// std430 layout SHA-256: e34099e2f6ff80f8c9fafdb8f79ca26c8f978d7b407c8831d5a0b04a844a1d77
+// std430 layout SHA-256: 03ab6db56cdac85442eaddd6840cc01225354ce5739e91f5a6b093a5717627b5
 const uint SHADOWVISIBILITY_LAYOUT_HASH[8] = uint[8](
-    0xe34099e2u,
-    0xf6ff80f8u,
-    0xc9fafdb8u,
-    0xf79ca26cu,
-    0x8f978d7bu,
-    0x407c8831u,
-    0xd5a0b04au,
-    0x844a1d77u);
+    0x03ab6db5u,
+    0x6cdac854u,
+    0x42eaddd6u,
+    0x840cc012u,
+    0x25354ce5u,
+    0x739e91f5u,
+    0xa6b093a5u,
+    0x717627b5u);
 struct Uv {
     vec2 value;
 };
-// std430 layout SHA-256: 13309a816e8cd19cb40b874e5f9cad5ed5ff2d5d3f2127e3df89f555cd4f26f8
+// std430 layout SHA-256: 70bacdbcf369d8b712944aba99722bf4a7e6ab606c77a6e127f8793729bef11e
 const uint UV_LAYOUT_HASH[8] = uint[8](
-    0x13309a81u,
-    0x6e8cd19cu,
-    0xb40b874eu,
-    0x5f9cad5eu,
-    0xd5ff2d5du,
-    0x3f2127e3u,
-    0xdf89f555u,
-    0xcd4f26f8u);
+    0x70bacdbcu,
+    0xf369d8b7u,
+    0x12944abau,
+    0x99722bf4u,
+    0xa7e6ab60u,
+    0x6c77a6e1u,
+    0x27f87937u,
+    0x29bef11eu);
 #define Light LightGpuFacet
 const uint RENDER_LIGHTS_CAPACITY = 5u;
 struct FrameHitPayload {
@@ -147,16 +147,16 @@ struct FrameHitPayload {
     uint _pad2[3];
 };
 const uint FRAME_HIT_PAYLOAD_STRIDE_BYTES = 96u;
-// std430 layout SHA-256: 538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9
+// std430 layout SHA-256: 6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda
 const uint FRAME_HIT_PAYLOAD_LAYOUT_HASH[8] = uint[8](
-    0x53818470u,
-    0x2a56c4b5u,
-    0xb30c794bu,
-    0x1ffc626bu,
-    0x205b505cu,
-    0x9f428c0cu,
-    0x176aa7ebu,
-    0xc224a2a9u);
+    0x6b944a29u,
+    0xd6c581a2u,
+    0x4a4147c7u,
+    0x15e45e0eu,
+    0x7d653090u,
+    0x6971039fu,
+    0x07744253u,
+    0x85908ddau);
 void WriteFrameHitPayload(inout FrameHitPayload payload, Color color, Roughness roughness, Normal normal, Emission emission, Position position, ShadowVisibility shadowVisibility) {
     payload.color = color;
     payload.roughness = roughness;

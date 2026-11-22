@@ -15,7 +15,7 @@ struct alignas(16) Camera {
 static_assert(sizeof(Camera) == 32, "render record std430 size");
 static_assert(offsetof(Camera, position) == 0, "render record std430 offset");
 static_assert(offsetof(Camera, direction) == 16, "render record std430 offset");
-inline constexpr char CAMERA_LAYOUT_HASH[] = "3bbc57850c37598c5be988c6990b2495d6fa1311a6ae328bbdd9bafe05db75f4";
+inline constexpr char CAMERA_LAYOUT_HASH[] = "30ee62030660a1348613aec624f084112320959d3107a397069136e70f083da2";
 struct alignas(4) CelProfile {
     std::uint32_t band_count;
     float shadow_threshold;
@@ -46,13 +46,13 @@ struct alignas(16) Color {
 };
 static_assert(sizeof(Color) == 16, "render record std430 size");
 static_assert(offsetof(Color, value) == 0, "render record std430 offset");
-inline constexpr char COLOR_LAYOUT_HASH[] = "014bcca7076287812aef26e2404fec60cccb326b603c90db0b95b28fd7203a3a";
+inline constexpr char COLOR_LAYOUT_HASH[] = "4275f9015cb8aaf50a680d560e83794c756cf2c413e8ca90cb46e6eb890fdcbb";
 struct alignas(4) Emission {
     float value;
 };
 static_assert(sizeof(Emission) == 4, "render record std430 size");
 static_assert(offsetof(Emission, value) == 0, "render record std430 offset");
-inline constexpr char EMISSION_LAYOUT_HASH[] = "a46c468d17839d15a41c282180d1f51984a664d14e400c78413cf27fb88972fb";
+inline constexpr char EMISSION_LAYOUT_HASH[] = "d31f65430f50e825ac59829fda79037048e3d1ab313d80e92f7acfe2326806c4";
 struct alignas(4) Float3 {
     float X;
     float Y;
@@ -62,7 +62,7 @@ static_assert(sizeof(Float3) == 12, "render record std430 size");
 static_assert(offsetof(Float3, X) == 0, "render record std430 offset");
 static_assert(offsetof(Float3, Y) == 4, "render record std430 offset");
 static_assert(offsetof(Float3, Z) == 8, "render record std430 offset");
-inline constexpr char FLOAT3_LAYOUT_HASH[] = "1d08da3d138a59558d0ecc87d40c3aff7e8c397740879cd7a1ee681e186e35f6";
+inline constexpr char FLOAT3_LAYOUT_HASH[] = "2658c5b521fa190e579d7879010c8b0e1112e9955b8c398db8a51095a3e51784";
 struct alignas(8) Transform {
     double M00;
     double M01;
@@ -90,7 +90,7 @@ static_assert(offsetof(Transform, M20) == 64, "render record std430 offset");
 static_assert(offsetof(Transform, M21) == 72, "render record std430 offset");
 static_assert(offsetof(Transform, M22) == 80, "render record std430 offset");
 static_assert(offsetof(Transform, Tz) == 88, "render record std430 offset");
-inline constexpr char TRANSFORM_LAYOUT_HASH[] = "aee6b562c3d47fb73a213821ce76560a997a36aa1503ac7137e4df517ae99be6";
+inline constexpr char TRANSFORM_LAYOUT_HASH[] = "6e86592a5238a8aa6a6dde5a62bb8662e64f4752487e30728d2b1e6cd03fef66";
 struct alignas(8) Light {
     std::uint32_t kind;
     float intensity;
@@ -107,7 +107,7 @@ static_assert(offsetof(Light, range) == 8, "render record std430 offset");
 static_assert(offsetof(Light, spill_purpose) == 12, "render record std430 offset");
 static_assert(offsetof(Light, local) == 16, "render record std430 offset");
 static_assert(offsetof(Light, color) == 112, "render record std430 offset");
-inline constexpr char LIGHT_LAYOUT_HASH[] = "766d27895ca552d92436b0eaea40e0171e2681fc07d5570dfcba44b9bef4ee92";
+inline constexpr char LIGHT_LAYOUT_HASH[] = "41bd3cb2b55fe3213c4c53864edda03d7f48ecede6421e8262a37f7ec4efdbb5";
 struct alignas(16) LightGpuFacet {
     std::array<float, 3> direction_or_position;
     std::uint32_t kind;
@@ -119,46 +119,46 @@ static_assert(offsetof(LightGpuFacet, direction_or_position) == 0, "render recor
 static_assert(offsetof(LightGpuFacet, kind) == 12, "render record std430 offset");
 static_assert(offsetof(LightGpuFacet, radiance) == 16, "render record std430 offset");
 static_assert(offsetof(LightGpuFacet, range) == 28, "render record std430 offset");
-inline constexpr char LIGHTGPUFACET_LAYOUT_HASH[] = "92c233acaf9513d088def08cb7f59811f917e91da2b7d71ba14928f04023445a";
+inline constexpr char LIGHTGPUFACET_LAYOUT_HASH[] = "0bb30ff75adbf5ce776eabec4e5bff84f803fd5e3fd42f6661c9dc0fab0369b7";
 struct alignas(16) Normal {
     std::array<float, 3> value;
     std::uint8_t _pad0[4];
 };
 static_assert(sizeof(Normal) == 16, "render record std430 size");
 static_assert(offsetof(Normal, value) == 0, "render record std430 offset");
-inline constexpr char NORMAL_LAYOUT_HASH[] = "2e5ad7d56b59928aa5f098ae0f20f63eb56151fa270e5f1df95811084487ea7b";
+inline constexpr char NORMAL_LAYOUT_HASH[] = "39c8c6e87c7c666832a4ac792189556f9a45aeadee166b445889b2a3f89dc8fe";
 struct alignas(16) Position {
     std::array<float, 3> value;
     std::uint8_t _pad0[4];
 };
 static_assert(sizeof(Position) == 16, "render record std430 size");
 static_assert(offsetof(Position, value) == 0, "render record std430 offset");
-inline constexpr char POSITION_LAYOUT_HASH[] = "1d419578bb0748dc247f24b16774edc4f112a96eeffe45b0fd4018c62c1b8897";
+inline constexpr char POSITION_LAYOUT_HASH[] = "60b350ab0c096994fbfe27dceb7f0db042367143d94e1ea58d0c2434e24d1372";
 struct alignas(4) Roughness {
     float value;
 };
 static_assert(sizeof(Roughness) == 4, "render record std430 size");
 static_assert(offsetof(Roughness, value) == 0, "render record std430 offset");
-inline constexpr char ROUGHNESS_LAYOUT_HASH[] = "44820da47403b059f914ebe0be5c65ff8e6767929e96bfd2beb2b0aaeb9dab4d";
+inline constexpr char ROUGHNESS_LAYOUT_HASH[] = "e05a88bcbbe207d589bb463bdb091e51c668b03a548577a88141ca997694ccbc";
 struct alignas(16) ShadedRadiance {
     std::array<float, 3> value;
     std::uint8_t _pad0[4];
 };
 static_assert(sizeof(ShadedRadiance) == 16, "render record std430 size");
 static_assert(offsetof(ShadedRadiance, value) == 0, "render record std430 offset");
-inline constexpr char SHADEDRADIANCE_LAYOUT_HASH[] = "b5dd651deb1bb6139f57e86b0e3e6a9f6cf5b91a441135639785cb6423fa72a9";
+inline constexpr char SHADEDRADIANCE_LAYOUT_HASH[] = "d3e61a5e073f354d421e786c6f1a7df10bfaf05932265655e1e88b4b145eb818";
 struct alignas(4) ShadowVisibility {
     std::uint32_t bits;
 };
 static_assert(sizeof(ShadowVisibility) == 4, "render record std430 size");
 static_assert(offsetof(ShadowVisibility, bits) == 0, "render record std430 offset");
-inline constexpr char SHADOWVISIBILITY_LAYOUT_HASH[] = "e34099e2f6ff80f8c9fafdb8f79ca26c8f978d7b407c8831d5a0b04a844a1d77";
+inline constexpr char SHADOWVISIBILITY_LAYOUT_HASH[] = "03ab6db56cdac85442eaddd6840cc01225354ce5739e91f5a6b093a5717627b5";
 struct alignas(8) Uv {
     std::array<float, 2> value;
 };
 static_assert(sizeof(Uv) == 8, "render record std430 size");
 static_assert(offsetof(Uv, value) == 0, "render record std430 offset");
-inline constexpr char UV_LAYOUT_HASH[] = "13309a816e8cd19cb40b874e5f9cad5ed5ff2d5d3f2127e3df89f555cd4f26f8";
+inline constexpr char UV_LAYOUT_HASH[] = "70bacdbcf369d8b712944aba99722bf4a7e6ab606c77a6e127f8793729bef11e";
 inline LightGpuFacet ProjectLightGpuFacet(const Light& source) noexcept {
     LightGpuFacet result{};
     if (static_cast<std::uint32_t>(source.kind) == 1u) {
@@ -197,7 +197,7 @@ static_assert(offsetof(FrameHitPayload, normal) == 32, "frame hit payload std430
 static_assert(offsetof(FrameHitPayload, emission) == 48, "frame hit payload std430 offset");
 static_assert(offsetof(FrameHitPayload, position) == 64, "frame hit payload std430 offset");
 static_assert(offsetof(FrameHitPayload, shadowVisibility) == 80, "frame hit payload std430 offset");
-inline constexpr char kFrameHitPayloadLayoutHash[] = "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9";
+inline constexpr char kFrameHitPayloadLayoutHash[] = "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda";
 inline constexpr std::size_t kFrameHitPayloadStrideBytes = 96u;
 struct RenderSystemNeighbourhood {
     std::span<const FrameHitPayload> values{};
@@ -238,9 +238,9 @@ inline constexpr std::array<RenderSystemImageBinding, 1> CORE_SHADE_UNLIT_output
     {"ShadedRadiance", "Rgba16f", "VK_FORMAT_R16G16B16A16_SFLOAT", 2u, true, true, 3u},
 }};
 inline constexpr std::array<RenderSystemSpec, 3> kRenderSystems = {{
-    {"core:shade-cel", RenderSystemId::CORE_SHADE_CEL, CORE_SHADE_CEL_output_channels.data(), 6u, CORE_SHADE_CEL_output_images.data(), 1u, "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9", 96u},
-    {"core:shade-lambert-ggx", RenderSystemId::CORE_SHADE_LAMBERT_GGX, CORE_SHADE_LAMBERT_GGX_output_channels.data(), 6u, CORE_SHADE_LAMBERT_GGX_output_images.data(), 1u, "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9", 96u},
-    {"core:shade-unlit", RenderSystemId::CORE_SHADE_UNLIT, CORE_SHADE_UNLIT_output_channels.data(), 6u, CORE_SHADE_UNLIT_output_images.data(), 1u, "538184702a56c4b5b30c794b1ffc626b205b505c9f428c0c176aa7ebc224a2a9", 96u},
+    {"core:shade-cel", RenderSystemId::CORE_SHADE_CEL, CORE_SHADE_CEL_output_channels.data(), 6u, CORE_SHADE_CEL_output_images.data(), 1u, "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda", 96u},
+    {"core:shade-lambert-ggx", RenderSystemId::CORE_SHADE_LAMBERT_GGX, CORE_SHADE_LAMBERT_GGX_output_channels.data(), 6u, CORE_SHADE_LAMBERT_GGX_output_images.data(), 1u, "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda", 96u},
+    {"core:shade-unlit", RenderSystemId::CORE_SHADE_UNLIT, CORE_SHADE_UNLIT_output_channels.data(), 6u, CORE_SHADE_UNLIT_output_images.data(), 1u, "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda", 96u},
 }};
 inline constexpr std::array<RenderSystemArgumentBinding, 20> kRenderSystemBindings = {{
     {"core:shade-cel:color", 1u, 2u, false},
@@ -680,5 +680,5 @@ inline void CORE_SHADE_UNLIT_DISPATCH_ENTRY(std::span<float> _renderOutput, std:
     CORE_SHADE_UNLIT_BODY(color, emission, radiance, hit, _renderNeighbourhood);
     CORE_SHADE_UNLIT_Write_SHADEDRADIANCE(_renderOutput, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
-inline constexpr char kRenderBindingPlanFingerprint[] = "cd764523f58363717c6ea1f13f8ddbe4a4e35e35a7f5bcacd54943f8bb820962";
+inline constexpr char kRenderBindingPlanFingerprint[] = "7b6623e63de6a03072574c158c6e9a76c6ea03658a65295169530b98c8489f78";
 } // namespace yeroket::render
