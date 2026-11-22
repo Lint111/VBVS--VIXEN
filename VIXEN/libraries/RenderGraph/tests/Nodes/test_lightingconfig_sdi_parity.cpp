@@ -22,6 +22,8 @@
 #include "ShaderStage.h"
 
 #include "Generated/LightingConfig.g.h"
+#include "Generated/RenderSystems.g.h"
+#include "Nodes/LightingConfigNode.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -66,10 +68,11 @@ const SpirvStructMember* FindSubMember(const SpirvStructMember& parent, const st
 
 }  // namespace
 
-// Catches a future edit to SpatialReuseShade.comp's LightingConfig / LightingConfigSSBO
-// (or the [GpuStruct] schema regen) that desyncs the active cel shader from the C++ struct.
+// Catches drift between the exposure/sky config, generated support rows, and
+// the packed block consumed by SpatialReuseShade.
 TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
-    using Vixen::Gpu::Light;
+    using yeroket::render::CelProfile;
+    using yeroket::render::LightGpuFacet;
     using Vixen::Gpu::LightingConfig;
 
     const std::vector<uint32_t> spirv = ReadSpirv(GLSL_CEL_SHADE_SPV);
@@ -90,67 +93,26 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
         std::cout << "    ." << m.name << " offset=" << m.offset << "\n";
     }
 
-    // (a) Struct SIZE == C++ struct size (the cel + exposure schema's std430 layout is 272 B).
-    EXPECT_EQ(static_cast<std::size_t>(lightingConfig->type.sizeInBytes), sizeof(LightingConfig))
-        << "LightingConfig size (" << lightingConfig->type.sizeInBytes
-        << ") != sizeof(LightingConfig) (" << sizeof(LightingConfig) << ") — std430 drift";
-    EXPECT_EQ(lightingConfig->type.sizeInBytes, 272u)
-        << "LightingConfig size must be 272 for the cel shading and exposure settings";
+    // LightingConfig is the exposure/sky row only; light and cel data have
+    // independent schema-derived rows in the same upload.
+    // SPIR-V reflection reports occupied bytes through the final member (76).
+    // std430 rounds the struct to its 16-byte alignment for the following
+    // CelProfile row, which is why the C++ upload type is 80 bytes.
+    const std::size_t reflectedExtent = lightingConfig->type.sizeInBytes;
+    const std::size_t cppAlignment = alignof(LightingConfig);
+    const std::size_t roundedExtent =
+        (reflectedExtent + cppAlignment - 1u) / cppAlignment * cppAlignment;
+    EXPECT_EQ(reflectedExtent, 76u);
+    EXPECT_EQ(cppAlignment, 16u);
+    EXPECT_EQ(roundedExtent, sizeof(LightingConfig));
 
     // (b) Top-level field offsets.
     ASSERT_FALSE(lightingConfig->members.empty())
         << "SpirvReflector did not surface LightingConfig members";
 
-    const SpirvStructMember* lightCount = FindSubMember(*lightingConfig, "lightCount");
-    ASSERT_NE(lightCount, nullptr) << "shader LightingConfig is missing field 'lightCount'";
-    EXPECT_EQ(static_cast<std::size_t>(lightCount->offset), offsetof(LightingConfig, lightCount));
-
-    const SpirvStructMember* ambientIntensity = FindSubMember(*lightingConfig, "ambientIntensity");
-    ASSERT_NE(ambientIntensity, nullptr) << "shader LightingConfig is missing field 'ambientIntensity'";
-    EXPECT_EQ(static_cast<std::size_t>(ambientIntensity->offset), offsetof(LightingConfig, ambientIntensity));
-
-    const SpirvStructMember* lights = FindSubMember(*lightingConfig, "lights");
-    ASSERT_NE(lights, nullptr) << "shader LightingConfig is missing field 'lights'";
-    EXPECT_EQ(static_cast<std::size_t>(lights->offset), offsetof(LightingConfig, lights));
-
-    // (c) Nested Light element stride == C++ Light size (32 B) — the array-stride proof.
-    // (lights->type.sizeInBytes is the WHOLE array's byte size — kMaxLightsInc0 * stride —
-    // not a single element's; arrayStride is the per-element field.)
-    ASSERT_FALSE(lights->members.empty())
-        << "SpirvReflector did not recurse into the nested Light struct — recursion regressed";
-    EXPECT_EQ(static_cast<std::size_t>(lights->arrayStride), sizeof(Light))
-        << "lights[] array stride (" << lights->arrayStride
-        << ") != sizeof(Light) (" << sizeof(Light) << ") — std430 restride drift";
-
-    struct Field { const char* name; std::size_t cppOffset; };
-    const Field lightFields[] = {
-        {"direction_or_position", offsetof(Light, direction_or_positionX)},  // 0
-        {"kind",                  offsetof(Light, kind)},                   // 12
-        {"radiance",               offsetof(Light, radianceX)},             // 16
-        {"range",                 offsetof(Light, range)},                  // 28
-    };
-    for (const auto& f : lightFields) {
-        const SpirvStructMember* sm = FindSubMember(*lights, f.name);
-        ASSERT_NE(sm, nullptr) << "shader Light is missing field '" << f.name << "'";
-        EXPECT_EQ(static_cast<std::size_t>(sm->offset), f.cppOffset)
-            << "offset drift on '" << f.name << "': shader=" << sm->offset
-            << " C++=" << f.cppOffset;
-    }
-
-    const Field celFields[] = {
-        {"celSpillPurposeScales", offsetof(LightingConfig, celSpillPurposeScales)},
-        {"shadingMode", offsetof(LightingConfig, shadingMode)},
-        {"celBandCount", offsetof(LightingConfig, celBandCount)},
-        {"celShadowThreshold", offsetof(LightingConfig, celShadowThreshold)},
-        {"celLitThreshold", offsetof(LightingConfig, celLitThreshold)},
-        {"celRampSoftness", offsetof(LightingConfig, celRampSoftness)},
-        {"celLitHueShiftDegrees", offsetof(LightingConfig, celLitHueShiftDegrees)},
-        {"celShadowHueShiftDegrees", offsetof(LightingConfig, celShadowHueShiftDegrees)},
-        {"celBandFalloffStart", offsetof(LightingConfig, celBandFalloffStart)},
-        {"celBandFalloffEnd", offsetof(LightingConfig, celBandFalloffEnd)},
-        {"celLightSpillScale", offsetof(LightingConfig, celLightSpillScale)},
+    struct ConfigField { const char* name; std::size_t cppOffset; };
+    const ConfigField configFields[] = {
         {"exposureCompensationEV", offsetof(LightingConfig, exposureCompensationEV)},
-        {"dimBandFloor", offsetof(LightingConfig, dimBandFloor)},
         {"skyColor", offsetof(LightingConfig, skyColorX)},
         {"skyMode", offsetof(LightingConfig, skyMode)},
         {"skyGradientSlope", offsetof(LightingConfig, skyGradientSlope)},
@@ -163,12 +125,48 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
         {"exposureSpeedDown", offsetof(LightingConfig, exposureSpeedDown)},
         {"exposureDeltaSeconds", offsetof(LightingConfig, exposureDeltaSeconds)},
         {"lookSaturation", offsetof(LightingConfig, lookSaturation)},
+        {"frameSeed", offsetof(LightingConfig, frameSeed)},
     };
-    for (const auto& f : celFields) {
+    for (const auto& f : configFields) {
         const SpirvStructMember* sm = FindSubMember(*lightingConfig, f.name);
         ASSERT_NE(sm, nullptr) << "shader LightingConfig is missing field '" << f.name << "'";
-        EXPECT_EQ(static_cast<std::size_t>(sm->offset), f.cppOffset)
-            << "offset drift on '" << f.name << "': shader=" << sm->offset
-            << " C++=" << f.cppOffset;
+        EXPECT_EQ(static_cast<std::size_t>(sm->offset), f.cppOffset);
     }
+
+    const SpirvStructMember* cel = FindMember(*refl, "celProfile");
+    ASSERT_NE(cel, nullptr) << "generated CelProfile row is missing";
+    EXPECT_EQ(cel->type.sizeInBytes, sizeof(CelProfile));
+    EXPECT_EQ(cel->offset, 80u);
+
+    const SpirvStructMember* lights = FindMember(*refl, "lights");
+    ASSERT_NE(lights, nullptr) << "generated Light array row is missing";
+    EXPECT_EQ(lights->offset, 128u);
+    ASSERT_FALSE(lights->members.empty())
+        << "SpirvReflector did not recurse into the generated Light struct";
+    EXPECT_EQ(static_cast<std::size_t>(lights->arrayStride), sizeof(LightGpuFacet))
+        << "generated Light array stride drift";
+
+    struct LightField { const char* name; std::size_t cppOffset; };
+    const LightField lightFields[] = {
+        {"direction_or_position", offsetof(LightGpuFacet, direction_or_position)},
+        {"kind", offsetof(LightGpuFacet, kind)},
+        {"radiance", offsetof(LightGpuFacet, radiance)},
+        {"range", offsetof(LightGpuFacet, range)},
+    };
+    for (const auto& f : lightFields) {
+        const SpirvStructMember* sm = FindSubMember(*lights, f.name);
+        ASSERT_NE(sm, nullptr) << "shader LightGpuFacet is missing field '" << f.name << "'";
+        EXPECT_EQ(static_cast<std::size_t>(sm->offset), f.cppOffset)
+            << "offset drift on generated Light field '" << f.name << "'";
+    }
+
+    const SpirvStructMember* spillPurposes = FindMember(*refl, "lightSpillPurpose");
+    ASSERT_NE(spillPurposes, nullptr) << "CPU-authored spill-purpose sidecar is missing";
+    EXPECT_EQ(spillPurposes->offset, 288u);
+    EXPECT_EQ(spillPurposes->arrayStride, sizeof(float));
+    const SpirvStructMember* uv = FindMember(*refl, "lightUv");
+    ASSERT_NE(uv, nullptr) << "generated Uv support row is missing";
+    EXPECT_EQ(uv->offset,
+              offsetof(Vixen::RenderGraph::LightingConfigUpload, support) +
+              offsetof(Vixen::RenderGraph::LightingConfigSupportRows, uv));
 }

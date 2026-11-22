@@ -125,16 +125,22 @@ using PushConstants = ::ShaderInterface::BodyInstanceRayMarch::PushBlock;
 // tint (TraceWorld.glsl's WorldHit.color/"tinted color" comment), so it stands
 // in for the old color-classification checks too, not just hit/miss.
 // ---------------------------------------------------------------------------
-struct HitRecordCpu {
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    uint32_t _pad0[4];  // std430 tail padding — see test_hitrecord_readback.cpp's identical mirror
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
+    float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 
 constexpr uint32_t kHitRecordFlagHit = 0x1u;
 
@@ -452,25 +458,10 @@ protected:
         }
     }
 
-    // Sampled Lighting Inc0 M3: the same directional-light default LightingConfigNode uploads
-    // in the real graph (MakeDefaultLightingConfig — direction normalize(1,1,-1), white
-    // radiance, ambientIntensity 0.3) — this harness bypasses LightingConfigNode entirely, so
-    // it must write this itself or the shaded output is pure black (lightCount=0).
+    // This harness leaves the remaining exposure/sky config zeroed. BodyInstanceRayMarch no
+    // longer consumes lighting from this record; its generated Light rows are bound elsewhere.
     static Vixen::Gpu::LightingConfig MakeTestDefaultLightingConfig() {
-        Vixen::Gpu::LightingConfig cfg{};
-        cfg.lightCount       = 1u;
-        cfg.ambientIntensity = 0.3f;
-        const float dx = 1.0f, dy = 1.0f, dz = -1.0f;
-        const float invLen = 1.0f / std::sqrt(dx*dx + dy*dy + dz*dz);
-        cfg.lights[0].direction_or_positionX = dx * invLen;
-        cfg.lights[0].direction_or_positionY = dy * invLen;
-        cfg.lights[0].direction_or_positionZ = dz * invLen;
-        cfg.lights[0].kind      = 0u;
-        cfg.lights[0].radianceX = 1.0f;
-        cfg.lights[0].radianceY = 1.0f;
-        cfg.lights[0].radianceZ = 1.0f;
-        cfg.lights[0].range     = 0.0f;
-        return cfg;
+        return {};
     }
 
     void UploadBufferContent(VkDeviceMemory mem, const void* data, size_t size) {
@@ -605,11 +596,11 @@ protected:
             CreateHostBuffer(lightingBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyLighting, dummyLightingMem, true);
             ASSERT_NO_FATAL_FAILURE(UploadBufferContent(dummyLightingMem, &defaultLighting, sizeof(defaultLighting)));
         }
-        // HitRecord.glsl's HitRecord struct is 64 bytes; the shader indexes it by the FULL
+        // HitRecord.glsl's HitRecord struct is 96 bytes; the shader indexes it by the FULL
         // flat pixel count (y*imgSize.x+x, up to w*h-1) every dispatch, so this buffer MUST be
         // sized for the actual w*h being rendered here -- a fixed small guess writes out of
         // bounds for any non-trivial w*h and silently corrupts/discards the round-trip.
-        const VkDeviceSize hitRecordBufSize = VkDeviceSize(w) * VkDeviceSize(h) * 64;
+        const VkDeviceSize hitRecordBufSize = VkDeviceSize(w) * VkDeviceSize(h) * sizeof(HitRecordCpu);
         CreateHostBuffer(hitRecordBufSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyHitRecord, dummyHitRecordMem, true);
         if (preSeedHitRecords != nullptr) {
             ASSERT_EQ(preSeedHitRecords->size(), static_cast<size_t>(w) * h)

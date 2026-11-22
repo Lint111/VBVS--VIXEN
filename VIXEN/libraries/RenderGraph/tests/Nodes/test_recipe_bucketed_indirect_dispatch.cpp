@@ -58,6 +58,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -69,6 +70,17 @@
 #ifndef SDF_CORE_KERNELS_GLSL_PATH
 #error "SDF_CORE_KERNELS_GLSL_PATH must be defined by CMake"
 #endif
+
+static std::string ReadGeneratedFrameHitPayloadGlsl() {
+    const std::filesystem::path repoRoot = std::filesystem::path(SDF_CORE_KERNELS_GLSL_PATH)
+        .parent_path().parent_path().parent_path().parent_path().parent_path();
+    std::ifstream types(repoRoot / "shaders" / "Generated" / "RenderSystemTypes.glsl");
+    std::ifstream access(repoRoot / "shaders" / "FrameHitPayloadAccess.glsl");
+    if (!types || !access) return {};
+    std::ostringstream combined;
+    combined << types.rdbuf() << '\n' << access.rdbuf();
+    return combined.str();
+}
 
 using Vixen::Vulkan::Resources::VulkanDevice;
 
@@ -169,21 +181,27 @@ struct BucketMetaCpu {
 };
 static_assert(sizeof(BucketMetaCpu) == 32, "BucketMetaCpu std430 mirror size");
 
-// Byte-identical to HitRecord.glsl's std430 layout (64 B/element — see that file's own layout
+// Byte-identical to the generated FrameHitPayload contract (96 B/element — see that file's own layout
 // comment). A plain C++ float[3] has only 4-byte alignment (unlike GLSL's vec3, which is 16-byte
 // aligned even though its SIZE is 12 B) — so this mirror cannot rely on struct tail-padding to
 // reach 64 B the way the GLSL side does; _pad0 is sized 4 (not 3) to make the byte count exact
 // without depending on any implicit alignment padding the compiler may or may not add.
-struct HitRecordCpu {
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    uint32_t _pad0[4];
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
+    float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 
 std::vector<uint32_t> ReadSpirv(const char* path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
@@ -695,9 +713,12 @@ TEST_F(RecipeBucketedIndirectDispatchTest, SpecializedPipelineMatchesTier0Sphere
     ASSERT_TRUE(coreFile.good()) << "Cannot open vendored GLSL: " << SDF_CORE_KERNELS_GLSL_PATH;
     std::ostringstream coreSs; coreSs << coreFile.rdbuf();
     const std::string sdfCoreGlsl = coreSs.str();
+    const std::string frameHitPayloadGlsl = ReadGeneratedFrameHitPayloadGlsl();
+    ASSERT_FALSE(frameHitPayloadGlsl.empty()) << "Cannot read generated FrameHitPayload GLSL";
 
     const std::string specializedSrc =
-        Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(entry, kHotRecipeId, sdfCoreGlsl);
+        Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(
+            entry, kHotRecipeId, sdfCoreGlsl, frameHitPayloadGlsl);
 
     ShaderManagement::ShaderCompiler compiler;
     ShaderManagement::CompilationOptions opts;

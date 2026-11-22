@@ -619,7 +619,7 @@ uint classifyCellFootprintRegime(float worldDist, float cellWorldSize,
 }
 
 // E7-T1 primary policy stencil. The frozen byte layout is regime bits 0..2,
-// VIRTUAL bit 3, MATERIALIZED bit 4, reserved bits 5..7. HitRecord._pad0[2]
+// VIRTUAL bit 3, MATERIALIZED bit 4, reserved bits 5..7. HitRecord.shadowVisibility
 // stores that byte shifted to bits 8..15 so shadow visibility retains bits
 // 0..4. TraceWorld's sourceMask is 1=virtual/procedural, 2=materialized/stored.
 const uint POLICY_STENCIL_WORD_MASK = 0x0000FF00u;

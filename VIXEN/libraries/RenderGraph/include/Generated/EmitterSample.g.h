@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 namespace Vixen::Gpu {
-struct EmitterSample {
+struct alignas(16) EmitterSample {
     float positionX;
     float positionY;
     float positionZ;

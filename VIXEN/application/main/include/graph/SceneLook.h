@@ -27,12 +27,7 @@ struct EnvironmentDeclaration {
 
 // Scene-declared cel profile (R507.3): thresholds are N.L values, the floor is the band-0 value
 // as a fraction of the lit band (0 = black shadow step).
-struct CelProfile {
-    float shadowThreshold = 0.16f;
-    float litThreshold = 0.86f;
-    float rampSoftness = 0.08f;
-    float dimBandFloor = 0.0f;
-};
+using CelProfile = yeroket::render::CelProfile;
 
 // Scene-declared exposure (R670.1, R670.2). Auto lets the meter adapt inside a named
 // LightingConfigNodeConfig::EXPOSURE_PRESETS window; Fixed bypasses the meter and exposes for
@@ -55,7 +50,7 @@ enum class PresentationMode : uint32_t {
 // the node defaults above and the space exposure preset.
 struct SceneLook {
     EnvironmentDeclaration environment;
-    CelProfile cel;
+    CelProfile cel{3u, 0.16f, 0.86f, 0.08f, 18.0f, -18.0f, 0.0f, 0.0f, 0.012f, 0.0f};
     ExposureDeclaration exposure;
     float saturation = 1.0f;        // linear chroma scale before the tone curve: 0 greyscale, 1 unchanged, 2 doubled
     PresentationMode presentationMode = PresentationMode::Canonical;
@@ -96,10 +91,10 @@ inline Vixen::RenderGraph::PartialLook SceneLookPartial(const SceneLook& look) {
     partial.skyColor = std::array<float, 3>{look.environment.color[0], look.environment.color[1],
                                             look.environment.color[2]};
     partial.skyGradientSlope = look.environment.gradientSlope;
-    partial.celShadowThreshold = look.cel.shadowThreshold;
-    partial.celLitThreshold = look.cel.litThreshold;
-    partial.celRampSoftness = look.cel.rampSoftness;
-    partial.dimBandFloor = look.cel.dimBandFloor;
+    partial.celShadowThreshold = look.cel.shadow_threshold;
+    partial.celLitThreshold = look.cel.lit_threshold;
+    partial.celRampSoftness = look.cel.ramp_softness;
+    partial.dimBandFloor = look.cel.dim_band_floor;
     return partial;
 }
 

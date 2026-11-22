@@ -871,9 +871,8 @@ void VulkanGraphApplication::Update() {
         // GEOMETRIC mismatch (a uniform scale/unit bug would give a CONSTANT ratio), not a math
         // bug. Root cause: the assumed point doesn't equal the real per-pixel bestWorldPos. Fixed
         // by mapping hit_record_buffer (ALSO host-visible/host-coherent, per StorageBufferNode --
-        // same read pattern) and reading each pixel's OWN HitRecord.worldPos (offset 32 in the
-        // hand-written std430 layout, see HitRecord.glsl's own field-offset comment) to compute
-        // the brute-force reference AT THE SAME POINT each pixel's own RIS estimate is for --
+        // same read pattern) and reading each pixel's OWN generated FrameHitPayload.position
+        // (offset 64) to compute the brute-force reference AT THE SAME POINT each pixel's own RIS estimate is for --
         // genuinely apples-to-apples, no assumed geometry.
         //
         // Read from ONLY the buffer frameParity says is CURRENT this frame (mirrors the
@@ -930,8 +929,8 @@ void VulkanGraphApplication::Update() {
                             const auto* records = reinterpret_cast<const Vixen::Gpu::ReservoirRecord*>(mapped);
                             const size_t count = static_cast<size_t>(currentBuf->GetSizeBytes()) / sizeof(Vixen::Gpu::ReservoirRecord);
                             const uint8_t* hitBytes = reinterpret_cast<const uint8_t*>(hitMapped);
-                            constexpr size_t kHitRecordStride = 64;   // HitRecord.glsl's own documented struct size
-                            constexpr size_t kHitRecordWorldPosOffset = 32;  // HitRecord.glsl's own documented worldPos offset
+                            constexpr size_t kHitRecordStride = 96;   // generated FrameHitPayload stride
+                            constexpr size_t kHitRecordWorldPosOffset = 64;  // generated Position channel offset
                             const uint32_t centerX = imgWidth / 2u, centerY = imgHeight / 2u;
                             constexpr uint32_t kWindowHalf = 8u;  // a 17x17 center window
                             for (size_t i = 0; i < count && i < static_cast<size_t>(imgWidth) * imgHeight; ++i) {
@@ -1031,8 +1030,8 @@ void VulkanGraphApplication::Update() {
                                 const auto* records2 = reinterpret_cast<const Vixen::Gpu::ReservoirRecord*>(mapped2);
                                 const size_t count2 = static_cast<size_t>(spatialDebugBuf->GetSizeBytes()) / sizeof(Vixen::Gpu::ReservoirRecord);
                                 const uint8_t* hitBytes2 = reinterpret_cast<const uint8_t*>(hitMapped2);
-                                constexpr size_t kHitRecordStride2 = 64;
-                                constexpr size_t kHitRecordWorldPosOffset2 = 32;
+                                constexpr size_t kHitRecordStride2 = 96;
+                                constexpr size_t kHitRecordWorldPosOffset2 = 64;
                                 const uint32_t centerX2 = imgWidth2 / 2u, centerY2 = imgHeight2 / 2u;
                                 constexpr uint32_t kWindowHalf2 = 8u;
                                 for (size_t i = 0; i < count2 && i < static_cast<size_t>(imgWidth2) * imgHeight2; ++i) {
@@ -1257,8 +1256,8 @@ void VulkanGraphApplication::Update() {
                         void* hrMapped = hrBuf->MapForReadback(shadeGateDev);
                         if (hrMapped) {
                             const size_t byteSize = static_cast<size_t>(hrBuf->GetSizeBytes());
-                            constexpr size_t kHitRecordStride = 64;  // sizeof(HitRecord), see HitRecord.glsl
-                            constexpr size_t kFlagsOffset = 44;      // HitRecord.glsl's own std430 layout comment
+                            constexpr size_t kHitRecordStride = 96;  // generated FrameHitPayload stride
+                            constexpr size_t kFlagsOffset = 20;      // legacy hit flags in Roughness padding
                             const auto* bytes = reinterpret_cast<const uint8_t*>(hrMapped);
                             size_t hitCount = 0;
                             const size_t recordCount = byteSize / kHitRecordStride;
@@ -1533,9 +1532,9 @@ void VulkanGraphApplication::Update() {
 
         // Cornell demo M1 root-cause hunt (VIXEN_DDGI_CORNELL_BAKED_DEMO=1): decisive GPU
         // readback of the actual traced world-space hit positions, reusing hit_record_buffer
-        // (already populated by BodyInstanceRayMarch.comp -- see HitRecord.glsl, worldPos at
-        // byte offset 32) exactly like the M5 CPU-side HitRecord scan above -- no new shader
-        // binding needed, since HitRecord already carries rayOrigin + rayDir*hitT for every
+        // (already populated by BodyInstanceRayMarch.comp -- generated FrameHitPayload.position
+        // at byte offset 64) exactly like the M5 CPU-side payload scan above -- no new shader
+        // binding needed, since FrameHitPayload already carries rayOrigin + rayDir*hitDistance for every
         // pixel, which is precisely "the actual ray-march transform result" this investigation
         // needs: if the walls are baked at the wrong world scale (renderScale/localToWorld
         // mismatch), the hit positions read back here will disagree with
@@ -1569,11 +1568,12 @@ void VulkanGraphApplication::Update() {
                     vkDeviceWaitIdle(cornellDev->device);
                     void* hrMapped = hrBuf->MapForReadback(cornellDev);
                     if (hrMapped) {
-                        constexpr size_t kHitRecordStride = 64;   // sizeof(HitRecord), HitRecord.glsl
-                        constexpr size_t kWorldPosOffset   = 32;  // HitRecord.glsl's own layout comment
+                        constexpr size_t kHitRecordStride = 96;   // generated FrameHitPayload stride
+                        constexpr size_t kWorldPosOffset   = 64;  // generated Position channel offset
                         constexpr size_t kHitTOffset        = 28;
-                        constexpr size_t kFlagsOffset       = 44;
-                        constexpr size_t kPad0Offset        = 48;  // _pad0[0] = winning instIdx (M3 round 3, TraceWorld.glsl's WorldHit.instIdx)
+                        constexpr size_t kFlagsOffset       = 20;
+                        constexpr size_t kInstanceIndexOffset = 24;
+                        constexpr size_t kDebugPadOffset    = 84;
                         const auto* bytes = reinterpret_cast<const uint8_t*>(hrMapped);
                         const size_t byteSize = static_cast<size_t>(hrBuf->GetSizeBytes());
                         const size_t recordCount = byteSize / kHitRecordStride;
@@ -1628,9 +1628,9 @@ void VulkanGraphApplication::Update() {
                                         float hitT;
                                         std::memcpy(&hitT, bytes + i * kHitRecordStride + kHitTOffset, sizeof(float));
                                         uint32_t winnerInstIdx;
-                                        std::memcpy(&winnerInstIdx, bytes + i * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                            std::memcpy(&winnerInstIdx, bytes + i * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                         float nrm[3];
-                                        std::memcpy(nrm, bytes + i * kHitRecordStride + 16, sizeof(nrm));  // worldNormal @16
+                                        std::memcpy(nrm, bytes + i * kHitRecordStride + 32, sizeof(nrm));  // generated Normal channel @32
                                         mainLogger->Info("[CornellDiag] OOB pixel(" + std::to_string(px) + "," + std::to_string(py) +
                                                           ") hitT=" + std::to_string(hitT) +
                                                           " instIdx=" + std::to_string(winnerInstIdx) +
@@ -1662,7 +1662,7 @@ void VulkanGraphApplication::Update() {
                             float hitT;
                             std::memcpy(&hitT, bytes + idx * kHitRecordStride + kHitTOffset, sizeof(float));
                             uint32_t winnerInstIdx;
-                            std::memcpy(&winnerInstIdx, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                            std::memcpy(&winnerInstIdx, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                             if (mainLogger) {
                                 mainLogger->Info("[CornellDiag] pixel(" + std::to_string(px) + "," + std::to_string(py) +
                                                   ") hit=" + std::to_string(flagsField & 0x1u) +
@@ -1707,7 +1707,7 @@ void VulkanGraphApplication::Update() {
                                     std::memcpy(&f, bytes + idx * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                     if ((f & 0x1u) == 0u) { row += '.'; continue; }
                                     uint32_t wi;
-                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                     row += (wi <= 7u) ? static_cast<char>('0' + wi) : '?';
                                 }
                                 mainLogger->Info("[CornellDiag] |" + row + "|");
@@ -1757,7 +1757,7 @@ void VulkanGraphApplication::Update() {
                                     std::memcpy(&f, bytes + idx * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                     if ((f & 0x1u) == 0u) { row += '.'; continue; }
                                     uint32_t wi;
-                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                     row += (wi <= 7u) ? static_cast<char>('0' + wi) : '?';
                                 }
                                 mainLogger->Info("[CornellDiag] SW y=" + std::to_string(py) + " |" + row + "|");
@@ -1769,7 +1769,7 @@ void VulkanGraphApplication::Update() {
                                 if (idx >= recordCount) continue;
                                 uint32_t f; std::memcpy(&f, bytes + idx * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                 if ((f & 0x1u) == 0u) continue;
-                                uint32_t wi; std::memcpy(&wi, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                uint32_t wi; std::memcpy(&wi, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                 float ht; std::memcpy(&ht, bytes + idx * kHitRecordStride + kHitTOffset, sizeof(float));
                                 float wp[3]; std::memcpy(wp, bytes + idx * kHitRecordStride + kWorldPosOffset, sizeof(wp));
                                 mainLogger->Info("[CornellDiag] SWcol x=290 y=" + std::to_string(py) +
@@ -1802,11 +1802,11 @@ void VulkanGraphApplication::Update() {
                             for (size_t i = 0; i < recordCount; ++i) {
                                 uint32_t f; std::memcpy(&f, bytes + i * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                 if ((f & 0x1u) == 0u) continue;
-                                uint32_t wi; std::memcpy(&wi, bytes + i * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                uint32_t wi; std::memcpy(&wi, bytes + i * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                 const int slot = (wi < 8u) ? static_cast<int>(wi) : 8;
                                 float alb[3]; std::memcpy(alb, bytes + i * kHitRecordStride + 0, sizeof(alb));   // albedo @0
-                                float rgh;    std::memcpy(&rgh, bytes + i * kHitRecordStride + 12, sizeof(float)); // roughness @12
-                                float nrm[3]; std::memcpy(nrm, bytes + i * kHitRecordStride + 16, sizeof(nrm));  // worldNormal @16
+                                float rgh;    std::memcpy(&rgh, bytes + i * kHitRecordStride + 16, sizeof(float)); // roughness @16
+                                float nrm[3]; std::memcpy(nrm, bytes + i * kHitRecordStride + 32, sizeof(nrm));  // worldNormal @32
                                 const double len = std::sqrt((double)nrm[0]*nrm[0] + (double)nrm[1]*nrm[1] + (double)nrm[2]*nrm[2]);
                                 if (nCount[slot] == 0) {
                                     for (int a = 0; a < 3; ++a) { firstAlb[slot][a] = alb[a]; firstNrm[slot][a] = nrm[a]; }
@@ -1836,7 +1836,7 @@ void VulkanGraphApplication::Update() {
                         // M10 SHADOW DIAGNOSTIC decode (env-gated, off by default): when
                         // VIXEN_SHADOW_DBG_PX/_PY are set, SpatialReuseShade.comp re-ran the
                         // first light's shadow trace for that ONE pixel with capture armed and
-                        // stashed the result into that pixel's HitRecord._pad0[0..2]. Decode it:
+                        // stashed the result into that pixel's HitRecord._pad2[0..2]. Decode it:
                         //   pad0[0]: bit0=occluded, bit1=NdotL>0, [2..9]=step+1, [10..21]=hop+1,
                         //            [22..]=occluderInstIdx+1 (0=none)
                         //   pad0[1]: float d at the crossing sample
@@ -1849,13 +1849,13 @@ void VulkanGraphApplication::Update() {
                             const size_t ti = static_cast<size_t>(tpy) * static_cast<size_t>(kImgSize) + static_cast<size_t>(tpx);
                             if (ti < recordCount) {
                                 uint32_t packed0, dBits, sBits, flagsField;
-                                std::memcpy(&packed0, bytes + ti * kHitRecordStride + kPad0Offset + 0, sizeof(uint32_t));
-                                std::memcpy(&dBits,   bytes + ti * kHitRecordStride + kPad0Offset + 4, sizeof(uint32_t));
-                                std::memcpy(&sBits,   bytes + ti * kHitRecordStride + kPad0Offset + 8, sizeof(uint32_t));
+                                std::memcpy(&packed0, bytes + ti * kHitRecordStride + kDebugPadOffset + 0, sizeof(uint32_t));
+                                std::memcpy(&dBits,   bytes + ti * kHitRecordStride + kDebugPadOffset + 4, sizeof(uint32_t));
+                                std::memcpy(&sBits,   bytes + ti * kHitRecordStride + kDebugPadOffset + 8, sizeof(uint32_t));
                                 std::memcpy(&flagsField, bytes + ti * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                 float dVal, sVal; std::memcpy(&dVal, &dBits, 4); std::memcpy(&sVal, &sBits, 4);
                                 float wp[3]; std::memcpy(wp, bytes + ti * kHitRecordStride + kWorldPosOffset, sizeof(wp));
-                                float nrm[3]; std::memcpy(nrm, bytes + ti * kHitRecordStride + 16, sizeof(nrm));
+                                float nrm[3]; std::memcpy(nrm, bytes + ti * kHitRecordStride + 32, sizeof(nrm));
                                 const bool occluded = (packed0 & 0x1u) != 0u;
                                 const bool ndotlPos = (packed0 & 0x2u) != 0u;
                                 const int  step     = static_cast<int>((packed0 >> 2)  & 0xFFu) - 1;

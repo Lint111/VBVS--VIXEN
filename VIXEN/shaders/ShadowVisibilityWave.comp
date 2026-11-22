@@ -15,22 +15,23 @@
 // traces. No request buffer exists — the analytic-light rays are FULLY
 // DERIVABLE from data this wave reads itself (the user bandwidth ruling:
 // derivable rays ship ANSWERS, not questions): origin/normal from the pixel's
-// HitRecord, direction from LightingConfig's lights[], tmax from ShadowConfig.
-// The answer is a per-pixel VISIBILITY BITMASK written into the HitRecord's
+// FrameHitPayload, direction from LightingConfig's lights[], tmax from ShadowConfig.
+// The answer is a per-pixel VISIBILITY BITMASK written into the FrameHitPayload's
 // own spare word, riding the 64-B record the shade pass already fetches —
 // zero new buffers, zero extra read streams.
 //
-// HitRecord._pad0 ledger (the shared-slot contract — HitRecord.glsl is the
+// FrameHitPayload._pad0 ledger (the shared-slot contract — FrameHitPayload.glsl is the
 // master copy of this ledger):
 //   [0] = WorldHit.instIdx (written by the march, M3 round 3 — NEVER touched
 //         here; the Cornell diagnostics read it back, and W2's recipe-bucketed
 //         shade resolves pixel→instance→recipe through it).
 //   [1] = WorldHit.emission (written by the march — NEVER touched here).
 //   [2] = shared word; this wave read-modify-writes ONLY the fields it owns.
-//         Bits 0..3 = analytic-light visibility (bit i = light i
-//         unoccluded; all-ones for miss pixels / disabled shadows / lights
-//         past lightCount — exact-math-safe: the shade pass only consumes a
-//         bit when NdotL>0 for that light, mirroring the merged shader's own
+//         Bits 0..3 = authored analytic-light visibility (light row i maps
+//         to bit i-1 because row 0 is ambient and has no visibility ray;
+//         all-ones for miss pixels / disabled shadows / lights past
+//         lightCount — exact-math-safe: the shade pass only consumes a bit
+//         when NdotL>0 for that light, mirroring the merged shader's own
 //         NdotL-before-trace gate). Bit 4 = the ReSTIR reservoir-ray answer;
 //         bits 5..7 are reserved. Bits 8..15 are the primary policy stencil
 //         written by the march (regime 8..10, VIRTUAL 11, MATERIALIZED 12,
@@ -73,19 +74,17 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 #endif
 #include "SceneBindings.glsl"
 
-#include "Generated/LightingConfig.glsl"
+#include "LightingSupport.glsl"
 #include "LightEvaluation.glsl"
+VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(VXB_LightingConfigSSBO);
 
-layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigSSBO {
-    LightingConfig lightingConfig;
-};
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
-#include "HitRecord.glsl"
-
-// NON-readonly by design: this wave is the bitmask writer (RMW of _pad0[2]
+// NON-readonly by design: this wave is the bitmask writer (RMW of shadowVisibility
 // only — every other field is the march's, preserved untouched).
 layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+    FrameHitPayload hitRecords[];
 };
 
 #include "Generated/ShadowConfig.glsl"
@@ -116,9 +115,9 @@ uint waveSlot() { return gl_GlobalInvocationID.x; }
 // ============================================================================
 // RESERVOIR PHASE (wavefront W2a) — a SECOND dispatch of this program, as its
 // own compiled variant, running post-SpatialReuseGather: derives the combined
-// reservoir's chosen-sample shadow ray from (combined reservoir + HitRecord),
-// traces it, and answers _pad0[2] BIT 4 — the analytic phase (the default
-// variant, bits 0..3) already ran earlier in the frame and is preserved by
+// reservoir's chosen-sample shadow ray from (combined reservoir + FrameHitPayload),
+// traces it, and answers shadowVisibility BIT 4 — the analytic phase (the default
+// variant, bits 0..3 for authored rows 1..4) already ran earlier in the frame and is preserved by
 // RMW here. Dispatched ONLY when the reservoir path is enabled (same CPU gate
 // as the gather). Trace formula is VERBATIM the pre-split inline shade's
 // (origin + biasEpsilon along the normal, tmax = the actual light distance —
@@ -146,7 +145,7 @@ void main() {
     if (slot == 0xFFFFFFFFu) return;
     if (slot >= hitRecords.length()) return;
 
-    uint flags = hitRecords[slot].flags;
+    uint flags = PAYLOAD_FLAGS(hitRecords[slot]);
     if ((flags & HITRECORD_FLAG_HIT) == 0u) return;
     // W-LEAN L1: the analytic phase (which runs FIRST) stamped this pixel as
     // fully cell-resolved — its bit-4 answer feeds only its own pixel's
@@ -156,8 +155,8 @@ void main() {
     ReservoirRecord current = combinedReservoirs[slot];
     if (current.y == 0xFFFFFFFFu || current.y >= lightTreeBuffer.nodeCount) return;
 
-    vec3 worldPos    = hitRecords[slot].worldPos;
-    vec3 worldNormal = hitRecords[slot].worldNormal;
+    vec3 worldPos    = PAYLOAD_POSITION(hitRecords[slot]);
+    vec3 worldNormal = PAYLOAD_NORMAL(hitRecords[slot]);
 
     LightTreeGpuNode chosen = lightTreeBuffer.nodes[current.y];
     vec3 toLight = chosen.worldPos - worldPos;
@@ -177,8 +176,8 @@ void main() {
 #endif
     if (shadowConfig.enabled != 0u) {
         float originBias = storedSdfShadowOriginBias(
-            hitRecords[slot]._pad0[0], shadowConfig.biasEpsilon, worldNormal, lightDir,
-            hitRecords[slot].primaryFootprint);
+            PAYLOAD_INSTANCE_INDEX(hitRecords[slot]), shadowConfig.biasEpsilon, worldNormal, lightDir,
+            PayloadPrimaryFootprint(hitRecords[slot]));
         vec3 shadowOrigin = worldPos + worldNormal * originBias;
         float lightDist = sqrt(dist2);
         bool occluded = TraceWorldShadow(shadowOrigin, lightDir, 0.0, lightDist);
@@ -193,16 +192,16 @@ void main() {
     if (visible) {
         // RMW: preserve every non-owned bit (including the policy stencil in
         // bits 8..15), set only the reservoir answer in bit 4.
-        uint beforeWord = hitRecords[slot]._pad0[2];
+        uint beforeWord = PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]);
         uint afterWord = beforeWord | 0x10u;
-        hitRecords[slot]._pad0[2] = afterWord;
+        PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = afterWord;
 #ifdef VIXEN_POLICY_STENCIL
         recordPolicyStencilReservoir(beforeWord, afterWord);
 #endif
     }
 }
 
-#else  // the ANALYTIC phase (default variant) — bits 0..3
+#else  // the ANALYTIC phase (default variant) — authored rows 1..4 use bits 0..3
 
 
 void main() {
@@ -216,7 +215,7 @@ void main() {
     // march WRITE has no way to register as a hazard-tracked producer access
     // on computeDispatch (BodyInstanceRayMarch's ComputeDispatchNode instance)
     // -- ComputeDispatchNodeConfig has exactly ONE sync-tracked buffer-write
-    // slot (BUFFER_WRITE), permanently occupied by HitRecordBuffer, and no
+    // slot (BUFFER_WRITE), permanently occupied by FrameHitPayloadBuffer, and no
     // BUFFER_WRITE_ARRAY (that shape exists only on ComputeStageNodeConfig).
     // This IS a real same-frame RAW hazard with no scheduler-baked barrier.
     // A live A/B initially seemed to confirm this caused image nondeterminism
@@ -248,9 +247,9 @@ void main() {
             uint tileIdx = policyStencilTileIndex(pixelX, pixelY);
             if (tileIdx < tileWords.length() && tileWords[tileIdx] == 0u) {
                 incrPolicyStencilTileSkip();
-                uint beforeWord = hitRecords[slot]._pad0[2];
+                uint beforeWord = PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]);
                 uint afterWord = (beforeWord & ~0xFu) | 0xFu;
-                hitRecords[slot]._pad0[2] = afterWord;
+                PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = afterWord;
 #ifdef VIXEN_POLICY_STENCIL
                 recordPolicyStencilAnalytic(beforeWord, afterWord);
 #endif
@@ -270,7 +269,7 @@ void main() {
     uint leafClockStart = uint(clockRealtimeEXT());
 #endif
 
-    uint flags = hitRecords[slot].flags;
+    uint flags = PAYLOAD_FLAGS(hitRecords[slot]);
 
     // W-LEAN L1: the accumulate pass (HitAccumulate.comp), which now runs
     // BEFORE this wave in the frame (topology, not hazard — see
@@ -282,17 +281,18 @@ void main() {
 
     if (!leanSkip && (flags & HITRECORD_FLAG_HIT) != 0u && shadowConfig.enabled != 0u) {
         g_recipeTraceExhaustedRays = 0u;
-        vec3 worldPos    = hitRecords[slot].worldPos;
-        vec3 worldNormal = hitRecords[slot].worldNormal;
+        vec3 worldPos    = PAYLOAD_POSITION(hitRecords[slot]);
+        vec3 worldNormal = PAYLOAD_NORMAL(hitRecords[slot]);
         // R716: a shadow ray resolves its occluders at the camera pixel's own footprint.
-        // One HitRecord per camera pixel, so rows = sqrt(records / aspect); the cone is
+        // One FrameHitPayload per camera pixel, so rows = sqrt(records / aspect); the cone is
         // RaySizeCoefNode's 2*tan(fov/rows/2), not this pass's secondary LOD coefficient.
         // fov/aspect are the camera's (BuildRenderGraph wires them into this push block).
         float cameraRows = sqrt(float(hitRecords.length()) / max(pc.aspect, 1e-6));
         float cameraPixelCone = 2.0 * tan(radians(pc.fov) * 0.5 / max(cameraRows, 1.0));
-        float shadowFootprintBase = max(hitRecords[slot].hitT, 0.0) * cameraPixelCone;
-        for (uint i = 0u; i < lightingConfig.lightCount; ++i) {
-            Light light = lightingConfig.lights[i];
+        float shadowFootprintBase = max(PayloadHitDistance(hitRecords[slot]), 0.0) * cameraPixelCone;
+        for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
+            Light light = lights[i];
+            if (light.kind == 2u) continue;
             float distanceToLight;
             vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
             float attenuation = lightRangeAttenuation(light, distanceToLight);
@@ -304,8 +304,8 @@ void main() {
             if (NdotL <= 0.0 || attenuation <= 0.0) continue;
 
             float originBias = storedSdfShadowOriginBias(
-                hitRecords[slot]._pad0[0], shadowConfig.biasEpsilon, worldNormal, lightDir,
-                hitRecords[slot].primaryFootprint);
+                PAYLOAD_INSTANCE_INDEX(hitRecords[slot]), shadowConfig.biasEpsilon, worldNormal, lightDir,
+                PayloadPrimaryFootprint(hitRecords[slot]));
             vec3 shadowOrigin = worldPos + worldNormal * originBias;
             float maxShadowDistance = shadowConfig.maxShadowDistance;
             if (light.kind == 1u) maxShadowDistance = min(maxShadowDistance, distanceToLight);
@@ -317,10 +317,12 @@ void main() {
                                    shadowFootprintBase, cameraPixelCone);
             recordCompositionShadowWave(
                 1u, g_lastShadowCompositionRegime, g_lastShadowCompositionSourceMask);
-            if (occluded) visBits &= ~(1u << i);
+            // Row 0 is the ambient record and never enters this path. Compact
+            // authored rows 1..4 into bits 0..3, leaving bit 4 for ReSTIR.
+            if (occluded) visBits &= ~(1u << (i - 1u));
         }
         if (g_recipeTraceExhaustedRays != 0u)
-            hitRecords[slot].flags = flags | HITRECORD_FLAG_SHADOW_TRACE_EXHAUSTED;
+            PAYLOAD_FLAGS(hitRecords[slot]) = flags | HITRECORD_FLAG_SHADOW_TRACE_EXHAUSTED;
     }
 
     // Mask to the analytic bits this phase owns. Preserve every other bit:
@@ -330,9 +332,9 @@ void main() {
     #ifdef VIXEN_LEAF_SHADER_CLOCK
     recordLeafShaderClockWave(leafClockStart, uint(clockRealtimeEXT()));
     #endif
-    uint beforeWord = hitRecords[slot]._pad0[2];
+    uint beforeWord = PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]);
     uint afterWord = (beforeWord & ~0xFu) | (visBits & 0xFu);
-    hitRecords[slot]._pad0[2] = afterWord;
+    PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = afterWord;
 #ifdef VIXEN_POLICY_STENCIL
     recordPolicyStencilAnalytic(beforeWord, afterWord);
 #endif

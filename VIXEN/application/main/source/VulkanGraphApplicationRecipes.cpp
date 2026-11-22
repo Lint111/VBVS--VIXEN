@@ -8,6 +8,8 @@
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/CameraNode.h"
 #include "Nodes/DeviceNode.h"
+#include "Nodes/LightingConfigNode.h"
+#include "Nodes/AccumulationHistoryNode.h"
 #include "Nodes/StorageBufferNode.h"
 #include "Nodes/HitAccumParamsConfigNode.h"
 #include "Nodes/PhotonCellParamsConfigNode.h"
@@ -16,6 +18,7 @@
 #include "Nodes/ReservoirConfigNode.h"
 #include "Nodes/LightTreeBufferNode.h"
 #include "Generated/ReservoirRecord.g.h"
+#include "Generated/RenderSystemProviderTable.h"
 #include "LightTree.h"
 #include "Nodes/MultiDispatchNode.h"
 #include "Nodes/ConstantNode.h"
@@ -25,10 +28,12 @@
 #include "Recipe/SpecializedRecipeShaderGlsl.h"
 #include "ShaderCompiler.h"
 #include "Data/Nodes/RenderTargetNodeConfig.h"
+#include "Data/Nodes/SceneRadianceNodeConfig.h"
 #include "ShaderBundleBuilder.h"
 #include "ComputePipelineCacher.h"
 #include "DescriptorSetLayoutCacher.h"
 #include "Hash.h"
+#include "Core/ShaderSourceDir.h"
 #include "FrameTrace.h"
 
 #include <algorithm>
@@ -36,8 +41,28 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <typeindex>
+
+namespace {
+
+const std::string& RecipeFrameHitPayloadGlsl() {
+    static const std::string source = [] {
+        const std::filesystem::path shaderDir =
+            Vixen::RenderGraph::ResolveShaderSourceDir(VIXEN_SHADER_SOURCE_DIR);
+        std::ifstream types(shaderDir / "Generated" / "RenderSystemTypes.glsl");
+        std::ifstream access(shaderDir / "FrameHitPayloadAccess.glsl");
+        if (!types || !access) return std::string{};
+        std::ostringstream combined;
+        combined << types.rdbuf() << '\n' << access.rdbuf();
+        return combined.str();
+    }();
+    return source;
+}
+
+} // namespace
 
 void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
     if (!renderGraph) return;
@@ -281,12 +306,18 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             std::ifstream coreFile(corePath);
             std::ostringstream coreBuf;
             coreBuf << coreFile.rdbuf();
+            const std::string& frameHitPayloadGlsl = RecipeFrameHitPayloadGlsl();
+            if (frameHitPayloadGlsl.empty()) {
+                if (mainLogger) mainLogger->Error("[RecipeBucketedDispatch] generated FrameHitPayload GLSL is unavailable");
+                continue;
+            }
 
             // W2c: when the bucket-shade pass owns material, the march compiles LEAN —
             // no gradient taps; the per-recipe shade kernel (queued after all march
             // passes below) computes the identical normal on the final winner.
             const std::string source = Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(
-                *entry, recipeId, coreBuf.str(), /*emitGradientNormal=*/!bucketedShadeEnabled_,
+                *entry, recipeId, coreBuf.str(), frameHitPayloadGlsl,
+                /*emitGradientNormal=*/!bucketedShadeEnabled_,
                 proceduralRecipes_.GlyphInstanceBase(recipeId));
 
             // AddStageFromSpirv is a stub in this codebase today (ShaderBundleBuilder.cpp's own
@@ -544,8 +575,14 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             std::ifstream coreFile(corePath);
             std::ostringstream coreBuf;
             coreBuf << coreFile.rdbuf();
+            const std::string& frameHitPayloadGlsl = RecipeFrameHitPayloadGlsl();
+            if (frameHitPayloadGlsl.empty()) {
+                if (mainLogger) mainLogger->Error("[BucketShade] generated FrameHitPayload GLSL is unavailable");
+                continue;
+            }
             const std::string source = Vixen::SVO::Recipe::EmitSpecializedRecipeShadeShader(
-                *entry, shadeRecipeId, coreBuf.str(), proceduralRecipes_.GlyphInstanceBase(shadeRecipeId));
+                *entry, shadeRecipeId, coreBuf.str(), frameHitPayloadGlsl,
+                proceduralRecipes_.GlyphInstanceBase(shadeRecipeId));
             ShaderManagement::CompilationOptions opts;
             opts.validateSpirv = false;
             ShaderManagement::ShaderBundleBuilder bundleBuilder;
@@ -713,6 +750,702 @@ void VulkanGraphApplication::RunRecipeBucketedDispatchPreTick() {
             dispatchNode->QueueDispatch(std::move(shadePass));
         }
     }
+
+    // The generated render-system face owns the primary shading submit now;
+    // it is queued by RunGeneratedRenderSystemDispatchPreTick on its own graph
+    // node so the default path does not depend on the optional recipe-bucketing
+    // route above.
+    return;
+
+    // R877 L3: the generated render-system face is queued after each recipe's
+    // existing bucket work on the same MultiDispatch node.  Descriptor rows are
+    // selected from the plan-keyed provider table; the catalogue index comes
+    // from the lighting-profile parameter and the extent is the render target.
+    // This is deliberately one dispatch per existing recipe bucket, with no
+    // per-system compaction or instruction walk.
+    auto* lightingNode = renderGraph->GetInstanceByName("lighting_config");
+    auto* lightingConfig = static_cast<LightingConfigNode*>(lightingNode);
+    auto* radianceNode = renderGraph->GetInstanceByName("scene_radiance");
+    if (!lightingNode || !radianceNode) {
+        throw std::runtime_error("[R796] generated render-system provider resource is missing: lighting_config or scene_radiance");
+    }
+    if (!renderSystemPipelineReady_) {
+        std::filesystem::path shaderPath;
+#ifdef VIXEN_SHADER_SOURCE_DIR
+        shaderPath = std::filesystem::path(Vixen::RenderGraph::ResolveShaderSourceDir(VIXEN_SHADER_SOURCE_DIR)) /
+                     "Generated" / "RenderSystems.glsl";
+#else
+        for (const auto& candidate : {
+                 std::filesystem::path("shaders/Generated/RenderSystems.glsl"),
+                 std::filesystem::path("../shaders/Generated/RenderSystems.glsl")}) {
+            if (std::filesystem::exists(candidate)) { shaderPath = candidate; break; }
+        }
+#endif
+        std::ifstream shaderFile(shaderPath);
+        std::ostringstream shaderText;
+        shaderText << shaderFile.rdbuf();
+        if (!shaderFile || shaderText.str().empty()) {
+            throw std::runtime_error("[R796] generated render-system shader is unavailable: " + shaderPath.string());
+        }
+        std::string generatedShaderSource = shaderText.str();
+        ShaderManagement::CompilationOptions options;
+        options.validateSpirv = false;
+        ShaderManagement::ShaderBundleBuilder builder;
+        builder.SetProgramName("GeneratedRenderSystems")
+               .SetPipelineType(ShaderManagement::PipelineTypeConstraint::Compute)
+               .AddStage(ShaderManagement::ShaderStage::Compute, generatedShaderSource, "main", options);
+        const auto buildResult = builder.Build();
+        if (!buildResult.success || !buildResult.bundle) {
+            throw std::runtime_error("[R796] generated render-system shader build failed: " +
+                                     buildResult.errorMessage);
+        }
+        const auto& spirv = buildResult.bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
+        if (spirv.empty()) {
+            throw std::runtime_error("[R796] generated render-system shader produced empty SPIR-V");
+        }
+        VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        moduleInfo.codeSize = spirv.size() * sizeof(uint32_t);
+        moduleInfo.pCode = spirv.data();
+        VkShaderModule shaderModule = VK_NULL_HANDLE;
+        if (vkCreateShaderModule(device->device, &moduleInfo, nullptr, &shaderModule) != VK_SUCCESS) {
+            throw std::runtime_error("[R796] vkCreateShaderModule failed for generated render systems");
+        }
+
+        const VkDescriptorSetLayout setLayout =
+            CashSystem::BuildDescriptorSetLayoutFromReflection(device, *buildResult.bundle, 0);
+        const auto pushRanges = CashSystem::ExtractPushConstantsFromReflection(*buildResult.bundle);
+        const uint32_t frameSetCount = FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
+        const auto poolSizes = CashSystem::CalculateDescriptorPoolSizes(*buildResult.bundle, 0, frameSetCount);
+        VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        poolInfo.maxSets = frameSetCount;
+        poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+        poolInfo.pPoolSizes = poolSizes.data();
+        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+        if (vkCreateDescriptorPool(device->device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] vkCreateDescriptorPool failed for generated render systems");
+        }
+        VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocInfo.descriptorPool = descriptorPool;
+        allocInfo.descriptorSetCount = frameSetCount;
+        std::vector<VkDescriptorSetLayout> setLayouts(frameSetCount, setLayout);
+        allocInfo.pSetLayouts = setLayouts.data();
+        std::vector<VkDescriptorSet> descriptorSets(frameSetCount, VK_NULL_HANDLE);
+        if (vkAllocateDescriptorSets(device->device, &allocInfo, descriptorSets.data()) != VK_SUCCESS) {
+            vkDestroyDescriptorPool(device->device, descriptorPool, nullptr);
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] vkAllocateDescriptorSets failed for generated render systems");
+        }
+
+        auto& mainCacher = renderGraph->GetMainCacher();
+        if (!mainCacher.IsRegistered(typeid(CashSystem::ComputePipelineWrapper))) {
+            mainCacher.RegisterCacher<CashSystem::ComputePipelineCacher,
+                                      CashSystem::ComputePipelineWrapper,
+                                      CashSystem::ComputePipelineCreateParams>(
+                typeid(CashSystem::ComputePipelineWrapper), "ComputePipeline", true);
+        }
+        auto* computeCacher = mainCacher.GetCacher<CashSystem::ComputePipelineCacher,
+                                                   CashSystem::ComputePipelineWrapper,
+                                                   CashSystem::ComputePipelineCreateParams>(
+            typeid(CashSystem::ComputePipelineWrapper), device);
+        if (!computeCacher) {
+            vkDestroyDescriptorPool(device->device, descriptorPool, nullptr);
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] ComputePipelineCacher unavailable for generated render systems");
+        }
+
+        CashSystem::ComputePipelineCreateParams pipelineParams;
+        pipelineParams.shaderModule = shaderModule;
+        pipelineParams.entryPoint = "main";
+        pipelineParams.descriptorSetLayout = setLayout;
+        pipelineParams.pushConstantRanges = pushRanges;
+        pipelineParams.shaderKey = "GeneratedRenderSystems:" +
+            ShaderManagement::ComputeSHA256HexFromUint32Vec(spirv);
+        pipelineParams.layoutKey = "GeneratedRenderSystemsLayout";
+        pipelineParams.workgroupSizeX = 64;
+        pipelineParams.workgroupSizeY = 1;
+        pipelineParams.workgroupSizeZ = 1;
+        const auto pipelineWrapper = computeCacher->GetOrCreate(pipelineParams);
+        if (!pipelineWrapper || pipelineWrapper->pipeline == VK_NULL_HANDLE ||
+            !pipelineWrapper->pipelineLayoutWrapper) {
+            vkDestroyDescriptorPool(device->device, descriptorPool, nullptr);
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] generated render-system pipeline creation failed");
+        }
+
+        const auto* hitProvider = yeroket::render::RenderSystemProviderTable::Find("HitRecords");
+        const auto* profileProvider = yeroket::render::RenderSystemProviderTable::Find("CelProfile");
+        const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("Lights");
+        const auto* uvProvider = yeroket::render::RenderSystemProviderTable::Find("Uv");
+        const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
+        if (!hitProvider || !profileProvider || !lightProvider || !uvProvider || !radianceProvider) {
+            throw std::runtime_error("[R796] generated render-system provider table is incomplete");
+        }
+        std::vector<VkDescriptorBufferInfo> bufferInfos(frameSetCount * 4u);
+        std::vector<VkDescriptorImageInfo> imageInfos(frameSetCount);
+        std::vector<VkWriteDescriptorSet> writes(frameSetCount * 5u);
+        for (uint32_t frameSlot = 0; frameSlot < frameSetCount; ++frameSlot) {
+            const auto* imageResource = radianceNode->GetOutput(
+                SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
+            const VkBuffer lightingBuffer = lightingConfig->GetRenderSystemProviderBuffer(frameSlot);
+            const VkImageView radianceView = imageResource
+                ? imageResource->GetHandle<VkImageView>() : VK_NULL_HANDLE;
+            const VkBuffer hitBuffer = hitRecordNode->GetBufferHandle(frameSlot);
+            if (!lightingBuffer || !radianceView || !hitBuffer) {
+                throw std::runtime_error("[R796] generated render-system provider resource handle is unavailable at frame slot " +
+                                         std::to_string(frameSlot));
+            }
+
+            const VkBuffer buffers[4] = {hitBuffer, lightingBuffer, lightingBuffer, lightingBuffer};
+            const VkDeviceSize offsets[4] = {
+                0u, LightingConfigNode::RenderSystemProviderOffset(),
+                LightingConfigNode::RenderSystemProviderLightsOffset(),
+                LightingConfigNode::RenderSystemProviderUvOffset()};
+            const VkDeviceSize ranges[4] = {
+                VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
+                sizeof(yeroket::render::LightGpuFacet) * yeroket::render::RENDER_LIGHTS_CAPACITY,
+                sizeof(yeroket::render::Uv)};
+            const uint32_t bindings[4] = {hitProvider->binding, profileProvider->binding,
+                                          lightProvider->binding, uvProvider->binding};
+            for (uint32_t row = 0; row < 4u; ++row) {
+                const size_t writeIndex = static_cast<size_t>(frameSlot) * 5u + row;
+                bufferInfos[static_cast<size_t>(frameSlot) * 4u + row] =
+                    {buffers[row], offsets[row], ranges[row]};
+                writes[writeIndex].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[writeIndex].dstSet = descriptorSets[frameSlot];
+                writes[writeIndex].dstBinding = bindings[row];
+                writes[writeIndex].descriptorCount = 1;
+                writes[writeIndex].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[writeIndex].pBufferInfo =
+                    &bufferInfos[static_cast<size_t>(frameSlot) * 4u + row];
+            }
+            imageInfos[frameSlot] = {VK_NULL_HANDLE, radianceView, VK_IMAGE_LAYOUT_GENERAL};
+            const size_t imageWrite = static_cast<size_t>(frameSlot) * 5u + 4u;
+            writes[imageWrite].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[imageWrite].dstSet = descriptorSets[frameSlot];
+            writes[imageWrite].dstBinding = radianceProvider->binding;
+            writes[imageWrite].descriptorCount = 1;
+            writes[imageWrite].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            writes[imageWrite].pImageInfo = &imageInfos[frameSlot];
+        }
+        vkUpdateDescriptorSets(device->device, static_cast<uint32_t>(writes.size()),
+                               writes.data(), 0, nullptr);
+
+        renderSystemPipeline_.shaderModule = shaderModule;
+        renderSystemPipeline_.descriptorSetLayout = setLayout;
+        renderSystemPipeline_.descriptorPool = descriptorPool;
+        renderSystemPipeline_.descriptorSet = descriptorSets[0];
+        renderSystemPipeline_.descriptorSets = std::move(descriptorSets);
+        renderSystemPipeline_.pipelineLayout = pipelineWrapper->pipelineLayoutWrapper->layout;
+        renderSystemPipeline_.pipeline = pipelineWrapper->pipeline;
+        renderSystemPipeline_.pushSize = 0;
+        for (const auto& range : pushRanges) {
+            renderSystemPipeline_.pushSize = std::max(renderSystemPipeline_.pushSize,
+                                                       range.offset + range.size);
+        }
+        if (renderSystemPipeline_.pushSize < 48u) {
+            throw std::runtime_error("[R796] generated render-system push contract has no systemIndex/extent");
+        }
+        renderSystemPipelineReady_ = true;
+        if (mainLogger) mainLogger->Info("[R877] generated render-system pipeline bound by plan fingerprint " +
+                                         std::string(yeroket::render::kRenderBindingPlanFingerprint));
+    }
+
+    // SceneRadiance is a two-image history pair.  Update only the descriptor
+    // set for the current frame-in-flight slot as the published current view
+    // rotates; the slot is protected by FrameSync and is not rewritten while
+    // its command buffer is pending.
+    const auto* currentRadiance = radianceNode->GetOutput(
+        SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
+    const VkImageView currentRadianceView = currentRadiance
+        ? currentRadiance->GetHandle<VkImageView>() : VK_NULL_HANDLE;
+    const auto* hitProvider = yeroket::render::RenderSystemProviderTable::Find("HitRecords");
+    const auto* recipeProvider = yeroket::render::RenderSystemProviderTable::Find("RecipeTables");
+    const auto* cameraProvider = yeroket::render::RenderSystemProviderTable::Find("Camera");
+    const auto* profileProvider = yeroket::render::RenderSystemProviderTable::Find("CelProfile");
+    const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("LightSet");
+    const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
+    if (!currentRadianceView || !hitProvider || !recipeProvider || !cameraProvider ||
+        !profileProvider || !lightProvider || !radianceProvider) {
+        throw std::runtime_error("[R796] generated render-system Radiance provider is not published");
+    }
+    const auto* lightingResource = lightingNode->GetOutput(
+        LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER.index, 0);
+    const VkBuffer lightingBuffer = lightingResource
+        ? lightingResource->GetHandle<VkBuffer>() : VK_NULL_HANDLE;
+    const VkBuffer hitBuffer = hitRecordNode->GetBufferHandle(frameIndex);
+    const VkBuffer recipeBuffer = bodyScene->GetInstanceBufferHandle(frameIndex);
+    if (!lightingBuffer || !hitBuffer || !recipeBuffer) {
+        throw std::runtime_error("[R796] generated render-system provider resource handle is unavailable for current frame slot " +
+                                 std::to_string(frameIndex));
+    }
+    const VkBuffer buffers[5] = {lightingBuffer, hitBuffer, recipeBuffer,
+                                 lightingBuffer, lightingBuffer};
+    const uint32_t bindings[5] = {cameraProvider->binding, hitProvider->binding,
+                                  recipeProvider->binding, profileProvider->binding,
+                                  lightProvider->binding};
+    std::array<VkDescriptorBufferInfo, 5> currentBufferInfos{};
+    std::array<VkWriteDescriptorSet, 6> currentWrites{};
+    for (uint32_t row = 0; row < 5u; ++row) {
+        currentBufferInfos[row] = {buffers[row], 0, VK_WHOLE_SIZE};
+        currentWrites[row].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        currentWrites[row].dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+        currentWrites[row].dstBinding = bindings[row];
+        currentWrites[row].descriptorCount = 1;
+        currentWrites[row].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+        currentWrites[row].pBufferInfo = &currentBufferInfos[row];
+    }
+    VkDescriptorImageInfo currentRadianceInfo{VK_NULL_HANDLE, currentRadianceView, VK_IMAGE_LAYOUT_GENERAL};
+    currentWrites[5].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+    currentWrites[5].dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+    currentWrites[5].dstBinding = radianceProvider->binding;
+    currentWrites[5].descriptorCount = 1;
+    currentWrites[5].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    currentWrites[5].pImageInfo = &currentRadianceInfo;
+    vkUpdateDescriptorSets(device->device, static_cast<uint32_t>(currentWrites.size()),
+                            currentWrites.data(), 0, nullptr);
+
+    const uint32_t systemIndex = lightingNode
+        ? lightingNode->GetParameterValue<uint32_t>(
+              LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
+              static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL))
+        : static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL);
+    if (systemIndex >= static_cast<uint32_t>(yeroket::render::RenderSystemId::Count)) {
+        throw std::runtime_error("[R796] lighting profile selected an unknown render-system catalogue index: " +
+                                 std::to_string(systemIndex));
+    }
+    struct RenderSystemPushCpu {
+        uint32_t systemIndex;
+        uint32_t _pad0;
+        glm::uvec2 extent;
+        uint32_t frame;
+        uint32_t _pad1[3];
+        yeroket::render::Camera camera;
+    };
+    static_assert(offsetof(RenderSystemPushCpu, systemIndex) == 0);
+    static_assert(offsetof(RenderSystemPushCpu, extent) == 8);
+    static_assert(offsetof(RenderSystemPushCpu, frame) == 16);
+    static_assert(offsetof(RenderSystemPushCpu, camera) == 32);
+    static_assert(sizeof(RenderSystemPushCpu) == 64, "generated render-system push layout");
+    RenderSystemPushCpu push{};
+    push.systemIndex = systemIndex;
+    push.extent = {bucketWidth, bucketHeight};
+    push.frame = frameIndex;
+    if (auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_))) {
+        const CameraData& camera = cameraInst->GetCurrentCameraData();
+        push.camera.position = {camera.cameraPos.x, camera.cameraPos.y, camera.cameraPos.z};
+        push.camera.direction = {camera.cameraDir.x, camera.cameraDir.y, camera.cameraDir.z};
+    }
+    for (uint32_t recipeId : hotRecipeIds) {
+        Vixen::RenderGraph::DispatchPass pass;
+        pass.pipeline = renderSystemPipeline_.pipeline;
+        pass.layout = renderSystemPipeline_.pipelineLayout;
+        pass.descriptorSets = {renderSystemPipeline_.DescriptorSetForFrame(frameIndex)};
+        pass.workGroupCount = {(bucketWidth + 63u) / 64u, bucketHeight, 1u};
+        pass.debugName = "render_system_" + std::to_string(systemIndex) + "_recipe_" + std::to_string(recipeId);
+        Vixen::RenderGraph::PushConstantData pushData;
+        pushData.data.resize(renderSystemPipeline_.pushSize);
+        std::memcpy(pushData.data.data(), &push, sizeof(push));
+        pushData.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+        pushData.offset = 0;
+        pass.pushConstants = std::move(pushData);
+        dispatchNode->QueueDispatch(std::move(pass));
+    }
+    if (!hotRecipeIds.empty()) {
+        const auto* imageResource = radianceNode->GetOutput(
+            SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE.index, 0);
+        const VkImage image = imageResource ? imageResource->GetHandle<VkImage>() : VK_NULL_HANDLE;
+        if (!image) {
+            throw std::runtime_error("[R796] generated render-system Radiance image handle is unavailable");
+        }
+        VkImageMemoryBarrier2 imageBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+        imageBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        imageBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        imageBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+        imageBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                     VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+        imageBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+        imageBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+        imageBarrier.image = image;
+        imageBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        DispatchBarrier barrier;
+        barrier.imageBarriers.push_back(imageBarrier);
+        dispatchNode->QueueBarrier(std::move(barrier));
+    }
+}
+
+void VulkanGraphApplication::RunGeneratedRenderSystemDispatchPreTick() {
+    if (!renderGraph) {
+        if (mainLogger) mainLogger->Error("[R877] generated render-system PreTick skipped: render graph is null");
+        return;
+    }
+    if (!renderSystemDispatch_.IsValid()) {
+        if (mainLogger) mainLogger->Error("[R877] generated render-system PreTick skipped: dispatch node handle is invalid");
+        return;
+    }
+
+    auto* targetNode = renderGraph->GetInstanceByName("compute_render_target");
+    auto* targetWidth = targetNode
+        ? targetNode->GetOutput(RenderTargetNodeConfig::WIDTH_OUT_Slot::index, 0) : nullptr;
+    auto* targetHeight = targetNode
+        ? targetNode->GetOutput(RenderTargetNodeConfig::HEIGHT_OUT_Slot::index, 0) : nullptr;
+    if (!targetWidth || !targetHeight) return;
+    const uint32_t width = targetWidth->GetHandle<uint32_t>();
+    const uint32_t height = targetHeight->GetHandle<uint32_t>();
+    if (!width || !height) return;
+
+    auto* bodyScene = static_cast<BodyOctreeSceneNode*>(
+        renderGraph->GetInstanceByName("body_octree_scene"));
+    auto* hitRecordNode = static_cast<StorageBufferNode*>(
+        renderGraph->GetInstanceByName("hit_record_buffer"));
+    auto* lightingNode = renderGraph->GetInstanceByName("lighting_config");
+    auto* lightingConfig = static_cast<LightingConfigNode*>(lightingNode);
+    auto* radianceNode = renderGraph->GetInstanceByName("scene_radiance");
+    auto* dispatchNode = static_cast<ComputeStageNode*>(
+        renderGraph->GetInstance(renderSystemDispatch_));
+    auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
+    if (!bodyScene || !hitRecordNode || !lightingConfig || !radianceNode || !dispatchNode ||
+        !deviceInst || !deviceInst->GetVulkanDevice()) {
+        throw std::runtime_error("[R796] generated render-system provider resource is missing");
+    }
+    auto* device = deviceInst->GetVulkanDevice();
+
+    const auto* frameSync = static_cast<FrameSyncNode*>(
+        renderGraph->GetInstanceByName("frame_sync"));
+    const uint32_t frameIndex = frameSync
+        ? frameSync->GetCurrentFrameIndex() % FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT : 0u;
+
+    if (!renderSystemPipelineReady_) {
+        std::filesystem::path shaderPath;
+#ifdef VIXEN_SHADER_SOURCE_DIR
+        shaderPath = std::filesystem::path(Vixen::RenderGraph::ResolveShaderSourceDir(VIXEN_SHADER_SOURCE_DIR)) /
+                     "Generated" / "RenderSystems.glsl";
+#else
+        for (const auto& candidate : {std::filesystem::path("shaders/Generated/RenderSystems.glsl"),
+                                      std::filesystem::path("../shaders/Generated/RenderSystems.glsl")}) {
+            if (std::filesystem::exists(candidate)) { shaderPath = candidate; break; }
+        }
+#endif
+        std::ifstream shaderFile(shaderPath);
+        std::ostringstream shaderText;
+        shaderText << shaderFile.rdbuf();
+        if (!shaderFile || shaderText.str().empty()) {
+            throw std::runtime_error("[R796] generated render-system shader is unavailable: " + shaderPath.string());
+        }
+        std::string generatedShaderSource = shaderText.str();
+        ShaderManagement::CompilationOptions options;
+        options.validateSpirv = false;
+        ShaderManagement::ShaderBundleBuilder builder;
+        builder.SetProgramName("GeneratedRenderSystems")
+               .SetPipelineType(ShaderManagement::PipelineTypeConstraint::Compute)
+               .AddStage(ShaderManagement::ShaderStage::Compute, generatedShaderSource, "main", options);
+        const auto buildResult = builder.Build();
+        if (!buildResult.success || !buildResult.bundle) {
+            throw std::runtime_error("[R796] generated render-system shader build failed: " +
+                                     buildResult.errorMessage);
+        }
+        const auto& spirv = buildResult.bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
+        if (spirv.empty()) {
+            throw std::runtime_error("[R796] generated render-system shader produced empty SPIR-V");
+        }
+        VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+        moduleInfo.codeSize = spirv.size() * sizeof(uint32_t);
+        moduleInfo.pCode = spirv.data();
+        VkShaderModule shaderModule = VK_NULL_HANDLE;
+        if (vkCreateShaderModule(device->device, &moduleInfo, nullptr, &shaderModule) != VK_SUCCESS) {
+            throw std::runtime_error("[R796] vkCreateShaderModule failed for generated render systems");
+        }
+        const VkDescriptorSetLayout setLayout =
+            CashSystem::BuildDescriptorSetLayoutFromReflection(device, *buildResult.bundle, 0);
+        const auto pushRanges = CashSystem::ExtractPushConstantsFromReflection(*buildResult.bundle);
+        const uint32_t frameSetCount = FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
+        const auto poolSizes = CashSystem::CalculateDescriptorPoolSizes(*buildResult.bundle, 0, frameSetCount);
+        VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+        poolInfo.maxSets = frameSetCount;
+        poolInfo.poolSizeCount = static_cast<uint32_t>(poolSizes.size());
+        poolInfo.pPoolSizes = poolSizes.data();
+        VkDescriptorPool descriptorPool = VK_NULL_HANDLE;
+        if (vkCreateDescriptorPool(device->device, &poolInfo, nullptr, &descriptorPool) != VK_SUCCESS) {
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] vkCreateDescriptorPool failed for generated render systems");
+        }
+        VkDescriptorSetAllocateInfo allocInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        allocInfo.descriptorPool = descriptorPool;
+        allocInfo.descriptorSetCount = frameSetCount;
+        std::vector<VkDescriptorSetLayout> setLayouts(frameSetCount, setLayout);
+        allocInfo.pSetLayouts = setLayouts.data();
+        std::vector<VkDescriptorSet> descriptorSets(frameSetCount, VK_NULL_HANDLE);
+        if (vkAllocateDescriptorSets(device->device, &allocInfo, descriptorSets.data()) != VK_SUCCESS) {
+            vkDestroyDescriptorPool(device->device, descriptorPool, nullptr);
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] vkAllocateDescriptorSets failed for generated render systems");
+        }
+
+        auto& mainCacher = renderGraph->GetMainCacher();
+        if (!mainCacher.IsRegistered(typeid(CashSystem::ComputePipelineWrapper))) {
+            mainCacher.RegisterCacher<CashSystem::ComputePipelineCacher,
+                                      CashSystem::ComputePipelineWrapper,
+                                      CashSystem::ComputePipelineCreateParams>(
+                typeid(CashSystem::ComputePipelineWrapper), "ComputePipeline", true);
+        }
+        auto* computeCacher = mainCacher.GetCacher<CashSystem::ComputePipelineCacher,
+                                                   CashSystem::ComputePipelineWrapper,
+                                                   CashSystem::ComputePipelineCreateParams>(
+            typeid(CashSystem::ComputePipelineWrapper), device);
+        if (!computeCacher) {
+            vkDestroyDescriptorPool(device->device, descriptorPool, nullptr);
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] ComputePipelineCacher unavailable for generated render systems");
+        }
+
+        CashSystem::ComputePipelineCreateParams pipelineParams;
+        pipelineParams.shaderModule = shaderModule;
+        pipelineParams.entryPoint = "main";
+        pipelineParams.descriptorSetLayout = setLayout;
+        pipelineParams.pushConstantRanges = pushRanges;
+        pipelineParams.shaderKey = "GeneratedRenderSystems:" +
+            ShaderManagement::ComputeSHA256HexFromUint32Vec(spirv);
+        pipelineParams.layoutKey = "GeneratedRenderSystemsLayout";
+        pipelineParams.workgroupSizeX = 64;
+        pipelineParams.workgroupSizeY = 1;
+        pipelineParams.workgroupSizeZ = 1;
+        const auto pipelineWrapper = computeCacher->GetOrCreate(pipelineParams);
+        if (!pipelineWrapper || pipelineWrapper->pipeline == VK_NULL_HANDLE ||
+            !pipelineWrapper->pipelineLayoutWrapper) {
+            vkDestroyDescriptorPool(device->device, descriptorPool, nullptr);
+            vkDestroyDescriptorSetLayout(device->device, setLayout, nullptr);
+            vkDestroyShaderModule(device->device, shaderModule, nullptr);
+            throw std::runtime_error("[R796] generated render-system pipeline creation failed");
+        }
+
+        const auto* hitProvider = yeroket::render::RenderSystemProviderTable::Find("HitRecords");
+        const auto* profileProvider = yeroket::render::RenderSystemProviderTable::Find("CelProfile");
+        const auto* lightProvider = yeroket::render::RenderSystemProviderTable::Find("Lights");
+        const auto* uvProvider = yeroket::render::RenderSystemProviderTable::Find("Uv");
+        const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
+        if (!hitProvider || !profileProvider || !lightProvider || !uvProvider || !radianceProvider) {
+            throw std::runtime_error("[R796] generated render-system provider table is incomplete");
+        }
+        std::vector<VkDescriptorBufferInfo> bufferInfos(frameSetCount * 4u);
+        std::vector<VkDescriptorImageInfo> imageInfos(frameSetCount);
+        std::vector<VkWriteDescriptorSet> writes(frameSetCount * 5u);
+        for (uint32_t frameSlot = 0; frameSlot < frameSetCount; ++frameSlot) {
+            const auto* imageResource = radianceNode->GetOutput(
+                SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
+            const VkBuffer lightingBuffer = lightingConfig->GetRenderSystemProviderBuffer(frameSlot);
+            const VkImageView radianceView = imageResource
+                ? imageResource->GetHandle<VkImageView>() : VK_NULL_HANDLE;
+            const VkBuffer hitBuffer = hitRecordNode->GetBufferHandle(frameSlot);
+            if (!lightingBuffer || !radianceView || !hitBuffer) {
+                throw std::runtime_error("[R796] generated render-system provider resource handle is unavailable at frame slot " +
+                                         std::to_string(frameSlot));
+            }
+            const VkBuffer buffers[4] = {hitBuffer, lightingBuffer, lightingBuffer, lightingBuffer};
+            const VkDeviceSize offsets[4] = {
+                0u, LightingConfigNode::RenderSystemProviderOffset(),
+                LightingConfigNode::RenderSystemProviderLightsOffset(),
+                LightingConfigNode::RenderSystemProviderUvOffset()};
+            const VkDeviceSize ranges[4] = {
+                VK_WHOLE_SIZE, sizeof(yeroket::render::CelProfile),
+                sizeof(yeroket::render::LightGpuFacet) * yeroket::render::RENDER_LIGHTS_CAPACITY,
+                sizeof(yeroket::render::Uv)};
+            const uint32_t bindings[4] = {hitProvider->binding, profileProvider->binding,
+                                          lightProvider->binding, uvProvider->binding};
+            for (uint32_t row = 0; row < 4u; ++row) {
+                const size_t writeIndex = static_cast<size_t>(frameSlot) * 5u + row;
+                bufferInfos[static_cast<size_t>(frameSlot) * 4u + row] =
+                    {buffers[row], offsets[row], ranges[row]};
+                writes[writeIndex].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+                writes[writeIndex].dstSet = descriptorSets[frameSlot];
+                writes[writeIndex].dstBinding = bindings[row];
+                writes[writeIndex].descriptorCount = 1;
+                writes[writeIndex].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
+                writes[writeIndex].pBufferInfo = &bufferInfos[static_cast<size_t>(frameSlot) * 4u + row];
+            }
+            imageInfos[frameSlot] = {VK_NULL_HANDLE, radianceView, VK_IMAGE_LAYOUT_GENERAL};
+            const size_t imageWrite = static_cast<size_t>(frameSlot) * 5u + 4u;
+            writes[imageWrite].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[imageWrite].dstSet = descriptorSets[frameSlot];
+            writes[imageWrite].dstBinding = radianceProvider->binding;
+            writes[imageWrite].descriptorCount = 1;
+            writes[imageWrite].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            writes[imageWrite].pImageInfo = &imageInfos[frameSlot];
+        }
+        vkUpdateDescriptorSets(device->device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+
+        renderSystemPipeline_.shaderModule = shaderModule;
+        renderSystemPipeline_.descriptorSetLayout = setLayout;
+        renderSystemPipeline_.descriptorPool = descriptorPool;
+        renderSystemPipeline_.descriptorSet = descriptorSets[0];
+        renderSystemPipeline_.descriptorSets = std::move(descriptorSets);
+        renderSystemPipeline_.pipelineLayout = pipelineWrapper->pipelineLayoutWrapper->layout;
+        renderSystemPipeline_.pipeline = pipelineWrapper->pipeline;
+        renderSystemPipeline_.pushSize = 0;
+        for (const auto& range : pushRanges) {
+            renderSystemPipeline_.pushSize = std::max(renderSystemPipeline_.pushSize,
+                                                       range.offset + range.size);
+        }
+        if (renderSystemPipeline_.pushSize < 48u) {
+            throw std::runtime_error("[R796] generated render-system push contract has no systemIndex/extent");
+        }
+        renderSystemPipelineReady_ = true;
+        if (mainLogger) {
+            mainLogger->Info("[R877] generated render-system pipeline bound by plan fingerprint " +
+                             std::string(yeroket::render::kRenderBindingPlanFingerprint));
+        }
+    }
+
+    const auto* currentRadiance = radianceNode->GetOutput(
+        SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW.index, 0);
+    const VkImageView currentRadianceView = currentRadiance
+        ? currentRadiance->GetHandle<VkImageView>() : VK_NULL_HANDLE;
+    const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
+    if (!currentRadianceView || !radianceProvider) {
+        throw std::runtime_error("[R796] generated render-system Radiance provider is not published");
+    }
+    VkDescriptorImageInfo currentRadianceInfo{VK_NULL_HANDLE, currentRadianceView, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet currentRadianceWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    currentRadianceWrite.dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+    currentRadianceWrite.dstBinding = radianceProvider->binding;
+    currentRadianceWrite.descriptorCount = 1;
+    currentRadianceWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    currentRadianceWrite.pImageInfo = &currentRadianceInfo;
+    vkUpdateDescriptorSets(device->device, 1, &currentRadianceWrite, 0, nullptr);
+
+    const uint32_t systemIndex = lightingNode->GetParameterValue<uint32_t>(
+        LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
+        static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL));
+    if (systemIndex >= static_cast<uint32_t>(yeroket::render::RenderSystemId::Count)) {
+        throw std::runtime_error("[R796] lighting profile selected an unknown render-system catalogue index: " +
+                                 std::to_string(systemIndex));
+    }
+    std::vector<uint32_t> recipeIds;
+    for (const auto& instance : bodyScene->GetInstances()) {
+        if (std::find(recipeIds.begin(), recipeIds.end(), instance.material.recipeId) == recipeIds.end()) {
+            recipeIds.push_back(instance.material.recipeId);
+        }
+    }
+    std::sort(recipeIds.begin(), recipeIds.end());
+    if (recipeIds.empty()) return;
+
+    if (auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_))) {
+        const CameraData& camera = cameraInst->GetCurrentCameraData();
+        generatedRenderSystemCameraPosition_ = camera.cameraPos;
+        generatedRenderSystemCameraDirection_ = camera.cameraDir;
+    }
+
+    generatedRenderSystemRecipeIds_ = std::move(recipeIds);
+    generatedRenderSystemIndex_ = systemIndex;
+    generatedRenderSystemWidth_ = width;
+    generatedRenderSystemHeight_ = height;
+}
+
+std::string VulkanGraphApplication::RecordGeneratedRenderSystemDispatch(
+    VkCommandBuffer commandBuffer, uint32_t frameIndex,
+    VkImageView outputView, VkImage outputImage) {
+    if (!renderSystemPipelineReady_ || renderSystemPipeline_.pipeline == VK_NULL_HANDLE ||
+        renderSystemPipeline_.pipelineLayout == VK_NULL_HANDLE) {
+        // The editor can dirty the graph between Prepare and the first render. In that
+        // frame PreTick has no published target extent yet, so it cannot initialize the
+        // generated pipeline. Let the graph finish recompiling; the next PreTick publishes
+        // the pipeline and this external recorder will dispatch normally.
+        return {};
+    }
+    if (generatedRenderSystemRecipeIds_.empty() || generatedRenderSystemWidth_ == 0 ||
+        generatedRenderSystemHeight_ == 0) {
+        return {};
+    }
+    auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
+    auto* device = deviceInst ? deviceInst->GetVulkanDevice() : nullptr;
+    const auto* radianceProvider = yeroket::render::RenderSystemProviderTable::Find("Radiance");
+    if (!device || !outputView || !outputImage || !radianceProvider) {
+        return "generated render-system output target is unavailable at record time";
+    }
+    auto* hitRecordNode = static_cast<StorageBufferNode*>(
+        renderGraph->GetInstanceByName("hit_record_buffer"));
+    const VkBuffer hitRecordBuffer = hitRecordNode
+        ? hitRecordNode->GetBufferHandle(frameIndex) : VK_NULL_HANDLE;
+    if (!hitRecordBuffer) return "generated render-system hit-record buffer is unavailable";
+    VkDescriptorImageInfo outputInfo{VK_NULL_HANDLE, outputView, VK_IMAGE_LAYOUT_GENERAL};
+    VkWriteDescriptorSet outputWrite{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    outputWrite.dstSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+    outputWrite.dstBinding = radianceProvider->binding;
+    outputWrite.descriptorCount = 1;
+    outputWrite.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+    outputWrite.pImageInfo = &outputInfo;
+    vkUpdateDescriptorSets(device->device, 1, &outputWrite, 0, nullptr);
+
+    VkBufferMemoryBarrier2 hitRecordBarrier{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER_2};
+    hitRecordBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    hitRecordBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    hitRecordBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    hitRecordBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT;
+    hitRecordBarrier.buffer = hitRecordBuffer;
+    hitRecordBarrier.offset = 0;
+    hitRecordBarrier.size = VK_WHOLE_SIZE;
+    VkDependencyInfo hitRecordDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    hitRecordDependency.bufferMemoryBarrierCount = 1;
+    hitRecordDependency.pBufferMemoryBarriers = &hitRecordBarrier;
+    vkCmdPipelineBarrier2(commandBuffer, &hitRecordDependency);
+
+    vkCmdBindPipeline(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE, renderSystemPipeline_.pipeline);
+    const VkDescriptorSet descriptorSet = renderSystemPipeline_.DescriptorSetForFrame(frameIndex);
+    vkCmdBindDescriptorSets(commandBuffer, VK_PIPELINE_BIND_POINT_COMPUTE,
+                            renderSystemPipeline_.pipelineLayout, 0, 1, &descriptorSet, 0, nullptr);
+    struct RenderSystemPushCpu {
+        uint32_t systemIndex;
+        uint32_t _pad0;
+        glm::uvec2 extent;
+        uint32_t frame;
+        uint32_t _pad1[3];
+        yeroket::render::Camera camera;
+    };
+    static_assert(offsetof(RenderSystemPushCpu, systemIndex) == 0);
+    static_assert(offsetof(RenderSystemPushCpu, extent) == 8);
+    static_assert(offsetof(RenderSystemPushCpu, frame) == 16);
+    static_assert(offsetof(RenderSystemPushCpu, camera) == 32);
+    static_assert(sizeof(RenderSystemPushCpu) == 64, "generated render-system push layout");
+    RenderSystemPushCpu push{};
+    push.systemIndex = generatedRenderSystemIndex_;
+    push.extent = {generatedRenderSystemWidth_, generatedRenderSystemHeight_};
+    push.frame = frameIndex;
+    push.camera.position = {generatedRenderSystemCameraPosition_.x,
+                            generatedRenderSystemCameraPosition_.y,
+                            generatedRenderSystemCameraPosition_.z};
+    push.camera.direction = {generatedRenderSystemCameraDirection_.x,
+                             generatedRenderSystemCameraDirection_.y,
+                             generatedRenderSystemCameraDirection_.z};
+    vkCmdPushConstants(commandBuffer, renderSystemPipeline_.pipelineLayout,
+                       VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+    // RenderSystems.glsl uses a 64x1 local size and derives the linear hit index
+    // from both invocation coordinates.  Preserve the image's two-dimensional
+    // dispatch shape so every row receives a generated shade invocation.
+    const uint32_t groupsX = (generatedRenderSystemWidth_ + 63u) / 64u;
+    for (size_t bucket = 0; bucket < generatedRenderSystemRecipeIds_.size(); ++bucket) {
+        vkCmdDispatch(commandBuffer, groupsX, generatedRenderSystemHeight_, 1);
+    }
+    VkImageMemoryBarrier2 radianceBarrier{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+    radianceBarrier.srcStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    radianceBarrier.srcAccessMask = VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    radianceBarrier.dstStageMask = VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    radianceBarrier.dstAccessMask = VK_ACCESS_2_SHADER_STORAGE_READ_BIT |
+                                    VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT;
+    radianceBarrier.oldLayout = VK_IMAGE_LAYOUT_GENERAL;
+    radianceBarrier.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    radianceBarrier.image = outputImage;
+    radianceBarrier.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    VkDependencyInfo radianceDependency{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+    radianceDependency.imageMemoryBarrierCount = 1;
+    radianceDependency.pImageMemoryBarriers = &radianceBarrier;
+    vkCmdPipelineBarrier2(commandBuffer, &radianceDependency);
+    return {};
 }
 
 

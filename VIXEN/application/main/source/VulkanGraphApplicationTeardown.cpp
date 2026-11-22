@@ -103,7 +103,8 @@ void VulkanGraphApplication::DeInitialize() {
     // comment for why), so nothing else in the graph's teardown chain destroys them; skipping
     // this was a real gap found live (VUID-vkDestroyDevice-device-05137, one per leaked
     // pool/set, during this milestone's own gate run).
-    if ((!recipeSpecializedPipelineCache_.empty() || !bucketShadePipelineCache_.empty()) && renderGraph) {
+    if ((!recipeSpecializedPipelineCache_.empty() || !bucketShadePipelineCache_.empty() ||
+         renderSystemPipelineReady_) && renderGraph) {
         if (auto* deviceInst = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"))) {
             if (auto* device = deviceInst->GetVulkanDevice()) {
                 // Wait for every in-flight command buffer to finish before destroying these
@@ -138,15 +139,30 @@ void VulkanGraphApplication::DeInitialize() {
                         vkDestroyDescriptorSetLayout(device->device, cached.descriptorSetLayout, nullptr);
                     }
                 }
+                if (renderSystemPipelineReady_) {
+                    if (renderSystemPipeline_.descriptorPool != VK_NULL_HANDLE) {
+                        vkDestroyDescriptorPool(device->device, renderSystemPipeline_.descriptorPool, nullptr);
+                    }
+                    if (renderSystemPipeline_.shaderModule != VK_NULL_HANDLE) {
+                        vkDestroyShaderModule(device->device, renderSystemPipeline_.shaderModule, nullptr);
+                    }
+                    if (renderSystemPipeline_.descriptorSetLayout != VK_NULL_HANDLE) {
+                        vkDestroyDescriptorSetLayout(device->device, renderSystemPipeline_.descriptorSetLayout, nullptr);
+                    }
+                }
                 if (mainLogger) mainLogger->Info("[DeInitialize] Destroyed " +
                     std::to_string(recipeSpecializedPipelineCache_.size()) +
                     " specialized recipe pipeline(s) and " +
                     std::to_string(bucketShadePipelineCache_.size()) +
-                    " bucket-shade pipeline(s) (shader modules + descriptor pools/layouts)");
+                    " bucket-shade pipeline(s) plus " +
+                    std::to_string(renderSystemPipelineReady_ ? 1u : 0u) +
+                    " generated render-system pipeline(s) (shader modules + descriptor pools/layouts)");
             }
         }
         recipeSpecializedPipelineCache_.clear();
         bucketShadePipelineCache_.clear();
+        renderSystemPipeline_ = {};
+        renderSystemPipelineReady_ = false;
     }
 
     // E11-T1: PolicyStencilTileBuffer readback — app-level (not a node's own

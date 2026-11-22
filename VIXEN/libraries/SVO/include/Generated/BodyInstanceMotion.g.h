@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <glm/glm.hpp>
 namespace Vixen::Gpu {
-struct BodyInstanceMotion {
+struct alignas(16) BodyInstanceMotion {
     glm::mat4 previousLocalToWorld;
     uint32_t valid;
     uint32_t _pad0;

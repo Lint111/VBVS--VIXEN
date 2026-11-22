@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 namespace Vixen::Gpu {
-struct LightTreeGpuNode {
+struct alignas(16) LightTreeGpuNode {
     float worldPosX;
     float worldPosY;
     float worldPosZ;
@@ -20,7 +20,7 @@ static_assert(offsetof(LightTreeGpuNode, intensity) == 16, "intensity@16");
 static_assert(offsetof(LightTreeGpuNode, coverage) == 20, "coverage@20");
 static_assert(offsetof(LightTreeGpuNode, _reserved0) == 24, "_reserved0@24");
 static_assert(offsetof(LightTreeGpuNode, _reserved1) == 28, "_reserved1@28");
-struct LightTreeBuffer {
+struct alignas(16) LightTreeBuffer {
     uint32_t nodeCount;
     uint8_t _pad0[12];
     LightTreeGpuNode nodes[64];

@@ -3,7 +3,7 @@
 #include <cstdint>
 #include <cstddef>
 namespace Vixen::Gpu {
-struct RecipeEmitterEntry {
+struct alignas(16) RecipeEmitterEntry {
     uint32_t instIdx;
     float phi;
     float cdf;

@@ -31,10 +31,10 @@ inline SceneLook SceneLookDeclaration() {
     look.environment.gradientSlope = 0.4f;
     look.environment.starfield = false;
     look.presentationMode = PresentationMode::Presentation;
-    look.cel.shadowThreshold = 0.16f;   // R432 cel defaults
-    look.cel.litThreshold = 0.86f;
-    look.cel.rampSoftness = 0.08f;
-    look.cel.dimBandFloor = 0.0f;       // black shadow step: indoor and night look-dev lights fill by ambient
+    look.cel.shadow_threshold = 0.16f;   // R432 cel defaults
+    look.cel.lit_threshold = 0.86f;
+    look.cel.ramp_softness = 0.08f;
+    look.cel.dim_band_floor = 0.0f;       // black shadow step: indoor and night look-dev lights fill by ambient
     // An ordinary lit scene: the meter adapts with the default preset's -8 EV100 floor (R670.2).
     look.exposure.mode = ExposureDeclaration::Mode::Auto;
     look.exposure.preset = "default";
@@ -536,52 +536,33 @@ inline std::vector<Vixen::SVO::BodyInstanceGpu> BodyInstances(
     return instances;
 }
 
-inline std::vector<Vixen::Gpu::Light> Lights(const LightingPreset& preset) {
+inline std::vector<yeroket::render::Light> Lights(const LightingPreset& preset) {
     auto normalized = [](glm::vec3 v) { return glm::normalize(v); };
     const glm::vec3 keyColor = SrgbToLinear(preset.keyColorSrgb);
     const glm::vec3 floodColor = SrgbToLinear(preset.floodColorSrgb);
     const glm::vec3 serviceColor = Srgb8ToLinear(0xe9bf6b);
 
-    Vixen::Gpu::Light key{};
     const glm::vec3 keyDirection = normalized(preset.keyDirection);
-    key.direction_or_positionX = keyDirection.x;
-    key.direction_or_positionY = keyDirection.y;
-    key.direction_or_positionZ = keyDirection.z;
-    key.kind = 0u;
-    key.radianceX = keyColor.x * preset.keyIntensity;
-    key.radianceY = keyColor.y * preset.keyIntensity;
-    key.radianceZ = keyColor.z * preset.keyIntensity;
+    const auto key = Vixen::RenderGraph::MakeDirectionalLight(keyDirection.x, keyDirection.y,
+        keyDirection.z, keyColor.x * preset.keyIntensity, keyColor.y * preset.keyIntensity,
+        keyColor.z * preset.keyIntensity);
 
-    Vixen::Gpu::Light flood{};
     const bool serviceLightsEnabled = ServiceLightsEnabled(preset);
     const glm::vec3 floodPosition = GridToWorld(serviceLightsEnabled
         ? kNightFloodlightGridPosition : kFloodlightGridPosition);
-    flood.direction_or_positionX = floodPosition.x;
-    flood.direction_or_positionY = floodPosition.y;
-    flood.direction_or_positionZ = floodPosition.z;
-    flood.kind = 1u;
-    flood.radianceX = floodColor.x * preset.floodIntensity;
-    flood.radianceY = floodColor.y * preset.floodIntensity;
-    flood.radianceZ = floodColor.z * preset.floodIntensity;
-    flood.range = 7.0f;
+    auto flood = Vixen::RenderGraph::MakePointLight(floodPosition.x, floodPosition.y, floodPosition.z,
+        floodColor.x * preset.floodIntensity, floodColor.y * preset.floodIntensity,
+        floodColor.z * preset.floodIntensity, 7.0f);
     if (!serviceLightsEnabled) return {key, flood};
 
     auto pointLight = [](const glm::vec3& position, const glm::vec3& color, float intensity, float range) {
-        Vixen::Gpu::Light light{};
         const glm::vec3 worldPosition = GridToWorld(position);
-        light.direction_or_positionX = worldPosition.x;
-        light.direction_or_positionY = worldPosition.y;
-        light.direction_or_positionZ = worldPosition.z;
-        light.kind = 1u;
-        light.radianceX = color.r * intensity;
-        light.radianceY = color.g * intensity;
-        light.radianceZ = color.b * intensity;
-        light.range = range;
-        return light;
+        return Vixen::RenderGraph::MakePointLight(worldPosition.x, worldPosition.y, worldPosition.z,
+            color.r * intensity, color.g * intensity, color.b * intensity, range);
     };
 
-    Vixen::Gpu::Light windows = pointLight(kWindowLightGridPosition, serviceColor, 3.5f, 8.0f);
-    Vixen::Gpu::Light worklight = pointLight(kWorklightGridPosition, floodColor, 5.0f, 8.0f);
+    auto windows = pointLight(kWindowLightGridPosition, serviceColor, 3.5f, 8.0f);
+    auto worklight = pointLight(kWorklightGridPosition, floodColor, 5.0f, 8.0f);
     flood.range = 8.0f;
     return {key, windows, worklight, flood};
 }

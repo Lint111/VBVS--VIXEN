@@ -175,17 +175,25 @@
         "member": "ResolvedRadiance"
       },
       "push": {
-        "size": 8,
+        "size": 12,
         "fields": [
           {
-            "name": "_ExtentX",
+            "name": "frameTargets",
             "offset": 0,
+            "size": 4,
+            "source": "argument",
+            "kind": "frame_targets",
+            "member": "*"
+          },
+          {
+            "name": "_ExtentX",
+            "offset": 4,
             "size": 4,
             "source": "extent"
           },
           {
             "name": "_ExtentY",
-            "offset": 4,
+            "offset": 8,
             "size": 4,
             "source": "extent"
           }

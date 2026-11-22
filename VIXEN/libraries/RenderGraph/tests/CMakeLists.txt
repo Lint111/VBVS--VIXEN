@@ -54,6 +54,7 @@ add_executable(test_rendergraph_core
     Nodes/test_tile_binning_mirror.cpp
     Nodes/test_lod_band_mirror.cpp
     Nodes/test_instance_bound_derivation.cpp
+    Nodes/test_render_system_provider_table.cpp
     Look/test_look_resolver.cpp
     Selection/test_pick_vote.cpp
 )

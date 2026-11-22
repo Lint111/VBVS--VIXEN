@@ -81,6 +81,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <sstream>
 #include <string>
@@ -92,6 +93,17 @@
 #ifndef SDF_CORE_KERNELS_GLSL_PATH
 #error "SDF_CORE_KERNELS_GLSL_PATH must be defined by CMake"
 #endif
+
+static std::string ReadGeneratedFrameHitPayloadGlsl() {
+    const std::filesystem::path repoRoot = std::filesystem::path(SDF_CORE_KERNELS_GLSL_PATH)
+        .parent_path().parent_path().parent_path().parent_path().parent_path();
+    std::ifstream types(repoRoot / "shaders" / "Generated" / "RenderSystemTypes.glsl");
+    std::ifstream access(repoRoot / "shaders" / "FrameHitPayloadAccess.glsl");
+    if (!types || !access) return {};
+    std::ostringstream combined;
+    combined << types.rdbuf() << '\n' << access.rdbuf();
+    return combined.str();
+}
 
 using namespace Vixen::RenderGraph;
 using Vixen::Vulkan::Resources::VulkanDevice;
@@ -182,17 +194,23 @@ struct ColdPush {
     uint32_t  _p2;
 };
 
-// Byte-identical to HitRecord.glsl's std430 layout (64 B/element).
-struct HitRecordCpu {
+// Byte-identical to the generated FrameHitPayload contract (96 B/element).
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    uint32_t _pad0[4];
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
+    float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 
 // Per-instance record fed to the cold-path stand-in shader — same shape as M3's ColdInstanceCpu.
 struct ColdInstanceCpu {
@@ -686,6 +704,8 @@ protected:
         ASSERT_TRUE(coreFile.good()) << "Cannot open vendored GLSL: " << SDF_CORE_KERNELS_GLSL_PATH;
         std::ostringstream coreSs; coreSs << coreFile.rdbuf();
         const std::string sdfCoreGlsl = coreSs.str();
+    const std::string frameHitPayloadGlsl = ReadGeneratedFrameHitPayloadGlsl();
+    ASSERT_FALSE(frameHitPayloadGlsl.empty()) << "Cannot read generated FrameHitPayload GLSL";
 
         CashSystem::MainCacher mainCacher;
         mainCacher.Initialize(nullptr);
@@ -718,7 +738,8 @@ protected:
             std::string shaderKey;
         };
         auto compileSpecialized = [&](uint32_t recipeId, const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) -> CompiledRecipe {
-            const std::string src = Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(entry, recipeId, sdfCoreGlsl);
+            const std::string src = Vixen::SVO::Recipe::EmitSpecializedRecipeComputeShader(
+                entry, recipeId, sdfCoreGlsl, frameHitPayloadGlsl);
             ShaderManagement::ShaderCompiler compiler;
             ShaderManagement::CompilationOptions opts;
             opts.validateSpirv = false;
@@ -781,7 +802,7 @@ protected:
         CreateHostBuffer(instSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, specInstBuf, specInstMem, false);
         UploadBuffer(specInstMem, materialData.data(), instSize);
 
-        const VkDeviceSize hitRecordSize = static_cast<VkDeviceSize>(kScreenWidth) * kScreenHeight * sizeof(HitRecordCpu);
+    const VkDeviceSize hitRecordSize = static_cast<VkDeviceSize>(kScreenWidth) * kScreenHeight * sizeof(HitRecordCpu);
         CreateHostBuffer(hitRecordSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, hitRecordBuf, hitRecordMem, true);
 
         // One BucketMetaCpu entry per POSSIBLE recipeId (indexed the same way boundBuf/idxBuf
@@ -1013,10 +1034,12 @@ layout(std430, binding = 0) readonly buffer ColdInstanceBuffer { ColdInstance co
 #define HITRECORD_GLSL
 #define HITRECORD_FLAG_HIT 0x1u
 struct HitRecord {
-    vec3 albedo; float roughness;
-    vec3 worldNormal; float hitT;
-    vec3 worldPos; uint flags;
-    uint _pad0[3];
+    vec3 albedo; uint _albedoPad;
+    float roughness; uint flags; uint instanceIndex; float hitT;
+    vec3 worldNormal; float primaryFootprint;
+    float emission; uint _pad1[3];
+    vec3 worldPos; uint shadowVisibility;
+    uint _pad2[3];
 };
 #endif
 layout(std430, binding = 1) buffer HitRecordBuffer { HitRecord hitRecords[]; };
@@ -1099,7 +1122,13 @@ void main() {
         rec.hitT = bestT;
         rec.worldPos = rayOrigin + rayDir * bestT;
         rec.flags = HITRECORD_FLAG_HIT;
-        rec._pad0 = uint[3](0u, 0u, 0u);
+        rec._albedoPad = 0u;
+        rec.instanceIndex = 0u;
+        rec.primaryFootprint = 0.0;
+        rec.emission = 0.0;
+        rec._pad1 = uint[3](0u, 0u, 0u);
+        rec.shadowVisibility = 0u;
+        rec._pad2 = uint[3](0u, 0u, 0u);
         hitRecords[hitIdx] = rec;
     }
 }
