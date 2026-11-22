@@ -39,6 +39,7 @@
 #include "Recipe/RecipeIngest.h"
 #include "Recipe/RecipeMarchReplay.h"
 #include "Recipe/SdfRecipeEval.h"
+#include "RuntimeMaterialTable.h"
 #include "Recipe/LodSelection.h"
 #include "Recipe/RecipeServices.h"
 #include "Nodes/RecipeLodBandTable.h"
@@ -742,7 +743,8 @@ uint32_t RecipePreviewNumericId(std::string_view name) {
 }
 
 bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
-                    std::array<float, 6>& params, std::string& error) {
+                    std::array<float, 6>& params, const Vixen::SVO::RuntimeMaterialTable* materialTable,
+                    std::string& error) {
     const std::string extension = std::filesystem::path(sourcePath).extension().string();
     if (extension == ".vrc") {
         std::vector<uint8_t> blob;
@@ -760,8 +762,15 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
     } else if (extension == ".vxd") {
         Vixen::Editor::EditorDocumentModel document;
         Vixen::Editor::DocumentDiagnostic diagnostic;
+        const Vixen::Editor::EditorDocumentModel::MaterialReferenceResolver materialResolver =
+            [materialTable](const std::string& reference, uint32_t& materialId) {
+                if (!materialTable || !materialTable->Loaded()) return false;
+                materialId = materialTable->GlobalRefFor(reference);
+                return materialId != Vixen::SVO::kMaterialRefNone;
+            };
         if (!document.Load(sourcePath, diagnostic) ||
-            !document.FlattenToRecipeEntry(entry, diagnostic)) {
+            !document.FlattenToRecipeEntry(entry, document.CaptureBakeSnapshot(), {}, materialResolver,
+                                           true, diagnostic)) {
             error = "R796 recipe preview failed for '" + sourcePath + "': " + diagnostic.message +
                 "; fix: repair the VDC1 layers or export a valid VRC1 blob";
             return false;
@@ -775,7 +784,8 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
     return true;
 }
 
-bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error) {
+bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
+                            const Vixen::SVO::RuntimeMaterialTable* materialTable = nullptr) {
     if (!RecipePreviewRequested()) return true;
 
     std::string sourcePath;
@@ -812,7 +822,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error)
 
     scene.sourcePath = sourcePath;
     scene.numericRecipeId = RecipePreviewNumericId(scene.recipeId);
-    if (!LoadRecipeFile(sourcePath, scene.entry, scene.params, error)) return false;
+    if (!LoadRecipeFile(sourcePath, scene.entry, scene.params, materialTable, error)) return false;
 
     const bool editorDocumentPlacement = std::filesystem::path(sourcePath).extension() == ".vxd";
     if (editorDocumentPlacement) {
@@ -850,7 +860,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error)
             }
             Vixen::SVO::RecipeRegistry::RecipeEntry dependencyEntry;
             std::array<float, 6> dependencyParams{};
-            if (!LoadRecipeFile(recipe->path, dependencyEntry, dependencyParams, error) ||
+            if (!LoadRecipeFile(recipe->path, dependencyEntry, dependencyParams, materialTable, error) ||
                 !LoadRecipeGlyphRows(dependencyEntry, recipe->id, recipe->path, error)) return false;
             for (const auto& instruction : dependencyEntry.bytecode)
                 if (static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==
@@ -1819,7 +1829,7 @@ public:
         const bool recipePreview = RecipePreviewRequested();
         RecipePreviewSceneBundle recipeScene;
         if (recipePreview) {
-            if (!LoadNamedRecipePreview(recipeScene, captureError_)) return;
+            if (!LoadNamedRecipePreview(recipeScene, captureError_, &materialTable)) return;
             for (auto dependency = recipeScene.dependencies.rbegin();
                  dependency != recipeScene.dependencies.rend(); ++dependency) {
                 const auto result = RegisterProceduralRecipe(dependency->first, dependency->second);
@@ -3411,7 +3421,12 @@ bool CaptureSequence(const std::filesystem::path& outputDir,
     // nested calls therefore fail before the GPU run starts, with the source and repair.
     if (RecipePreviewRequested()) {
         RecipePreviewSceneBundle preflight;
-        if (!LoadNamedRecipePreview(preflight, error)) return false;
+        const char* packRoot = std::getenv("VIXEN_LOOKDEV_PACK_ROOT");
+        const auto materialTable = packRoot != nullptr
+            ? Vixen::SVO::RuntimeMaterialTable::LoadFromPackRoot(packRoot)
+            : Vixen::SVO::RuntimeMaterialTable::Neutral(
+                "material table unavailable: VIXEN_LOOKDEV_PACK_ROOT is unset");
+        if (!LoadNamedRecipePreview(preflight, error, &materialTable)) return false;
     }
 
     LookdevCaptureApplication app(outputDir, scenarios, framesPerScenario);
