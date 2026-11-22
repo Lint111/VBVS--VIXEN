@@ -418,6 +418,54 @@ bool AtomicWriteFile(
     return true;
 }
 
+namespace {
+
+// `<destination>.tmp.<pid>.<stamp>.<sequence>` as AtomicWriteFile names its temporaries.
+bool ParseAtomicWriteTemporaryName(const std::string& name, std::uint64_t& processId) noexcept {
+    constexpr std::string_view kMarker = ".tmp.";
+    const auto marker = name.rfind(kMarker);
+    if (marker == std::string::npos || marker == 0) return false;
+    std::string_view rest(name);
+    rest.remove_prefix(marker + kMarker.size());
+    std::uint64_t fields[3] = {0, 0, 0};
+    for (int field = 0; field < 3; ++field) {
+        const auto dot = rest.find('.');
+        const bool last = field == 2;
+        if (last != (dot == std::string_view::npos)) return false;
+        const std::string_view digits = last ? rest : rest.substr(0, dot);
+        if (digits.empty() || digits.size() > 19) return false;
+        for (const char digit : digits) {
+            if (!std::isdigit(static_cast<unsigned char>(digit))) return false;
+            fields[field] = fields[field] * 10 + static_cast<std::uint64_t>(digit - '0');
+        }
+        if (!last) rest.remove_prefix(dot + 1);
+    }
+    processId = fields[0];
+    return processId != 0;
+}
+
+} // namespace
+
+std::size_t SweepDeadAtomicWriteTemporaries(const std::filesystem::path& directory) noexcept {
+    std::size_t removed = 0;
+    std::error_code ec;
+    std::filesystem::directory_iterator entries(directory, ec);
+    const std::filesystem::directory_iterator end;
+    for (; !ec && entries != end; entries.increment(ec)) {
+        std::error_code entryError;
+        if (!entries->is_regular_file(entryError) || entryError) continue;
+        std::uint64_t processId = 0;
+        try {
+            if (!ParseAtomicWriteTemporaryName(entries->path().filename().string(), processId)) continue;
+        } catch (...) {
+            continue;
+        }
+        if (processId == CurrentProcessId() || IsProcessAliveImpl(processId)) continue;
+        if (std::filesystem::remove(entries->path(), entryError) && !entryError) ++removed;
+    }
+    return removed;
+}
+
 bool AtomicWriteBytes(
     const std::filesystem::path& destination,
     const char* bytes,

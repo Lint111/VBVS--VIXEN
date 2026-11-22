@@ -8,6 +8,7 @@
 #include <DescriptorSetLayoutCacher.h>
 #include <PipelineCacher.h>
 #include <SharedPipelineCacheStore.h>
+#include <ShaderModuleCacher.h>
 #include <RuntimeCachePaths.h>
 
 #include <cstdlib>
@@ -371,4 +372,52 @@ TEST(CacherWithoutPayload, ComputePipelineCacherSaveRemovesTheWholeDeviceBlobOfA
     EXPECT_TRUE(cacher.SerializeToFile(path));
     EXPECT_FALSE(std::filesystem::exists(path));
     EXPECT_EQ(FileCount(sandbox.root), 0u);
+}
+
+// Same for the shader module cacher: its callers hand the SPIR-V in, so the per-tree copy of every
+// variant ever seen is not written any more and the old file is removed.
+TEST(CacherWithoutPayload, ShaderModuleCacherSaveRemovesTheFileOfAnOlderBuild) {
+    SharedStoreSandbox sandbox;
+    const auto path = sandbox.root / "ShaderModuleCacher.cache";
+    {
+        std::ofstream stale(path, std::ios::binary);
+        stale << "every SPIR-V variant an older build had seen";
+    }
+    CashSystem::ShaderModuleCacher cacher;
+    EXPECT_TRUE(cacher.SerializeToFile(path));
+    EXPECT_FALSE(std::filesystem::exists(path));
+    EXPECT_EQ(FileCount(sandbox.root), 0u);
+}
+
+// ---- Temporaries of dead writers ----------------------------------------------------------------
+
+// A writer killed between "write temporary" and "rename" leaves <name>.tmp.<pid>.<stamp>.<seq>.
+// Seven such files of 120 MB each sat in the ws store. The sweep removes them only when the
+// process that owned them is gone.
+TEST(SharedPipelineCacheEntry, SweepRemovesOnlyTheTemporariesOfDeadWriters) {
+    SharedStoreSandbox sandbox;
+    const auto directory = sandbox.root / "compute";
+    std::filesystem::create_directories(directory);
+    const auto touch = [](const std::filesystem::path& path) { std::ofstream(path, std::ios::binary) << "x"; };
+
+    // No process has this identifier: Windows identifiers are multiples of 4, Linux ones stay below 2^22.
+    const std::string deadWriter = "4294967293";
+    const auto ownWriter = std::to_string(Vixen::CurrentProcessId());
+    const auto dead = directory / ("00000000000000aa.bin.tmp." + deadWriter + ".123456.0");
+    const auto deadLegacy = directory / ("compute.bin.tmp." + deadWriter + ".2773253401243900.119");
+    const auto live = directory / ("00000000000000aa.bin.tmp." + ownWriter + ".123456.1");
+    const auto entry = directory / "00000000000000aa.bin";
+    const auto notATemporary = directory / "notes.tmp.txt";
+    const auto shortName = directory / ("x.tmp." + deadWriter + ".5");
+    for (const auto& path : {dead, deadLegacy, live, entry, notATemporary, shortName}) touch(path);
+
+    EXPECT_EQ(Vixen::SweepDeadAtomicWriteTemporaries(directory), 2u);
+    EXPECT_FALSE(std::filesystem::exists(dead));
+    EXPECT_FALSE(std::filesystem::exists(deadLegacy));
+    EXPECT_TRUE(std::filesystem::exists(live)) << "a temporary of a running process was removed";
+    EXPECT_TRUE(std::filesystem::exists(entry));
+    EXPECT_TRUE(std::filesystem::exists(notATemporary));
+    EXPECT_TRUE(std::filesystem::exists(shortName));
+    EXPECT_EQ(Vixen::SweepDeadAtomicWriteTemporaries(directory), 0u);
+    EXPECT_EQ(Vixen::SweepDeadAtomicWriteTemporaries(sandbox.root / "missing"), 0u);
 }

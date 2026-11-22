@@ -7,6 +7,7 @@
 #include "PipelineCacher.h"
 #include "CacheCodec.h"
 #include "SharedPipelineCacheStore.h"
+#include "RuntimeCachePaths.h"
 #include <stdexcept>
 #include <atomic>
 #include <chrono>
@@ -29,6 +30,22 @@ std::atomic<unsigned> g_computeCreateCounter{0};
 ComputePipelineCreationProbe g_computeCreationProbe{};
 std::atomic<unsigned> g_entriesSeeded{0};
 std::atomic<unsigned> g_entriesStored{0};
+std::atomic<bool> g_storeSwept{false};
+
+// Once per process: remove what writers that died before their rename left in the entry directory
+// and beside the whole-device blob of older builds (compute.bin.tmp.*; 1.2 GB had collected on ws).
+// Only temporaries whose writer process is gone are removed, so concurrent processes are safe.
+void SweepPipelineCacheStoreOnce(const std::filesystem::path& entryPath) {
+    if (g_storeSwept.exchange(true, std::memory_order_acq_rel)) return;
+    const auto entryDirectory = entryPath.parent_path();
+    const std::size_t removed = ::Vixen::SweepDeadAtomicWriteTemporaries(entryDirectory) +
+                                ::Vixen::SweepDeadAtomicWriteTemporaries(entryDirectory.parent_path());
+    if (removed != 0) {
+        std::cerr << "[ComputePipelineCacher] removed " << removed
+                  << " temporary pipeline cache file(s) left by writers that no longer run, under "
+                  << entryDirectory.parent_path().string() << '\n';
+    }
+}
 } // namespace
 
 const ComputePipelineCreationProbe& GetComputePipelineCreationProbe() {
@@ -233,6 +250,7 @@ void ComputePipelineCacher::CreateComputePipeline(
         std::cerr << "[ComputePipelineCacher] pipeline cache entry for " << ci.shaderKey << ": " << entryReason
                   << " (the driver compiles this pipeline and the entry is rewritten)\n";
     }
+    SweepPipelineCacheStoreOnce(entry.path);
     const VkPipelineCache cacheToUse = entry.cache;
 
 #if UNDERSET_NATIVE_BENCHMARK
