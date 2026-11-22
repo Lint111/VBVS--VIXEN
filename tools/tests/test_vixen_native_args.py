@@ -20,9 +20,11 @@ class NativeArgumentTests(unittest.TestCase):
             repo = Path(src) / "projects" / "VBVS--VIXEN" / ".claude-worktrees" / "argtest"
             (repo / "tools").mkdir(parents=True)
             shutil.copy(SCRIPT, repo / "tools" / "vixen-native.sh")
+            shutil.copy(SCRIPT.parent / "node-width.sh", repo / "tools" / "node-width.sh")
             (repo / "tools" / "show.bat").write_text(
                 "@echo off\r\nsetlocal EnableDelayedExpansion\r\necho GOT=[!VIXEN_NATIVE_ARGS!]\r\n"
-                "echo UT=[!UNDERTOW_ROOT!]\r\necho YK=[!YEROKET_ROOT!]\r\n")
+                "echo UT=[!UNDERTOW_ROOT!]\r\necho YK=[!YEROKET_ROOT!]\r\n"
+                "echo CPU_STOP=[!VIXEN_CPU_STOP_ON_FAILURE!]\r\n")
             projects = repo.parents[2]
             if layout:
                 schema = projects / "undertow" / ".claude-worktrees" / "argtest" / "core/src/Undertow.Authoring/Schema"
@@ -35,12 +37,17 @@ class NativeArgumentTests(unittest.TestCase):
             pins.mkdir(parents=True)
             (pins / "ninja-bin.txt").write_text("x")
             (pins / "cmake-exe.txt").write_text("x")
+            (pins / "dotnet-bin.txt").write_text("x")
             git = ["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t"]
             subprocess.run(git + ["init", "-q", "-b", "lane-argtest"], check=True)
             subprocess.run(git + ["add", "-A"], check=True)
+            subprocess.run(git + ["add", "-f", "VIXEN/.win-native-toolchain/ninja-bin.txt",
+                                  "VIXEN/.win-native-toolchain/cmake-exe.txt",
+                                  "VIXEN/.win-native-toolchain/dotnet-bin.txt"], check=True)
             subprocess.run(git + ["commit", "-q", "-m", "x"], check=True)
             env = {k: v for k, v in os.environ.items() if k not in ("UNDERTOW_ROOT", "YEROKET_ROOT")}
-            env.update(HOME=str(home), VIXEN_NATIVE_ROOT=base, VIXEN_NATIVE_SYSTEM32=str(CMD_EXE.parent))
+            env.update(HOME=str(home), VIXEN_NATIVE_ROOT=base, VIXEN_NATIVE_SYSTEM32=str(CMD_EXE.parent),
+                       VIXEN_CPU_STOP_ON_FAILURE="0")
             self.projects = projects
             done = subprocess.run(["bash", str(repo / "tools" / "vixen-native.sh"), "--lane", "argtest",
                                    "--log", str(repo / "log.txt"), "bat", "tools/show.bat", *args],
@@ -51,6 +58,7 @@ class NativeArgumentTests(unittest.TestCase):
         done = self.run_bat("-R", "EditorToggleUndoCapture|HudRenderCapture")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn('GOT=["-R" "EditorToggleUndoCapture|HudRenderCapture"]', done.stdout)
+        self.assertIn("CPU_STOP=[0]", done.stdout)
         self.assertNotIn("is not recognized", done.stdout)
 
     def test_other_metacharacters_and_spaces_survive(self):

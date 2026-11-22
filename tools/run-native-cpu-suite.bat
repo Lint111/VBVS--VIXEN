@@ -28,8 +28,8 @@ echo [native-cpu-suite] build=%BUILD_DIR%
 echo [native-cpu-suite] device test list: label cpu, excluding native and nightly
 set "CASE_TIMEOUT=%VIXEN_CPU_CASE_TIMEOUT%"
 if not defined CASE_TIMEOUT set "CASE_TIMEOUT=600"
-set "STOP_ARG=--stop-on-failure"
-if "%VIXEN_CPU_STOP_ON_FAILURE%"=="0" set "STOP_ARG="
+set "STOP_ARG="
+if "%VIXEN_CPU_STOP_ON_FAILURE%"=="1" set "STOP_ARG=--stop-on-failure"
 if defined VIXEN_NATIVE_ARGS (
     set VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L "^cpu$" -LE "^(native^|nightly)$" --parallel !VIXEN_MAX_BUILD_JOBS! --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure !VIXEN_NATIVE_ARGS!
 ) else (
