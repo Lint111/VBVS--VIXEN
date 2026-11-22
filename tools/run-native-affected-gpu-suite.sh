@@ -11,7 +11,10 @@ build_dir="${VIXEN_NATIVE_BUILD_DIR:-$native_root/$lane/build/ninja-release}"
 resource_spec="$build_dir/vixen-gpu-resources.json"
 run_id="$(date +%Y%m%d-%H%M%S)"
 log="${VIXEN_NATIVE_SUITE_LOG:-$root/.tmp/vixen-native/$lane-affected-gpu-$run_id.log}"
-capture_root="$build_dir/runtime-captures/$lane-affected-gpu-$run_id"
+# The glyph cache nests long content-key filenames below the capture root. Keep the per-run
+# directory unique but short enough for Windows' classic path limit (the full default path crossed
+# MAX_PATH for the RTL submit-guard test).
+capture_root="$build_dir/r/$run_id"
 
 [[ -f "$resource_spec" ]] || {
   echo "[native-affected-gpu] missing node GPU resource spec: $resource_spec" >&2
