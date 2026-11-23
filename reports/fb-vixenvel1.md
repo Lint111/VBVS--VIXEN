@@ -230,8 +230,33 @@ pass, all 137 PNGs byte-equal to the base tree's, look-dev 16 of 16 and GlyphSdf
 vx12. The node was at load 140 during that run (ws was unreachable over ssh twice), so its
 1,275 s for the capture set is not a measurement.
 
-`6e253110f` brings `tools/vixen-native.sh` back to its 484 lines (R903). The branch's net shell
-change is +22 lines, all in `VIXEN/cmake/tests/test_vixen_native_launcher.sh` (four new cases).
+`6e253110f` brings `tools/vixen-native.sh` back to its 484 lines (R903). The launcher test grew by
+22 lines (four new cases); section 5d offsets them.
+
+## 5d. The version-range typo (`5cec2a515`, `904900684`) and the shell line count (`8fd4857dc`)
+
+`cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)` at the root had two dots. That is not
+CMake's range syntax, so the root scope ran with the policies of 3.15 and the 109 policies
+introduced after it were unset, while most subdirectories (three dots) ran with 4.2 policies.
+
+`5cec2a515` makes every configure write `<build>/cmake-policies.txt`; `904900684` fixes the range.
+Before and after of the same tree (evidence `policy/`):
+
+| | before | after | why |
+|---|---|---|---|
+| policies | 96 NEW, 109 unset | 205 NEW | CMP0095 to CMP0204 except CMP0141 (the preset set it) |
+| compile commands | | 1,030 of 1,041 identical; 11 gain `-D_MBCS` | CMP0204 (CMake 4.2): a character set is always defined for the MSVC ABI. The 11 are the 8 libunibreak sources and the 3 generated recipe services, the only compiled targets created in root-policy scope; the 254 units of the subdirectories already had it. None of the 11 uses `tchar.h`, `TCHAR` or `_T()`. A toy project gets `_MBCS` at policy version 4.2 and at none from 3.15 to 4.1 (`fb-vixenvel1:focused:cmake-mbcs-policy-bisect`). |
+| `build.ninja` | | 77 added `codegen` phony aliases | CMP0171 (CMake 3.31): `codegen` is a built-in target, one alias per directory. No link line, flag line, custom command or dependency changed. |
+| `CMakeCache.txt` | | no difference | |
+
+No policy is pinned back to OLD: nothing that reaches a compiler or linker changed except the
+neutral define. Checks on the build of `904900684` (`fb-vixenvel1:focused:policy-range-checks`):
+native CTest `-R Native\.` 16 of 16, `test_pipeline_cache_header` 24 of 24, `test_cache_codec`
+12 of 12, the 38 look-dev capture tests pass, all 137 PNGs byte-equal to the base tree's,
+look-dev 16 of 16 and GlyphSdf 19 of 20 against vx12. The build log has no warning.
+
+`8fd4857dc` removes the unreferenced one-off `VIXEN/perf-run-batch40.sh` (28 lines). The branch's
+net shell line change against `5bec5dfca` is now -6.
 
 ## 6. Resident GPU capture host: measured, not built
 
@@ -252,6 +277,8 @@ VIXEN `lane-fbvixenvel1`, in order:
 - `dd62396d6` fix(ui): frame counter format.
 - `e5cc12a7b` perf(build): SDI include directory exists from configure time.
 - `07ffa0c07`, `067c80484`, `3555056c7`, `d3b173e72`: the follow-ups of section 5b.
+- `8fd4857dc` chore: dead shell removed. `5cec2a515` build: policy report. `904900684` fix(build):
+  the root version range (section 5d).
 - `6e253110f` refactor(native): launcher back at 484 lines. `19369a1bb` perf(build): FetchContent
   populates in process (section 5c).
 
@@ -274,9 +301,6 @@ No SPT task was assigned to this lane.
 - A `vixen-native.sh` call still spends about 10 s scanning the checkout's 4,006 tracked files over
   the Windows drive bridge. Removing it needs a change notification from the Windows side, or a
   scan by a Windows-side git with its own index file.
-- The root `cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)` has two dots, so every policy
-  newer than 3.15 is unset at the root. Fixing it changes many policies at once and needs a
-  compile-command diff.
 - A brand-new tree still fetches all 16 dependencies (about 107 s of its first configure). A
   per-pin shared source store removes that; it is cx-vxdeps1's item.
 - The capability probe (`try_run`, 4.4 s) and the first-time compiler checks (32 s in an empty
