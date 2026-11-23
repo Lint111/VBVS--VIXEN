@@ -3,10 +3,15 @@ if(NOT BUILD_TESTS)
 endif()
 
 if(TARGET VixenApp AND TARGET GTest::gtest_main)
-    # Registers one direct look-dev capture executable test whose capture and cache paths follow
+    # Registers one direct look-dev capture executable test whose capture paths follow
     # VIXEN_CAPTURE_ROOT at run time (T-6564); ENVIRONMENT still bakes the build-tree default.
     # R859 pins capture witnesses to the authored off profile so profile selection is part of
     # the record while the effective settings remain equal to the compiled defaults.
+    # Cache directories (VIXEN_CACHE_DIR, VIXEN_SHARED_CACHE_DIR) are not captures and stay in the
+    # build tree: a queued native job's capture root is a \\wsl.localhost path, where every SPIR-V
+    # and ~300 MB pipeline-cache read/write crossed the 9P share (14 shader builds took 3.5 min
+    # instead of under a second) and the atomic rename failed, so those caches never warmed
+    # (opus-gputest1).
     function(_vixen_lookdev_add_exe_test name)
         set(_has_render_settings OFF)
         foreach(_arg IN LISTS ARGN)
@@ -20,7 +25,7 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
                 "--render-settings=${CMAKE_CURRENT_LIST_DIR}/render-settings/off.json")
         endif()
         vixen_capture_command(_command
-            REBASE VIXEN_LOOKDEV_CAPTURE_DIR VIXEN_PERF_CSV VIXEN_CACHE_DIR VIXEN_SHARED_CACHE_DIR
+            REBASE VIXEN_LOOKDEV_CAPTURE_DIR VIXEN_PERF_CSV
             COMMAND "$<TARGET_FILE:vixen_lookdev_capture>" ${ARGN} ${_default_render_settings_args})
         add_test(NAME "${name}" COMMAND ${_command})
     endfunction()
@@ -64,6 +69,9 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
                 TIMEOUT 1200
                 ENVIRONMENT "${_lookdev_test_environment}"
                 ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
+        # The four-state aggregate below writes the same <root>/lookdev/<state> directories: under a
+        # concurrent suite (R884) the two must not run at the same time.
+        set_property(TEST ${_test} APPEND PROPERTY RESOURCE_LOCK "lookdev-capture-dir-${_state}")
         list(APPEND _lookdev_state_tests ${_test})
     endforeach()
     vixen_lock_gpu_tests(TESTS ${_lookdev_state_tests})
@@ -138,6 +146,12 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
             TIMEOUT ${_lookdev_aggregate_timeout}
             ENVIRONMENT "${_lookdev_test_environment}"
             ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
+    set(_lookdev_aggregate_locks)
+    foreach(_state IN LISTS _lookdev_states)
+        list(APPEND _lookdev_aggregate_locks "lookdev-capture-dir-${_state}")
+    endforeach()
+    set_property(TEST Application.LookdevCapture.RendersFourStatesAtFourAnglesDeterministically
+        APPEND PROPERTY RESOURCE_LOCK ${_lookdev_aggregate_locks})
     vixen_lock_gpu_tests(TESTS Application.LookdevCapture.RendersFourStatesAtFourAnglesDeterministically)
     message(STATUS "[Application Tests] Added: vixen_lookdev_capture (${_lookdev_state_count} per-state tests of 4 angles, repeat-pixel witness; aggregate under label native)")
 
@@ -311,6 +325,10 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
                 "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_DDGI_CORNELL_MIXED_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_GLYPHSDF_COMPARE=unset:")
         list(APPEND _glyphsdf_capture_tests "${_test}")
     endforeach()
+    # ColdBound below wipes the latin-carved directory (--fresh) and re-runs that capture in it: under a
+    # concurrent suite (R884) the two must not overlap.
+    set_property(TEST "Application.LookdevCapture.GlyphSdf.latin-carved"
+        APPEND PROPERTY RESOURCE_LOCK "lookdev-glyphsdf-latin-carved-dir")
 
     # Both shaped layouts share one graph and frame so the same mixed-script
     # literal can be compared side by side without a second cold pipeline build.
@@ -330,7 +348,8 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
         add_test(NAME "Application.LookdevCapture.GlyphSdf.latin-carved.ColdBound"
             COMMAND ${_glyphsdf_cold_command})
         set_tests_properties("Application.LookdevCapture.GlyphSdf.latin-carved.ColdBound" PROPERTIES
-            LABELS "Application;GlyphSdfColdBound" TIMEOUT 1200)
+            LABELS "Application;GlyphSdfColdBound" TIMEOUT 1200
+            RESOURCE_LOCK "lookdev-glyphsdf-latin-carved-dir")
         vixen_lock_gpu_tests(TESTS "Application.LookdevCapture.GlyphSdf.latin-carved.ColdBound")
     endif()
 
@@ -360,6 +379,10 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
             "${_lookdev_test_environment};VIXEN_WINDOW_WIDTH=1920;VIXEN_WINDOW_HEIGHT=1080;VIXEN_GLYPHSDF_SCENE=1;VIXEN_GLYPHSDF_RTL_PROOF=1;VIXEN_GLYPHSDF_VARIANT=rtl-proof-pair;VIXEN_GPU_SUBMIT_GUARD=1;VIXEN_LOOKDEV_CAPTURE_FRAMES=6;VIXEN_LOOKDEV_CAPTURE_BUDGET_MS=900000;VIXEN_LOOKDEV_CAPTURE_DIR=${_glyphsdf_rtl_guard_dir};VIXEN_CACHE_DIR=${_glyphsdf_rtl_guard_dir}/cache-r768-canonicalabi;VIXEN_SHARED_CACHE_DIR=${_glyphsdf_rtl_guard_dir}/shared-cache-r768-canonicalabi"
         ENVIRONMENT_MODIFICATION
             "VIXEN_TEST_CELSHADE_LAMBERT_GGX=set:1;VIXEN_DDGI_CORNELL_BAKED_DEMO=unset:;VIXEN_DDGI_CORNELL_VIRTUAL_DEMO=unset:;VIXEN_DDGI_CORNELL_HYBRID_DEMO=unset:;VIXEN_POLICY_STENCIL=unset:;VIXEN_POLICY_STENCIL_TILES=unset:;VIXEN_GLYPHSDF_COMPARE=unset:")
+    # The guard asserts per-pass GPU milliseconds, a timing measurement: it must not share the
+    # device with the other cases of a concurrent suite (R884 keeps measurements exclusive). Under
+    # 14-wide sharing the same pass measured 574-735 ms against the 500 ms guard (opus-gputest1).
+    set_tests_properties("${_glyphsdf_rtl_guard_test}" PROPERTIES RUN_SERIAL TRUE)
     list(APPEND _glyphsdf_capture_tests "${_glyphsdf_rtl_guard_test}")
 
     foreach(_resolution IN ITEMS 128 256)
