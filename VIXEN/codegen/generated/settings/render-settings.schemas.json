@@ -46,7 +46,7 @@
     { "name": "hysteresis_rate", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 1, "rangeDeclared": true, "default": 0.02 } }
   ] },
   "render_path_settings": { "codegen": { "introducedInVersion": 0, "singleton": true }, "fields": [
-    { "name": "quality", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "id", "refKind": "render_quality" } },
+    { "name": "quality", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "id", "refKind": "render_quality", "kindRefCatalog": "render-quality-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.RenderQualityRef" } },
     { "name": "render_scale", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.25, "max": 1, "rangeDeclared": true, "default": 1 } },
     { "name": "rt_lighting", "required": true, "detail": "", "value": { "kind": "enum", "backing": "byte", "options": ["auto", "off", "force"] } }
   ] },
