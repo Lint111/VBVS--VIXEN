@@ -94,15 +94,14 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
     }
 
     // LightingConfig is the exposure/sky row only; light and cel data have
-    // independent schema-derived rows in the same upload.
-    // SPIR-V reflection reports occupied bytes through the final member (76).
-    // std430 rounds the struct to its 16-byte alignment for the following
-    // CelProfile row, which is why the C++ upload type is 80 bytes.
+    // independent schema-derived rows in the same upload. The generated
+    // defaultRenderSystem field occupies bytes 76..79, so reflection reports
+    // an 80-byte row and the next CelProfile row begins at byte 80.
     const std::size_t reflectedExtent = lightingConfig->type.sizeInBytes;
     const std::size_t cppAlignment = alignof(LightingConfig);
     const std::size_t roundedExtent =
         (reflectedExtent + cppAlignment - 1u) / cppAlignment * cppAlignment;
-    EXPECT_EQ(reflectedExtent, 76u);
+    EXPECT_EQ(reflectedExtent, 80u);
     EXPECT_EQ(cppAlignment, 16u);
     EXPECT_EQ(roundedExtent, sizeof(LightingConfig));
 
@@ -126,6 +125,7 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
         {"exposureDeltaSeconds", offsetof(LightingConfig, exposureDeltaSeconds)},
         {"lookSaturation", offsetof(LightingConfig, lookSaturation)},
         {"frameSeed", offsetof(LightingConfig, frameSeed)},
+        {"defaultRenderSystem", offsetof(LightingConfig, defaultRenderSystem)},
     };
     for (const auto& f : configFields) {
         const SpirvStructMember* sm = FindSubMember(*lightingConfig, f.name);
