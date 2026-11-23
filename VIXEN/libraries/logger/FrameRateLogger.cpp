@@ -3,6 +3,7 @@
 #include <iomanip>
 #include <limits>
 
+#if VIXEN_LOG_OUTPUT
 namespace Vixen::Log {
 
 FrameRateLogger::FrameRateLogger(const std::string& name, bool enabled)
@@ -63,7 +64,7 @@ void FrameRateLogger::FrameEnd()
                 << " | Min: " << minFPS
                 << " | Max: " << maxFPS
                 << " | Frames: " << frameCount;
-            Info(oss.str());
+            VIXEN_LOG_INFO(this, oss.str());
         }
     }
 
@@ -100,3 +101,4 @@ void FrameRateLogger::ResetStats()
 }
 
 } // namespace Vixen::Log
+#endif

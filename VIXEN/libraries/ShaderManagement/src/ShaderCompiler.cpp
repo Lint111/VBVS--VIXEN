@@ -1,4 +1,5 @@
 #include "ShaderCompiler.h"
+#include "EnvironmentFlags.h"
 #include "ShaderCacheManager.h"
 #include "Hash.h"
 #define ENABLE_HLSL  // unlock glslang HLSL frontend API (setHlslIoMapping, setEnvTargetHlslFunctionality1)
@@ -114,7 +115,7 @@ namespace {
 void DumpCompileIfRequested(ShaderStage stage, const std::string& source,
                             const std::string& sourceName, const CompilationOutput& output)
 {
-    const char* dir = std::getenv("VIXEN_SHADER_DUMP_DIR");
+    const char* dir = VIXEN_DIAGNOSTIC_ENV("VIXEN_SHADER_DUMP_DIR");
     if (dir == nullptr || *dir == '\0' || !output.success) {
         return;
     }

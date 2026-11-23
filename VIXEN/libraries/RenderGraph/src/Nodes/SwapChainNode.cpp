@@ -1,6 +1,7 @@
 #include "error/VulkanError.h"
 
 #include "Nodes/SwapChainNode.h"
+#include "EnvironmentFlags.h"
 #include "Core/NodeRegistration.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"  // Phase 0.4: For CURRENT_FRAME_INDEX input
 #include "Core/RenderGraph.h"
@@ -458,7 +459,7 @@ uint32_t SwapChainNode::AcquireNextImage(VkSemaphore presentCompleteSemaphore) {
             &currentImageIndex
         ));
 #if UNDERSET_NATIVE_BENCHMARK
-    if (std::getenv("VIXEN_GPUYIELD_TRACE")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
         const auto completed = std::chrono::steady_clock::now();
         std::fprintf(stderr, "[GPUYIELD_HOST] operation=acquire elapsed_ms=%.6f start_ns=%lld end_ns=%lld\n",
             std::chrono::duration<double, std::milli>(completed - acquireStarted).count(),

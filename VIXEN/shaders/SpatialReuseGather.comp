@@ -28,7 +28,7 @@
 // DirectLighting (RIS + temporal draws) and HERE (spatial draws) — every pass
 // after this one is deterministic (the RNG-confinement seam W1a established).
 //
-// Standalone binding namespace from 0 (the RecipeInstanceBucketing.comp
+// Standalone binding namespace from 0 (the culling consumer's
 // precedent) — this pass needs NO scene traversal, NO images: six SSBOs and a
 // two-field push block. Extents arrive via push (ReservoirConfig carries no
 // width/height, and this pass binds no image to imageSize()-derive from).

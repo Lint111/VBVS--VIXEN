@@ -49,18 +49,7 @@ int main(int argc, char** argv) {
     // Override with the VIXEN_LOG_LEVEL env var: DEBUG | INFO | WARNING | ERROR | CRITICAL.
     // (Per-frame descriptor tracking is a separate, compile-time opt-in:
     //  -DVIXEN_DEBUG_DESCRIPTOR_TRACKING=1.)
-    {
-        Vixen::Log::LogLevel level = Vixen::Log::LogLevel::LOG_INFO;
-        if (const char* env = std::getenv("VIXEN_LOG_LEVEL")) {
-            const std::string lv(env);
-            if      (lv == "DEBUG")                 level = Vixen::Log::LogLevel::LOG_DEBUG;
-            else if (lv == "INFO")                  level = Vixen::Log::LogLevel::LOG_INFO;
-            else if (lv == "WARNING" || lv == "WARN") level = Vixen::Log::LogLevel::LOG_WARNING;
-            else if (lv == "ERROR")                 level = Vixen::Log::LogLevel::LOG_ERROR;
-            else if (lv == "CRITICAL")              level = Vixen::Log::LogLevel::LOG_CRITICAL;
-        }
-        Vixen::Log::Logger::SetGlobalMinLevel(level);
-    }
+    VIXEN_LOGGER_APPLY_ENV_LEVEL(Vixen::Log::LogLevel::LOG_INFO);
 
     // R859: --render-settings <file> applies the per-variant settings record before the graph is built.
     {
@@ -72,9 +61,10 @@ int main(int argc, char** argv) {
     }
 
     // Create main logger for application-level diagnostics
-    auto mainLogger = std::make_shared<Vixen::Log::Logger>("main", true);
-    mainLogger->SetTerminalOutput(true);
-    mainLogger->Info("Starting VulkanGraphApplication...");
+    std::shared_ptr<Vixen::Log::Logger> mainLogger;
+    VIXEN_LOGGER_CREATE(mainLogger, "main", true);
+    VIXEN_LOGGER_SET_TERMINAL(mainLogger, true);
+    VIXEN_LOG_INFO(mainLogger, "Starting VulkanGraphApplication...");
 
     // Instantiate the application directly (AR#7: the singleton is gone). unique_ptr so
     // teardown (~VulkanGraphApplication -> DeInitialize) runs deterministically on scope exit.

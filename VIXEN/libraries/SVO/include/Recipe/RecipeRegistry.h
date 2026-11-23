@@ -65,9 +65,9 @@ public:
         // Recipe Load-Tier Contract M1 (gating tier) — same "0 = not opted in" convention
         // as boundRadius/stepRelaxation above. A positive value is a minimum screen-space
         // footprint (same units/formula as TraceWorld.glsl's
-        // `footprint = distance * raySizeCoef + raySizeBias`); RecipeInstanceBucketing.comp
-        // drops an instance of this recipe from bucketing/promotion for a frame where its
-        // computed footprint falls below this threshold. Non-participating recipes (the
+        // `footprint = distance * raySizeCoef + raySizeBias`). The GPU culling consumer
+        // drops an instance of this recipe from promotion for a frame where its computed
+        // footprint falls below this threshold. Non-participating recipes (the
         // default, 0.0) are entirely unaffected — see Recipe-Load-Tier-Contract-Direction-
         // 2026-07.md.
         float     gateFootprintThreshold = 0.f;

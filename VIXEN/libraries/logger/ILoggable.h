@@ -1,6 +1,5 @@
 #pragma once
 
-#include <memory>
 #include <string>
 #include "Logger.h"
 
@@ -38,12 +37,13 @@ namespace Vixen::Log {
  * - LOG_WARNING(msg) - Warning-level logging
  * - LOG_ERROR(msg)   - Error-level logging
  */
-#define LOG_TRACE(msg)   do { if (auto* log = GetLogger()) { log->Trace(msg); } } while(0)
-#define LOG_DEBUG(msg)   do { if (auto* log = GetLogger()) { log->Debug(msg); } } while(0)
-#define LOG_INFO(msg)    do { if (auto* log = GetLogger()) { log->Info(msg); } } while(0)
-#define LOG_WARNING(msg) do { if (auto* log = GetLogger()) { log->Warning(msg); } } while(0)
-#define LOG_ERROR(msg)   do { if (auto* log = GetLogger()) { log->Error(msg); } } while(0)
+#define LOG_TRACE(msg)   do { } while(0)
+#define LOG_DEBUG(msg)   VIXEN_LOG_DEBUG(GetLogger(), msg)
+#define LOG_INFO(msg)    VIXEN_LOG_INFO(GetLogger(), msg)
+#define LOG_WARNING(msg) VIXEN_LOG_WARNING(GetLogger(), msg)
+#define LOG_ERROR(msg)   VIXEN_LOG_ERROR(GetLogger(), msg)
 
+#if VIXEN_LOG_OUTPUT
 class ILoggable {
 public:
     virtual ~ILoggable() = default;
@@ -91,6 +91,20 @@ protected:
 private:
     std::shared_ptr<Logger> logger;  // Shared ownership for lifecycle management
 };
+#else
+class ILoggable {
+public:
+    ~ILoggable() = default;
+    Logger* GetLogger() const { return nullptr; }
+    void RegisterToParentLogger(Logger*) {}
+    void DeregisterFromParentLogger(Logger*) {}
+    void SetLoggerEnabled(bool) {}
+    void SetLoggerTerminalOutput(bool) {}
+
+protected:
+    void InitializeLogger(const std::string&, bool = false) {}
+};
+#endif
 
 } // namespace Vixen::Log
 

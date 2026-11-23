@@ -17,8 +17,8 @@
 // undilated rect fully offscreen, > kCullTileCap covered tiles, camera inside
 // the AABB, any covered miss tile (sentinel loses every compare).
 // B1 writes camera-visibility SKIP bits in the high word region [6..11]. The
-// bucketed-dispatch ownership words [0..5] are preserved independently; shadows
-// read only those low words.
+// pre-existing ownership words [0..5] are preserved independently; shadows read
+// only those low words.
 // Any fix here MUST be applied to the .comp and vice versa.
 
 #include "Nodes/HiZDownsampleMirror.h"  // kDepthMissSentinel, kHiZTileSize, HiZTileCount

@@ -2,6 +2,7 @@
 // C0/C1 photon-cell params ring.  Lifecycle mirrors HitAccumParamsConfigNode.
 
 #include "Nodes/PhotonCellParamsConfigNode.h"
+#include "EnvironmentFlags.h"
 
 #include "Core/NodeLogging.h"
 #include "Core/NodeRegistration.h"
@@ -55,7 +56,7 @@ PhotonCellConfiguration PhotonCellParamsConfigNode::ReadConfiguration() {
     configuration.maxAge = photon.max_age;
     configuration.radianceClamp = photon.radiance_clamp;
     // Diagnostics stay environment controls (R491.3).
-    if (const char* raw = std::getenv("VIXEN_PHOTON_CELLS_DIAG_FRAME")) {
+    if (const char* raw = VIXEN_DIAGNOSTIC_ENV("VIXEN_PHOTON_CELLS_DIAG_FRAME")) {
         char* end = nullptr;
         const unsigned long long value = std::strtoull(raw, &end, 10);
         if (end != raw) configuration.diagnosticFrame = value;

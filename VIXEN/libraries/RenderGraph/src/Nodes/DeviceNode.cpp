@@ -1,4 +1,5 @@
 #include "FrameTrace.h"
+#include "EnvironmentFlags.h"
 #include <cstdio>
 #include <utility>
 #include "Headers.h"
@@ -487,7 +488,7 @@ void DeviceNode::CreateLogicalDevice() {
     // register/spill stats (see ComputePipelineCacher::CreateComputePipeline). Strict no-op when
     // unset or unsupported -- same env-gated-optional-extension shape as the blocks above.
 #if UNDERSET_NATIVE_BENCHMARK
-    if (std::getenv("VIXEN_PIPELINE_STATS")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_PIPELINE_STATS")) {
         if (hasExt(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME)) {
             allExtensions.push_back(VK_KHR_PIPELINE_EXECUTABLE_PROPERTIES_EXTENSION_NAME);
             NODE_LOG_INFO("[DeviceNode] VIXEN_PIPELINE_STATS=1: VK_KHR_pipeline_executable_properties enabled");

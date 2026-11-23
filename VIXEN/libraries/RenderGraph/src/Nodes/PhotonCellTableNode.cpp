@@ -88,7 +88,7 @@ void PhotonCellTableNode::RunDiagnostic(StorageBufferNode& hitRecords,
     }
 
     const GenerationKeyCensus census = CensusGenerationKeys(table.data(), generation, predicted);
-    logger->Info("[PhotonCellDiag]" +
+    VIXEN_LOG_INFO(logger, "[PhotonCellDiag]" +
                  std::string(sampleFrame == 0 ? " frame=shutdown" :
                              " frame=" + std::to_string(sampleFrame)) +
                  " generation=" + std::to_string(generation) +

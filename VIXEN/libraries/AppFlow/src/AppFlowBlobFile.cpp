@@ -11,9 +11,13 @@
 namespace Vixen::AppFlow {
 namespace {
 
-Logger& BlobLogger() {
+Logger* BlobLogger() {
+#if VIXEN_LOG_OUTPUT
     static Logger logger("AppFlowBlobFile", true);
-    return logger;
+    return &logger;
+#else
+    return nullptr;
+#endif
 }
 
 std::optional<uint32_t> Number(std::string_view token, int base = 10) {
@@ -26,25 +30,29 @@ std::optional<uint32_t> Number(std::string_view token, int base = 10) {
     return value;
 }
 
-bool Error(const std::string& message) {
-    BlobLogger().Error("appflow: " + message);
+#if VIXEN_LOG_OUTPUT
+bool ReportBlobError(const std::string& message) {
+    VIXEN_LOG_ERROR(BlobLogger(), "appflow: " + message);
     return false;
 }
+#else
+#define ReportBlobError(...) false
+#endif
 
 bool ReadU32(std::istringstream& line, uint32_t& out, const char* what) {
     std::string token;
-    if (!(line >> token)) return Error(std::string("missing ") + what);
+    if (!(line >> token)) return ReportBlobError(std::string("missing ") + what);
     auto parsed = Number(token);
-    if (!parsed) return Error(std::string("bad ") + what + " '" + token + "'");
+    if (!parsed) return ReportBlobError(std::string("bad ") + what + " '" + token + "'");
     out = *parsed;
     return true;
 }
 
 bool ReadHex32(std::istringstream& line, uint32_t& out) {
     std::string token;
-    if (!(line >> token) || !token.starts_with("0x")) return Error("bad shape hash");
+    if (!(line >> token) || !token.starts_with("0x")) return ReportBlobError("bad shape hash");
     auto parsed = Number(token, 16);
-    if (!parsed) return Error("bad shape hash '" + token + "'");
+    if (!parsed) return ReportBlobError("bad shape hash '" + token + "'");
     out = *parsed;
     return true;
 }
@@ -56,13 +64,13 @@ bool Footprint(std::string_view token, uint32_t& out) {
         const auto type = token.substr(prefix.size(), token.size() - prefix.size() - 1);
         if (type == "LayerState") { out = sizeof(Generated::LayerState); return true; }
     }
-    return Error("bad action footprint '" + std::string(token) + "'");
+    return ReportBlobError("bad action footprint '" + std::string(token) + "'");
 }
 
 template <typename T>
 bool Narrow(uint32_t value, T& out, const char* what) {
     if (value > static_cast<uint32_t>(std::numeric_limits<std::underlying_type_t<T>>::max()))
-        return Error(std::string(what) + " is out of range");
+        return ReportBlobError(std::string(what) + " is out of range");
     out = static_cast<T>(value);
     return true;
 }
@@ -133,7 +141,7 @@ std::optional<AppFlowBlobFile> AppFlowBlobFile::Parse(std::string_view text) {
             line >> directive;
             if (directive == "model") {
                 std::string model;
-                if (!(line >> model) || model != "appflow") { Error("bad model"); return std::nullopt; }
+                if (!(line >> model) || model != "appflow") { ReportBlobError("bad model"); return std::nullopt; }
                 haveModel = true;
             } else if (directive == "shape") {
                 if (!ReadHex32(line, file.shapeHash_)) return std::nullopt;
@@ -217,13 +225,13 @@ std::optional<AppFlowBlobFile> AppFlowBlobFile::Parse(std::string_view text) {
                 if (!Narrow(action, actionId, "data action")) return std::nullopt;
                 file.dataTargets_.push_back({actionId, static_cast<ViewNounId>(ordinal)});
             } else {
-                Error("unknown directive '" + directive + "'");
+                ReportBlobError("unknown directive '" + directive + "'");
                 return std::nullopt;
             }
         }
 
         if (!haveModel || !haveShape || actionRows.empty() || file.states_.empty() || !haveInitial) {
-            Error("missing model/shape/state markers or empty action table");
+            ReportBlobError("missing model/shape/state markers or empty action table");
             return std::nullopt;
         }
         for (const auto& row : actionRows) {
@@ -243,15 +251,15 @@ std::optional<AppFlowBlobFile> AppFlowBlobFile::Parse(std::string_view text) {
             file.returnEdges_, file.dataTargets_, file.states_, file.initialState_,
             file.terminalStates_);
         if (file.shapeHash_ != Generated::kAppFlowShapeHash) {
-            Error("shape hash mismatch: this facade change alters the interface/graph → rebuild required");
+            ReportBlobError("shape hash mismatch: this facade change alters the interface/graph → rebuild required");
             return std::nullopt;
         }
         return file;
     } catch (const std::exception& e) {
-        Error(std::string("exception while parsing: ") + e.what());
+        ReportBlobError(std::string("exception while parsing: ") + e.what());
         return std::nullopt;
     } catch (...) {
-        Error("unknown exception while parsing");
+        ReportBlobError("unknown exception while parsing");
         return std::nullopt;
     }
 }
@@ -259,15 +267,15 @@ std::optional<AppFlowBlobFile> AppFlowBlobFile::Parse(std::string_view text) {
 std::optional<AppFlowBlobFile> AppFlowBlobFile::Load(const std::string& path) {
     try {
         std::ifstream input(path, std::ios::binary);
-        if (!input) { Error("cannot open '" + path + "'"); return std::nullopt; }
+        if (!input) { ReportBlobError("cannot open '" + path + "'"); return std::nullopt; }
         std::ostringstream contents;
         contents << input.rdbuf();
         return Parse(contents.str());
     } catch (const std::exception& e) {
-        Error(std::string("exception while loading: ") + e.what());
+        ReportBlobError(std::string("exception while loading: ") + e.what());
         return std::nullopt;
     } catch (...) {
-        Error("unknown exception while loading");
+        ReportBlobError("unknown exception while loading");
         return std::nullopt;
     }
 }

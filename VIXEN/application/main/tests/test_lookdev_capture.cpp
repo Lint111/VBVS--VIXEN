@@ -1,6 +1,7 @@
 #include "VulkanGraphApplication.h"
 #include "Settings/RenderSettings.h"
 #include <iostream>
+#include "EnvironmentFlags.h"
 #include "FrameTrace.h"
 #include "graph/LookdevSceneDefinition.h"
 #include "Nodes/CameraNode.h"
@@ -16,6 +17,7 @@
 #include "Nodes/SceneRadianceNode.h"
 #include "Nodes/PickIdTargetNode.h"
 #include "Nodes/VoxelSelectionProviderNode.h"
+#include "Nodes/UIRenderNode.h"
 #include "Data/Nodes/SceneRadianceNodeConfig.h"
 #include <glm/gtc/packing.hpp>
 #include "Debug/RenderTargetReadback.h"
@@ -1908,6 +1910,11 @@ public:
         }
 
         VulkanGraphApplication::BuildRenderGraph();
+        // R889 removes diagnostic getenv reads from Release product objects. Preserve the test's
+        // HUD-free capture contract through an explicit test-only node seam instead.
+        if (std::getenv("VIXEN_HUD_SUPPRESS") != nullptr) {
+            if (auto* ui = GetUiRenderNode()) ui->SetHudSuppressedForCapture(true);
+        }
         auto* graph = GetRenderGraph();
         camera_ = graph ? dynamic_cast<Vixen::RenderGraph::CameraNode*>(
             graph->GetInstanceByName("raymarch_camera")) : nullptr;
@@ -3904,7 +3911,7 @@ TEST(LookdevCapture, RendersGlyphSdfLocalizedSign) {
             outputDir / scenarios.front().filename, std::getenv("VIXEN_GLYPHSDF_RTL_PROOF") != nullptr, error))
             << error;
     }
-    if (std::getenv("VIXEN_GPU_SUBMIT_GUARD")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPU_SUBMIT_GUARD")) {
         // Row 106: this scene lost the device (Windows TDR) when its per-pixel glyph walk ran every
         // segment of every merged row. Every measured submission must stay under the guard, a quarter
         // of the native watchdog, so a return of unbounded per-invocation work fails here first.

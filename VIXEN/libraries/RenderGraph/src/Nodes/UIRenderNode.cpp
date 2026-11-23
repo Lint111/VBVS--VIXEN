@@ -1,4 +1,5 @@
 #include "Nodes/Common/PresentationSynchronization.h"
+#include "EnvironmentFlags.h"
 #include "Nodes/UIRenderNode.h"
 #include "Text/RmlFontEngine.h"
 #include "Text/RmlTextElement.h"
@@ -85,7 +86,7 @@ UIRenderNode::~UIRenderNode() = default;
 void UIRenderNode::TypedSetupImpl(TypedSetupContext& /*ctx*/) {}
 
 void UIRenderNode::ConfigureHudHotReload() {
-    const char* hotReloadEnv = std::getenv("VIXEN_HOTRELOAD_HUD");
+    const char* hotReloadEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_HOTRELOAD_HUD");
     hudHotReloadEnabled_ = hotReloadEnv && *hotReloadEnv && std::string(hotReloadEnv) != "0";
     if (!hudHotReloadEnabled_) return;
     if (nodeLogger) {
@@ -477,7 +478,8 @@ void UIRenderNode::RecordFrame(VkCommandBuffer cmd, VkFramebuffer framebuffer, u
     // skipped -- the render pass still LOADs/STOREs the framebuffer (PARAM_COLOR_LOAD_OP=Load,
     // BuildRenderGraph.cpp) so the voxel scene already drawn into it by the prior pass is
     // untouched. Off-path (env unset) byte-identical: same Update()/Render() calls as before.
-    const bool hudSuppressed = std::getenv("VIXEN_HUD_SUPPRESS") != nullptr;
+    const bool hudSuppressed = hudSuppressedForCapture_ ||
+                               VIXEN_DIAGNOSTIC_ENV("VIXEN_HUD_SUPPRESS") != nullptr;
     if (context_ && !hudSuppressed) {
         ApplyPlacements();
         context_->SetDimensions(Rml::Vector2i(static_cast<int>(extent_.width), static_cast<int>(extent_.height)));

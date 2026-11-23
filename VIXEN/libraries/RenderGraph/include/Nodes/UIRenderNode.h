@@ -123,6 +123,11 @@ public:
     /// composite pass, or the live-reload state. Returns nullptr if the context failed to create.
     [[nodiscard]] Rml::Context* GetUiContext() const { return context_; }
 
+    /// Test/capture seam: suppress the composite HUD without consulting a runtime diagnostic environment
+    /// variable. Release product code keeps the diagnostic getenv path compiled out; capture tests set this
+    /// explicitly after constructing their graph when their CTest environment requests HUD suppression.
+    void SetHudSuppressedForCapture(bool suppressed) { hudSuppressedForCapture_ = suppressed; }
+
     /// Keyboard / pointer ownership, as of the last Execute. The host consults these before it turns raw
     /// input into actions: a focused text control owns the keyboard (no chords, no camera keys), and a
     /// pointer over (or dragging from) a UI element is not also a camera drag.
@@ -171,6 +176,7 @@ private:
     // node waits on the per-IMAGE compute→UI handoff and signals its own per-image semaphore (so the
     // present-wait semaphore is distinct from the handoff — a binary semaphore is one-signal/one-wait).
     bool composite_ = false;
+    bool hudSuppressedForCapture_ = false;
     std::vector<VkSemaphore> uiCompleteSemaphores_;  // one per swapchain image (owned; composite only)
 
     Vixen::Ui::VixenRmlSystemInterface systemInterface_;

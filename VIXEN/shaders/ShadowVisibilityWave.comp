@@ -23,7 +23,7 @@
 // FrameHitPayload._pad0 ledger (the shared-slot contract — FrameHitPayload.glsl is the
 // master copy of this ledger):
 //   [0] = WorldHit.instIdx (written by the march, M3 round 3 — NEVER touched
-//         here; the Cornell diagnostics read it back, and W2's recipe-bucketed
+//         here; the Cornell diagnostics read it back, and W2's per-recipe
 //         shade resolves pixel→instance→recipe through it).
 //   [1] = WorldHit.emission (written by the march — NEVER touched here).
 //   [2] = shared word; this wave read-modify-writes ONLY the fields it owns.

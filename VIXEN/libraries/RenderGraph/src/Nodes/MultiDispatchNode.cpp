@@ -2,6 +2,7 @@
 
 #include "Nodes/Common/GpuDeviceClass.h"
 #include "Nodes/MultiDispatchNode.h"
+#include "EnvironmentFlags.h"
 #include "Core/NodeRegistration.h"
 #include "Data/Nodes/MultiDispatchNodeConfig.h"
 #include "Core/RenderGraph.h"  // Sprint 6.3: For TaskProfileRegistry access
@@ -486,7 +487,7 @@ void MultiDispatchNode::CollectChunkTiming(uint32_t slot) {
 #if UNDERSET_NATIVE_BENCHMARK
         total += ms;
         peak = std::max(peak, ms);
-        if (std::getenv("VIXEN_GPUYIELD_TRACE")) {
+        if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
             NODE_LOG_INFO("[GPUYIELD_CHUNK] node=" + GetInstanceName() +
                 " chunk=" + std::to_string(i) +
                 " start_ticks=" + std::to_string(query->GetRawTimestampTicks(0, i * 4)) +

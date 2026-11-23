@@ -11,7 +11,7 @@
  *   inst0: box at z in [5, 5.5], nearest 5.0  -> occluded (bit 0)
  *   inst1: same box at z in [2, 2.5], nearest 2.0 -> in FRONT of the wall (clear)
  *   inst2: inst0 shifted +x one tile           -> occluded (bit 2)
- * skipMask word 0 pre-seeded with bit 5 (the bucketed-dispatch CPU writer's
+ * skipMask word 0 pre-seeded with bit 5 (the pre-existing ownership writer's
  * bit). B1 writes its camera-visibility result to the separate high region;
  * the low ownership bit must survive untouched.
  *
@@ -267,7 +267,7 @@ TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
     config.worldToLocal = glm::mat4(1.0f);
 
     uint32_t seededMask[kWords] = {};
-    seededMask[0] = 1u << 5;  // the bucketed-dispatch CPU writer's bit — must survive
+    seededMask[0] = 1u << 5;  // the pre-existing ownership writer's bit — must survive
 
     CullPush push{};
     push.prevViewProj = prevViewProj;

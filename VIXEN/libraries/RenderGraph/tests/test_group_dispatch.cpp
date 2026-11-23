@@ -119,6 +119,36 @@ TEST(DispatchPass, IsValidAllowsNullOptionalFields) {
     EXPECT_TRUE(pass.IsValid());
 }
 
+TEST(DispatchPassIndirect, FixedWorkgroupPathUnaffectedWhenIndirectBufferUnset) {
+    DispatchPass pass{};
+    pass.pipeline = reinterpret_cast<VkPipeline>(0x1);
+    pass.layout = reinterpret_cast<VkPipelineLayout>(0x1);
+    pass.workGroupCount = {4, 4, 1};
+
+    EXPECT_TRUE(pass.IsValid());
+    EXPECT_FALSE(pass.indirectBuffer.has_value());
+    EXPECT_EQ(pass.TotalWorkGroups(), 16u);
+}
+
+TEST(DispatchPassIndirect, IndirectBufferPathValidatesOnBufferPresenceNotWorkgroupCount) {
+    DispatchPass pass{};
+    pass.pipeline = reinterpret_cast<VkPipeline>(0x1);
+    pass.layout = reinterpret_cast<VkPipelineLayout>(0x1);
+    pass.workGroupCount = {0, 0, 0};
+    pass.indirectBuffer = reinterpret_cast<VkBuffer>(0x2);
+
+    EXPECT_TRUE(pass.IsValid());
+}
+
+TEST(DispatchPassIndirect, InvalidWhenIndirectBufferIsExplicitNullHandle) {
+    DispatchPass pass{};
+    pass.pipeline = reinterpret_cast<VkPipeline>(0x1);
+    pass.layout = reinterpret_cast<VkPipelineLayout>(0x1);
+    pass.indirectBuffer = VK_NULL_HANDLE;
+
+    EXPECT_FALSE(pass.IsValid());
+}
+
 TEST(DispatchPass, TotalWorkGroupsCalculation) {
     DispatchPass pass{};
     pass.pipeline = reinterpret_cast<VkPipeline>(0x1234);

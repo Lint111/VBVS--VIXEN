@@ -56,7 +56,7 @@ public:
                          size_t rollingWindowSize = 60);
     /// Releases the query slot back to the shared manager so a recreated logger (shader
     /// recompile) reuses it instead of leaking toward the manager's slot cap.
-    ~GPUPerformanceLogger() override;
+    ~GPUPerformanceLogger();
 
     GPUPerformanceLogger(const GPUPerformanceLogger&) = delete;
     GPUPerformanceLogger& operator=(const GPUPerformanceLogger&) = delete;

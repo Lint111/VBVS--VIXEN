@@ -1,4 +1,5 @@
 #include "Core/ImageUsage.h"
+#include "EnvironmentFlags.h"
 #include "Core/VariadicTypedNode.h"
 #include "Core/RenderGraph.h"
 #include "KernelDispatch/FramePipeline.h"
@@ -36,12 +37,13 @@
 #include <windows.h>
 #endif
 
-// Logging macros for RenderGraph (uses mainLogger instead of nodeLogger)
-#define GRAPH_LOG_DEBUG(msg) do { if (mainLogger) mainLogger->Debug(msg); } while(0)
-#define GRAPH_LOG_INFO(msg) do { if (mainLogger) mainLogger->Info(msg); } while(0)
-#define GRAPH_LOG_WARNING(msg) do { if (mainLogger) mainLogger->Warning(msg); } while(0)
-#define GRAPH_LOG_ERROR(msg) do { if (mainLogger) mainLogger->Error(msg); } while(0)
-#define GRAPH_LOG_CRITICAL(msg) do { if (mainLogger) mainLogger->Error(msg); std::cerr << msg << std::endl; } while(0)
+// Logging macros for RenderGraph (uses mainLogger instead of nodeLogger). All message evaluation
+// is owned by the logger library's single compile-time seam.
+#define GRAPH_LOG_DEBUG(msg) VIXEN_LOG_DEBUG(mainLogger, msg)
+#define GRAPH_LOG_INFO(msg) VIXEN_LOG_INFO(mainLogger, msg)
+#define GRAPH_LOG_WARNING(msg) VIXEN_LOG_WARNING(mainLogger, msg)
+#define GRAPH_LOG_ERROR(msg) VIXEN_LOG_ERROR(mainLogger, msg)
+#define GRAPH_LOG_CRITICAL(msg) VIXEN_LOG_CRITICAL(mainLogger, msg)
 
 namespace Vixen::RenderGraph {
 
@@ -1449,7 +1451,7 @@ VkResult RenderGraph::IssueRecord(SubmitRecord& rec) {
                 result = VK_ERROR_INITIALIZATION_FAILED;
             }
 #if UNDERSET_NATIVE_BENCHMARK
-            if (std::getenv("VIXEN_GPUYIELD_TRACE")) {
+            if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
                 const auto completed = std::chrono::steady_clock::now();
                 std::fprintf(stderr, "[GPUYIELD_HOST] operation=present-owner start_ns=%lld end_ns=%lld result=%d\n",
                     static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(started.time_since_epoch()).count()),
@@ -1686,7 +1688,7 @@ VkResult RenderGraph::RenderFrame() {
     // one-shot FenceWait fault, so the synthetic loss is DETECTED by FrameSyncNode's real fence-wait
     // path (NotifyDeviceLost fires from the node, not from here). Compiled out of real builds.
     if (simulateDeviceLossFrame_ == -2) {
-        const char* env = std::getenv("VIXEN_SIMULATE_DEVICE_LOSS");
+        const char* env = VIXEN_DIAGNOSTIC_ENV("VIXEN_SIMULATE_DEVICE_LOSS");
         simulateDeviceLossFrame_ = -1;
         if (env) { int parsed = std::atoi(env); simulateDeviceLossFrame_ = (parsed > 0) ? parsed : 120; }
     }
@@ -1964,7 +1966,7 @@ VkResult RenderGraph::RenderFrame() {
         const auto frameBudget = std::chrono::nanoseconds(
             capacityTracker_.GetConfig().gpuTimeBudgetNs);
 #if UNDERSET_NATIVE_BENCHMARK
-        const bool traceYield = std::getenv("VIXEN_GPUYIELD_TRACE") != nullptr;
+        const bool traceYield = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE") != nullptr;
         const auto paceStart = std::chrono::steady_clock::now();
 #endif
         {
