@@ -38,6 +38,9 @@ set(_gtest_filter "--gtest_filter=LookdevCapture.RendersFourStatesAtFourAnglesDe
 # wrapper forwards them to the capture executable as --render-scale= / --upscaler= (T-6170).  Unset keeps
 # the executable's own defaults, so existing registrations are unchanged.
 set(_capture_args "${_gtest_filter}")
+if(DEFINED LOOKDEV_CAPTURE_SETTINGS AND NOT "${LOOKDEV_CAPTURE_SETTINGS}" STREQUAL "")
+    list(APPEND _capture_args "--render-settings=${LOOKDEV_CAPTURE_SETTINGS}")
+endif()
 if(DEFINED LOOKDEV_CAPTURE_RENDER_SCALE AND NOT "${LOOKDEV_CAPTURE_RENDER_SCALE}" STREQUAL "")
     if(NOT "${LOOKDEV_CAPTURE_RENDER_SCALE}" MATCHES "^[0-9]+(\\.[0-9]+)?$")
         message(FATAL_ERROR "LOOKDEV_CAPTURE_RENDER_SCALE='${LOOKDEV_CAPTURE_RENDER_SCALE}' is not a number such as 0.5 or 1.0; fix the -DLOOKDEV_CAPTURE_RENDER_SCALE argument of the CTest registration in VIXEN/application/main/tests/test_lookdev_capture.cmake")

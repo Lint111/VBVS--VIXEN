@@ -1,4 +1,5 @@
 #include "VulkanGraphApplication.h"
+#include "Settings/RenderSettings.h"
 #include "Logger.h"
 #include "FrameTrace.h"
 #include <map>
@@ -271,6 +272,20 @@ std::vector<long> ParseHudCaptureFrames(const std::string& spec, Vixen::Log::Log
 }  // namespace
 
 void VulkanGraphApplication::PreTick() {
+    // R859: a settings record applied since the graph was built takes effect here, at the frame
+    // boundary, by rebuilding the graph (every settings change rebuilds first; live paths come later).
+    if (isPrepared && Vixen::RenderGraph::RenderSettingsRevision() != builtRenderSettingsRevision_) {
+        if (mainLogger) {
+            const std::string profile(Vixen::RenderGraph::RenderSettingsQualityProfile());
+            mainLogger->Info("[VulkanGraphApplication::PreTick] render settings changed (profile " +
+                (profile.empty() ? std::string("<defaults>") : profile) + ", hash " +
+                Vixen::RenderGraph::RenderSettingsHash(Vixen::RenderGraph::ActiveRenderSettings()) +
+                "); rebuilding the render graph");
+        }
+        ResetEngineContextForRetry();
+        PrepareWithUpscalerFallback();
+        if (!isPrepared) return;
+    }
     // Own try/catch (mirrors Update()'s) so a malformed script/env value never throws across the tick.
     try {
         if (!hudScriptParsed_) {

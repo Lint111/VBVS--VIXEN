@@ -1,6 +1,7 @@
 // Recipe/SVO scene construction extracted from BuildRenderGraph.cpp. The
 // driver keeps this call at the original phase boundary and registration order.
 #include "VulkanGraphApplication.h"
+#include "Settings/RenderSettings.h"
 #include "graph/CornellBoxSceneDefinition.h"
 #include "MipBake.h"
 #include "SdfBake.h"
@@ -3291,23 +3292,19 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             }
             // Force-enable the DDGI probe grid for this demo -- ProbeGridConfigNode.cpp's own
             // MakeDefaultProbeGridConfig defaults probeGridEnabled=0 and only reads
-            // VIXEN_PROBE_GRID_CONFIG_ENABLED independently later in the SAME process (its own
+            // probe_gi_settings.enabled independently later in the SAME process (its own
             // SetupImpl, not called from here) -- setting it here means this demo's whole point
             // (visually inspect DDGI GI quality) works from ONE env var, without the operator
-            // needing to separately remember VIXEN_PROBE_GRID_CONFIG_ENABLED=1 (an easy miss that
+            // needing to separately remember probe_gi_settings.enabled=1 (an easy miss that
             // would silently render the box with probeGridEnabled=0 -- no bounce lighting at all,
             // a false-negative-looking "it doesn't work" report). Mirrors
             // VIXEN_DDGI_LEAK_GATE_DEMO's own reliance on that lever (that gate's own comment,
             // this file ~line 3016, documents the SAME dependency but relies on the operator
             // setting it manually since that gate is a numeric/CPU-readback proof, not a live
             // visual demo). _putenv_s (not setenv) for MSVC CRT portability.
-#if defined(_WIN32)
-            _putenv_s("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1");
-#else
-            setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
-#endif
+            Vixen::RenderGraph::OverrideActiveRenderSettings().probe_gi_settings.enabled = 1u;
             mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_BAKED_DEMO: force-enabled "
-                              "VIXEN_PROBE_GRID_CONFIG_ENABLED=1 (probe grid must be on for this "
+                              "probe_gi_settings.enabled=1 (probe grid must be on for this "
                               "demo's own point -- visible bounce lighting -- to be visible at all)");
         } else if (Vixen::Core::Env::Enabled("VIXEN_DDGI_CORNELL_VIRTUAL_DEMO")) {
             // Sampled Lighting — Cornell Box GI Reference Scene, M2 (virtual/zero-bake variant).
@@ -3500,13 +3497,9 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             }
 
             // Force-enable the DDGI probe grid -- same reasoning as M1's baked variant above.
-#if defined(_WIN32)
-            _putenv_s("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1");
-#else
-            setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
-#endif
+            Vixen::RenderGraph::OverrideActiveRenderSettings().probe_gi_settings.enabled = 1u;
             mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_VIRTUAL_DEMO: force-enabled "
-                              "VIXEN_PROBE_GRID_CONFIG_ENABLED=1 (probe grid must be on for this "
+                              "probe_gi_settings.enabled=1 (probe grid must be on for this "
                               "demo's own point -- visible bounce lighting -- to be visible at all)");
         } else if (Vixen::Core::Env::Enabled("VIXEN_DDGI_CORNELL_HYBRID_DEMO")) {
             // Sampled Lighting — Cornell Box GI Reference Scene, M6b Task 6b.1 (hybrid
@@ -3726,13 +3719,9 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 }
             }
 
-#if defined(_WIN32)
-            _putenv_s("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1");
-#else
-            setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
-#endif
+            Vixen::RenderGraph::OverrideActiveRenderSettings().probe_gi_settings.enabled = 1u;
             mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_HYBRID_DEMO: force-enabled "
-                              "VIXEN_PROBE_GRID_CONFIG_ENABLED=1");
+                               "probe_gi_settings.enabled=1");
         } else if (Vixen::Core::Env::Enabled("VIXEN_DDGI_CORNELL_MIXED_DEMO")) {
             // Sampled Lighting — Cornell Box GI Reference Scene, M6b Task 6b.2 (mixed-provider
             // split). Plan: Baked-Perf-Fix-Pipeline-Plan-2026-07.md Milestone M6b.
@@ -3914,13 +3903,9 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 }
             }
 
-#if defined(_WIN32)
-            _putenv_s("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1");
-#else
-            setenv("VIXEN_PROBE_GRID_CONFIG_ENABLED", "1", 1);
-#endif
+            Vixen::RenderGraph::OverrideActiveRenderSettings().probe_gi_settings.enabled = 1u;
             mainLogger->Info("[BuildRenderGraph] VIXEN_DDGI_CORNELL_MIXED_DEMO: force-enabled "
-                              "VIXEN_PROBE_GRID_CONFIG_ENABLED=1");
+                               "probe_gi_settings.enabled=1");
         } else if (Vixen::Core::Env::Enabled("VIXEN_DDGI_LEAK_GATE_DEMO") || Vixen::Core::Env::Enabled("VIXEN_DDGI_EDIT_LOOP_DEMO")) {
             // Sampled Lighting Inc4 M6 reuses this EXACT scene (geometry, probe placement,
             // near/far indices) for the edit-loop responsiveness gate when
@@ -4123,7 +4108,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
 
                 // ProbeGridConfig: ProbeGridConfigNode has no live setter this milestone
                 // (MakeDefaultProbeGridConfig is a file-local default, flipped on via
-                // VIXEN_PROBE_GRID_CONFIG_ENABLED=1 -- see that file) -- the gate reuses that
+                // probe_gi_settings.enabled=1 -- see that file) -- the gate reuses that
                 // SAME default grid (origin (0,0,0), spacing 4, count 8x8x8, world coverage
                 // [0,32) on every axis -- MUST match this block's own geometry, hence the
                 // kRenderScale=1.0/sourceWorldPos=(2,8,8) rescale above) and picks near/far
