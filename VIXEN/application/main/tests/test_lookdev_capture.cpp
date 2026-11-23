@@ -775,6 +775,11 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
                 "; fix: repair the VDC1 layers or export a valid VRC1 blob";
             return false;
         }
+        std::array<float, 3> previewCenter{};
+        float previewRadius = 0.0f;
+        document.DeriveBoundsOf(entry, previewCenter, previewRadius);
+        entry.boundCenter = glm::vec3(previewCenter[0], previewCenter[1], previewCenter[2]);
+        entry.boundRadius = previewRadius;
         params = document.EffectiveParameterValues();
     } else {
         error = "R796 recipe preview failed: unsupported recipe file '" + sourcePath +
@@ -899,14 +904,22 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
 
     // Recipe space is the document's own bake domain, not the origin: a pack document is authored
     // about the grid centre, so a fixed origin-centred fallback sphere would cull the whole body.
-    const std::span<const float> boundParams(scene.params.data(), scene.params.size());
-    auto bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
-        scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()), boundParams);
-    scene.boundsDerived = bounds.ok;
-    if (!bounds.ok)
-        bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
-            scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()),
-            boundParams, scene.entry.bakeResolution);
+    Vixen::SVO::Recipe::RecipeBoundsResult bounds{};
+    if (editorDocumentPlacement) {
+        bounds.center = scene.entry.boundCenter;
+        bounds.radius = scene.entry.boundRadius;
+        bounds.ok = std::isfinite(bounds.radius) && bounds.radius > 0.0f;
+        scene.boundsDerived = bounds.ok;
+    } else {
+        const std::span<const float> boundParams(scene.params.data(), scene.params.size());
+        bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
+            scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()), boundParams);
+        scene.boundsDerived = bounds.ok;
+        if (!bounds.ok)
+            bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
+                scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()),
+                boundParams, scene.entry.bakeResolution);
+    }
     if (!bounds.ok) {
         error = RecipePreviewFailure(sourcePath, "a program whose bounds cannot be derived (no surface in the bake domain, or InvokeRecipe)",
                                      "author geometry inside the document's bake grid; bounds for callee programs need an authored bound");
