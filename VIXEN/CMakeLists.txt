@@ -7,6 +7,9 @@ cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)  # 3.15: add_custom_target
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
+# The policy state of this build tree, as a file: <build>/cmake-policies.txt.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/VixenPolicyReport.cmake" NO_POLICY_SCOPE)
+
 # Root of the VIXEN engine tree. Use this (NOT CMAKE_SOURCE_DIR) for engine-relative source paths so
 # VIXEN works both standalone AND when add_subdirectory'd into a super-build (e.g. the UNDERTOW
 # vixen/ build that also builds the render host). Standalone, this equals CMAKE_SOURCE_DIR.
