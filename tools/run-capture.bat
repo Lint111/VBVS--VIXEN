@@ -6,6 +6,8 @@ REM usage: run-capture.bat --evidence-root ROOT NAME STATE ANGLE [KEY:VALUE ...]
 REM   --evidence-root ROOT   directory that receives NAME\ (required; VIXEN_CAPTURE_EVIDENCE_ROOT is
 REM                          the fallback). ROOT\NAME must not exist: an earlier capture's evidence is
 REM                          never deleted, a reused NAME fails with exit 2.
+REM   PHOTON_CONFIG:<name> selects the named matrix row (base or hit-accum;
+REM       the resolve and photon-cell rows are out until A7, R897.7). Unset defaults to base.
 set "CAPTURE_ROOT="
 if /i "%~1"=="--evidence-root" (
     set "CAPTURE_ROOT=%~2"
@@ -24,6 +26,7 @@ if exist "%OUT%" (
 )
 mkdir "%OUT%"
 set "EXE=%ROOT%\build\ninja-release\application\main\vixen_lookdev_capture.exe"
+set "PHOTON_BENCH_CONFIG=base"
 set VIXEN_HIDDEN_WINDOW=1
 set VIXEN_HDR_EXPOSURE=1
 set VIXEN_HUD_SUPPRESS=1
@@ -40,10 +43,26 @@ shift
 if "%~1"=="-" shift
 :args
 if "%~1"=="" goto run
-for /f "tokens=1,* delims=:" %%A in ("%~1") do set "%%A=%%B"
+for /f "tokens=1,* delims=:" %%A in ("%~1") do if /i "%%A"=="PHOTON_CONFIG" (set "PHOTON_BENCH_CONFIG=%%B") else (set "%%A=%%B")
 shift
 goto args
 :run
+call "%ROOT%\tools\configure-photon-bench.bat" "%PHOTON_BENCH_CONFIG%"
+if errorlevel 1 exit /b 2
+(
+    echo config=%VIXEN_BENCH_CONFIG%
+    echo VIXEN_HIT_ACCUM=%VIXEN_HIT_ACCUM%
+    echo VIXEN_HIT_ACCUM_RESOLVE=%VIXEN_HIT_ACCUM_RESOLVE%
+    echo VIXEN_HIT_ACCUM_LEAN=%VIXEN_HIT_ACCUM_LEAN%
+    echo VIXEN_HIT_ACCUM_PREMERGE=%VIXEN_HIT_ACCUM_PREMERGE%
+    echo VIXEN_HIT_ACCUM_TEMPORAL=%VIXEN_HIT_ACCUM_TEMPORAL%
+    echo VIXEN_HIT_ACCUM_DETAIL=%VIXEN_HIT_ACCUM_DETAIL%
+    echo VIXEN_PHOTON_CELLS=%VIXEN_PHOTON_CELLS%
+    echo VIXEN_PHOTON_CELL_SIZE=%VIXEN_PHOTON_CELL_SIZE%
+    echo VIXEN_PHOTON_CELL_ALPHA=%VIXEN_PHOTON_CELL_ALPHA%
+    echo VIXEN_PHOTON_CELL_MAX_AGE=%VIXEN_PHOTON_CELL_MAX_AGE%
+    echo VIXEN_PHOTON_RADIANCE_CLAMP=%VIXEN_PHOTON_RADIANCE_CLAMP%
+) > "%OUT%\photon-config.txt"
 "%EXE%" --gtest_filter=LookdevCapture.RendersFourStatesAtFourAnglesDeterministically > "%OUT%\run.log" 2>&1
 echo exit %errorlevel%
 exit /b %errorlevel%

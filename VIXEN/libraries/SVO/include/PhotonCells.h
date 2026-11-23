@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <unordered_set>
 
 namespace Vixen::SVO::PhotonCells {
 
@@ -162,6 +163,76 @@ inline uint32_t HashSlot(uint32_t keyLo, uint32_t keyHiBase) {
 
 inline uint32_t ProbeStride(uint32_t keyLo) {
     return (keyLo >> 16u) | 1u;
+}
+
+// Read-side twin of PhotonCellClaim: walks the same probe chain and returns
+// the slot holding `key` (any published generation), or kCapacity when the
+// key is absent.  An empty keyLo ends the chain exactly as it ends a claim.
+// This is the lookup a cache consumer performs; the headless debug view uses
+// it on a readback today.
+inline uint32_t FindSlot(const PhotonCellEntry* table, const CellKey& key) {
+    const uint32_t keyLo = PackCellKeyLo(key.cell);
+    const uint32_t keyHiBase = PackCellKeyHiBase(kAnchorId, key.level);
+    if (keyLo == 0u) return kCapacity;
+    uint32_t slot = HashSlot(keyLo, keyHiBase);
+    const uint32_t stride = ProbeStride(keyLo);
+    for (uint32_t probe = 0; probe < kProbeLimit; ++probe) {
+        const PhotonCellEntry& entry = table[slot];
+        if (entry.keyLo == 0u) return kCapacity;
+        const uint32_t storedGeneration = entry.keyHi & kGenerationMask;
+        if (entry.keyLo == keyLo && (entry.keyHi & ~kGenerationMask) == keyHiBase &&
+            storedGeneration != kTransientGeneration) {
+            return slot;
+        }
+        slot = (slot + stride) & (kCapacity - 1u);
+    }
+    return kCapacity;
+}
+
+// Diagnostic identity of a cell: keyHiBase (anchor + level) over keyLo.
+inline uint64_t DiagnosticKey(uint32_t keyLo, uint32_t keyHiBase) {
+    return (static_cast<uint64_t>(keyHiBase) << 32u) | keyLo;
+}
+
+// True when a slot's published generation is `generation` or a later one (a
+// cache hit in a later frame raises keyHi with atomicMax).
+inline bool PublishedAtOrAfter(uint32_t stored, uint32_t generation) {
+    if (stored == 0u || stored == kTransientGeneration) return false;
+    return ((stored - generation) & kGenerationMask) < kHalfGenerationRange;
+}
+
+// Post-fold diagnostic census.  The fold zeroes count and the flux sums in
+// the same frame as the deposit, so a readback can never compare per-key
+// deposit counts; it compares key sets instead: every cell the CPU mirror
+// predicts from the HitRecords must be published in the table at the sampled
+// generation (or later) and carry folded history.
+struct GenerationKeyCensus {
+    uint32_t tableKeys = 0;   // slots published at/after the generation
+    uint32_t matched = 0;     // predicted and present
+    uint32_t missing = 0;     // predicted, absent from the table
+    uint32_t unexpected = 0;  // present, not predicted (moved camera / later frame)
+    uint32_t unfolded = 0;    // matched but historyW == 0 (fold never ran on it)
+};
+
+inline GenerationKeyCensus CensusGenerationKeys(const PhotonCellEntry* table, uint32_t generation,
+                                                const std::unordered_set<uint64_t>& predicted) {
+    GenerationKeyCensus census;
+    std::unordered_set<uint64_t> present;
+    for (uint32_t slot = 0; slot < kCapacity; ++slot) {
+        const PhotonCellEntry& entry = table[slot];
+        if ((entry.keyLo & kKeyTagBit) == 0u ||
+            !PublishedAtOrAfter(entry.keyHi & kGenerationMask, generation)) continue;
+        const uint64_t key = DiagnosticKey(entry.keyLo, entry.keyHi & ~kGenerationMask);
+        ++census.tableKeys;
+        present.insert(key);
+        if (!predicted.contains(key)) { ++census.unexpected; continue; }
+        if (entry.historyW <= 0.0f) ++census.unfolded;
+    }
+    for (const uint64_t key : predicted) {
+        if (present.contains(key)) ++census.matched;
+        else ++census.missing;
+    }
+    return census;
 }
 
 inline uint32_t GenerationAge(uint32_t current, uint32_t stored) {

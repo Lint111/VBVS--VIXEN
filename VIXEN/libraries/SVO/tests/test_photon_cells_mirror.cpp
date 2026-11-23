@@ -114,3 +114,89 @@ TEST(PhotonCellsMirror, DisabledPathDoesNotTouchExistingHitRecordBytes) {
     const auto after = before;
     EXPECT_EQ(std::memcmp(before.data(), after.data(), before.size()), 0);
 }
+
+// Places a key the way PhotonCellClaim does (hash slot, then the key's probe
+// stride past occupied slots) so FindSlot can be checked against the writer's
+// chain without a GPU.
+static uint32_t PlaceLikeClaim(std::vector<PhotonCellEntry>& table, const CellKey& key,
+                               uint32_t generation) {
+    const uint32_t keyLo = PackCellKeyLo(key.cell);
+    const uint32_t keyHiBase = PackCellKeyHiBase(kAnchorId, key.level);
+    uint32_t slot = HashSlot(keyLo, keyHiBase);
+    const uint32_t stride = ProbeStride(keyLo);
+    for (uint32_t probe = 0; probe < kProbeLimit; ++probe) {
+        if (table[slot].keyLo == 0u) {
+            table[slot].keyLo = keyLo;
+            table[slot].keyHi = keyHiBase | generation;
+            return slot;
+        }
+        slot = (slot + stride) & (kCapacity - 1u);
+    }
+    return kCapacity;
+}
+
+TEST(PhotonCellsMirror, FindSlotWalksTheClaimChainAndRejectsAbsentOrTransientKeys) {
+    std::vector<PhotonCellEntry> table(kCapacity);
+    const CellKey a = MakeCellKey(glm::vec3(1.2f, 0.1f, -3.7f), 0.1f);
+    const CellKey b = MakeCellKey(glm::vec3(-40.0f, 2.0f, 9.0f), 6.0f);
+    const uint32_t slotA = PlaceLikeClaim(table, a, 7u);
+    ASSERT_LT(slotA, kCapacity);
+    EXPECT_EQ(FindSlot(table.data(), a), slotA);
+    EXPECT_EQ(FindSlot(table.data(), b), kCapacity);
+
+    // Force a collision chain: occupy b's home slot with a foreign key first.
+    const uint32_t homeB = HashSlot(PackCellKeyLo(b.cell), PackCellKeyHiBase(kAnchorId, b.level));
+    if (table[homeB].keyLo == 0u) {
+        table[homeB].keyLo = kKeyTagBit | 0x2u;
+        table[homeB].keyHi = 3u;
+    }
+    const uint32_t slotB = PlaceLikeClaim(table, b, 7u);
+    ASSERT_LT(slotB, kCapacity);
+    EXPECT_NE(slotB, homeB);
+    EXPECT_EQ(FindSlot(table.data(), b), slotB);
+
+    // A slot mid-publication (transient generation) is not readable.
+    table[slotA].keyHi = PackCellKeyHiBase(kAnchorId, a.level) | kTransientGeneration;
+    EXPECT_EQ(FindSlot(table.data(), a), kCapacity);
+}
+
+TEST(PhotonCellsMirror, PostFoldCensusComparesKeySetsNotZeroedCounts) {
+    // The fold zeroes count/sums in the deposit's own frame; the diagnostic
+    // must still report a healthy table as fully matched (it used to report
+    // every key mismatched because it compared those zeroed counts).
+    std::vector<PhotonCellEntry> table(kCapacity);
+    const uint32_t generation = 10u;
+    const CellKey lit = MakeCellKey(glm::vec3(0.3f, 0.0f, 0.2f), 0.01f);
+    const CellKey later = MakeCellKey(glm::vec3(2.3f, 0.0f, 0.2f), 0.01f);
+    const CellKey stale = MakeCellKey(glm::vec3(-5.0f, 1.0f, 3.0f), 0.01f);
+    const CellKey absent = MakeCellKey(glm::vec3(9.0f, 9.0f, 9.0f), 0.01f);
+    const uint32_t litSlot = PlaceLikeClaim(table, lit, generation);
+    const uint32_t laterSlot = PlaceLikeClaim(table, later, generation + 1u);  // hit again next frame
+    PlaceLikeClaim(table, stale, generation - 3u);                            // not this frame
+    ASSERT_LT(litSlot, kCapacity);
+    ASSERT_LT(laterSlot, kCapacity);
+    for (uint32_t slot : {litSlot, laterSlot}) {
+        table[slot].count = 0u;  // post-fold state
+        table[slot].historyW = 1.0f;
+        table[slot].history[0] = 0.5f;
+    }
+    auto keyOf = [](const CellKey& key) {
+        return DiagnosticKey(PackCellKeyLo(key.cell), PackCellKeyHiBase(kAnchorId, key.level));
+    };
+
+    const GenerationKeyCensus healthy =
+        CensusGenerationKeys(table.data(), generation, {keyOf(lit), keyOf(later)});
+    EXPECT_EQ(healthy.tableKeys, 2u);
+    EXPECT_EQ(healthy.matched, 2u);
+    EXPECT_EQ(healthy.missing, 0u);
+    EXPECT_EQ(healthy.unexpected, 0u);
+    EXPECT_EQ(healthy.unfolded, 0u);
+
+    table[litSlot].historyW = 0.0f;  // deposited but never folded
+    const GenerationKeyCensus broken =
+        CensusGenerationKeys(table.data(), generation, {keyOf(lit), keyOf(absent)});
+    EXPECT_EQ(broken.matched, 1u);
+    EXPECT_EQ(broken.missing, 1u);
+    EXPECT_EQ(broken.unexpected, 1u);  // `later` is published but not predicted
+    EXPECT_EQ(broken.unfolded, 1u);
+}
