@@ -3,7 +3,7 @@
 # Graph-Based Rendering Environment
 #
 
-cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)  # 3.15: add_custom_target(... JOB_POOL) (task #29)
+cmake_minimum_required(VERSION 3.15...4.2 FATAL_ERROR)  # 3.15: add_custom_target(... JOB_POOL) (task #29)
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
 
