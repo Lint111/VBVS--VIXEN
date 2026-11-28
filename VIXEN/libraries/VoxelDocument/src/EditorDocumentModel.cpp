@@ -2822,13 +2822,17 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         uint32_t setIndex = 0u;
         uint32_t surfaceIndex = 0u;
         uint32_t elementIndex = 0u;
-        if (!findWireSource(LayerId(layerIndex), "at", setIndex) ||
-            !findWireSource(LayerId(layerIndex), "element", elementIndex) ||
-            !findWireSource(LayerId(setIndex), "surface", surfaceIndex)) {
-            SdfInstruction neutral{};
-            neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
-            output.assign(1u, neutral);
-            return true;
+        if (!findWireSource(LayerId(layerIndex), "at", setIndex)) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError, "debug: no at wire"};
+            return false;
+        }
+        if (!findWireSource(LayerId(layerIndex), "element", elementIndex)) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError, "debug: no element wire"};
+            return false;
+        }
+        if (!findWireSource(LayerId(setIndex), "surface", surfaceIndex)) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError, "debug: no surface wire"};
+            return false;
         }
 
         std::vector<SdfInstruction> surfaceProgram;
