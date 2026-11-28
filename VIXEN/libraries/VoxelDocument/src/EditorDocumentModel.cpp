@@ -2794,6 +2794,16 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         return true;
     };
 
+    const auto findWireSource = [&](uint32_t readerLayerId, std::string_view input,
+                                    uint32_t& sourceIndex) -> bool {
+        for (const auto& wire : wires_) {
+            if (wire.readerLayerId != readerLayerId || wire.input != input) continue;
+            if (!LayerIndexForId(wire.sourceLayerId, sourceIndex)) return false;
+            return enabledOverride[sourceIndex] != 0u;
+        }
+        return false;
+    };
+
     // A set consumer is authored as a layer-port graph, while the procedural GPU field only
     // accepts ordinary value-stack records. Build the generated plan's consumer view from the
     // wired source/element layers, evaluate it into the workspace's generated set layout, and
@@ -2808,16 +2818,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
             return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Instance;
         });
         if (instanceIt == authored.end()) return true;
-
-        const auto findWireSource = [&](uint32_t readerLayerId, std::string_view input,
-                                        uint32_t& sourceIndex) -> bool {
-            for (const auto& wire : wires_) {
-                if (wire.readerLayerId != readerLayerId || wire.input != input) continue;
-                if (!LayerIndexForId(wire.sourceLayerId, sourceIndex)) return false;
-                return (enabledOverride[sourceIndex] != 0u);
-            }
-            return false;
-        };
 
         uint32_t setIndex = 0u;
         uint32_t surfaceIndex = 0u;
@@ -2913,14 +2913,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         const auto& layer = view_.layers[layerIndex];
         for (uint32_t instructionIndex = 0u; instructionIndex < layer.header->instructionCount; ++instructionIndex) {
             const auto opcode = static_cast<SdfOpCode>(layer.instructions[instructionIndex].opCode);
-            if (layer.header->op == 4u && opcode == SdfOpCode::SampleSurface) {
-                if (planSampleLayer != std::numeric_limits<uint32_t>::max()) {
-                    diagnostic = {DocumentDiagnosticCode::FlattenError,
-                                  "multiple SampleSurface sources cannot be lowered into one recipe plan"};
-                    return false;
-                }
-                planSampleLayer = layerIndex;
-            }
             if (layer.header->op != 4u && opcode == SdfOpCode::Instance) {
                 if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
                     diagnostic = {DocumentDiagnosticCode::FlattenError,
@@ -2939,17 +2931,14 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
                           "an Instance consumer must be the only instruction on its layer"};
             return false;
         }
-        if (planSampleLayer == std::numeric_limits<uint32_t>::max()) {
+        if (!findWireSource(LayerId(planConsumerLayer), "at", planSampleLayer) ||
+            view_.layers[planSampleLayer].header->op != 4u) {
             diagnostic = {DocumentDiagnosticCode::FlattenError,
                           "an Instance consumer needs an enabled Provide layer with SampleSurface"};
             return false;
         }
-        const float rawElementLayerId = consumer.instructions[0].data[2];
-        if (!std::isfinite(rawElementLayerId) || rawElementLayerId <= 0.0f ||
-            std::floor(rawElementLayerId) != rawElementLayerId ||
-            rawElementLayerId >= static_cast<float>(std::numeric_limits<uint32_t>::max()) ||
-            !LayerIndexForId(static_cast<uint32_t>(rawElementLayerId), planElementLayer) ||
-            enabledOverride[planElementLayer] == 0u || view_.layers[planElementLayer].header->op != 4u) {
+        if (!findWireSource(LayerId(planConsumerLayer), "element", planElementLayer) ||
+            view_.layers[planElementLayer].header->op != 4u) {
             diagnostic = {DocumentDiagnosticCode::FlattenError,
                           "Instance must reference an enabled Provide element layer by stable layer id"};
             return false;
