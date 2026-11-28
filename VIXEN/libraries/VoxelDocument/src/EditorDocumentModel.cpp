@@ -2745,8 +2745,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
     if (!BuildEvaluationMask(enabledOverride, diagnostic)) return false;
 
     std::function<bool(uint32_t, std::vector<SdfInstruction>&, std::vector<uint32_t>&)> expandLayer;
-    uint32_t debugConsumerLayer = std::numeric_limits<uint32_t>::max();
-    uint32_t debugSetExpansionCalls = 0u;
     expandLayer = [&](uint32_t layerIndex, std::vector<SdfInstruction>& output,
                       std::vector<uint32_t>& path) -> bool {
         if (std::find(path.begin(), path.end(), layerIndex) != path.end()) {
@@ -2812,7 +2810,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
     // replace the authored Instance layer with the service-produced tape. Missing/disabled ports
     // deliberately become the neutral value so a document with "no surface" still evaluates.
     auto expandSetConsumer = [&](uint32_t layerIndex, std::vector<SdfInstruction>& output) -> bool {
-        ++debugSetExpansionCalls;
         if (layerIndex >= LayerCount()) return true;
         const auto& consumerLayer = view_.layers[layerIndex];
         const std::span<const SdfInstruction> authored(
@@ -2820,30 +2817,24 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         auto instanceIt = std::find_if(authored.begin(), authored.end(), [](const auto& instruction) {
             return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Instance;
         });
-        if (instanceIt == authored.end()) {
-            if (layerIndex == debugConsumerLayer) {
-                diagnostic = {DocumentDiagnosticCode::FlattenError,
-                              "debug: target layer lacks Instance, id=" +
-                                  std::to_string(LayerId(layerIndex)) +
-                                  " count=" + std::to_string(authored.size())};
-                return false;
-            }
-            return true;
-        }
+        if (instanceIt == authored.end()) return true;
 
         uint32_t setIndex = 0u;
         uint32_t surfaceIndex = 0u;
         uint32_t elementIndex = 0u;
         if (!findWireSource(LayerId(layerIndex), "at", setIndex)) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError, "debug: no at wire"};
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "Instance consumer has no enabled set source"};
             return false;
         }
         if (!findWireSource(LayerId(layerIndex), "element", elementIndex)) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError, "debug: no element wire"};
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "Instance consumer has no enabled element source"};
             return false;
         }
         if (!findWireSource(LayerId(setIndex), "surface", surfaceIndex)) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError, "debug: no surface wire"};
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "set producer has no enabled surface source"};
             return false;
         }
 
@@ -2940,7 +2931,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         }
     }
     if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
-        debugConsumerLayer = planConsumerLayer;
         const auto& consumer = view_.layers[planConsumerLayer];
         if (consumer.header->instructionCount != 1u ||
             static_cast<SdfOpCode>(consumer.instructions[0].opCode) != SdfOpCode::Instance) {
@@ -2996,7 +2986,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
     bool haveBase = false;
     for (uint32_t layerIndex = 0; layerIndex < LayerCount(); ++layerIndex) {
         if (enabledOverride[layerIndex] == 0) continue;
-        if (layerIndex == planConsumerLayer) continue;
         const auto& layer = view_.layers[layerIndex];
         if (layer.header->op == 4u) continue;  // Provide is a readable source, never a spine term.
         const uint32_t count = layer.header->instructionCount;
@@ -3105,11 +3094,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
 
     if (planConsumerLayer != std::numeric_limits<uint32_t>::max() && !planPreviewStats_.valid) {
         diagnostic = {DocumentDiagnosticCode::FlattenError,
-                      "debug: consumer=" + std::to_string(LayerId(planConsumerLayer)) +
-                          " ports=" + std::to_string(v5FeaturesUsed_) +
-                          " wires=" + std::to_string(wires_.size()) +
-                          " enabled=" + std::to_string(enabledOverride[planConsumerLayer]) +
-                          " expandCalls=" + std::to_string(debugSetExpansionCalls)};
+                      "Instance consumer did not produce plan preview statistics"};
         return false;
     }
 
