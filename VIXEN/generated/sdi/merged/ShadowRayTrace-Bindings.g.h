@@ -16,17 +16,17 @@ inline constexpr uint32_t ChannelPoolBuffer = 4u;
 inline constexpr uint32_t ESVOBuffer = 5u;
 inline constexpr uint32_t GlyphOutlineBuffer = 6u;
 inline constexpr uint32_t GlyphOutlineFlatBuffer = 7u;
-inline constexpr uint32_t InstanceIterDebugBuffer = 8u;
-inline constexpr uint32_t InstanceOrderBuffer = 9u;
-inline constexpr uint32_t InstanceSkipMaskBuffer = 10u;
-inline constexpr uint32_t MaterialBuffer = 11u;
-inline constexpr uint32_t MipPoolBuffer = 12u;
-inline constexpr uint32_t OccupancyGridBuffer = 13u;
-inline constexpr uint32_t OctreeConfigsSSBO = 14u;
-inline constexpr uint32_t PolicyStencilTileBuffer = 15u;
-inline constexpr uint32_t RayTraceBuffer = 16u;
-inline constexpr uint32_t RecipeChunkAabbBuffer = 17u;
-inline constexpr uint32_t RecipeMetaBuffer = 18u;
+inline constexpr uint32_t InstanceBandBuffer = 8u;
+inline constexpr uint32_t InstanceIterDebugBuffer = 9u;
+inline constexpr uint32_t InstanceOrderBuffer = 10u;
+inline constexpr uint32_t InstanceSkipMaskBuffer = 11u;
+inline constexpr uint32_t MaterialBuffer = 12u;
+inline constexpr uint32_t MipPoolBuffer = 13u;
+inline constexpr uint32_t OccupancyGridBuffer = 14u;
+inline constexpr uint32_t OctreeConfigsSSBO = 15u;
+inline constexpr uint32_t PolicyStencilTileBuffer = 16u;
+inline constexpr uint32_t RayTraceBuffer = 17u;
+inline constexpr uint32_t RecipeChunkAabbBuffer = 18u;
 inline constexpr uint32_t RecipeTapeBuffer = 19u;
 inline constexpr uint32_t RtQueryProxyAabbBuffer = 20u;
 inline constexpr uint32_t SdfTraceProbeBuffer = 21u;
@@ -39,7 +39,7 @@ inline constexpr uint32_t TileRankWordBuffer = 27u;
 inline constexpr uint32_t rtQueryTlas = 28u;
 
 inline constexpr uint32_t COUNT = 29u;
-inline constexpr const char* NAMES[] = {"BodyInstanceBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "InstanceIterDebugBuffer", "InstanceOrderBuffer", "InstanceSkipMaskBuffer", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "RayTraceBuffer", "RecipeChunkAabbBuffer", "RecipeMetaBuffer", "RecipeTapeBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowRayRequestBuffer", "ShadowRayResultBuffer", "TierRefTableBuffer", "TileBinViewBuffer", "TileRankWordBuffer", "rtQueryTlas"};
+inline constexpr const char* NAMES[] = {"BodyInstanceBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "InstanceBandBuffer", "InstanceIterDebugBuffer", "InstanceOrderBuffer", "InstanceSkipMaskBuffer", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "RayTraceBuffer", "RecipeChunkAabbBuffer", "RecipeTapeBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowRayRequestBuffer", "ShadowRayResultBuffer", "TierRefTableBuffer", "TileBinViewBuffer", "TileRankWordBuffer", "rtQueryTlas"};
 
 } // namespace Bindings
 } // namespace ShadowRayTrace

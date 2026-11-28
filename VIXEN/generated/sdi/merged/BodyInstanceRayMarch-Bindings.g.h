@@ -19,20 +19,20 @@ inline constexpr uint32_t ESVOBuffer = 7u;
 inline constexpr uint32_t GlyphOutlineBuffer = 8u;
 inline constexpr uint32_t GlyphOutlineFlatBuffer = 9u;
 inline constexpr uint32_t HitRecordBuffer = 10u;
-inline constexpr uint32_t InstanceIterDebugBuffer = 11u;
-inline constexpr uint32_t InstanceOrderBuffer = 12u;
-inline constexpr uint32_t InstanceSkipMaskBuffer = 13u;
-inline constexpr uint32_t LightingConfigSSBO = 14u;
-inline constexpr uint32_t MaterialBuffer = 15u;
-inline constexpr uint32_t MipPoolBuffer = 16u;
-inline constexpr uint32_t OccupancyGridBuffer = 17u;
-inline constexpr uint32_t OctreeConfigsSSBO = 18u;
-inline constexpr uint32_t PolicyStencilTileBuffer = 19u;
-inline constexpr uint32_t PrevCameraConfigSSBO = 20u;
-inline constexpr uint32_t ProxyIntervalBuffer = 21u;
-inline constexpr uint32_t RayTraceBuffer = 22u;
-inline constexpr uint32_t RecipeChunkAabbBuffer = 23u;
-inline constexpr uint32_t RecipeMetaBuffer = 24u;
+inline constexpr uint32_t InstanceBandBuffer = 11u;
+inline constexpr uint32_t InstanceIterDebugBuffer = 12u;
+inline constexpr uint32_t InstanceOrderBuffer = 13u;
+inline constexpr uint32_t InstanceSkipMaskBuffer = 14u;
+inline constexpr uint32_t LightingConfigSSBO = 15u;
+inline constexpr uint32_t MaterialBuffer = 16u;
+inline constexpr uint32_t MipPoolBuffer = 17u;
+inline constexpr uint32_t OccupancyGridBuffer = 18u;
+inline constexpr uint32_t OctreeConfigsSSBO = 19u;
+inline constexpr uint32_t PolicyStencilTileBuffer = 20u;
+inline constexpr uint32_t PrevCameraConfigSSBO = 21u;
+inline constexpr uint32_t ProxyIntervalBuffer = 22u;
+inline constexpr uint32_t RayTraceBuffer = 23u;
+inline constexpr uint32_t RecipeChunkAabbBuffer = 24u;
 inline constexpr uint32_t RecipeTapeBuffer = 25u;
 inline constexpr uint32_t RtQueryProxyAabbBuffer = 26u;
 inline constexpr uint32_t SdfTraceProbeBuffer = 27u;
@@ -50,7 +50,7 @@ inline constexpr uint32_t outputImage = 38u;
 inline constexpr uint32_t rtQueryTlas = 39u;
 
 inline constexpr uint32_t COUNT = 40u;
-inline constexpr const char* NAMES[] = {"AccumulationConfigSSBO", "BodyInstanceBuffer", "BodyInstanceMotionBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "HitRecordBuffer", "InstanceIterDebugBuffer", "InstanceOrderBuffer", "InstanceSkipMaskBuffer", "LightingConfigSSBO", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "PrevCameraConfigSSBO", "ProxyIntervalBuffer", "RayTraceBuffer", "RecipeChunkAabbBuffer", "RecipeMetaBuffer", "RecipeTapeBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowConfigSSBO", "TierRefTableBuffer", "TileBinViewBuffer", "TileRankWordBuffer", "depthDistanceImage", "historyImage", "idOutputImage", "motionValidityImage", "motionVectorImage", "outputImage", "rtQueryTlas"};
+inline constexpr const char* NAMES[] = {"AccumulationConfigSSBO", "BodyInstanceBuffer", "BodyInstanceMotionBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "HitRecordBuffer", "InstanceBandBuffer", "InstanceIterDebugBuffer", "InstanceOrderBuffer", "InstanceSkipMaskBuffer", "LightingConfigSSBO", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "PrevCameraConfigSSBO", "ProxyIntervalBuffer", "RayTraceBuffer", "RecipeChunkAabbBuffer", "RecipeTapeBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowConfigSSBO", "TierRefTableBuffer", "TileBinViewBuffer", "TileRankWordBuffer", "depthDistanceImage", "historyImage", "idOutputImage", "motionValidityImage", "motionVectorImage", "outputImage", "rtQueryTlas"};
 
 } // namespace Bindings
 } // namespace BodyInstanceRayMarch
