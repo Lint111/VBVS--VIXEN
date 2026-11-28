@@ -3090,6 +3090,15 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         return false;
     }
 
+    if (planConsumerLayer != std::numeric_limits<uint32_t>::max() && !planPreviewStats_.valid) {
+        diagnostic = {DocumentDiagnosticCode::FlattenError,
+                      "debug: consumer=" + std::to_string(LayerId(planConsumerLayer)) +
+                          " ports=" + std::to_string(v5FeaturesUsed_) +
+                          " wires=" + std::to_string(wires_.size()) +
+                          " enabled=" + std::to_string(enabledOverride[planConsumerLayer])};
+        return false;
+    }
+
     outEntry = Vixen::SVO::RecipeRegistry::RecipeEntry{};
     outEntry.bytecode = std::move(instructions);
     if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
