@@ -2037,9 +2037,12 @@ public:
             const glm::mat4 model = glm::translate(glm::mat4(1.0f), recipeScene.frameCenter) *
                 glm::scale(glm::mat4(1.0f), glm::vec3(recipeScene.scale));
             Vixen::SVO::SetInstanceTransform(instance, model);
-            instance.material.color[0] = Vixen::App::Lookdev::SrgbChannelToLinear(0xB8 / 255.0f);
-            instance.material.color[1] = Vixen::App::Lookdev::SrgbChannelToLinear(0x78 / 255.0f);
-            instance.material.color[2] = Vixen::App::Lookdev::SrgbChannelToLinear(0x3F / 255.0f);
+            // Authored MaterialRef rows supply the recipe's albedo. Keep the instance multiplier
+            // neutral, as the editor preview does, so a legacy presentation tint cannot repaint
+            // every resolved material row.
+            instance.material.color[0] = 1.0f;
+            instance.material.color[1] = 1.0f;
+            instance.material.color[2] = 1.0f;
             instance.material.providerKind = 1u;
             instance.material.recipeId = recipeScene.numericRecipeId;
             std::copy(recipeScene.params.begin(), recipeScene.params.end(),
