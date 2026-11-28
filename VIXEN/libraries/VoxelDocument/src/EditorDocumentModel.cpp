@@ -2931,10 +2931,17 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
                           "an Instance consumer must be the only instruction on its layer"};
             return false;
         }
-        if (!findWireSource(LayerId(planConsumerLayer), "at", planSampleLayer) ||
+        uint32_t planSetLayer = std::numeric_limits<uint32_t>::max();
+        if (!findWireSource(LayerId(planConsumerLayer), "at", planSetLayer) ||
+            view_.layers[planSetLayer].header->op != 4u) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "an Instance consumer needs an enabled Provide set layer"};
+            return false;
+        }
+        if (!findWireSource(LayerId(planSetLayer), "surface", planSampleLayer) ||
             view_.layers[planSampleLayer].header->op != 4u) {
             diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "an Instance consumer needs an enabled Provide layer with SampleSurface"};
+                          "the selected Provide set needs an enabled SampleSurface layer"};
             return false;
         }
         if (!findWireSource(LayerId(planConsumerLayer), "element", planElementLayer) ||
