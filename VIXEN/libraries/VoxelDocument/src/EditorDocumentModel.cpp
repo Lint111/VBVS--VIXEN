@@ -2938,12 +2938,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
                           "an Instance consumer needs an enabled Provide set layer"};
             return false;
         }
-        if (!findWireSource(LayerId(planSetLayer), "surface", planSampleLayer) ||
-            view_.layers[planSampleLayer].header->op != 4u) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "the selected Provide set needs an enabled SampleSurface layer"};
-            return false;
-        }
+        planSampleLayer = planSetLayer;
         if (!findWireSource(LayerId(planConsumerLayer), "element", planElementLayer) ||
             view_.layers[planElementLayer].header->op != 4u) {
             diagnostic = {DocumentDiagnosticCode::FlattenError,
