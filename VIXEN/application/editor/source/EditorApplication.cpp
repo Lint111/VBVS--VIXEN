@@ -3644,36 +3644,7 @@ Vixen::Editor::EditorDocumentModel::MaterialReferenceResolver EditorApplication:
 bool EditorApplication::ConvertMaterialHandlesToRuntimeRows(
     Vixen::SVO::RecipeRegistry::RecipeEntry& entry, uint32_t& defaultMaterial,
     std::string& error) const {
-    const auto convert = [this, &error](float& operand) {
-        if (!std::isfinite(operand) || operand < 0.0f || std::floor(operand) != operand) {
-            error = "MaterialRef contains a non-integral global content-id handle";
-            return false;
-        }
-        const auto global = static_cast<uint32_t>(operand);
-        const auto runtime = materialTable_.RuntimeRefForGlobal(global);
-        if (global != Vixen::SVO::kMaterialRefNone && runtime == Vixen::SVO::kMaterialRefNone) {
-            error = "material content-id handle " + std::to_string(global) +
-                    " is absent from the runtime material table";
-            return false;
-        }
-        operand = static_cast<float>(runtime);
-        return true;
-    };
-    for (auto& instruction : entry.bytecode) {
-        if (static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) !=
-            Vixen::SVO::Recipe::SdfOpCode::MaterialRef) continue;
-        if (!convert(instruction.data[0])) return false;
-    }
-    if (defaultMaterial != Vixen::SVO::kMaterialRefNone) {
-        const auto runtime = materialTable_.RuntimeRefForGlobal(defaultMaterial);
-        if (runtime == Vixen::SVO::kMaterialRefNone) {
-            error = "default material content-id handle " + std::to_string(defaultMaterial) +
-                    " is absent from the runtime material table";
-            return false;
-        }
-        defaultMaterial = runtime;
-    }
-    return true;
+    return materialTable_.ConvertMaterialHandlesToRuntimeRows(entry.bytecode, defaultMaterial, error);
 }
 
 void EditorApplication::RefreshStatusView() {

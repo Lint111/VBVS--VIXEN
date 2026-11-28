@@ -901,6 +901,56 @@ TEST(EditorDocumentFraming, StoredAndProceduralPlacementShareTheCameraBoundsSour
     EXPECT_NEAR(storedFrame.distance, proceduralFrame.distance, 1e-5f);
 }
 
+TEST(EditorDocumentFraming, SamplesTransformAndDomainWrapperBoundsInsideTheBakeDomain) {
+    using Vixen::SVO::Recipe::SdfInstruction;
+    using Vixen::SVO::Recipe::SdfOpCode;
+
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+
+    const auto makeSphere = [](float radius) {
+        SdfInstruction instruction{};
+        instruction.opCode = static_cast<std::uint8_t>(SdfOpCode::Sphere);
+        instruction.data[3] = radius;
+        return instruction;
+    };
+    const auto makeWrapper = [](SdfOpCode opcode) {
+        SdfInstruction instruction{};
+        instruction.opCode = static_cast<std::uint8_t>(opcode);
+        return instruction;
+    };
+    const SdfInstruction restore = makeWrapper(SdfOpCode::RestorePos);
+
+    SdfInstruction transform = makeWrapper(SdfOpCode::Transform);
+    transform.data[0] = 24.0f;
+    transform.data[7] = 1.0f;
+    transform.data[8] = 1.0f;
+    transform.data[9] = 1.0f;
+    transform.data[10] = 1.0f;
+    transform.data[11] = 1.0f;
+    SdfInstruction mirror = makeWrapper(SdfOpCode::MirrorX);
+    SdfInstruction repeat = makeWrapper(SdfOpCode::RepeatLimited);
+    repeat.data[0] = 8.0f;
+    repeat.data[1] = 1.0f;
+
+    const std::array<std::vector<SdfInstruction>, 3> programs{{
+        {transform, makeSphere(4.0f), restore},
+        {mirror, makeSphere(4.0f), restore},
+        {repeat, makeSphere(2.0f), restore},
+    }};
+    for (std::size_t index = 0u; index < programs.size(); ++index) {
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        entry.bytecode = programs[index];
+        std::array<float, 3> center{};
+        float radius = 0.0f;
+        model.DeriveBoundsOf(entry, center, radius);
+        EXPECT_GT(radius, 0.0f) << "program=" << index;
+        EXPECT_LT(radius, 20.0f) << "program=" << index;
+        if (index == 0u) EXPECT_NEAR(center[0], 24.0f, 2.0f);
+    }
+}
+
 // ---- R872.1 catalogue consumer -------------------------------------------------------------
 
 // Samples a flattened recipe on a coarse grid and reports whether it has a surface (both signs).

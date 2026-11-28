@@ -556,7 +556,6 @@ struct RecipePreviewSceneBundle {
     glm::vec3 frameCenter = Vixen::App::Lookdev::kStageAnchor;
     float scale = 0.08f;
     float boundRadius = 0.0f;
-    bool boundsDerived = false;
     uint32_t nestingDepth = 0;
     std::vector<std::pair<uint32_t, Vixen::SVO::RecipeRegistry::RecipeEntry>> dependencies;
 };
@@ -751,6 +750,7 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
     } else if (extension == ".vxd") {
         Vixen::Editor::EditorDocumentModel document;
         Vixen::Editor::DocumentDiagnostic diagnostic;
+        uint32_t documentDefaultMaterial = Vixen::SVO::kMaterialRefNone;
         const Vixen::Editor::EditorDocumentModel::MaterialReferenceResolver materialResolver =
             [materialTable](const std::string& reference, uint32_t& materialId) {
                 if (!materialTable || !materialTable->Loaded()) return false;
@@ -759,11 +759,20 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
             };
         if (!document.Load(sourcePath, diagnostic) ||
             !document.FlattenToRecipeEntry(entry, document.CaptureBakeSnapshot(), {}, materialResolver,
-                                           true, diagnostic)) {
+                                           true, documentDefaultMaterial, diagnostic)) {
             error = "R796 recipe preview failed for '" + sourcePath + "': " + diagnostic.message +
                 "; fix: repair the VDC1 layers or export a valid VRC1 blob";
             return false;
         }
+        if (materialTable && materialTable->Loaded()) {
+            std::string materialError;
+            if (!materialTable->ConvertMaterialHandlesToRuntimeRows(
+                    entry.bytecode, documentDefaultMaterial, materialError)) {
+                error = "R796 recipe preview failed for '" + sourcePath + "': " + materialError;
+                return false;
+            }
+        }
+        entry.defaultMaterialId = documentDefaultMaterial;
         std::array<float, 3> previewCenter{};
         float previewRadius = 0.0f;
         document.DeriveBoundsOf(entry, previewCenter, previewRadius);
@@ -893,20 +902,22 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
     // Recipe space is the document's own bake domain, not the origin: a pack document is authored
     // about the grid centre, so a fixed origin-centred fallback sphere would cull the whole body.
     Vixen::SVO::Recipe::RecipeBoundsResult bounds{};
+    const char* boundsSource = "derived-interval";
     if (editorDocumentPlacement) {
         bounds.center = scene.entry.boundCenter;
         bounds.radius = scene.entry.boundRadius;
         bounds.ok = std::isfinite(bounds.radius) && bounds.radius > 0.0f;
-        scene.boundsDerived = bounds.ok;
+        boundsSource = "document-model";
     } else {
         const std::span<const float> boundParams(scene.params.data(), scene.params.size());
         bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
             scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()), boundParams);
-        scene.boundsDerived = bounds.ok;
-        if (!bounds.ok)
+        if (!bounds.ok) {
             bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
                 scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()),
                 boundParams, scene.entry.bakeResolution);
+            boundsSource = "sampled";
+        }
     }
     if (!bounds.ok) {
         error = RecipePreviewFailure(sourcePath, "a program whose bounds cannot be derived (no surface in the bake domain, or InvokeRecipe)",
@@ -918,7 +929,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
     scene.boundRadius = bounds.radius;
     std::printf("[RECIPE_PREVIEW] id=%s source=%s ops=%zu nesting=%u bounds=%s center=%.2f,%.2f,%.2f radius=%.3f bucket=single\n",
                 scene.recipeId.c_str(), scene.sourcePath.c_str(), scene.entry.bytecode.size(),
-                scene.nestingDepth, scene.boundsDerived ? "derived-interval" : "sampled",
+                scene.nestingDepth, boundsSource,
                 scene.entry.boundCenter.x, scene.entry.boundCenter.y, scene.entry.boundCenter.z,
                 scene.boundRadius);
     std::fflush(stdout);

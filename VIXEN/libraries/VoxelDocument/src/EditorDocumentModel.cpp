@@ -415,11 +415,11 @@ bool EditorDocumentModel::CanMakePrimitive(SdfOpCode primitive, std::string* rea
 
 void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
                                          std::array<float, 3>& center, float& radius) const {
-    // Non-whitelisted programs use the finite editor bake domain as a conservative envelope (64 voxels,
-    // its half diagonal): the same fallback the preview and the camera framing use.
-    constexpr float kBakeResolution = 64.0f;
+    // Non-whitelisted programs first use the shared SVO field sampler over the finite document bake
+    // domain. The half-diagonal remains the safe fallback when the sampler cannot bound the field.
+    constexpr uint32_t kDefaultBakeResolution = 64u;
     center = {0.0f, 0.0f, 0.0f};
-    radius = kBakeResolution * 0.86602540378f;
+    radius = static_cast<float>(kDefaultBakeResolution) * 0.86602540378f;
     std::array<float, 6> maxima{};
     for (uint32_t i = 0; i < ParameterCount(); ++i) {
         const uint32_t slot = ParameterSlot(i);
@@ -442,6 +442,17 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
     if (derived.ok && std::isfinite(derived.radius) && derived.radius > 0.0f) {
         center = {derived.center.x, derived.center.y, derived.center.z};
         radius = derived.radius;
+        return;
+    }
+
+    const auto parameters = EffectiveParameterValues();
+    const uint32_t bakeResolution = entry.bakeResolution != 0u
+        ? entry.bakeResolution : kDefaultBakeResolution;
+    const auto sampled = Vixen::SVO::Recipe::DeriveSampledBounds(
+        geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), parameters, bakeResolution);
+    if (sampled.ok && std::isfinite(sampled.radius) && sampled.radius > 0.0f) {
+        center = {sampled.center.x, sampled.center.y, sampled.center.z};
+        radius = sampled.radius;
     }
 }
 

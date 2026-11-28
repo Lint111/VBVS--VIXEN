@@ -60,25 +60,48 @@ TEST(ChannelFormat, RuntimeMaterialTableLoadsPackRowsInDeclarationOrder) {
     {
     std::ofstream out(root / "core" / "materials.utdl");
         out << "namespace core { type: material\n"
-               "{ id: rock, color_hex: \"#A5946C\", default_edge_smoothness: 192, visibility: 1 }\n"
-               "{ id: ice, color_hex: \"#BBC6D9\", default_edge_smoothness: 240, visibility: 0 }\n}\n";
+               "{ id: hull_metal_major, color_hex: \"#2A3234\", default_edge_smoothness: 192, visibility: 1 }\n"
+               "{ id: hull_metal_minor, color_hex: \"#D9DBDB\", default_edge_smoothness: 240, visibility: 0 }\n}\n";
     }
     std::filesystem::create_directories(root / "content", ec);
     {
         std::ofstream out(root / "content" / "content-ids.g.json");
-        out << R"({"ids":["0","core:rock","core:other","core:ice"]})";
+        out << R"({"ids":["0","core:other","core:hull_metal_major","core:unused","core:hull_metal_minor"]})";
     }
     const RuntimeMaterialTable table = RuntimeMaterialTable::LoadFromPackRoot(root.string());
     ASSERT_TRUE(table.Loaded()) << table.Diagnostic();
     ASSERT_EQ(table.Rows().size(), 2u);
-    EXPECT_EQ(table.RefFor("core:rock"), 1u);
-    EXPECT_EQ(table.RefFor("core:ice"), 2u);
-    EXPECT_EQ(table.GlobalRefFor("core:rock"), 2u);
-    EXPECT_EQ(table.GlobalRefFor("core:ice"), 4u);
-    EXPECT_EQ(table.RuntimeRefForGlobal(2u), 1u);
-    EXPECT_EQ(table.RuntimeRefForGlobal(4u), 2u);
+    EXPECT_EQ(table.RefFor("core:hull_metal_major"), 1u);
+    EXPECT_EQ(table.RefFor("core:hull_metal_minor"), 2u);
+    EXPECT_EQ(table.GlobalRefFor("core:hull_metal_major"), 3u);
+    EXPECT_EQ(table.GlobalRefFor("core:hull_metal_minor"), 5u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(3u), 1u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(5u), 2u);
     EXPECT_EQ(table.Rows()[0].defaultEdgeSmoothness, 192u);
-    EXPECT_EQ(table.BuildGpuBuffer().size(), 64u * sizeof(GPUMaterial));
+
+    std::vector<Recipe::SdfInstruction> instructions(2u);
+    instructions[0].opCode = static_cast<std::uint8_t>(Recipe::SdfOpCode::MaterialRef);
+    instructions[0].data[0] = 3.0f;
+    instructions[1].opCode = static_cast<std::uint8_t>(Recipe::SdfOpCode::MaterialRef);
+    instructions[1].data[0] = 5.0f;
+    std::uint32_t defaultMaterial = 3u;
+    std::string conversionError;
+    ASSERT_TRUE(table.ConvertMaterialHandlesToRuntimeRows(instructions, defaultMaterial, conversionError))
+        << conversionError;
+    EXPECT_FLOAT_EQ(instructions[0].data[0], 1.0f);
+    EXPECT_FLOAT_EQ(instructions[1].data[0], 2.0f);
+    EXPECT_EQ(defaultMaterial, 1u);
+
+    const auto gpuBytes = table.BuildGpuBuffer();
+    ASSERT_EQ(gpuBytes.size(), 64u * sizeof(GPUMaterial));
+    GPUMaterial major{};
+    GPUMaterial minor{};
+    std::memcpy(&major, gpuBytes.data() + sizeof(GPUMaterial), sizeof(major));
+    std::memcpy(&minor, gpuBytes.data() + 2u * sizeof(GPUMaterial), sizeof(minor));
+    for (std::size_t channel = 0u; channel < 3u; ++channel) {
+        EXPECT_FLOAT_EQ(major.albedo[channel], table.Rows()[0].linearAlbedo[channel]);
+        EXPECT_FLOAT_EQ(minor.albedo[channel], table.Rows()[1].linearAlbedo[channel]);
+    }
     std::filesystem::remove_all(root, ec);
 }
 
