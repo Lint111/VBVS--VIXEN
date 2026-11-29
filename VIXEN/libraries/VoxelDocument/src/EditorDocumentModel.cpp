@@ -415,8 +415,9 @@ bool EditorDocumentModel::CanMakePrimitive(SdfOpCode primitive, std::string* rea
 
 void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
                                          std::array<float, 3>& center, float& radius) const {
-    // Non-whitelisted programs first use the shared SVO field sampler over the finite document bake
-    // domain. The half-diagonal remains the safe fallback when the sampler cannot bound the field.
+    // Prefer the kernel analysis service, which owns the certified recipe bound transfer rules.
+    // Keep the finite-domain estimator below for position wrappers that the service does not yet
+    // certify (for example MirrorX and RepeatLimited).
     constexpr uint32_t kDefaultBakeResolution = 64u;
     center = {0.0f, 0.0f, 0.0f};
     radius = static_cast<float>(kDefaultBakeResolution) * 0.86602540378f;
@@ -437,6 +438,23 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
         if (opcode == SdfOpCode::MaterialRef || opcode == SdfOpCode::Attach) continue;
         geometryProgram.push_back(instruction);
     }
+
+    const auto parameters = EffectiveParameterValues();
+    Vixen::SVO::RecipeRegistry::RecipeEntry analysisEntry;
+    analysisEntry.bytecode = geometryProgram;
+    analysisEntry.parameterValues = parameters;
+    Vixen::SVO::Recipe::RecipeRegistrationOptions analysisOptions;
+    analysisOptions.occupancy = false;
+    analysisOptions.shells = false;
+    const auto analysis = Vixen::SVO::Recipe::AnalyzeRecipeRegistration(
+        analysisEntry, radius, 0.9f, 64u, 16u, analysisOptions);
+    if (analysis.boundSource == Vixen::SVO::Recipe::RecipeRegistrationAnalysis::BoundSource::Derived &&
+        std::isfinite(analysisEntry.boundRadius) && analysisEntry.boundRadius > 0.0f) {
+        center = {analysisEntry.boundCenter.x, analysisEntry.boundCenter.y, analysisEntry.boundCenter.z};
+        radius = analysisEntry.boundRadius;
+        return;
+    }
+
     const auto derived = Vixen::SVO::Recipe::DeriveConservativeBounds(
         geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), maxima);
     if (derived.ok && std::isfinite(derived.radius) && derived.radius > 0.0f) {
@@ -445,7 +463,6 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
         return;
     }
 
-    const auto parameters = EffectiveParameterValues();
     const uint32_t bakeResolution = entry.bakeResolution != 0u
         ? entry.bakeResolution : kDefaultBakeResolution;
     const auto sampled = Vixen::SVO::Recipe::DeriveSampledBounds(

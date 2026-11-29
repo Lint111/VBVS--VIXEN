@@ -947,7 +947,10 @@ TEST(EditorDocumentFraming, SamplesTransformAndDomainWrapperBoundsInsideTheBakeD
         model.DeriveBoundsOf(entry, center, radius);
         EXPECT_GT(radius, 0.0f) << "program=" << index;
         EXPECT_LT(radius, 20.0f) << "program=" << index;
-        if (index == 0u) EXPECT_NEAR(center[0], 24.0f, 2.0f);
+        if (index == 0u) {
+            EXPECT_NEAR(center[0], 24.0f, 0.001f);
+            EXPECT_NEAR(radius, 4.0f, 0.001f);
+        }
     }
 }
 
