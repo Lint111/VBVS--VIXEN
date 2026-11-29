@@ -2804,12 +2804,11 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         return false;
     };
 
-    // A set consumer is authored as a layer-port graph, while the procedural GPU field only
-    // accepts ordinary value-stack records. Build the generated plan's consumer view from the
-    // wired source/element layers, evaluate it into the workspace's generated set layout, and
-    // replace the authored Instance layer with the service-produced tape. Missing/disabled ports
-    // deliberately become the neutral value so a document with "no surface" still evaluates.
-    auto expandSetConsumer = [&](uint32_t layerIndex, std::vector<SdfInstruction>& output) -> bool {
+    // A set consumer is authored as a layer-port graph. Build the generated plan's consumer view
+    // from its wired source/element layers and evaluate it into the workspace's generated set
+    // layout. The plan program is retained separately on RecipeEntry; do not splice its expanded
+    // tape into the ordinary field bytecode as well.
+    auto expandSetConsumer = [&](uint32_t layerIndex) -> bool {
         if (layerIndex >= LayerCount()) return true;
         const auto& consumerLayer = view_.layers[layerIndex];
         const std::span<const SdfInstruction> authored(
@@ -2857,10 +2856,9 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         std::vector<uint32_t> elementPath;
         if (!expandLayer(elementIndex, elementProgram, elementPath)) return false;
         if (elementProgram.empty()) {
-            SdfInstruction neutral{};
-            neutral.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
-            output.assign(1u, neutral);
-            return true;
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "Instance element Provide layer has no field instructions"};
+            return false;
         }
 
         SdfInstruction instance = *instanceIt;
@@ -2905,7 +2903,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         planPreviewStats_.recomputeMs = expanded.recomputeMs;
         planPreviewStats_.revision = snapshot.revision;
         planPreviewStats_.valid = true;
-        output = expanded.tape;
         return true;
     };
 
@@ -2994,7 +2991,10 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         std::vector<uint32_t> path;
         if (v5FeaturesUsed_ && !expandLayer(layerIndex, expandedProgram, path)) return false;
         if (v5FeaturesUsed_) layerProgram = std::move(expandedProgram);
-        if (v5FeaturesUsed_ && !expandSetConsumer(layerIndex, layerProgram)) return false;
+        if (v5FeaturesUsed_ && !expandSetConsumer(layerIndex)) return false;
+        // The plan-aware shader combines the generated plan with the ordinary field result using
+        // planLayerOp. Keeping the consumer out of bytecode avoids baking that same geometry twice.
+        if (v5FeaturesUsed_ && layerIndex == planConsumerLayer) continue;
         // SampleSurface is a set producer, not a field-spine instruction. During graph authoring
         // the node can exist for a few dispatches before Provide is toggled; keep that located
         // incomplete state evaluable instead of leaking SampleSurface into the GLSL field splice.
