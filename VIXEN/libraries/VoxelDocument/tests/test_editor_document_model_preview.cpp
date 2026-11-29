@@ -2140,11 +2140,21 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     EXPECT_EQ(state.requested, 12u);
     EXPECT_FALSE(state.stale);
 
+    ASSERT_TRUE(entry.planContextAvailable);
+    ASSERT_EQ(entry.bytecode.size(), 1u);
+    EXPECT_EQ(static_cast<SdfOpCode>(entry.bytecode.front().opCode), SdfOpCode::RoundedBox);
+    EXPECT_EQ(entry.planLayerOp, 1u);
+    EXPECT_FLOAT_EQ(entry.planBlendRadius, 0.5f);
+    ASSERT_EQ(entry.planInstructions.size(), 3u);
+    EXPECT_EQ(static_cast<SdfOpCode>(entry.planInstructions[0].opCode), SdfOpCode::SampleSurface);
+    EXPECT_EQ(static_cast<SdfOpCode>(entry.planInstructions[1].opCode), SdfOpCode::Cylinder);
+    EXPECT_EQ(static_cast<SdfOpCode>(entry.planInstructions[2].opCode), SdfOpCode::Instance);
+
     const auto cylinderCount = std::count_if(entry.bytecode.begin(), entry.bytecode.end(),
         [](const auto& instruction) {
             return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
         });
-    EXPECT_EQ(cylinderCount, 12);
+    EXPECT_EQ(cylinderCount, 0);
     EXPECT_EQ(std::count_if(entry.bytecode.begin(), entry.bytecode.end(), [](const auto& instruction) {
         const auto opcode = static_cast<SdfOpCode>(instruction.opCode);
         return opcode == SdfOpCode::SampleSurface || opcode == SdfOpCode::Instance;
@@ -2167,10 +2177,10 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     EXPECT_EQ(count20.requested, 20u);
     EXPECT_EQ(count20.produced, 20u);
     EXPECT_FALSE(count20.stale);
-    EXPECT_EQ(std::count_if(count20Entry.bytecode.begin(), count20Entry.bytecode.end(),
+    EXPECT_EQ(std::count_if(count20Entry.planInstructions.begin(), count20Entry.planInstructions.end(),
                             [](const auto& instruction) {
                                 return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
-                            }), 20);
+                            }), 1);
 
     ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "limit",
                                       {8.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
@@ -2180,10 +2190,10 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     EXPECT_EQ(limited.status, "8 of 20 points (limit)") << limited.status;
     EXPECT_EQ(limited.requested, 20u);
     EXPECT_EQ(limited.produced, 8u);
-    EXPECT_EQ(std::count_if(limitedEntry.bytecode.begin(), limitedEntry.bytecode.end(),
+    EXPECT_EQ(std::count_if(limitedEntry.planInstructions.begin(), limitedEntry.planInstructions.end(),
                             [](const auto& instruction) {
                                 return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
-                            }), 8);
+                            }), 1);
 
     ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
                                       {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
@@ -2296,16 +2306,24 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     ASSERT_TRUE(expanded.valid()) << expanded.diagnostic;
     ASSERT_EQ(expanded.pointCount, 12u);
     EXPECT_GT(expanded.producerCount, 0u);
-    ASSERT_EQ(expanded.tape.size() + 1u, entry.bytecode.size() - hullLayer.program.size());
-    EXPECT_EQ(std::memcmp(expanded.tape.data(), entry.bytecode.data() + hullLayer.program.size(),
-                          expanded.tape.size() * sizeof(SdfInstruction)), 0);
-    EXPECT_EQ(static_cast<SdfOpCode>(entry.bytecode.back().opCode), SdfOpCode::SmoothUnion);
+    EXPECT_EQ(std::count_if(expanded.tape.begin(), expanded.tape.end(), [](const auto& instruction) {
+        return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
+    }), 12);
+    EXPECT_TRUE(std::none_of(expanded.tape.begin(), expanded.tape.end(), [](const auto& instruction) {
+        const auto opcode = static_cast<SdfOpCode>(instruction.opCode);
+        return opcode == SdfOpCode::SampleSurface || opcode == SdfOpCode::Instance;
+    }));
+    EXPECT_EQ(static_cast<SdfOpCode>(expanded.tape.back().opCode), SdfOpCode::SmoothUnion);
 
     for (uint32_t pointIndex = 0u; pointIndex < expanded.pointCount; ++pointIndex) {
         const auto& point = expanded.points[pointIndex];
         const glm::vec3 p(point.position[0], point.position[1], point.position[2]);
-        const float distance = Vixen::SVO::Recipe::evalRecipe(
+        const float baseDistance = Vixen::SVO::Recipe::evalRecipe(
             entry.bytecode.data(), static_cast<uint32_t>(entry.bytecode.size()), p);
+        const float planDistance = Vixen::SVO::Recipe::evalRecipe(
+            expanded.tape.data(), static_cast<uint32_t>(expanded.tape.size()), p);
+        const float distance = Yeroket::Sdf::Generated::SdfCore_SmoothUnion(
+            baseDistance, planDistance, entry.planBlendRadius);
         EXPECT_LE(distance, 1e-4f) << "point=" << pointIndex << " p="
                                   << p.x << "," << p.y << "," << p.z;
     }
@@ -2317,8 +2335,12 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     float bestHullDifference = std::numeric_limits<float>::infinity();
     glm::vec3 bestHullPoint{};
     for (const glm::vec3& candidate : hullCandidates) {
-        const float fullDistance = Vixen::SVO::Recipe::evalRecipe(
+        const float baseDistance = Vixen::SVO::Recipe::evalRecipe(
             entry.bytecode.data(), static_cast<uint32_t>(entry.bytecode.size()), candidate);
+        const float planDistance = Vixen::SVO::Recipe::evalRecipe(
+            expanded.tape.data(), static_cast<uint32_t>(expanded.tape.size()), candidate);
+        const float fullDistance = Yeroket::Sdf::Generated::SdfCore_SmoothUnion(
+            baseDistance, planDistance, entry.planBlendRadius);
         const float hullDistance = Vixen::SVO::Recipe::evalRecipe(
             hullLayer.program.data(), static_cast<uint32_t>(hullLayer.program.size()), candidate);
         if (std::fabs(fullDistance - hullDistance) < bestHullDifference) {
