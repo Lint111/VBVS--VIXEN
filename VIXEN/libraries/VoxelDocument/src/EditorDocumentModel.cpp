@@ -442,7 +442,7 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
     const auto parameters = EffectiveParameterValues();
     Vixen::SVO::RecipeRegistry::RecipeEntry analysisEntry;
     analysisEntry.bytecode = geometryProgram;
-    analysisEntry.parameterValues = parameters;
+    analysisEntry.parameterValues.assign(parameters.begin(), parameters.end());
     Vixen::SVO::Recipe::RecipeRegistrationOptions analysisOptions;
     analysisOptions.occupancy = false;
     analysisOptions.shells = false;
