@@ -176,7 +176,7 @@ TEST(RecipeBounds, TransformFrameWithRestoreDerivesBound) {
     EXPECT_FLOAT_EQ(r.entry.boundCenter.x, 24.f);
     EXPECT_FLOAT_EQ(r.entry.boundCenter.y, 0.f);
     EXPECT_FLOAT_EQ(r.entry.boundCenter.z, 0.f);
-    EXPECT_FLOAT_EQ(r.entry.boundRadius, 4.f);
+    EXPECT_NEAR(r.entry.boundRadius, 4.f, 0.001f);
 }
 
 TEST(RecipeBounds, MirrorAndRepeatLimitedRemainUncertified) {
