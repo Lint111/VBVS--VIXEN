@@ -12,6 +12,7 @@
 #include "VoxelChannelFormat.h"
 #include "RuntimeMaterialTable.h"
 #include "ShellOctreeGpu.h"
+#include <array>
 #include <filesystem>
 #include <fstream>
 using namespace Vixen::SVO;
@@ -61,46 +62,59 @@ TEST(ChannelFormat, RuntimeMaterialTableLoadsPackRowsInDeclarationOrder) {
     std::ofstream out(root / "core" / "materials.utdl");
         out << "namespace core { type: material\n"
                "{ id: hull_metal_major, color_hex: \"#2A3234\", default_edge_smoothness: 192, visibility: 1 }\n"
-               "{ id: hull_metal_minor, color_hex: \"#D9DBDB\", default_edge_smoothness: 240, visibility: 0 }\n}\n";
+               "{ id: hull_metal_minor, color_hex: \"#D9DBDB\", default_edge_smoothness: 240, visibility: 0 }\n"
+               "{ id: dark_trim, color_hex: \"#1A1B21\", default_edge_smoothness: 64, visibility: 1 }\n"
+               "{ id: emissive_trim, color_hex: \"#F3D7AD\", default_edge_smoothness: 32, visibility: 1 }\n}\n";
     }
     std::filesystem::create_directories(root / "content", ec);
     {
         std::ofstream out(root / "content" / "content-ids.g.json");
-        out << R"({"ids":["0","core:other","core:hull_metal_major","core:unused","core:hull_metal_minor"]})";
+        out << R"({"ids":["0","core:other","core:hull_metal_major","core:unused","core:hull_metal_minor","core:unused2","core:dark_trim","core:unused3","core:emissive_trim"]})";
     }
     const RuntimeMaterialTable table = RuntimeMaterialTable::LoadFromPackRoot(root.string());
     ASSERT_TRUE(table.Loaded()) << table.Diagnostic();
-    ASSERT_EQ(table.Rows().size(), 2u);
+    ASSERT_EQ(table.Rows().size(), 4u);
     EXPECT_EQ(table.RefFor("core:hull_metal_major"), 1u);
     EXPECT_EQ(table.RefFor("core:hull_metal_minor"), 2u);
     EXPECT_EQ(table.GlobalRefFor("core:hull_metal_major"), 3u);
     EXPECT_EQ(table.GlobalRefFor("core:hull_metal_minor"), 5u);
     EXPECT_EQ(table.RuntimeRefForGlobal(3u), 1u);
     EXPECT_EQ(table.RuntimeRefForGlobal(5u), 2u);
+    EXPECT_EQ(table.GlobalRefFor("core:dark_trim"), 7u);
+    EXPECT_EQ(table.GlobalRefFor("core:emissive_trim"), 9u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(7u), 3u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(9u), 4u);
     EXPECT_EQ(table.Rows()[0].defaultEdgeSmoothness, 192u);
 
-    std::vector<Recipe::SdfInstruction> instructions(2u);
-    instructions[0].opCode = static_cast<std::uint8_t>(Recipe::SdfOpCode::MaterialRef);
-    instructions[0].data[0] = 3.0f;
-    instructions[1].opCode = static_cast<std::uint8_t>(Recipe::SdfOpCode::MaterialRef);
-    instructions[1].data[0] = 5.0f;
+    std::vector<Recipe::SdfInstruction> instructions(4u);
+    const std::array<float, 4> globalRefs{{3.0f, 5.0f, 7.0f, 9.0f}};
+    for (std::size_t index = 0u; index < instructions.size(); ++index) {
+        instructions[index].opCode = static_cast<std::uint8_t>(Recipe::SdfOpCode::MaterialRef);
+        instructions[index].data[0] = globalRefs[index];
+    }
     std::uint32_t defaultMaterial = 3u;
     std::string conversionError;
     ASSERT_TRUE(table.ConvertMaterialHandlesToRuntimeRows(instructions, defaultMaterial, conversionError))
         << conversionError;
-    EXPECT_FLOAT_EQ(instructions[0].data[0], 1.0f);
-    EXPECT_FLOAT_EQ(instructions[1].data[0], 2.0f);
+    for (std::size_t index = 0u; index < instructions.size(); ++index)
+        EXPECT_FLOAT_EQ(instructions[index].data[0], static_cast<float>(index + 1u));
     EXPECT_EQ(defaultMaterial, 1u);
 
     const auto gpuBytes = table.BuildGpuBuffer();
     ASSERT_EQ(gpuBytes.size(), 64u * sizeof(GPUMaterial));
-    GPUMaterial major{};
-    GPUMaterial minor{};
-    std::memcpy(&major, gpuBytes.data() + sizeof(GPUMaterial), sizeof(major));
-    std::memcpy(&minor, gpuBytes.data() + 2u * sizeof(GPUMaterial), sizeof(minor));
-    for (std::size_t channel = 0u; channel < 3u; ++channel) {
-        EXPECT_FLOAT_EQ(major.albedo[channel], table.Rows()[0].linearAlbedo[channel]);
-        EXPECT_FLOAT_EQ(minor.albedo[channel], table.Rows()[1].linearAlbedo[channel]);
+    const std::array<std::array<float, 3>, 4> expectedLinearAlbedo{{
+        {{0.02315337f, 0.03189603f, 0.03433981f}},
+        {{0.69387176f, 0.70837578f, 0.70837578f}},
+        {{0.01032982f, 0.01096009f, 0.01520851f}},
+        {{0.89626935f, 0.67954247f, 0.41788507f}},
+    }};
+    for (std::size_t rowIndex = 0u; rowIndex < table.Rows().size(); ++rowIndex) {
+        GPUMaterial gpuRow{};
+        std::memcpy(&gpuRow, gpuBytes.data() + (rowIndex + 1u) * sizeof(GPUMaterial), sizeof(gpuRow));
+        for (std::size_t channel = 0u; channel < 3u; ++channel) {
+            EXPECT_NEAR(table.Rows()[rowIndex].linearAlbedo[channel], expectedLinearAlbedo[rowIndex][channel], 1.0e-6f);
+            EXPECT_FLOAT_EQ(gpuRow.albedo[channel], table.Rows()[rowIndex].linearAlbedo[channel]);
+        }
     }
     std::filesystem::remove_all(root, ec);
 }
