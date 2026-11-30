@@ -129,7 +129,7 @@ inline const std::array<LightingPreset, 4>& LightingPresets() {
         {"midday",          {-0.35f, 0.88f, 0.32f}, {0xfc/255.0f, 0xc6/255.0f, 0x64/255.0f}, 1.10f, 0.14f, -0.38f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
         {"late-afternoon",  {-0.78f, 0.38f, 0.22f}, {0xe9/255.0f, 0xb1/255.0f, 0x63/255.0f}, 1.00f, 0.13f, -0.41f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
         {"overcast",        {-0.18f, 0.96f, 0.16f}, {0xd6/255.0f, 0xdf/255.0f, 0xe7/255.0f}, 0.78f, 0.24f, -0.50f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
-        {"night-service",   {-0.28f, 0.78f, 0.38f}, {0x99/255.0f, 0xb5/255.0f, 0xca/255.0f}, 0.10f, 0.05f, -2.34f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 8.0f},
+        {"night-service",   {-0.28f, 0.78f, 0.38f}, {0x99/255.0f, 0xb5/255.0f, 0xca/255.0f}, 0.10f, 0.12f, -2.34f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 8.0f},
     }};
     return presets;
 }
