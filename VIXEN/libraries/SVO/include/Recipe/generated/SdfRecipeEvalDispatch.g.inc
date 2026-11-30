@@ -5,6 +5,9 @@ case SdfOpCode::Sphere: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Sphere: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Sphere(pos, glm::vec3(in.data[0], in.data[1], in.data[2]), in.data[3]);
@@ -12,6 +15,7 @@ case SdfOpCode::Sphere: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Box: {
     const int recipeMaterialBase = sp - 0;
@@ -19,6 +23,9 @@ case SdfOpCode::Box: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Box: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Box(pos, glm::vec3(in.data[0], in.data[1], in.data[2]));
@@ -26,6 +33,7 @@ case SdfOpCode::Box: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::BoxRounded: {
     const int recipeMaterialBase = sp - 0;
@@ -33,6 +41,9 @@ case SdfOpCode::BoxRounded: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "BoxRounded: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_BoxRounded(pos, glm::vec3(in.data[0], in.data[1], in.data[2]), in.data[3]);
@@ -40,6 +51,7 @@ case SdfOpCode::BoxRounded: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Capsule: {
     const int recipeMaterialBase = sp - 0;
@@ -47,6 +59,9 @@ case SdfOpCode::Capsule: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Capsule: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Capsule(pos, in.data[0], in.data[1]);
@@ -54,6 +69,7 @@ case SdfOpCode::Capsule: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Cylinder: {
     const int recipeMaterialBase = sp - 0;
@@ -61,6 +77,9 @@ case SdfOpCode::Cylinder: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Cylinder: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Cylinder(pos, in.data[0], in.data[1]);
@@ -68,6 +87,7 @@ case SdfOpCode::Cylinder: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Plane: {
     const int recipeMaterialBase = sp - 0;
@@ -75,6 +95,9 @@ case SdfOpCode::Plane: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Plane: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Plane(pos, glm::vec3(in.data[0], in.data[1], in.data[2]), in.data[3]);
@@ -82,6 +105,7 @@ case SdfOpCode::Plane: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Torus: {
     const int recipeMaterialBase = sp - 0;
@@ -89,6 +113,9 @@ case SdfOpCode::Torus: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Torus: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Torus(pos, in.data[0], in.data[1]);
@@ -96,6 +123,7 @@ case SdfOpCode::Torus: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Ellipsoid: {
     const int recipeMaterialBase = sp - 0;
@@ -103,6 +131,9 @@ case SdfOpCode::Ellipsoid: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Ellipsoid: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Ellipsoid((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec3(in.data[0], in.data[1], in.data[2]));
@@ -110,6 +141,7 @@ case SdfOpCode::Ellipsoid: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::HollowCylinder: {
     const int recipeMaterialBase = sp - 0;
@@ -117,6 +149,9 @@ case SdfOpCode::HollowCylinder: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "HollowCylinder: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_HollowCylinder((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), in.data[0], in.data[1], in.data[2]);
@@ -124,6 +159,7 @@ case SdfOpCode::HollowCylinder: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::TaperedCylinder: {
     const int recipeMaterialBase = sp - 0;
@@ -131,6 +167,9 @@ case SdfOpCode::TaperedCylinder: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "TaperedCylinder: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_TaperedCylinder((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), in.data[0], in.data[1], in.data[2]);
@@ -138,6 +177,7 @@ case SdfOpCode::TaperedCylinder: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Panel: {
     const int recipeMaterialBase = sp - 0;
@@ -145,6 +185,9 @@ case SdfOpCode::Panel: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Panel: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_BoxRounded((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec3(in.data[0], in.data[1], in.data[2]), in.data[3]);
@@ -152,6 +195,7 @@ case SdfOpCode::Panel: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Plank: {
     const int recipeMaterialBase = sp - 0;
@@ -159,6 +203,9 @@ case SdfOpCode::Plank: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Plank: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_BoxRounded((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec3(in.data[0], in.data[1], in.data[2]), in.data[3]);
@@ -166,6 +213,7 @@ case SdfOpCode::Plank: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::RoundedBox: {
     const int recipeMaterialBase = sp - 0;
@@ -173,6 +221,9 @@ case SdfOpCode::RoundedBox: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "RoundedBox: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_BoxRounded((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec3(in.data[0], in.data[1], in.data[2]), in.data[3]);
@@ -180,6 +231,7 @@ case SdfOpCode::RoundedBox: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::CappedTorus: {
     const int recipeMaterialBase = sp - 0;
@@ -187,6 +239,9 @@ case SdfOpCode::CappedTorus: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "CappedTorus: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_CappedTorus((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec2(in.data[0], in.data[1]), in.data[2], in.data[3]);
@@ -194,6 +249,7 @@ case SdfOpCode::CappedTorus: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Cone: {
     const int recipeMaterialBase = sp - 0;
@@ -201,6 +257,9 @@ case SdfOpCode::Cone: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Cone: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Cone((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec2(in.data[0], in.data[1]), in.data[2]);
@@ -208,6 +267,7 @@ case SdfOpCode::Cone: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::RoundCone: {
     const int recipeMaterialBase = sp - 0;
@@ -215,6 +275,9 @@ case SdfOpCode::RoundCone: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "RoundCone: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_RoundCone((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), in.data[0], in.data[1], in.data[2]);
@@ -222,6 +285,7 @@ case SdfOpCode::RoundCone: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::FakeRoundCone: {
     const int recipeMaterialBase = sp - 0;
@@ -229,6 +293,9 @@ case SdfOpCode::FakeRoundCone: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "FakeRoundCone: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_FakeRoundCone((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), in.data[0], in.data[1], in.data[2]);
@@ -236,6 +303,7 @@ case SdfOpCode::FakeRoundCone: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Segment: {
     const int recipeMaterialBase = sp - 0;
@@ -243,6 +311,9 @@ case SdfOpCode::Segment: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Segment: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Segment(pos, glm::vec3(in.data[0], in.data[1], in.data[2]), glm::vec3(in.data[4], in.data[5], in.data[6]), in.data[3]);
@@ -250,6 +321,7 @@ case SdfOpCode::Segment: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::TriangularPrism: {
     const int recipeMaterialBase = sp - 0;
@@ -257,6 +329,9 @@ case SdfOpCode::TriangularPrism: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "TriangularPrism: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_TriangularPrism((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec2(in.data[0], in.data[1]));
@@ -264,6 +339,7 @@ case SdfOpCode::TriangularPrism: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Pyramid: {
     const int recipeMaterialBase = sp - 0;
@@ -271,6 +347,9 @@ case SdfOpCode::Pyramid: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Pyramid: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Pyramid((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), in.data[0]);
@@ -278,6 +357,7 @@ case SdfOpCode::Pyramid: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::HexPrism: {
     const int recipeMaterialBase = sp - 0;
@@ -285,6 +365,9 @@ case SdfOpCode::HexPrism: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "HexPrism: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_HexPrism((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), glm::vec2(in.data[0], in.data[1]));
@@ -292,6 +375,7 @@ case SdfOpCode::HexPrism: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Link: {
     const int recipeMaterialBase = sp - 0;
@@ -299,6 +383,9 @@ case SdfOpCode::Link: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "Link: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_Link((pos - glm::vec3(in.data[4], in.data[5], in.data[6])), in.data[0], in.data[1], in.data[2]);
@@ -306,6 +393,7 @@ case SdfOpCode::Link: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Union: {
     const int recipeMaterialBase = sp - 2;
@@ -313,6 +401,9 @@ case SdfOpCode::Union: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Union: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Union: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -324,6 +415,7 @@ case SdfOpCode::Union: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB < recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::SmoothUnion: {
     const int recipeMaterialBase = sp - 2;
@@ -331,6 +423,9 @@ case SdfOpCode::SmoothUnion: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "SmoothUnion: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "SmoothUnion: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -342,6 +437,7 @@ case SdfOpCode::SmoothUnion: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB < recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::Subtract: {
     const int recipeMaterialBase = sp - 2;
@@ -349,6 +445,9 @@ case SdfOpCode::Subtract: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Subtract: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Subtract: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -360,6 +459,7 @@ case SdfOpCode::Subtract: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = -recipeEmissionB > recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::SmoothSubtract: {
     const int recipeMaterialBase = sp - 2;
@@ -367,6 +467,9 @@ case SdfOpCode::SmoothSubtract: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "SmoothSubtract: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "SmoothSubtract: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -378,6 +481,7 @@ case SdfOpCode::SmoothSubtract: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = -recipeEmissionB > recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::Intersect: {
     const int recipeMaterialBase = sp - 2;
@@ -385,6 +489,9 @@ case SdfOpCode::Intersect: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Intersect: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Intersect: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -396,6 +503,7 @@ case SdfOpCode::Intersect: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB > recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::SmoothIntersect: {
     const int recipeMaterialBase = sp - 2;
@@ -403,6 +511,9 @@ case SdfOpCode::SmoothIntersect: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "SmoothIntersect: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "SmoothIntersect: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -414,6 +525,7 @@ case SdfOpCode::SmoothIntersect: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB > recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::Xor: {
     const int recipeMaterialBase = sp - 2;
@@ -421,6 +533,9 @@ case SdfOpCode::Xor: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Xor: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Xor: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -432,6 +547,7 @@ case SdfOpCode::Xor: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB < recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::SmoothMax: {
     const int recipeMaterialBase = sp - 2;
@@ -439,6 +555,9 @@ case SdfOpCode::SmoothMax: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "SmoothMax: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "SmoothMax: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -450,6 +569,7 @@ case SdfOpCode::SmoothMax: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB > recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::SmoothUnionCubic: {
     const int recipeMaterialBase = sp - 2;
@@ -457,6 +577,9 @@ case SdfOpCode::SmoothUnionCubic: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "SmoothUnionCubic: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "SmoothUnionCubic: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -468,6 +591,7 @@ case SdfOpCode::SmoothUnionCubic: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB < recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::SmoothSubtractCubic: {
     const int recipeMaterialBase = sp - 2;
@@ -475,6 +599,9 @@ case SdfOpCode::SmoothSubtractCubic: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "SmoothSubtractCubic: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "SmoothSubtractCubic: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -486,6 +613,7 @@ case SdfOpCode::SmoothSubtractCubic: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = -recipeEmissionB > recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::SmoothIntersectCubic: {
     const int recipeMaterialBase = sp - 2;
@@ -493,6 +621,9 @@ case SdfOpCode::SmoothIntersectCubic: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "SmoothIntersectCubic: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "SmoothIntersectCubic: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -504,6 +635,7 @@ case SdfOpCode::SmoothIntersectCubic: {
     const int recipeMaterialAlternate = recipeMaterialChooseB ? recipeMaterialBase : recipeMaterialBase + 1;
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialSelected] ? materialStack[recipeMaterialSelected] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialSelected] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionB > recipeEmissionA ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase];
 } break;
 case SdfOpCode::Round: {
     const int recipeMaterialBase = sp - 1;
@@ -511,6 +643,9 @@ case SdfOpCode::Round: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "Round: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "Round: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -524,6 +659,9 @@ case SdfOpCode::Onion: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "Onion: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "Onion: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -537,6 +675,9 @@ case SdfOpCode::Transform: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "Transform: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = in.data[11];
@@ -549,6 +690,9 @@ case SdfOpCode::Elongate: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "Elongate: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -561,6 +705,9 @@ case SdfOpCode::Twist: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "Twist: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -573,6 +720,9 @@ case SdfOpCode::Bend: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "Bend: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -585,6 +735,9 @@ case SdfOpCode::MirrorX: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "MirrorX: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -597,6 +750,9 @@ case SdfOpCode::MirrorY: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "MirrorY: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -609,6 +765,9 @@ case SdfOpCode::MirrorZ: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "MirrorZ: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -621,6 +780,9 @@ case SdfOpCode::RepeatInfinite: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "RepeatInfinite: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -633,6 +795,9 @@ case SdfOpCode::RepeatLimited: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "RepeatLimited: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -645,6 +810,9 @@ case SdfOpCode::Revolution: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(psp < 64 && "Revolution: position stack overflow");
     posStack[psp] = pos;
     distScaleStack[psp] = 1.0f;
@@ -657,6 +825,9 @@ case SdfOpCode::MathSin: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathSin: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathSin: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -670,6 +841,9 @@ case SdfOpCode::MathCos: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathCos: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathCos: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -683,6 +857,9 @@ case SdfOpCode::MathSmoothstep: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathSmoothstep: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathSmoothstep: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -696,6 +873,9 @@ case SdfOpCode::MathRemap: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathRemap: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathRemap: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -709,6 +889,9 @@ case SdfOpCode::MathAdd: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "MathAdd: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "MathAdd: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -717,6 +900,7 @@ case SdfOpCode::MathAdd: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathSub: {
     const int recipeMaterialBase = sp - 2;
@@ -724,6 +908,9 @@ case SdfOpCode::MathSub: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "MathSub: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "MathSub: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -732,6 +919,7 @@ case SdfOpCode::MathSub: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathMul: {
     const int recipeMaterialBase = sp - 2;
@@ -739,6 +927,9 @@ case SdfOpCode::MathMul: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "MathMul: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "MathMul: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -747,6 +938,7 @@ case SdfOpCode::MathMul: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathDiv: {
     const int recipeMaterialBase = sp - 2;
@@ -754,6 +946,9 @@ case SdfOpCode::MathDiv: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "MathDiv: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "MathDiv: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -762,6 +957,7 @@ case SdfOpCode::MathDiv: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathMin: {
     const int recipeMaterialBase = sp - 2;
@@ -769,6 +965,9 @@ case SdfOpCode::MathMin: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "MathMin: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "MathMin: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -777,6 +976,7 @@ case SdfOpCode::MathMin: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathMax: {
     const int recipeMaterialBase = sp - 2;
@@ -784,6 +984,9 @@ case SdfOpCode::MathMax: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "MathMax: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "MathMax: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -792,6 +995,7 @@ case SdfOpCode::MathMax: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathClamp: {
     const int recipeMaterialBase = sp - 1;
@@ -799,6 +1003,9 @@ case SdfOpCode::MathClamp: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathClamp: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathClamp: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -812,6 +1019,9 @@ case SdfOpCode::MathAbs: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathAbs: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathAbs: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -825,6 +1035,9 @@ case SdfOpCode::MathFrac: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathFrac: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathFrac: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -838,6 +1051,9 @@ case SdfOpCode::MathPow: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathPow: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathPow: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -851,6 +1067,9 @@ case SdfOpCode::MathSqrt: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathSqrt: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathSqrt: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -864,6 +1083,9 @@ case SdfOpCode::MathLerp: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 3;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 3 && "MathLerp: value stack underflow");
     assert(sp - 3 + 1 <= 64 && "MathLerp: value stack overflow");
     const int recipeStackBase = sp - 3;
@@ -872,6 +1094,7 @@ case SdfOpCode::MathLerp: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathNegate: {
     const int recipeMaterialBase = sp - 1;
@@ -879,6 +1102,9 @@ case SdfOpCode::MathNegate: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathNegate: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathNegate: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -892,6 +1118,9 @@ case SdfOpCode::PositionChannel: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "PositionChannel: value stack overflow");
     const int channel = static_cast<int>(in.data[0]);
     float channelValue = pos.y;
@@ -901,6 +1130,7 @@ case SdfOpCode::PositionChannel: {
     stack[sp++] = channelValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Displacement: {
     const int recipeMaterialBase = sp - 2;
@@ -908,6 +1138,9 @@ case SdfOpCode::Displacement: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Displacement: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Displacement: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -916,6 +1149,7 @@ case SdfOpCode::Displacement: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MathStep: {
     const int recipeMaterialBase = sp - 1;
@@ -923,6 +1157,9 @@ case SdfOpCode::MathStep: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathStep: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathStep: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -936,6 +1173,9 @@ case SdfOpCode::MathSign: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathSign: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathSign: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -949,6 +1189,9 @@ case SdfOpCode::MathSaturate: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathSaturate: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathSaturate: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -962,6 +1205,9 @@ case SdfOpCode::MathExp: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathExp: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathExp: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -975,6 +1221,9 @@ case SdfOpCode::MathLog: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathLog: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathLog: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -988,6 +1237,9 @@ case SdfOpCode::MathLog2: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "MathLog2: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "MathLog2: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -1002,6 +1254,10 @@ case SdfOpCode::Select: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 3;
+    const float recipeEmissionCondition = stack[recipeEmissionBase];
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 3 && "Select: value stack underflow");
     assert(sp - 3 + 1 <= 64 && "Select: value stack overflow");
     const int recipeStackBase = sp - 3;
@@ -1012,6 +1268,7 @@ case SdfOpCode::Select: {
     const int recipeMaterialAlternate = recipeMaterialBase + (recipeMaterialCondition > in.data[0] ? 2 : 1);
     materialStack[recipeMaterialBase] = materialPresent[recipeMaterialChoice] ? materialStack[recipeMaterialChoice] : materialStack[recipeMaterialAlternate];
     materialPresent[recipeMaterialBase] = materialPresent[recipeMaterialChoice] || materialPresent[recipeMaterialAlternate];
+    emissionStack[recipeEmissionBase] = recipeEmissionCondition > in.data[0] ? emissionStack[recipeEmissionBase + 1] : emissionStack[recipeEmissionBase + 2];
 } break;
 case SdfOpCode::DistanceTo: {
     const int recipeMaterialBase = sp - 0;
@@ -1019,11 +1276,15 @@ case SdfOpCode::DistanceTo: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "DistanceTo: value stack overflow");
     const glm::vec3 center(in.data[0], in.data[1], in.data[2]);
     stack[sp++] = glm::length(pos - center);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Output: {
     const int recipeMaterialBase = sp - 0;
@@ -1031,6 +1292,9 @@ case SdfOpCode::Output: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
 } break;
 case SdfOpCode::PushParam: {
     const int recipeMaterialBase = sp - 0;
@@ -1038,10 +1302,14 @@ case SdfOpCode::PushParam: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "PushParam: value stack overflow");
     stack[sp++] = (in.paramMask & 128u) != 0u ? (planSlots != nullptr && static_cast<size_t>(in.data[0]) < planSlotCount ? static_cast<float>(planSlots[static_cast<size_t>(in.data[0])]) : 0.0f) : in.data[0];
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::ReadParam: {
     const int recipeMaterialBase = sp - 0;
@@ -1049,11 +1317,15 @@ case SdfOpCode::ReadParam: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "ReadParam: value stack overflow");
     const size_t parameterIndex = static_cast<size_t>(in.data[0]);
     stack[sp++] = (in.paramMask & 128u) != 0u ? (planSlots != nullptr && parameterIndex < planSlotCount ? static_cast<float>(planSlots[parameterIndex]) : 0.0f) : (parameterIndex < params.size() ? params[parameterIndex] : 0.0f);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::RestorePos: {
     const int recipeMaterialBase = sp - 1;
@@ -1061,6 +1333,9 @@ case SdfOpCode::RestorePos: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(psp > 0 && "RestorePos: position stack underflow");
     --psp;
     pos = posStack[psp];
@@ -1072,6 +1347,9 @@ case SdfOpCode::PushFloat3: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 62 && "PushFloat3: value stack overflow");
     stack[sp++] = in.data[0];
     stack[sp++] = in.data[1];
@@ -1082,6 +1360,9 @@ case SdfOpCode::PushFloat3: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::ComposeFloat3: {
     const int recipeMaterialBase = sp - 0;
@@ -1089,6 +1370,9 @@ case SdfOpCode::ComposeFloat3: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
 } break;
 case SdfOpCode::Passthrough: {
     const int recipeMaterialBase = sp - 1;
@@ -1096,6 +1380,9 @@ case SdfOpCode::Passthrough: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
 } break;
 case SdfOpCode::DecomposeFloat3: {
     const int recipeMaterialBase = sp - 3;
@@ -1103,12 +1390,16 @@ case SdfOpCode::DecomposeFloat3: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 3;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 3 && "DecomposeFloat3: value stack underflow");
     const float z = stack[--sp], y = stack[--sp], x = stack[--sp];
     const int channel = static_cast<int>(in.data[0]);
     stack[sp++] = channel == 0 ? x : channel == 1 ? y : z;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Float3Add: {
     const int recipeMaterialBase = sp - 6;
@@ -1116,6 +1407,9 @@ case SdfOpCode::Float3Add: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 6;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 6 && "Float3Add: value stack underflow");
     assert(sp - 6 + 3 <= 64 && "Float3Add: value stack overflow");
     const int recipeStackBase = sp - 6;
@@ -1130,6 +1424,9 @@ case SdfOpCode::Float3Add: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::Float3Sub: {
     const int recipeMaterialBase = sp - 6;
@@ -1137,6 +1434,9 @@ case SdfOpCode::Float3Sub: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 6;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 6 && "Float3Sub: value stack underflow");
     assert(sp - 6 + 3 <= 64 && "Float3Sub: value stack overflow");
     const int recipeStackBase = sp - 6;
@@ -1151,6 +1451,9 @@ case SdfOpCode::Float3Sub: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::Float3MulComponentWise: {
     const int recipeMaterialBase = sp - 6;
@@ -1158,6 +1461,9 @@ case SdfOpCode::Float3MulComponentWise: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 6;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 6 && "Float3MulComponentWise: value stack underflow");
     assert(sp - 6 + 3 <= 64 && "Float3MulComponentWise: value stack overflow");
     const int recipeStackBase = sp - 6;
@@ -1172,6 +1478,9 @@ case SdfOpCode::Float3MulComponentWise: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::Float3Min: {
     const int recipeMaterialBase = sp - 6;
@@ -1179,6 +1488,9 @@ case SdfOpCode::Float3Min: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 6;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 6 && "Float3Min: value stack underflow");
     assert(sp - 6 + 3 <= 64 && "Float3Min: value stack overflow");
     const int recipeStackBase = sp - 6;
@@ -1193,6 +1505,9 @@ case SdfOpCode::Float3Min: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::Float3Max: {
     const int recipeMaterialBase = sp - 6;
@@ -1200,6 +1515,9 @@ case SdfOpCode::Float3Max: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 6;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 6 && "Float3Max: value stack underflow");
     assert(sp - 6 + 3 <= 64 && "Float3Max: value stack overflow");
     const int recipeStackBase = sp - 6;
@@ -1214,6 +1532,9 @@ case SdfOpCode::Float3Max: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::Float3ScalarMul: {
     const int recipeMaterialBase = sp - 4;
@@ -1221,6 +1542,9 @@ case SdfOpCode::Float3ScalarMul: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 4;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 4 && "Float3ScalarMul: value stack underflow");
     assert(sp - 4 + 3 <= 64 && "Float3ScalarMul: value stack overflow");
     const int recipeStackBase = sp - 4;
@@ -1235,6 +1559,9 @@ case SdfOpCode::Float3ScalarMul: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::Float3Dot: {
     const int recipeMaterialBase = sp - 6;
@@ -1242,6 +1569,9 @@ case SdfOpCode::Float3Dot: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 6;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 6 && "Float3Dot: value stack underflow");
     assert(sp - 6 + 1 <= 64 && "Float3Dot: value stack overflow");
     const int recipeStackBase = sp - 6;
@@ -1250,6 +1580,7 @@ case SdfOpCode::Float3Dot: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Float3Normalize: {
     const int recipeMaterialBase = sp - 3;
@@ -1257,6 +1588,9 @@ case SdfOpCode::Float3Normalize: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 3;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 3 && "Float3Normalize: value stack underflow");
     assert(sp - 3 + 3 <= 64 && "Float3Normalize: value stack overflow");
     const int recipeStackBase = sp - 3;
@@ -1272,6 +1606,9 @@ case SdfOpCode::ReadParamFloat3: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 62 && "ReadParamFloat3: value stack overflow");
     const size_t parameterBase = static_cast<size_t>(in.data[0]) * 3;
     stack[sp++] = parameterBase < params.size() ? params[parameterBase] : 0.0f;
@@ -1283,6 +1620,9 @@ case SdfOpCode::ReadParamFloat3: {
     materialPresent[recipeMaterialBase + 1] = false;
     materialStack[recipeMaterialBase + 2] = 0.0f;
     materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;
 case SdfOpCode::DeclarePosition: {
     const int recipeMaterialBase = sp - 3;
@@ -1290,6 +1630,9 @@ case SdfOpCode::DeclarePosition: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 3;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 3 && "DeclarePosition: value stack underflow");
     const float declaredZ = stack[--sp];
     const float declaredY = stack[--sp];
@@ -1304,6 +1647,9 @@ case SdfOpCode::InvokeRecipe: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "InvokeRecipe: value stack overflow");
     assert(registry && "InvokeRecipe: evalRecipe called with no RecipeRegistry");
     const uint32_t calleeId = static_cast<uint32_t>(in.data[0]);
@@ -1312,6 +1658,7 @@ case SdfOpCode::InvokeRecipe: {
     stack[sp++] = evalRecipe(callee->bytecode.data(), static_cast<uint32_t>(callee->bytecode.size()), pos, params, nullptr, registry);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::ReadPort: {
     const int recipeMaterialBase = sp - 0;
@@ -1319,10 +1666,14 @@ case SdfOpCode::ReadPort: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(false && "ReadPort must be flattened before C++ dispatch");
     stack[sp++] = 0.0f;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::SampleSurface: {
     const int recipeMaterialBase = sp - 0;
@@ -1330,6 +1681,9 @@ case SdfOpCode::SampleSurface: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(false && "Set operations must be expanded by native recipe lowering");
 } break;
 case SdfOpCode::Instance: {
@@ -1338,10 +1692,14 @@ case SdfOpCode::Instance: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(false && "Set operations must be expanded by native recipe lowering");
     stack[sp++] = std::numeric_limits<float>::quiet_NaN();
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::MaterialRef: {
     const int recipeMaterialBase = sp - 0;
@@ -1349,10 +1707,14 @@ case SdfOpCode::MaterialRef: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "MaterialRef: value stack overflow");
     stack[sp++] = in.data[0];
     materialStack[recipeMaterialBase] = stack[recipeMaterialBase];
     materialPresent[recipeMaterialBase] = true;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Attach: {
     const int recipeMaterialBase = sp - 2;
@@ -1360,7 +1722,10 @@ case SdfOpCode::Attach: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
-    --sp; // Attach keeps the field value and consumes the categorical material operand.
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
+    --sp; // Channel attachment keeps the field value and consumes its scalar marker.
     if (materialPresent[recipeMaterialBase + 1]) {
         materialStack[recipeMaterialBase] = materialStack[recipeMaterialBase + 1];
         materialPresent[recipeMaterialBase] = true;
@@ -1368,6 +1733,7 @@ case SdfOpCode::Attach: {
         materialStack[recipeMaterialBase] = static_cast<float>(std::bit_cast<std::uint32_t>(stack[recipeMaterialBase + 1]));
         materialPresent[recipeMaterialBase] = true;
     }
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::SamplePath: {
     const int recipeMaterialBase = sp - 0;
@@ -1375,6 +1741,9 @@ case SdfOpCode::SamplePath: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(false && "Set operations must be expanded by native recipe lowering");
 } break;
 case SdfOpCode::Filter: {
@@ -1383,6 +1752,9 @@ case SdfOpCode::Filter: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(false && "Set operations must be expanded by native recipe lowering");
 } break;
 case SdfOpCode::Count: {
@@ -1391,10 +1763,14 @@ case SdfOpCode::Count: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(false && "Set operations must be expanded by native recipe lowering");
     stack[sp++] = std::numeric_limits<float>::quiet_NaN();
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::ReadElement: {
     const int recipeMaterialBase = sp - 0;
@@ -1402,6 +1778,9 @@ case SdfOpCode::ReadElement: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(elementRowBytes != nullptr && "ReadElement requires the current set row");
     const std::uint32_t elementWidth = std::isfinite(in.data[1]) && in.data[1] >= 1.0f ? static_cast<std::uint32_t>(in.data[1]) : 1u;
     float elementValue = std::numeric_limits<float>::quiet_NaN();
@@ -1413,6 +1792,19 @@ case SdfOpCode::ReadElement: {
     }
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+} break;
+case SdfOpCode::AttachEmission: {
+    const int recipeMaterialBase = sp - 2;
+    const float recipeMaterialA = stack[recipeMaterialBase];
+    const float recipeMaterialB = stack[recipeMaterialBase + 1];
+    const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
+    const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
+    --sp; // Channel attachment keeps the field value and consumes its scalar marker.
+    emissionStack[recipeEmissionBase] = recipeEmissionB;
 } break;
 case SdfOpCode::Hash32: {
     const int recipeMaterialBase = sp - 1;
@@ -1420,6 +1812,9 @@ case SdfOpCode::Hash32: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "Hash32: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "Hash32: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -1433,6 +1828,9 @@ case SdfOpCode::Hash32Combine: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Hash32Combine: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Hash32Combine: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1441,6 +1839,7 @@ case SdfOpCode::Hash32Combine: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Add: {
     const int recipeMaterialBase = sp - 2;
@@ -1448,6 +1847,9 @@ case SdfOpCode::U32Add: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Add: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Add: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1456,6 +1858,7 @@ case SdfOpCode::U32Add: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Sub: {
     const int recipeMaterialBase = sp - 2;
@@ -1463,6 +1866,9 @@ case SdfOpCode::U32Sub: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Sub: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Sub: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1471,6 +1877,7 @@ case SdfOpCode::U32Sub: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Mul: {
     const int recipeMaterialBase = sp - 2;
@@ -1478,6 +1885,9 @@ case SdfOpCode::U32Mul: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Mul: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Mul: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1486,6 +1896,7 @@ case SdfOpCode::U32Mul: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Min: {
     const int recipeMaterialBase = sp - 2;
@@ -1493,6 +1904,9 @@ case SdfOpCode::U32Min: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Min: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Min: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1501,6 +1915,7 @@ case SdfOpCode::U32Min: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Max: {
     const int recipeMaterialBase = sp - 2;
@@ -1508,6 +1923,9 @@ case SdfOpCode::U32Max: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Max: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Max: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1516,6 +1934,7 @@ case SdfOpCode::U32Max: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Equal: {
     const int recipeMaterialBase = sp - 2;
@@ -1523,6 +1942,9 @@ case SdfOpCode::U32Equal: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Equal: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Equal: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1531,6 +1953,7 @@ case SdfOpCode::U32Equal: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32NotEqual: {
     const int recipeMaterialBase = sp - 2;
@@ -1538,6 +1961,9 @@ case SdfOpCode::U32NotEqual: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32NotEqual: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32NotEqual: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1546,6 +1972,7 @@ case SdfOpCode::U32NotEqual: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Less: {
     const int recipeMaterialBase = sp - 2;
@@ -1553,6 +1980,9 @@ case SdfOpCode::U32Less: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Less: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Less: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1561,6 +1991,7 @@ case SdfOpCode::U32Less: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32LessEqual: {
     const int recipeMaterialBase = sp - 2;
@@ -1568,6 +1999,9 @@ case SdfOpCode::U32LessEqual: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32LessEqual: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32LessEqual: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1576,6 +2010,7 @@ case SdfOpCode::U32LessEqual: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32Greater: {
     const int recipeMaterialBase = sp - 2;
@@ -1583,6 +2018,9 @@ case SdfOpCode::U32Greater: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32Greater: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32Greater: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1591,6 +2029,7 @@ case SdfOpCode::U32Greater: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::U32GreaterEqual: {
     const int recipeMaterialBase = sp - 2;
@@ -1598,6 +2037,9 @@ case SdfOpCode::U32GreaterEqual: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "U32GreaterEqual: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "U32GreaterEqual: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1606,6 +2048,7 @@ case SdfOpCode::U32GreaterEqual: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Add: {
     const int recipeMaterialBase = sp - 2;
@@ -1613,6 +2056,9 @@ case SdfOpCode::Q16Add: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Add: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Add: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1621,6 +2067,7 @@ case SdfOpCode::Q16Add: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Sub: {
     const int recipeMaterialBase = sp - 2;
@@ -1628,6 +2075,9 @@ case SdfOpCode::Q16Sub: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Sub: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Sub: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1636,6 +2086,7 @@ case SdfOpCode::Q16Sub: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Mul: {
     const int recipeMaterialBase = sp - 2;
@@ -1643,6 +2094,9 @@ case SdfOpCode::Q16Mul: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Mul: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Mul: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1651,6 +2105,7 @@ case SdfOpCode::Q16Mul: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Min: {
     const int recipeMaterialBase = sp - 2;
@@ -1658,6 +2113,9 @@ case SdfOpCode::Q16Min: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Min: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Min: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1666,6 +2124,7 @@ case SdfOpCode::Q16Min: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Max: {
     const int recipeMaterialBase = sp - 2;
@@ -1673,6 +2132,9 @@ case SdfOpCode::Q16Max: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Max: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Max: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1681,6 +2143,7 @@ case SdfOpCode::Q16Max: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Equal: {
     const int recipeMaterialBase = sp - 2;
@@ -1688,6 +2151,9 @@ case SdfOpCode::Q16Equal: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Equal: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Equal: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1696,6 +2162,7 @@ case SdfOpCode::Q16Equal: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16NotEqual: {
     const int recipeMaterialBase = sp - 2;
@@ -1703,6 +2170,9 @@ case SdfOpCode::Q16NotEqual: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16NotEqual: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16NotEqual: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1711,6 +2181,7 @@ case SdfOpCode::Q16NotEqual: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Less: {
     const int recipeMaterialBase = sp - 2;
@@ -1718,6 +2189,9 @@ case SdfOpCode::Q16Less: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Less: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Less: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1726,6 +2200,7 @@ case SdfOpCode::Q16Less: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16LessEqual: {
     const int recipeMaterialBase = sp - 2;
@@ -1733,6 +2208,9 @@ case SdfOpCode::Q16LessEqual: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16LessEqual: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16LessEqual: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1741,6 +2219,7 @@ case SdfOpCode::Q16LessEqual: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16Greater: {
     const int recipeMaterialBase = sp - 2;
@@ -1748,6 +2227,9 @@ case SdfOpCode::Q16Greater: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16Greater: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16Greater: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1756,6 +2238,7 @@ case SdfOpCode::Q16Greater: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::Q16GreaterEqual: {
     const int recipeMaterialBase = sp - 2;
@@ -1763,6 +2246,9 @@ case SdfOpCode::Q16GreaterEqual: {
     const float recipeMaterialB = stack[recipeMaterialBase + 1];
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 2;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
     assert(sp >= 2 && "Q16GreaterEqual: value stack underflow");
     assert(sp - 2 + 1 <= 64 && "Q16GreaterEqual: value stack overflow");
     const int recipeStackBase = sp - 2;
@@ -1771,6 +2257,7 @@ case SdfOpCode::Q16GreaterEqual: {
     stack[sp++] = std::bit_cast<float>(recipeValue);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::FloatToQ16: {
     const int recipeMaterialBase = sp - 1;
@@ -1778,6 +2265,9 @@ case SdfOpCode::FloatToQ16: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "FloatToQ16: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "FloatToQ16: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -1791,6 +2281,9 @@ case SdfOpCode::Q16ToFloat: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "Q16ToFloat: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "Q16ToFloat: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -1804,6 +2297,9 @@ case SdfOpCode::U32ToQ16: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "U32ToQ16: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "U32ToQ16: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -1817,6 +2313,9 @@ case SdfOpCode::Q16ToU32: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "Q16ToU32: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "Q16ToU32: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -1830,6 +2329,9 @@ case SdfOpCode::U32ToFloat: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
     assert(sp >= 1 && "U32ToFloat: value stack underflow");
     assert(sp - 1 + 1 <= 64 && "U32ToFloat: value stack overflow");
     const int recipeStackBase = sp - 1;
@@ -1843,11 +2345,15 @@ case SdfOpCode::ReadParamU32: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "typed parameter read: value stack overflow");
     const size_t typedParameterIndex = static_cast<size_t>(in.data[0]);
     stack[sp++] = (in.paramMask & 128u) != 0u ? (planSlots != nullptr && typedParameterIndex < planSlotCount ? std::bit_cast<float>(planSlots[typedParameterIndex]) : 0.0f) : (typedParameterIndex < params.size() ? params[typedParameterIndex] : 0.0f);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::ReadParamQ16: {
     const int recipeMaterialBase = sp - 0;
@@ -1855,11 +2361,15 @@ case SdfOpCode::ReadParamQ16: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp < 64 && "typed parameter read: value stack overflow");
     const size_t typedParameterIndex = static_cast<size_t>(in.data[0]);
     stack[sp++] = (in.paramMask & 128u) != 0u ? (planSlots != nullptr && typedParameterIndex < planSlotCount ? std::bit_cast<float>(planSlots[typedParameterIndex]) : 0.0f) : (typedParameterIndex < params.size() ? params[typedParameterIndex] : 0.0f);
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::GlyphOutline: {
     const int recipeMaterialBase = sp - 0;
@@ -1867,6 +2377,9 @@ case SdfOpCode::GlyphOutline: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "GlyphOutline: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_GlyphOutline(pos, glyphInstances[std::bit_cast<std::uint32_t>(in.data[0])]);
@@ -1874,6 +2387,7 @@ case SdfOpCode::GlyphOutline: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
 case SdfOpCode::PathDistance: {
     const int recipeMaterialBase = sp - 0;
@@ -1881,6 +2395,9 @@ case SdfOpCode::PathDistance: {
     const float recipeMaterialB = 0.0f;
     const bool recipeMaterialAPresent = false;
     const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 0;
+    const float recipeEmissionA = 0.0f;
+    const float recipeEmissionB = 0.0f;
     assert(sp - 0 + 1 <= 64 && "PathDistance: value stack overflow");
     const int recipeStackBase = sp - 0;
     float recipeValue = SdfCore_PathDistance(pos, pathInstances[std::bit_cast<std::uint32_t>(in.data[0])]);
@@ -1888,4 +2405,5 @@ case SdfOpCode::PathDistance: {
     stack[sp++] = recipeValue;
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
 } break;
