@@ -35,6 +35,7 @@ inline bool HasNonDistanceRecipeOutput(const RecipeRegistry::RecipeEntry& entry)
         if (metadata == nullptr) continue;
         if ((std::strcmp(metadata->name, "MaterialRef") == 0 ||
              std::strcmp(metadata->name, "Attach") == 0) ||
+            std::strcmp(metadata->name, "AttachEmission") == 0 ||
             (std::strcmp(metadata->name, "Output") == 0 && instruction.data[0] != 0.0f))
             return true;
     }
@@ -52,6 +53,13 @@ inline bool RequiresMaterialCarry(const RecipeRegistry::RecipeEntry& entry) {
         const auto op = static_cast<Recipe::SdfOpCode>(instruction.opCode);
         if (op == Recipe::SdfOpCode::MaterialRef || op == Recipe::SdfOpCode::Attach) return true;
     }
+    return false;
+}
+
+inline bool RequiresEmissionCarry(const RecipeRegistry::RecipeEntry& entry) {
+    for (const Recipe::SdfInstruction& instruction : entry.bytecode)
+        if (static_cast<Recipe::SdfOpCode>(instruction.opCode) == Recipe::SdfOpCode::AttachEmission)
+            return true;
     return false;
 }
 
@@ -141,7 +149,8 @@ inline RecipeBakeResult BakeRegistryToPool(RecipeRegistry& reg,
                 ? entry->defaultMaterialId : cfg.defaultMaterialId;
             if (!outputProgram.Lower(entry->bytecode.data(),
                     static_cast<std::uint32_t>(entry->bytecode.size()), parameters,
-                    detail::RequiresMaterialCarry(*entry), defaultMaterialId, lowerError)) {
+                    detail::RequiresMaterialCarry(*entry), detail::RequiresEmissionCarry(*entry),
+                    defaultMaterialId, lowerError)) {
                 res.ok = false;
                 res.err = "recipe output-set lowering failed for recipe " +
                           std::to_string(id) + ": " + lowerError;

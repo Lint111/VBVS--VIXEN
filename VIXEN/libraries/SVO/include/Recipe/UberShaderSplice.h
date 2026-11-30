@@ -15,9 +15,9 @@ namespace Vixen::SVO::Recipe {
 static_assert(sizeof(SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
               "runtime recipe operand tables must match the kernel tape record ABI");
 
-// Ordinary Output instructions use generated output slots. The material-capable variant is
-// selected by MaterialRef/Attach/default state or by the generated semantic-7 sidecar channel;
-// a compact slot such as MaterialId's 8 is not itself a material-carry request.
+// Ordinary Output instructions use generated output slots. The channel-capable variant is
+// selected by MaterialRef/Attach/default state or by a generated semantic sidecar; a compact
+// slot such as MaterialId's 8 is not itself a sidecar request.
 inline bool RecipeRequiresMaterialVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
     if (!entry) return false;
     if (entry->planContextAvailable) return true;
@@ -34,9 +34,26 @@ inline bool RecipeRequiresMaterialVariant(const RecipeRegistry::RecipeEntry* ent
     return false;
 }
 
+inline bool RecipeRequiresEmissionVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
+    if (!entry) return false;
+    const float emissionSidecarChannel = static_cast<float>(RecipeSidecarChannelFor(SEM_EMISSION));
+    for (const auto& instruction : entry->bytecode) {
+        const auto op = static_cast<SdfOpCode>(instruction.opCode);
+        if (op == SdfOpCode::AttachEmission) return true;
+        if (op == SdfOpCode::Output && std::isfinite(instruction.data[0]) &&
+            instruction.data[0] == emissionSidecarChannel)
+            return true;
+    }
+    return false;
+}
+
+inline bool RecipeRequiresChannelVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
+    return RecipeRequiresMaterialVariant(entry) || RecipeRequiresEmissionVariant(entry);
+}
+
 inline bool RegistryRequiresMaterialVariant(const RecipeRegistry& registry) noexcept {
     for (const std::uint32_t id : registry.Ids())
-        if (RecipeRequiresMaterialVariant(registry.Get(id))) return true;
+        if (RecipeRequiresChannelVariant(registry.Get(id))) return true;
     return false;
 }
 
@@ -58,12 +75,14 @@ static_assert(RecipeOutputSlotFor(SEM_MATERIAL_ID) != 0u,
 [[nodiscard]] inline std::string RecipeUberField(const RecipeRegistry::RecipeEntry& entry,
                                                  std::uint32_t recipeId,
                                                  bool buffered = true,
-                                                 bool carryMaterialId = false) {
+                                                 bool carryMaterialId = false,
+                                                 bool carryEmission = false) {
     return RecipeGpuField(entry.bytecode, recipeId, RecipeUsesDeclaredPosition(entry.bytecode),
                           entry.pathInstances, /*glyphIndexBase=*/0u, /*boundedGlyph=*/true,
                           /*readInstructionOperands=*/buffered,
                           /*carryMaterialId=*/carryMaterialId,
-                          /*materialDefault=*/entry.defaultMaterialId);
+                          /*materialDefault=*/entry.defaultMaterialId,
+                          /*carryEmission=*/carryEmission);
 }
 
 // SpliceProceduralRecipesIntoSource — Lazy-Procedural-Delta-Baseline Inc0 M5 Task 11.
@@ -137,7 +156,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
     const auto f = RecipeGlslFloatLiteral;
 
     const bool materialVariant = forceMaterialVariant || std::any_of(ids.begin(), ids.end(), [&](uint32_t id) {
-        return RecipeRequiresMaterialVariant(registry.Get(id));
+        return RecipeRequiresChannelVariant(registry.Get(id));
     });
     const bool hasBuffered = !buffered.empty();
     std::vector<uint32_t> tapeBases;
@@ -221,7 +240,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
         if (!entry) continue;
         const bool bufferedRecipe = buffered.count(id) != 0u;
         const bool usesTape = materialVariant || bufferedRecipe;
-        std::string field = RecipeUberField(*entry, id, usesTape, materialVariant);
+        std::string field = RecipeUberField(*entry, id, usesTape, materialVariant, materialVariant);
         if (field.empty()) {
             for (std::size_t instructionIndex = 0; instructionIndex < entry->bytecode.size(); ++instructionIndex) {
                 const auto op = static_cast<SdfOpCode>(entry->bytecode[instructionIndex].opCode);
@@ -247,7 +266,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
     // from the SSBO inside deeply-nested functions). Every case takes it uniformly even though
     // only ReadParam/ReadParamFloat3-using recipes reference it.
     out << "float evalRecipeField(uint recipeId, vec3 p, float params[6]"
-        << (materialVariant ? ", out uint materialId" : "") << ") {\n"
+        << (materialVariant ? ", out uint materialId, out float emission" : "") << ") {\n"
            "  vec3 unusedDeclaredPos;\n"
            "  switch (recipeId) {\n";
     for (uint32_t id : ids) {
@@ -266,7 +285,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
             out << "{ float baseDistance = sdfRecipe_" << id << "(p, params";
             if (usesTape) out << ", " << tapeBase << "u";
             if (RecipeUsesDeclaredPosition(entry->bytecode)) out << ", unusedDeclaredPos";
-            if (materialVariant) out << ", materialId";
+            if (materialVariant) out << ", materialId, emission";
             out << "); float planDistance = 0.0; uint planClauses = 0u; "
                 << "if (!EvalRecipeTape(" << planTapeBases[index] << "u, " << planTapeCounts[index]
                 << "u, p, params, planDistance, unusedDeclaredPos, planClauses)) return baseDistance; "
@@ -289,7 +308,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
         if (RecipeUsesDeclaredPosition(entry->bytecode)) {
             out << ", unusedDeclaredPos";
         }
-        if (materialVariant) out << ", materialId";
+        if (materialVariant) out << ", materialId, emission";
         out << ");\n";
     }
     out << "    default: return 0.0;\n"
@@ -297,8 +316,8 @@ inline std::string SpliceProceduralRecipesIntoSource(
            "}\n";
     if (materialVariant) {
         out << "float evalRecipeField(uint recipeId, vec3 p, float params[6]) {\n"
-               "  uint unusedMaterial;\n"
-               "  return evalRecipeField(recipeId, p, params, unusedMaterial);\n"
+               "  uint unusedMaterial; float unusedEmission;\n"
+               "  return evalRecipeField(recipeId, p, params, unusedMaterial, unusedEmission);\n"
                "}\n";
     }
 

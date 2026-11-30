@@ -321,7 +321,7 @@ TEST(UberShaderSplice, OutputSlotMapsToMaterialStorageSpec) {
     ASSERT_NE(material, nullptr);
     EXPECT_EQ(material->semantic, SEM_MATERIAL_ID);
     const auto* sidecar = FindRecipeOutputChannelForDescriptor(
-        RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID));
+        RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID), true);
     ASSERT_NE(sidecar, nullptr);
     EXPECT_EQ(sidecar->semantic, SEM_MATERIAL_ID);
 

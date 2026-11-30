@@ -224,7 +224,7 @@ vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
 # The editor consumes plan-aware tape lowering and R892.28 analysis-shell rule constants from this snapshot.
-set(_vixen_tracked_yeroket_kernel_sha "eee2531ebc640503e3d5230ba2b7ad758a6e8319")
+set(_vixen_tracked_yeroket_kernel_sha "cdc814524009f512013f8391b7cbbe233a1dd7ef")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()

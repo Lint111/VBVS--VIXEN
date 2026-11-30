@@ -863,7 +863,8 @@ struct RecipeSceneAnalysis {
     bool boundedGlyph = false,
     bool readInstructionOperands = false,
     bool carryMaterialId = false,
-    std::uint32_t materialDefault = 0u) {
+    std::uint32_t materialDefault = 0u,
+    bool carryEmission = false) {
     const auto& services = GetRecipeServiceApis();
     if (!services.available || services.gpu.lower == nullptr || services.gpu.text == nullptr ||
         services.gpu.release == nullptr) return {};
@@ -878,7 +879,8 @@ struct RecipeSceneAnalysis {
     request.glyphIndexBase = glyphIndexBase;
     // GPU request masks use the same generated semantic ordinal as recipe Output descriptors;
     // outputSlot is a separate compact storage bit and must not be used here.
-    request.outputChannelMask = carryMaterialId ? RecipeOutputRequestMaskFor(SEM_MATERIAL_ID) : 0u;
+    request.outputChannelMask = (carryMaterialId ? RecipeOutputRequestMaskFor(SEM_MATERIAL_ID) : 0u) |
+                                (carryEmission ? RecipeOutputRequestMaskFor(SEM_EMISSION) : 0u);
     request.materialDefault = materialDefault;
     YkRecipeGpuModule* module = nullptr;
     YkRecipeGpuDiagnostic diagnostic{};
@@ -1242,11 +1244,12 @@ inline std::string WithoutGlyphOutlineKernel(const std::string& source) {
     bool readInstructionOperands = false,
     bool boundedGlyph = false,
     bool carryMaterialId = false,
-    std::uint32_t materialDefault = 0u) {
+    std::uint32_t materialDefault = 0u,
+    bool carryEmission = false) {
     return RecipeGpuField(
         std::span<const SdfInstruction>(instructions, count), recipeId, declaredPositionOutParam,
         pathRows, glyphIndexBase, boundedGlyph, readInstructionOperands, carryMaterialId,
-        materialDefault);
+        materialDefault, carryEmission);
 }
 
 } // namespace Vixen::SVO::Recipe

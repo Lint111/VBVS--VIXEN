@@ -1019,12 +1019,12 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProced
         const auto* previous = proceduralRecipes_.Get(recipeId);
         const bool materialVariant = ForceProceduralMaterialVariant() ||
             Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_) ||
-            Vixen::SVO::Recipe::RecipeRequiresMaterialVariant(&entry);
+            Vixen::SVO::Recipe::RecipeRequiresChannelVariant(&entry);
         const std::string previousShape = editing && previous
-            ? Vixen::SVO::Recipe::RecipeUberField(*previous, recipeId, true, materialVariant)
+            ? Vixen::SVO::Recipe::RecipeUberField(*previous, recipeId, true, materialVariant, materialVariant)
             : std::string{};
         const std::string nextShape = editing
-            ? Vixen::SVO::Recipe::RecipeUberField(entry, recipeId, true, materialVariant)
+            ? Vixen::SVO::Recipe::RecipeUberField(entry, recipeId, true, materialVariant, materialVariant)
             : std::string{};
         const auto result = SubmitRecipeMutation(recipeId, std::move(entry), /*replace=*/true);
         if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {

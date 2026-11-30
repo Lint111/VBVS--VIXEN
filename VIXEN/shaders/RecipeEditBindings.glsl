@@ -5,7 +5,7 @@
 // binding allocation and the C++ wire plan all see them. UberShaderSplice.h selects the variant
 // by defining, at the top of the source:
 //   VIXEN_UBER_RECIPE_TAPE      some recipe field reads its operands from the tape
-//   VIXEN_UBER_RECIPE_MATERIAL  the material-capable fields (implies TAPE)
+//   VIXEN_UBER_RECIPE_MATERIAL  the recipe channel-output fields (MaterialId and Emission; implies TAPE)
 //   VIXEN_UBER_RECIPE_EDIT      the active R864 edit set reads bounds/grid rows (implies TAPE)
 // sdi-variants.json lists the same axes, so RecipeTapeBuffer is gated by TAPE and
 // RecipeMetaBuffer by EDIT, and their providers (BodyOctreeSceneNode RECIPE_TAPE_BUFFER /
@@ -28,9 +28,9 @@ layout(std430, binding = VXB_RecipeMetaBuffer) readonly buffer RecipeMetaBuffer 
 #endif
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
 // Set by the last successful procedural field evaluation (SdfRecipes.glsl). TraceWorld and the
-// ray-query twin read it only after a certified hit, so the material id follows the winning
-// surface sample. Declared with the variant, not with the splice, so the material-capable
-// interface compiles (and reflects) with or without registered recipes.
+// ray-query twin read them only after a certified hit, so both channels follow the winning
+// surface sample. Declared with the existing channel-capable variant, not with the splice.
 uint g_lastRecipeMaterialId = 0u;
+float g_lastRecipeEmission = 0.0;
 #endif
 #endif

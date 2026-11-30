@@ -992,12 +992,23 @@ inline SerializedOctree SerializeSdf(const SdfBodyOctree& body) {
     //     Runtime recipe outputs are appended only when a recipe declares them. This keeps
     //     the no-output path byte-identical while allowing SEM_MATERIAL_ID and its sibling
     //     channels to reach the same generic pool used by the shader.
+    std::array<const Recipe::RecipeOutputDescriptor*, kMaxChannels> storedOutputDescriptors{};
     std::array<const Recipe::RecipeOutputDescriptor*, kMaxChannels> outputDescriptors{};
     std::array<const RecipeOutputChannelSpec*, kMaxChannels> outputSpecs{};
     uint32_t outputChannelCount = 0u;
     for (const Recipe::RecipeOutputDescriptor& descriptor : body.recipeOutputSet.outputs) {
-        const RecipeOutputChannelSpec* spec = FindRecipeOutputChannelForDescriptor(descriptor.channel);
+        const RecipeOutputChannelSpec* spec = FindRecipeOutputChannelForDescriptor(
+            descriptor.channel, descriptor.materialSidecar || descriptor.emissionSidecar);
         if (spec == nullptr || spec->semantic == SEM_SDF) continue; // SDF is already stored.
+        bool isStoredChannel = false;
+        for (std::size_t storedIndex = 0; storedIndex < kStoredChannelSpecs.size(); ++storedIndex) {
+            if (kStoredChannelSpecs[storedIndex].semantic != spec->semantic) continue;
+            if (storedOutputDescriptors[storedIndex] == nullptr)
+                storedOutputDescriptors[storedIndex] = &descriptor;
+            isStoredChannel = true;
+            break;
+        }
+        if (isStoredChannel) continue;
         bool duplicate = false;
         for (uint32_t i = 0; i < outputChannelCount; ++i)
             duplicate = duplicate || outputSpecs[i]->semantic == spec->semantic;
@@ -1100,7 +1111,18 @@ inline SerializedOctree SerializeSdf(const SdfBodyOctree& body) {
                             continue;
                         }
 
-                        if (!isStored) {
+                        if (isStored && storedOutputDescriptors[ci] != nullptr) {
+                            const Recipe::RecipeOutputDescriptor& descriptor = *storedOutputDescriptors[ci];
+                            const float* outputValues = body.recipeOutputSet.sample(
+                                gridOrigin + glm::ivec3(bx, by, bz));
+                            if (outputValues != nullptr) {
+                                for (uint32_t comp = 0; comp < ec; ++comp) {
+                                    pool[bi * out.brickStrideFloats + base +
+                                         comp * SerializedOctree::kVoxelsPerBrick + voxelSlot] =
+                                        outputValues[descriptor.valueOffset + comp];
+                                }
+                            }
+                        } else if (!isStored) {
                             const Recipe::RecipeOutputDescriptor& descriptor =
                                 *outputDescriptors[ci - storedChannelCount];
                             const float* outputValues = body.recipeOutputSet.sample(
