@@ -1907,10 +1907,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
             std::string splicedSource;
             std::vector<float> occupancyGridBlob;
             std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphOutlineBlob;
+            std::vector<YkRecipeGpuTapeInstruction> recipeTapeBlob;
             try {
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                    rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob,
-                    nullptr,
+                    rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
                     ForceProceduralMaterialVariant() ||
                         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
                     pendingProceduralEditMode_);

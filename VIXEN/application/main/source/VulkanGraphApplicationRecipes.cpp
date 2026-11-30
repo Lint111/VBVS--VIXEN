@@ -20,7 +20,6 @@
 #include "Nodes/ShaderLibraryNode.h"
 #include "Nodes/ComputePipelineNode.h"
 #include "Nodes/CommandPoolNode.h"
-#include "Recipe/SpecializedRecipeShaderGlsl.h"
 #include "Recipe/UberShaderSplice.h"
 #include "ShaderCompiler.h"
 #include "Data/Nodes/RenderTargetNodeConfig.h"

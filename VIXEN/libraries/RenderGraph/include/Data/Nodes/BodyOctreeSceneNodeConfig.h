@@ -190,20 +190,20 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         SlotMutability::WriteOnly);
 
     // GB1 (R857): lean world-space sphere stream consumed by generated tile scatter.
-    OUTPUT_SLOT(INSTANCE_BOUND_BUFFER, VkBuffer, 21,
+    OUTPUT_SLOT(INSTANCE_BOUND_BUFFER, VkBuffer, 22,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
     // R860 RL0: the instance's base recipe id beside its bound, the per-recipe LOD band table
     // (RecipeLodBand, four rows per recipe id) and the band the generated binning pass chooses
     // per instance this frame (InstanceBand), which the march, shadows and GI read.
-    OUTPUT_SLOT(INSTANCE_RECIPE_BUFFER, VkBuffer, 22,
+    OUTPUT_SLOT(INSTANCE_RECIPE_BUFFER, VkBuffer, 23,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
-    OUTPUT_SLOT(RECIPE_LOD_BAND_BUFFER, VkBuffer, 23,
+    OUTPUT_SLOT(RECIPE_LOD_BAND_BUFFER, VkBuffer, 24,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
-    OUTPUT_SLOT(INSTANCE_BAND_BUFFER, VkBuffer, 24,
+    OUTPUT_SLOT(INSTANCE_BAND_BUFFER, VkBuffer, 25,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
