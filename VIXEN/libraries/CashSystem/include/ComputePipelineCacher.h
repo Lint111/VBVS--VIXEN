@@ -139,6 +139,17 @@ private:
     // lock (P4 removed TypedCacher's shared lock it used to borrow).
     std::atomic<VkPipelineCache> m_globalCache{VK_NULL_HANDLE};
     std::atomic<bool> m_warmCacheLoaded{false};
+
+    // The driver's current blob, read with vkGetPipelineCacheData. Empty when there is no cache.
+    std::vector<uint8_t> ReadPipelineCacheBlob() const;
+    // Write `blob` to the shared store unless the store already holds exactly these bytes.
+    void PersistBlobToSharedStore(const std::vector<uint8_t>& blob) const;
+
+    // The ~300 MB baseline blob and its source are set once during cache initialization, then
+    // immutable. Shared-store persistence compares the actual stored bytes before writing, so
+    // concurrent teardown saves need no lock or mutable destination bookkeeping.
+    std::vector<uint8_t> m_knownBlob;
+    bool m_treeFileHoldsKnownBlob = false;
 };
 
 } // namespace CashSystem

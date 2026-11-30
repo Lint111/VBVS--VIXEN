@@ -6,7 +6,7 @@
     ".",
     "../libraries/SVO/shaders"
   ],
-  "bindingLiteralRatchet": 55,
+  "bindingLiteralRatchet": 43,
   "programs": [
     {
       "name": "ReconstructionHistory",
@@ -373,13 +373,6 @@
     {
       "name": "ProbeApply",
       "source": "ProbeApply.comp",
-      "variants": [
-        []
-      ]
-    },
-    {
-      "name": "RecipeInstanceBucketing",
-      "source": "RecipeInstanceBucketing.comp",
       "variants": [
         []
       ]

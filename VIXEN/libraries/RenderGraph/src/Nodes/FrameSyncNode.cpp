@@ -1,6 +1,7 @@
 #include "error/VulkanError.h"
 
 #include "Nodes/FrameSyncNode.h"
+#include "EnvironmentFlags.h"
 #include "Core/NodeRegistration.h"
 #include "Core/RenderGraph.h"
 #include "Core/FailScenario.h"
@@ -264,7 +265,7 @@ void FrameSyncNode::HandleFrameEnd() {
     const GpuWaitResult retire = BoundedWaitSemaphore(
         vulkanDevice->device, timelineSemaphore_, completionValue);
 #if UNDERSET_NATIVE_BENCHMARK
-    if (std::getenv("VIXEN_GPUYIELD_TRACE")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
         const auto completed = std::chrono::steady_clock::now();
         std::fprintf(stderr, "[GPUYIELD_HOST] operation=frame-retire elapsed_ms=%.6f start_ns=%lld end_ns=%lld\n",
             std::chrono::duration<double, std::milli>(completed - waitStarted).count(),

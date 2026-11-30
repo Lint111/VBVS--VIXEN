@@ -66,7 +66,7 @@ layout(binding = VXB_outputImage) uniform writeonly image2D outputImage;
 layout(rg32ui, binding = VXB_idOutputImage) uniform writeonly uimage2D idOutputImage;
 // Raster-proxy B1 M1: per-pixel euclidean hit distance (merged nearest hitT across
 // both writer regimes; miss = 1e30) as a real R32F image — the HiZ reduce and the
-// per-instance occlusion cull consume an image, not the HitRecord SSBO.
+// per-instance occlusion cull consume an image, not the FrameHitPayload SSBO.
 // B1 M2: #ifdef-gated (define injected by the shader builder when
 // VIXEN_B1_OCCLUSION_CULL is set, like VIXEN_GPU_TRACE_HOOKS) — an unbound
 // declared storage image would break the flag-off app's descriptor set.
@@ -145,29 +145,20 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 
 #include "SceneBindings.glsl"   // Sampled Lighting Inc3 M1: scene SSBOs + traversal (KI-018)
 
-// ============================================================================
-// LIGHTING CONFIG (Sampled Lighting Inc0 M3 — binding 17)
-// ============================================================================
-// Single LightingConfig record (kernel-codegen-generated struct, std430 —
-// see Generated/LightingConfig.glsl / LightingConfig.g.h). Bound as an SSBO
-// (not a UBO) because the framework emits std430 only; a std140 UBO would
-// restride Light's nested array and desync from the generated C++ layout
-// (see test_lightingconfig_sdi_parity.cpp). Uploaded per-frame from a ring
-// buffer (LightingConfigNode). Declared here (plumbing-only) because
-// BuildRenderGraph.cpp wires it into this pass's descriptor gatherer at
-// binding 17 — this traversal pass no longer READS it (shading, which consumed
-// it, moved to DirectLighting.comp per KI-018); a declared-but-unread SSBO
-// keeps the shader's reflected binding set aligned with the CPU wiring.
+// Keep the legacy upload in this traversal pass's reflected contract while
+// shading consumers migrate. The descriptor gatherer and several live GPU
+// fixtures still bind the packed legacy record here, although this pass no
+// longer reads it after shading moved to DirectLighting.comp.
 #include "Generated/LightingConfig.glsl"
-
 layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigSSBO {
     LightingConfig lightingConfig;
 };
 
 // ============================================================================
+// ============================================================================
 // HIT RECORD BUFFER (Sampled Lighting Inc1 M3 — binding 18)
 // ============================================================================
-// Per-pixel G-buffer-equivalent, one HitRecord per dispatched pixel, indexed
+// Per-pixel G-buffer-equivalent, one FrameHitPayload per dispatched pixel, indexed
 // by the same flat row-major (y*width+x) addressing every full-screen compute
 // pass in this codebase uses. This shader WRITES it (the march's whole output,
 // as of Sampled Lighting Inc3 M1/KI-018) and reads it back once to prove the
@@ -175,10 +166,11 @@ layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigS
 // re-reads this SAME buffer in its own dispatch to shade. Sized by the
 // dispatch's own imageSize(outputImage) at record time — C++ allocates it to
 // match (see BuildRenderGraph.cpp M3).
-#include "HitRecord.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
 layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+    FrameHitPayload hitRecords[];
 };
 
 // ============================================================================
@@ -246,9 +238,9 @@ layout(r32f, binding = VXB_motionValidityImage) uniform writeonly image2D motion
 // ============================================================================
 // Shading (computeLightingWithShadows), the temporal-accumulation blend, and
 // the outputImage/historyImage writes moved to the new DirectLighting.comp
-// pass — this shader now writes ONLY HitRecord (the G-buffer boundary) and
+// pass — this shader now writes ONLY FrameHitPayload (the G-buffer boundary) and
 // the pick-ID image, plus its own trace-metrics. DirectLighting.comp reads
-// HitRecord back and owns everything downstream of "what did the ray hit."
+// FrameHitPayload back and owns everything downstream of "what did the ray hit."
 // LightingConfig/ShadowConfig/AccumulationConfig/historyImage/PrevCameraConfig
 // (bindings 17/19/20/21/22) are still DECLARED here (plumbing-only, unread) so
 // this pass's reflected binding set stays aligned with BuildRenderGraph.cpp's
@@ -360,7 +352,7 @@ void main() {
     // and this rejection is now a cheap belt-and-braces guard: it rejects nothing
     // in the healthy Cornell scene (verified: 8 bodies incl. backWall all present
     // with OOB=0 both before and after this flip) while still catching any future
-    // stray far-hit before the HitRecord write.
+    // stray far-hit before the FrameHitPayload write.
     if (anyHit && worldHit.instIdx != 0xFFFFFFFFu) {
         BodyInstance winner = bodyInstances[worldHit.instIdx];
         if (winner.providerKind == PROVIDER_STORED) {
@@ -413,8 +405,8 @@ void main() {
     }
 
     // -----------------------------------------------------------------------
-    // HitRecord round-trip (Sampled Lighting Inc1 M3): pack WorldHit into the
-    // per-pixel HitRecord layout, write it to the real SSBO, then read it back
+    // FrameHitPayload round-trip (Sampled Lighting Inc1 M3): pack WorldHit into the
+    // per-pixel FrameHitPayload layout, write it to the real SSBO, then read it back
     // and unpack — DirectLighting.comp's shade path consumes ONLY the
     // unpacked copy (its own re-read of this SSBO), so a lossy pack/unpack or
     // a broken SSBO write shows up as a visible regression against the
@@ -425,37 +417,37 @@ void main() {
     // -----------------------------------------------------------------------
 #if defined(VIXEN_LEAF_VARIANT_SEARCH) || defined(VIXEN_LEAF_VARIANT_MARCH)
     // fl-leafinstr1 time-split variants (env VIXEN_LEAF_INSTR=search|march, default off,
-    // NOT pixel-valid): stop before the HitRecord pack/write and the shadow/shade
+    // NOT pixel-valid): stop before the FrameHitPayload pack/write and the shadow/shade
     // consumers' inputs. The id-image store is the sink that keeps the search/march
     // from being dead-code-eliminated; it is also the stage's only output here.
     imageStore(idOutputImage, pixelCoords,
                uvec4(anyHit ? floatBitsToUint(worldHit.t) : 0xFFFFFFFFu, worldHit.instIdx, 0u, 0u));
     return;
 #endif
-    HitRecord rec;
-    rec.albedo      = worldHit.color;
-    rec.roughness   = worldHit.roughness;
-    rec.worldNormal = worldHit.normal;
-    rec.hitT        = worldHit.t;
-    rec.worldPos    = rayOrigin + rayDir * worldHit.t;
-    rec.flags       = anyHit ? HITRECORD_FLAG_HIT : 0u;
+    FrameHitPayload rec = EmptyFrameHitPayload();
+    PAYLOAD_ALBEDO(rec)      = worldHit.color;
+    PAYLOAD_ROUGHNESS(rec)   = worldHit.roughness;
+    PAYLOAD_NORMAL(rec) = worldHit.normal;
+    SetPayloadHitDistance(rec, worldHit.t);
+    PAYLOAD_POSITION(rec)    = rayOrigin + rayDir * worldHit.t;
+    PAYLOAD_FLAGS(rec)       = anyHit ? HITRECORD_FLAG_HIT : 0u;
     // Carry the primary camera-ray footprint to the later shadow wave. The
     // shadow pass's push-constant raySizeCoef is the independent secondary
     // traversal cone and is not the footprint of this shaded hit.
-    rec.primaryFootprint = anyHit
+    SetPayloadPrimaryFootprint(rec, anyHit
         ? max(worldHit.t * pc.raySizeCoef + pc.raySizeBias, 0.0)
-        : 0.0;
-    if (g_recipeTraceExhaustedRays != 0u) rec.flags |= HITRECORD_FLAG_TRACE_EXHAUSTED;
+        : 0.0);
+    if (g_recipeTraceExhaustedRays != 0u) PAYLOAD_FLAGS(rec) |= HITRECORD_FLAG_TRACE_EXHAUSTED;
     // Round 9: tag the FINAL winning hit as far-field iff it survived the
     // far-hit-rejection block above (anyHit would already be false if
     // rejected) AND TraceWorld's bestHit selection actually carries
     // wasFarField (cleared whenever a later non-far-field instance won).
     if (anyHit && worldHit.wasFarField) {
-        rec.flags |= HITRECORD_FLAG_FAR_FIELD;
+        PAYLOAD_FLAGS(rec) |= HITRECORD_FLAG_FAR_FIELD;
         incrFarFieldTerminal();  // round 9: per-pixel TERMINAL far-field count
         recordFarFieldTerminalPixel(gl_GlobalInvocationID.xy);  // round 11 STEP 2: pixel decode
     }
-    // M3 round 3 (2026-07-14): stash the winning instance index in HitRecord's own spare
+    // M3 round 3 (2026-07-14): stash the winning instance index in FrameHitPayload's own spare
     // padding (a real, always-64-byte field, test_hitrecord_sdi_parity.cpp's own layout
     // assert is unaffected) -- a Cornell-demo diagnostic aid for localizing a stray
     // out-of-bounds hit, cheap enough (one extra uint write, no new binding) to leave
@@ -470,65 +462,19 @@ void main() {
             worldHit.footprintRegime, worldHit.sourceMask);
     }
 #endif
-    rec._pad0       = uint[3](worldHit.instIdx, floatBitsToUint(worldHit.emission), policyStencilWord);
+    PAYLOAD_INSTANCE_INDEX(rec) = worldHit.instIdx;
+    PAYLOAD_EMISSION(rec) = worldHit.emission;
+    PAYLOAD_SHADOW_VISIBILITY(rec) = policyStencilWord;
 
     uint hitRecordIdx = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M2: conditional nearest-hit-wins write, retrofitting
-    // Inc2 M3's proven cross-bucket compositing scheme (test_recipe_multi_bucket_compositing.cpp
-    // Task 8) onto this REAL production shader. Applied UNCONDITIONALLY (not gated behind any
-    // flag): once a second writer to HitRecord can exist in some frames (M3's future bucketed-
-    // dispatch work), an unconditional tier-0 overwrite is unsafe in any frame where write
-    // ordering between two dispatches isn't guaranteed.
-    //
-    // Deliberately NOT a direct port of Inc2 M3's fully-symmetric `myHitT < existing.hitT ||
-    // existing.flags==0u` condition — that's only safe when the buffer is freshly re-zeroed before
-    // each comparison (the M3 harness does this). HitRecordBuffer (binding 18) is zero-initialized
-    // ONCE at creation and never cleared per-frame — today's unconditional write is the only thing
-    // that refreshes it every frame, and there's no per-frame generation/parity signal anywhere
-    // (confirmed absent from push constants and the render graph) to tell "stale prior-frame
-    // content" apart from "a same-frame second writer already claimed this pixel."
-    //
-    // The tier-0-exhaustiveness rule below resolves this WITHOUT new plumbing, using a signal that
-    // already exists: M1's skip mask. Two regimes, branched on FIRST (M2 fix round, 2026-07-17):
-    //   - No instance is skip-masked this frame (anyInstanceSkipped()==false — the only case
-    //     possible until M3 wires a real second writer, and the only case gate-OFF ever produces):
-    //     tier-0's own instance loop marches EVERY instance, so its hit/miss verdict is fully
-    //     authoritative and it is the SOLE writer — always write unconditionally, hit or miss,
-    //     exactly today's original pre-M2 behavior, byte-identical. (Fix round: the hit case here
-    //     previously still ran the conditional compare against `existing`, which is always LAST
-    //     FRAME's leftover content since HitRecordBuffer is never cleared per-frame — a closer
-    //     stale hit from a prior frame would wrongly survive over this frame's real, farther hit.
-    //     An Opus validator proved this live: 61290/61290 body pixels kept a stale record instead
-    //     of the current frame's genuine hit. Fixed by making this regime's write unconditional for
-    //     BOTH hit and miss, matching the miss branch's already-correct unconditional behavior.)
-    //   - Some instance IS skip-masked: tier-0 is no longer exhaustive. A miss at such a pixel does
-    //     NOT mean "nothing is here" — it can mean "the only body here was one I was told to skip,"
-    //     so it must NOT clobber an existing hit (deferring to whatever a same-frame second writer,
-    //     i.e. the skipped instance's own bucketed pass, already wrote). A hit still applies Inc2
-    //     M3's nearest-hit-wins compare, unchanged. (Caught live: an earlier version of this fix
-    //     let a skip-masked-pixel miss unconditionally clobber a stubbed second-writer's hit —
-    //     exactly the bug this two-regime split closes; see the Inc4 M2 gate test.)
-    bool tier0Exhaustive = !anyInstanceSkipped();
-    if (tier0Exhaustive) {
-        // Sole writer this frame — plain overwrite, hit or miss, no compare needed.
-        hitRecords[hitRecordIdx] = rec;
-    } else {
-        HitRecord existing = hitRecords[hitRecordIdx];
-        if (!anyHit) {
-            if ((existing.flags & HITRECORD_FLAG_HIT) == 0u) {
-                hitRecords[hitRecordIdx] = rec;
-            }
-            // else: tier-0 missed but is NOT exhaustive this frame and something else already
-            // claimed this pixel with a real hit — defer to it, don't clobber.
-        } else if (rec.hitT < existing.hitT || (existing.flags & HITRECORD_FLAG_HIT) == 0u) {
-            hitRecords[hitRecordIdx] = rec;
-        }
-    }
+    // R894: the primary march is the sole production HitRecord writer. Bucketed
+    // dispatch ownership and its nearest-hit merge contract were removed.
+    hitRecords[hitRecordIdx] = rec;
 
-    HitRecord recReadback = hitRecords[hitRecordIdx];
+    FrameHitPayload recReadback = hitRecords[hitRecordIdx];
 #ifdef VIXEN_POLICY_STENCIL
-    recordPolicyStencilPrimary(recReadback._pad0[2]);
+    recordPolicyStencilPrimary(PAYLOAD_SHADOW_VISIBILITY(recReadback));
 #endif
 
 #ifdef VIXEN_POLICY_STENCIL_TILES
@@ -546,7 +492,7 @@ void main() {
     // nothing about the final word and saves the atomic).
     //
     // ponytail: tileWords[] is NEVER cleared between frames (same
-    // never-cleared convention as HitRecordBuffer itself -- see the M2
+    // never-cleared convention as FrameHitPayloadBuffer itself -- see the M2
     // comment on hitRecordIdx's write above), and this is OR-only (no
     // per-frame reset pass -- avoiding a whole new clear dispatch, the
     // HitAccumClear.comp precedent, was judged disproportionate for this
@@ -586,8 +532,8 @@ void main() {
     // anyHitRT (not the original anyHit) drives everything below, so a lossy
     // pack/unpack would visibly break the byte-identity gate rather than
     // being silently masked by using the pre-round-trip locals.
-    bool  anyHitRT       = (recReadback.flags & HITRECORD_FLAG_HIT) != 0u;
-    uint  bestBrickIndex = worldHit.brickIndex;  // not carried by HitRecord (brick/voxel ID stays out-of-band via idOutputImage)
+    bool  anyHitRT       = (PAYLOAD_FLAGS(recReadback) & HITRECORD_FLAG_HIT) != 0u;
+    uint  bestBrickIndex = worldHit.brickIndex;  // not carried by FrameHitPayload (brick/voxel ID stays out-of-band via idOutputImage)
     uint  bestVoxelIdx   = worldHit.voxelIdx;
 
     // ID buffer: encode absolute brick + voxel (same packing as VoxelRayMarch).
@@ -600,11 +546,11 @@ void main() {
     imageStore(idOutputImage, pixelCoords, uvec4(pickID, pickInstanceIndex, 0u, 0u));
 #ifdef VIXEN_B1_OCCLUSION_CULL
     imageStore(depthDistanceImage, pixelCoords,
-               vec4(anyHitRT ? recReadback.hitT : 1.0e30, 0.0, 0.0, 0.0));
+               vec4(anyHitRT ? PayloadHitDistance(recReadback) : 1.0e30, 0.0, 0.0, 0.0));
 #endif
 
 #ifdef VIXEN_RECONSTRUCTION_INPUTS
-    writeReconstructionMotion(pixelCoords, anyHitRT, worldHit, recReadback.worldPos);
+    writeReconstructionMotion(pixelCoords, anyHitRT, worldHit, PAYLOAD_POSITION(recReadback));
 #endif
 
     // Metrics

@@ -1,4 +1,5 @@
 #include "FrameTrace.h"
+#include "EnvironmentFlags.h"
 #include "Nodes/VoxelGridNode.h"
 #include "Core/NodeRegistration.h"
 #include "SceneGenerator.h"
@@ -704,7 +705,7 @@ void VoxelGridNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
         std::cout << "[CompositeBlend] blends=" << compositeBlend.blends
                    << " behindMax=" << compositeBlend.behindMax << std::endl;
 
-        if (std::getenv("VIXEN_COMPOSITION_COUNTERS")) {
+        if (VIXEN_DIAGNOSTIC_ENV("VIXEN_COMPOSITION_COUNTERS")) {
             const auto composition =
                 debugCaptureResource_->ReadCompositionCounterStats(vulkanDevice->device);
             constexpr const char* regimes[3] = {"surface", "mip", "cosmic"};
@@ -835,7 +836,7 @@ void VoxelGridNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
         // cx-leafinstr2: the leaf histogram is intentionally drained only on
         // the capture path. Timing runs leave VIXEN_LEAF_COUNTERS unset, so
         // this readback cannot perturb their measurements or their logs.
-        if (std::getenv("VIXEN_LEAF_COUNTERS") != nullptr) {
+        if (VIXEN_DIAGNOSTIC_ENV("VIXEN_LEAF_COUNTERS") != nullptr) {
             if (debugCaptureResource_) {
                 const auto leaf = debugCaptureResource_->ReadLeafInstrumentationStats(vulkanDevice->device);
                 auto printHistogram = [](const char* metric, const auto& values) {
@@ -852,7 +853,7 @@ void VoxelGridNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
                 printHistogram("brick_steps", leaf.brickSteps);
             }
         }
-        if (std::getenv("VIXEN_SHADER_CLOCK") != nullptr) {
+        if (VIXEN_DIAGNOSTIC_ENV("VIXEN_SHADER_CLOCK") != nullptr) {
             if (debugCaptureResource_) {
                 const auto clock = debugCaptureResource_->ReadLeafShaderClockStats(vulkanDevice->device);
                 const uint32_t waveTicks = clock.waveEndMax - clock.waveStartMin;

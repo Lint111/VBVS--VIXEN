@@ -312,7 +312,12 @@ public:
                 // Wrapped in the document base tag on the SAME line, so error lines stay the fragment's own.
                 const std::string wrapped = "<body>" + text + "</body>";
                 Rml::StreamMemory stream(reinterpret_cast<const Rml::byte*>(wrapped.data()), wrapped.size());
-                stream.SetSourceURL(path);
+                std::string sourceUrl = std::filesystem::path(path).generic_string();
+                if (sourceUrl.rfind("//", 0) == 0) sourceUrl.insert(0, "file:");
+                else if (sourceUrl.size() >= 3 && sourceUrl[1] == ':' && sourceUrl[2] == '/')
+                    sourceUrl.insert(0, "file:///");
+                else if (!sourceUrl.empty() && sourceUrl[0] == '/') sourceUrl.insert(0, "file://");
+                stream.SetSourceURL(sourceUrl);
                 Rml::Factory::InstanceElementStream(this, &stream);
                 fragmentChildren_ = GetNumChildren(true);
                 for (const auto& part : info_.parts) {

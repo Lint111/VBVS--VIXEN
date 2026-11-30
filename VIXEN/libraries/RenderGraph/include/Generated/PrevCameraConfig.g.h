@@ -4,7 +4,7 @@
 #include <cstddef>
 #include <glm/glm.hpp>
 namespace Vixen::Gpu {
-struct PrevCameraConfig {
+struct alignas(16) PrevCameraConfig {
     glm::mat4 prevViewProj;
     float reconstructionSamplingX;
     float reconstructionSamplingY;

@@ -18,6 +18,7 @@
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/CameraNode.h"
 #include "Nodes/InputNode.h"                  // camera input translation reads the live InputState
+#include "graph/LookdevSceneDefinition.h"
 #include "Nodes/SwapChainNode.h"
 #include "Data/Nodes/CameraNodeConfig.h"
 #include "Core/RenderGraph.h"
@@ -129,7 +130,7 @@ std::vector<long> ParseCaptureFrames(const std::string& spec, Vixen::Log::Logger
     while (std::getline(ss, token, ',')) {
         if (token.empty()) continue;
         if (token.find_first_not_of("0123456789") != std::string::npos) {
-            if (logger) logger->Warning("[EditorApplication] VIXEN_EDITOR_CAPTURE_FRAMES: skipping non-numeric entry: " + token);
+            if (logger) VIXEN_LOG_WARNING(logger, "[EditorApplication] VIXEN_EDITOR_CAPTURE_FRAMES: skipping non-numeric entry: " + token);
             continue;
         }
         frames.push_back(std::strtol(token.c_str(), nullptr, 10));
@@ -490,12 +491,13 @@ bool SameProceduralShaderProgram(
 
 EditorApplication::EditorApplication(std::string documentPath)
     : documentPath_(std::move(documentPath)) {
+    VIXEN_LOGGER_CREATE(logger_, "editor", true);
     // R6a fix-loop finding: logger_ was constructed enabled=true but terminalOutput_ defaults
     // false (Logger.h) and nothing ever called SetTerminalOutput on it (only main.cpp's
     // SEPARATE mainLogger got that call) -- every [EditorApplication] Info/Error line, including
     // the pre-existing "Saved document to ..." one, was silently buffered into logEntries and
     // never reached stdout/the redirected run_editor_script.log. Mirrors main.cpp:56.
-    logger_->SetTerminalOutput(true);
+    VIXEN_LOGGER_SET_TERMINAL(logger_, true);
     if (const char* overridePath = std::getenv("VIXEN_EDITOR_APPFLOW_PATH")) {
         appFlowPath_ = overridePath;
     } else {
@@ -1195,7 +1197,7 @@ void EditorApplication::ReconcileLayersView() {
     Vixen::Editor::DocumentDiagnostic diagnostic;
     const uint32_t previousMask = doc_.EnabledMask();
     if (!doc_.SetEnabledMask(*reconciled, diagnostic)) {
-        logger_->Warning("[EditorApplication] ReconcileLayersView rejected external layer mask: " +
+        VIXEN_LOG_WARNING(logger_, "[EditorApplication] ReconcileLayersView rejected external layer mask: " +
                          diagnostic.message);
         using Vixen::AppFlow::ViewNounKey;
         using Vixen::AppFlow::ViewNounId;
@@ -1290,7 +1292,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
                 Vixen::Editor::DocumentDiagnostic diagnostic;
                 if (!doc_.SetLayerEnabled(idx, forward ? nextEnabled : wasEnabled, diagnostic)) {
                     ReportEditorDiagnostic(diagnostic);
-                    logger_->Error("[EditorApplication] ToggleLayer operation failed: " +
+                    VIXEN_LOG_ERROR(logger_, "[EditorApplication] ToggleLayer operation failed: " +
                                    diagnostic.message);
                     return;
                 }
@@ -1335,7 +1337,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
                 : doc_.DeleteLayer(index, nullptr, diagnostic);
             if (!ok) {
                 ReportEditorDiagnostic(diagnostic);
-                logger_->Error("[EditorApplication] CreateLayer operation failed: " + diagnostic.message);
+                VIXEN_LOG_ERROR(logger_, "[EditorApplication] CreateLayer operation failed: " + diagnostic.message);
                 return;
             }
             // The new layer is selected; undo gives the selection back.
@@ -1462,7 +1464,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
                 : doc_.InsertLayer(index, removed, opDiagnostic);
             if (!ok) {
                 ReportEditorDiagnostic(opDiagnostic);
-                logger_->Error("[EditorApplication] DeleteLayer operation failed: " + opDiagnostic.message);
+                VIXEN_LOG_ERROR(logger_, "[EditorApplication] DeleteLayer operation failed: " + opDiagnostic.message);
                 return;
             }
             SyncAfterDocumentMutation();
@@ -1486,7 +1488,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
                     lastLayerDiagnosticId_ = doc_.LayerId(from);
                     lastLayerDiagnostic_ = diagnostic.message;
                     ReportEditorDiagnostic(diagnostic);
-                    logger_->Error("[EditorApplication] MoveLayer operation failed: " + diagnostic.message);
+                    VIXEN_LOG_ERROR(logger_, "[EditorApplication] MoveLayer operation failed: " + diagnostic.message);
                     RefreshLayersView();
                     return;
                 }
@@ -1516,7 +1518,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
                 if (!doc_.SetLayerProgramField(layerIndex, kInstruction, kData0,
                                                forward ? after : before, opDiagnostic)) {
                     ReportEditorDiagnostic(opDiagnostic);
-                    logger_->Error("[EditorApplication] EditProgramField operation failed: " + opDiagnostic.message);
+                    VIXEN_LOG_ERROR(logger_, "[EditorApplication] EditProgramField operation failed: " + opDiagnostic.message);
                     return;
                 }
                 SyncAfterDocumentMutation();
@@ -1604,7 +1606,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
             Vixen::Editor::DocumentDiagnostic opDiagnostic;
             if (!(isForward ? forward : inverse)(opDiagnostic)) {
                 ReportEditorDiagnostic(opDiagnostic);
-                logger_->Error(std::string("[EditorApplication] ") + label + " operation failed: " + opDiagnostic.message);
+                VIXEN_LOG_ERROR(logger_, std::string("[EditorApplication] ") + label + " operation failed: " + opDiagnostic.message);
                 return;
             }
             SyncAfterDocumentMutation();
@@ -2236,7 +2238,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
         std::string path;
         if (!pack_.TryResolve(recipeId, path)) {
             ReportEditorError("OpenRecipe: the open pack has no recipe '" + recipeId + "'");
-            logger_->Warning("[EditorApplication] " + lastEditorError_);
+            VIXEN_LOG_WARNING(logger_, "[EditorApplication] " + lastEditorError_);
             return;
         }
         pendingOpenRecipe_ = recipeId;
@@ -2258,7 +2260,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
     });
     rt_.RegisterHandler(FlowActionId::Save, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
         if (!SaveDocument()) {
-            logger_->Error("[EditorApplication] SaveDocument failed: " + lastEditorError_);
+            VIXEN_LOG_ERROR(logger_, "[EditorApplication] SaveDocument failed: " + lastEditorError_);
         }
     });
     rt_.RegisterHandler(FlowActionId::Return, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
@@ -2375,7 +2377,7 @@ void EditorApplication::PollAppFlowFile() {
     const auto mtime = std::filesystem::last_write_time(appFlowPath_, ec);
     if (ec) {
         if (appFlowMtimeInitialized_) {
-            logger_->Warning("[EditorApplication] AppFlow watch: cannot stat '" + appFlowPath_ + "'");
+            VIXEN_LOG_WARNING(logger_, "[EditorApplication] AppFlow watch: cannot stat '" + appFlowPath_ + "'");
         }
         return;
     }
@@ -2393,11 +2395,11 @@ void EditorApplication::PollAppFlowFile() {
 
     std::string error;
     if (!ReloadAppFlowData(error)) {
-        logger_->Error("[EditorApplication] " + error);
+        VIXEN_LOG_ERROR(logger_, "[EditorApplication] " + error);
         RecordAppFlowEvent("appflow.reloaded", {{"ok", false}, {"forced", false}, {"file", appFlowPath_}, {"message", error}});
         return;
     }
-    logger_->Info("[EditorApplication] AppFlow reloaded from '" + appFlowPath_ + "'");
+    VIXEN_LOG_INFO(logger_, "[EditorApplication] AppFlow reloaded from '" + appFlowPath_ + "'");
     RecordAppFlowEvent("appflow.reloaded", {{"ok", true}, {"forced", false}, {"file", appFlowPath_}});
 }
 
@@ -2478,11 +2480,11 @@ void EditorApplication::BuildRenderGraph() {
             } else {
                 ReportEditorError("RegisterProceduralRecipe failed (code " +
                     std::to_string(static_cast<int>(result)) + ")");
-                logger_->Error("[EditorApplication] " + lastEditorError_);
+                VIXEN_LOG_ERROR(logger_, "[EditorApplication] " + lastEditorError_);
             }
         } else {
             ReportEditorDiagnostic(diagnostic);
-            logger_->Error("[EditorApplication] BuildRenderGraph could not flatten the preview: " + lastEditorError_);
+            VIXEN_LOG_ERROR(logger_, "[EditorApplication] BuildRenderGraph could not flatten the preview: " + lastEditorError_);
         }
     }
 
@@ -2525,7 +2527,7 @@ void EditorApplication::BuildRenderGraph() {
     }
 
     if (!ApplyDocumentToScene(/*reframeCamera=*/true)) {
-        logger_->Error("[EditorApplication] BuildRenderGraph: ApplyDocumentToScene failed: " +
+        VIXEN_LOG_ERROR(logger_, "[EditorApplication] BuildRenderGraph: ApplyDocumentToScene failed: " +
                        lastEditorError_);
     }
 }
@@ -2546,7 +2548,7 @@ void EditorApplication::CommitParameter(Vixen::AppFlow::Generated::FlowActionId 
         Vixen::Editor::DocumentDiagnostic diagnostic;
         if (!doc_.SetParameterValue(index, forward ? after : before, diagnostic)) {
             ReportEditorDiagnostic(diagnostic);
-            logger_->Error("[EditorApplication] SetParameter operation failed: " + diagnostic.message);
+            VIXEN_LOG_ERROR(logger_, "[EditorApplication] SetParameter operation failed: " + diagnostic.message);
             return;
         }
         SyncAfterDocumentMutation();
@@ -2615,7 +2617,7 @@ void EditorApplication::ApplyCameraFrame() {
 
 void EditorApplication::SetViewAngle(uint32_t index) {
     if (index >= Vixen::Editor::kEditorViewAngleYaws.size()) {
-        logger_->Warning("[EditorApplication] SetViewAngle ignored: index " + std::to_string(index) +
+        VIXEN_LOG_WARNING(logger_, "[EditorApplication] SetViewAngle ignored: index " + std::to_string(index) +
                          " is outside the " + std::to_string(Vixen::Editor::kEditorViewAngleYaws.size()) +
                          " look-dev angles");
         return;
@@ -2717,9 +2719,6 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         TraceEditorLatency("shader_request", "end", updateTick_);
     } else if (!SameProgram(entry.bytecode, lastProceduralProgram_) ||
                entry.defaultMaterialId != lastProceduralMaterialDefault_) {
-        const bool defaultMaterialChanged = entry.defaultMaterialId != lastProceduralMaterialDefault_;
-        const bool tapeOnlyMaterialEdit = !defaultMaterialChanged &&
-            SameProceduralShaderProgram(entry.bytecode, lastProceduralProgram_);
         const auto result = ReplaceProceduralRecipe(kEditorProceduralRecipeId, entry);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
             ReportEditorError("ReplaceProceduralRecipe failed (code " +
@@ -2728,19 +2727,11 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         }
         lastProceduralProgram_ = entry.bytecode;
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
-        if (tapeOnlyMaterialEdit) {
-            RefreshProceduralRecipeOperands();
-            logger_->Info("[EditorApplication] material edit refreshed procedural tape without shader compile");
-        } else {
-            // A first material (or clearing the last one) changes the instruction shape. Refresh
-            // the live tape before the asynchronous shader swap so BodyOctreeSceneNode can grow
-            // or recreate its operand allocation while the old pipeline keeps rendering.
-            RefreshProceduralRecipeOperands();
-            logger_->Info("[EditorApplication] structural recipe edit refreshed procedural tape before shader compile");
-            TraceEditorLatency("shader_request", "begin", updateTick_);
-            RecompileProceduralShader();
-            TraceEditorLatency("shader_request", "end", updateTick_);
-        }
+        // R894: material operands are literals in the generated GPU field, so every material
+        // edit follows the normal shader-recompile path; no live GPU tape refresh remains.
+        TraceEditorLatency("shader_request", "begin", updateTick_);
+        RecompileProceduralShader();
+        TraceEditorLatency("shader_request", "end", updateTick_);
     }
 
     TraceEditorLatency("registry", "end", updateTick_);
@@ -2867,7 +2858,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
                 }
                 slotLine << " slot0Recipe=" << slotZeroRecipe;
             }
-            logger_->Info(slotLine.str());
+            VIXEN_LOG_INFO(logger_, slotLine.str());
             const auto coverage = MeasureMaterialCoverage(
                 bakeResult.owned[previewEntry->octreeSlot].recipeOutputSet,
                 parameters, materiallessLayers, authoredMaterialLayers,
@@ -2880,7 +2871,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
                 coverageLine << " slot" << slot << "=" << count;
             for (const auto& [layerId, source] : coverage->layerSources)
                 coverageLine << " layer" << layerId << "=" << source;
-            logger_->Info(coverageLine.str());
+            VIXEN_LOG_INFO(logger_, coverageLine.str());
             if (materialCoverageRevision_.load(std::memory_order_acquire) == coverageRequest) {
                 auto published = std::make_shared<EditorMaterialCoverageSnapshot>(*coverage);
                 published->revision = documentRevision;
@@ -2899,16 +2890,14 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     // The viewport is always the crisp procedural field. The stored bake above is an off-screen
     // coverage producer only; it never becomes the editor instance's geometry provider.
     Vixen::SVO::BodyInstanceGpu inst{};
-    // RecipeBakeConfig stores an object-centered document at grid center (32,32,32), while the
-    // stored octree's fixed local frame maps that center to world (5,5,5). Use the normalized
-    // document scale (10/64 * 6.4 = 1) and translate that center back to the editor's origin.
-    // This makes the stored body's screen-space bounds identical to the procedural body's bounds;
-    // the camera and both providers therefore share one document-space frame when materials are
-    // added or removed.
-    const auto bodyPlacement = Vixen::Editor::PlaceEditorBody(
+    // Keep document previews on the same authored stage as runtime recipe previews so the
+    // service lights reach the hull. Frame the camera from that translated body center as well.
+    auto bodyPlacement = Vixen::Editor::PlaceEditorBody(
         entry.boundCenter, entry.boundRadius, /*storedProvider=*/false,
         10.0f, static_cast<int>(kEditorBakeResolution), kEditorStoredRenderScale,
         kEditorRecipeUnitsPerVoxel);
+    bodyPlacement.origin += Vixen::App::Lookdev::kStageAnchor;
+    bodyPlacement.worldCenter += Vixen::App::Lookdev::kStageAnchor;
     Vixen::SVO::SetInstanceTranslationScale(inst, bodyPlacement.origin, bodyPlacement.renderScale);
     inst.material.color[0] = 1.0f; inst.material.color[1] = 1.0f; inst.material.color[2] = 1.0f;
     inst.material.octreeIndex = 0u;
@@ -2939,7 +2928,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     }
     values << "] programInstructions=" << entry.bytecode.size()
            << " materialProvider=procedural coverageProvider=stored-offscreen";
-    logger_->Info(values.str());
+    VIXEN_LOG_INFO(logger_, values.str());
 
     if (reframeCamera) {
         if (EditorCamera() != nullptr) {
@@ -3100,12 +3089,12 @@ bool EditorApplication::SaveDocument() {
     lastSavedMask_ = doc_.EnabledMask();
     lastSavedDefaultMaterial_ = doc_.DocumentDefaultMaterial();
     ClearEditorError();
-    logger_->Info("[EditorApplication] Saved document to " + outPath);
+    VIXEN_LOG_INFO(logger_, "[EditorApplication] Saved document to " + outPath);
     std::ostringstream state;
     state << "[EDITOR/state] save revision=" << snapshot.revision << " mask=" << lastSavedMask_
           << " parameterCount=" << doc_.ParameterCount();
     if (!openRecipeId_.empty()) state << " recipe=" << openRecipeId_ << " path=" << outPath;
-    logger_->Info(state.str());
+    VIXEN_LOG_INFO(logger_, state.str());
     return true;
 }
 
@@ -3158,7 +3147,7 @@ bool EditorApplication::ReopenSavedDocument() {
                 }
             }
         }
-        logger_->Error(mismatch.str());
+        VIXEN_LOG_ERROR(logger_, mismatch.str());
         return false;
     }
 
@@ -3166,7 +3155,7 @@ bool EditorApplication::ReopenSavedDocument() {
     if (!pendingReferenceDiagnostic_.empty()) {
         ReportEditorError(pendingReferenceDiagnostic_, "RecipeReference");
     }
-    logger_->Info("[EDITOR/state] reopen revision=" + std::to_string(doc_.Revision()) +
+    VIXEN_LOG_INFO(logger_, "[EDITOR/state] reopen revision=" + std::to_string(doc_.Revision()) +
                   " programMatch=1 parametersMatch=1 maskMatch=1 defaultMaterialMatch=1");
     return true;
 }
@@ -3448,14 +3437,14 @@ void EditorApplication::AfterPanelVerb(const char* verb, Vixen::RenderGraph::Doc
         // Only a change the persisted layout contains is written (a flyout opening, moving or closing is not one).
         std::string error;
         if (!Panels().SaveLayoutIfChanged(error)) {
-            logger_->Warning("[EDITOR/panels] layout save failed: " + error);
+            VIXEN_LOG_WARNING(logger_, "[EDITOR/panels] layout save failed: " + error);
         }
     } else {
         // A refusal is the user's explicit layout action failing: it reaches the status line. A success does not
         // (it used to overwrite the message of the edit that closed the flyout: "layout: close").
         statusMessage_ = std::string("layout ") + verb + " refused: " + resultName;
     }
-    logger_->Info(std::string("[EDITOR/panels] verb=") + verb + " result=" + resultName +
+    VIXEN_LOG_INFO(logger_, std::string("[EDITOR/panels] verb=") + verb + " result=" + resultName +
                   " revision=" + std::to_string(Panels().Dock().Revision()));
     // A refused verb still dispatches Ok (the handler ran); the event names the refusal for agents.
     RecordAppFlowEvent(std::string("panel.") + verb +
@@ -3468,12 +3457,12 @@ bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::st
         ReportEditorError(error);
         return false;
     }
-    logger_->Info("[EDITOR/state] pack root=" + pack_.PackRoot() + " id=" + pack_.PackId() +
+    VIXEN_LOG_INFO(logger_, "[EDITOR/state] pack root=" + pack_.PackRoot() + " id=" + pack_.PackId() +
                   " assets=" + pack_.AssetDirectory() + "/*" + pack_.AssetExtension() +
                   " recipes=" + std::to_string(pack_.Recipes().size()));
     materialTable_ = Vixen::SVO::RuntimeMaterialTable::LoadFromPackRoot(packRoot);
     if (!materialTable_.Loaded()) {
-        logger_->Warning("[EDITOR/materials] " + materialTable_.Diagnostic());
+        VIXEN_LOG_WARNING(logger_, "[EDITOR/materials] " + materialTable_.Diagnostic());
     }
     materialRows_.clear();
     materialRows_.reserve(materialTable_.Rows().size());
@@ -3539,7 +3528,7 @@ bool EditorApplication::OpenPackRecipe(const std::string& recipeId) {
         state << doc_.LayerName(i);
     }
     state << ']';
-    logger_->Info(state.str());
+    VIXEN_LOG_INFO(logger_, state.str());
     return true;
 }
 
@@ -3671,14 +3660,14 @@ void EditorApplication::Update() {
     if (pendingReopenSaved_) {
         pendingReopenSaved_ = false;
         if (!ReopenSavedDocument()) {
-            logger_->Error("[EditorApplication] ReopenSaved failed: " + lastEditorError_);
+            VIXEN_LOG_ERROR(logger_, "[EditorApplication] ReopenSaved failed: " + lastEditorError_);
         }
     }
     if (pendingOpenRecipe_.has_value()) {
         const std::string recipeId = std::move(*pendingOpenRecipe_);
         pendingOpenRecipe_.reset();
         if (!OpenPackRecipe(recipeId)) {
-            logger_->Error("[EditorApplication] OpenRecipe failed: " + lastEditorError_);
+            VIXEN_LOG_ERROR(logger_, "[EditorApplication] OpenRecipe failed: " + lastEditorError_);
         }
     }
 
@@ -3696,12 +3685,12 @@ void EditorApplication::Update() {
     // Inc-2: dirty_ is now owned here (the model no longer tracks edit state).
     if (dirty_) {
         dirty_ = false;
-        logger_->Debug("[EDITOR/diag] re-flatten tick=" + std::to_string(updateTick_) +
+        VIXEN_LOG_DEBUG(logger_, "[EDITOR/diag] re-flatten tick=" + std::to_string(updateTick_) +
                        " mask=" + std::to_string(rt_.Layers().Mask()));
         const bool reframe = reframePending_;
         reframePending_ = false;
         if (!ApplyDocumentToScene(reframe)) {
-            logger_->Error("[EditorApplication] toggle re-apply failed: " + lastEditorError_);
+            VIXEN_LOG_ERROR(logger_, "[EditorApplication] toggle re-apply failed: " + lastEditorError_);
         }
     }
 
@@ -3722,7 +3711,7 @@ void EditorApplication::Update() {
         const std::string path = captureDir_ + "/editor_capture_" + std::to_string(updateTick_) + ".png";
         // Canonical parseable line: correlates each capture PNG to the mask it was taken at, so the
         // R6 gate's residency smoke-check knows which frame is pre- vs post-first-edit.
-        logger_->Info("[EDITOR/state] capture tick=" + std::to_string(updateTick_) +
+        VIXEN_LOG_INFO(logger_, "[EDITOR/state] capture tick=" + std::to_string(updateTick_) +
                        " mask=" + std::to_string(rt_.Layers().Mask()));
         pendingCapturePath_ = path;
     }
@@ -3739,10 +3728,10 @@ void EditorApplication::Update() {
     if (channelPaused_ && channelStepBudget_ > 0) --channelStepBudget_;
     } catch (const std::exception& e) {
         ReportEditorError(std::string("Update failed: ") + e.what());
-        logger_->Error("[EditorApplication] Update: " + lastEditorError_);
+        VIXEN_LOG_ERROR(logger_, "[EditorApplication] Update: " + lastEditorError_);
     } catch (...) {
         ReportEditorError("Update failed: unknown (non-std) exception");
-        logger_->Error("[EditorApplication] Update: " + lastEditorError_);
+        VIXEN_LOG_ERROR(logger_, "[EditorApplication] Update: " + lastEditorError_);
     }
     ++channelUpdateSerial_;  // E6b: this Update ran to its end; the next presented frame reflects it
 }
@@ -3756,7 +3745,7 @@ void EditorApplication::PostTick() {
         std::string captureErr;
         TraceEditorLatency("readback", "begin", updateTick_ - 1);
         if (!CaptureFrameToPng(path, captureErr) && pendingCapture_ == nullptr) {
-            logger_->Error("[EditorApplication] CaptureFrameToPng failed for " + path + ": " + captureErr);
+            VIXEN_LOG_ERROR(logger_, "[EditorApplication] CaptureFrameToPng failed for " + path + ": " + captureErr);
         }
         TraceEditorLatency("readback", "end", updateTick_ - 1);
     }
@@ -3783,12 +3772,12 @@ void EditorApplication::PumpAppFlowChannel() {
         appFlowChannel_ = std::make_unique<AppFlowChannel>();
         std::string error;
         if (!appFlowChannel_->Start(error)) {
-            logger_->Error("[AppFlow/channel] start failed: " + error);
+            VIXEN_LOG_ERROR(logger_, "[AppFlow/channel] start failed: " + error);
             appFlowChannel_.reset();
             return;
         }
         channelObservedMask_ = doc_.EnabledMask();
-        logger_->Info("[AppFlow/channel] descriptor=" + appFlowChannel_->DescriptorPath());
+        VIXEN_LOG_INFO(logger_, "[AppFlow/channel] descriptor=" + appFlowChannel_->DescriptorPath());
     }
     appFlowChannel_->Poll([this](const std::string& request) {
         return HandleAppFlowRequest(request);
@@ -3813,7 +3802,7 @@ void EditorApplication::StartPendingReadbacks() {
             "R796: editor AppFlow readback timed out after " + std::to_string(elapsed) +
             "s while waiting for the " + phase + " (frame=" + std::to_string(pending.frame) +
             ", requiredUpdateSerial=" + std::to_string(pending.requiredSerial) + ")";
-        logger_->Error("[EditorApplication] " + diagnostic);
+        VIXEN_LOG_ERROR(logger_, "[EditorApplication] " + diagnostic);
         channelReadbackResults_[it->first] = nlohmann::json{{"error", diagnostic}}.dump();
         it = channelReadbacks_.erase(it);
     }
@@ -4109,7 +4098,7 @@ void EditorApplication::ReportEditorDiagnostic(const Vixen::Editor::DocumentDiag
 void EditorApplication::ReportEditorError(std::string message, std::string code) {
     lastEditorError_ = std::move(message);
     lastEditorDiagnosticCode_ = std::move(code);
-    logger_->Warning("[EditorApplication] diagnostic " + lastEditorDiagnosticCode_ + ": " + lastEditorError_);
+    VIXEN_LOG_WARNING(logger_, "[EditorApplication] diagnostic " + lastEditorDiagnosticCode_ + ": " + lastEditorError_);
     RecordAppFlowEvent("diagnostic", {{"code", lastEditorDiagnosticCode_}, {"message", lastEditorError_}});
 }
 

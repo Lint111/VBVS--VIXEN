@@ -67,9 +67,8 @@ inline constexpr ShaderFeature kFeatureReconstructionInputs{"VIXEN_RECONSTRUCTIO
 inline constexpr ShaderFeature kFeaturePrimaryJitter{"VIXEN_PRIMARY_JITTER"};
 inline constexpr ShaderFeature kFeatureB1OcclusionCull{"VIXEN_B1_OCCLUSION_CULL"};
 // R896: the material-capable recipe variant. UberShaderSplice defines it when the registry (or
-// the editor override, march only) needs the recipe tape; RecipeEditBindings.glsl declares
-// RecipeTapeBuffer under it and sdi-variants.json lists the axis, so the tape member is in the
-// merged SDI and wires by name from the scene providers. Every splice consumer carries it.
+// the editor override, march only) needs material recipe evaluation; the material variant keeps
+// its operands literal and exposes only the material identity in its merged-SDI interface.
 inline constexpr ShaderFeature kFeatureRecipeMaterial{"VIXEN_UBER_RECIPE_MATERIAL"};
 // Raster-proxy B2: same-frame graphics pre-pass emits a compact union interval
 // plus ordered 192-bit candidate mask consumed only by the primary march.
@@ -100,7 +99,7 @@ inline constexpr ShaderFeature kFeatureWaveSlotSwizzle{"VIXEN_WAVE_SLOT_SWIZZLE"
  *  workgroup — one global atomic per distinct table slot per workgroup
  *  instead of one per thread. No device requirement (plain shared memory +
  *  barrier()). */
-inline constexpr ShaderFeature kFeatureHitAccumPremerge{"VIXEN_HIT_ACCUM_PREMERGE"};
+inline constexpr ShaderFeature kFeatureHitAccumPremerge{"HITACCUM_PREMERGE_VARIANT"};
 
 /** @brief W-LEAN L3: SpatialReuseShade's cell-resolve fold (the retired
  *  standalone HitAccumResolve stage as a tail of the shade — bindings 36/37/38

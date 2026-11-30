@@ -66,15 +66,15 @@ void VulkanGraphApplication::BuildPresentationGraph(
         }
         std::string layoutError;
         if (!panelDock_->LoadLayout(layoutError)) {
-            mainLogger->Warning("[panels] ignoring saved layout '" + panelDock_->LayoutPath().string() + "': " + layoutError);
+            VIXEN_LOG_WARNING(mainLogger, "[panels] ignoring saved layout '" + panelDock_->LayoutPath().string() + "': " + layoutError);
             dock.ResetToDefaults();
         }
         panelDock_->Attach(*uiComposite);
         std::string declared;
         for (const auto& decl : dock.Declarations()) declared += (declared.empty() ? "" : ",") + decl.id;
-        mainLogger->Info("[panels] " + PanelLayoutName() + " mounted [" + declared + "] layout=" +
+        VIXEN_LOG_INFO(mainLogger, "[panels] " + PanelLayoutName() + " mounted [" + declared + "] layout=" +
                          panelDock_->LayoutPath().string());
     }
 
-    mainLogger->Info("Configured all node parameters (including camera, voxel grid, and UI composite pass)");
+    VIXEN_LOG_INFO(mainLogger, "Configured all node parameters (including camera, voxel grid, and UI composite pass)");
 }

@@ -18,7 +18,6 @@
 #include "PerfCsvWriter.h"  // Inc1 M4 Task 6b: always-available perf-CSV recorder (no-op unless VIXEN_PERF_CSV set)
 #include "RecipePreviewFence.h"  // editor recipe-edit serial -> GPU-fence completion
 #include "Connection/SdiHazardCensus.h"  // Semantic-wiring S3: derived-hazard observer (VIXEN_SDI_HAZARD_REPORT)
-#include "RecipeBucketDataCacher.h"  // Row A: persistent frame-indexed dirty-range publication state
 #include "Nodes/GeneratedSystemStage.h"  // renderbridge S1: generated GPU systems instantiated from the composition manifest
 #include <chrono>
 #include <atomic>
@@ -424,10 +423,14 @@ private:
     // Destroys the EngineContext as a unit and creates a fresh one for the next graph build.
     void ResetEngineContextForRetry();
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: per-frame orchestration for the opt-in
-    // bucketed-dispatch path, called from PreTick() only when recipeBucketedDispatchEnabled_
-    // is true. See its own definition (VulkanGraphApplication.cpp) for the full account.
-    void RunRecipeBucketedDispatchPreTick();
+    // R877 L3: generated catalogue dispatch over the existing per-recipe render
+    // buckets. This remains a consumer-side Vulkan binding operation; the body
+    // and output writer are kernel-generated.
+    void RunGeneratedRenderSystemDispatchPreTick();
+    std::string RecordGeneratedRenderSystemDispatch(VkCommandBuffer commandBuffer,
+                                                    uint32_t frameIndex,
+                                                    VkImageView outputView,
+                                                    VkImage outputImage);
 
     // Raster-proxy B1 M4: per-frame push-constant feed for the occlusion-cull pass, called
     // from PreTick() only when b1OcclusionCullEnabled_ is true. Feeds LAST frame's
@@ -572,41 +575,9 @@ private:
     void PublishReadyRecipeAnalyses(bool wait);      // frame thread: apply finished analyses
     void StartProceduralPrecompile();
 
-    // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: live orchestration state for the opt-in
-    // VIXEN_RECIPE_BUCKETED_DISPATCH gate. Node handles are default-constructed/invalid when
-    // the flag is unset (BuildRenderGraph.cpp never creates these nodes in that case) --
-    // PreTick's orchestration hook (VulkanGraphApplication.cpp) checks
-    // recipeBucketedDispatchEnabled_ FIRST and is a complete no-op when false, so touching an
-    // invalid NodeHandle never happens on the default path.
-    // Matches shaders/RecipeInstanceBucketing.comp's own push-constant caps exactly -- BOTH
-    // BuildRenderGraph.cpp (SSBO sizing) and VulkanGraphApplication.cpp's PreTick (per-frame
-    // orchestration/readback indexing) must agree on these, so they're declared once here
-    // rather than duplicated as file-local constants in each .cpp.
-    static constexpr uint32_t kRecipeBucketingMaxBuckets = 256;
-    static constexpr uint32_t kRecipeBucketingMaxMembersPerBucket = 64;
-    // Inc2 M3's own placeholder hotness threshold (test_recipe_multi_bucket_compositing.cpp) --
-    // NOT tuned/benchmarked, explicitly a stand-in for a future real usage-history tracker (see
-    // that test file's own comment) -- reused here verbatim rather than inventing a second
-    // placeholder policy for the same not-yet-real decision.
-    static constexpr uint32_t kRecipeBucketingHotnessThreshold = 4;
-
-    bool recipeBucketedDispatchEnabled_ = false;
-    NodeHandle recipeBucketCountBuffer_{};
-    NodeHandle recipeBucketIndicesBuffer_{};
-    NodeHandle recipeBucketCoverageMinXBuffer_{};
-    NodeHandle recipeBucketCoverageMinYBuffer_{};
-    NodeHandle recipeBucketCoverageMaxXBuffer_{};
-    NodeHandle recipeBucketCoverageMaxYBuffer_{};
-    NodeHandle recipeBucketIndirectCommandBuffer_{};
-    // Load-Tier Contract M2 (precision tier): the precision sub-bucket pair, additive to the
-    // recipe-only bucket above (bindings 9-10, RecipeInstanceBucketing.comp).
-    NodeHandle recipePrecisionBucketCountBuffer_{};
-    NodeHandle recipePrecisionBucketIndicesBuffer_{};
-    NodeHandle recipeBoundSphereBuffer_{};
-    NodeHandle recipeBucketMetaBuffer_{};
-    NodeHandle recipeSpecializedDispatch_{};
-    NodeHandle recipeBucketingViewProjConstant_{};  // ConstantNode PreTick refreshes every frame (see .cpp)
-    NodeHandle instanceSkipMaskBuffer_{};             // Inc4 M1's placeholder buffer, populated live by PreTick when Inc4 M3's flag is set
+    // The generated render-system stage is graph-owned; bucketed recipe dispatch was retired.
+    NodeHandle renderSystemDispatch_{};
+    NodeHandle instanceSkipMaskBuffer_{};  // low-region recipe mask is reserved for the retired bucket path
 
     // Raster-proxy B1 M4 (VIXEN_B1_OCCLUSION_CULL): occlusion-probe chain state. PreTick feeds
     // the cull's push constants ONE-FRAME-DELAYED (the cull reprojects against last frame's
@@ -627,13 +598,6 @@ private:
     uint32_t b1SrcWidth_ = 0;    // depth/tile extents fixed at graph build (render-scale applied)
     uint32_t b1SrcHeight_ = 0;
 
-    // Per-recipeId compiled specialized pipeline cache (Inc4 M3): avoids recompiling the same
-    // recipe's shader every frame it stays hot. Key = recipeId; value = the compiled
-    // VkPipeline/VkPipelineLayout/VkDescriptorSet triple (owned here, outliving any single
-    // frame) plus the VkShaderModule/VkDescriptorPool/VkDescriptorSetLayout needed to destroy
-    // it cleanly at shutdown. Populated by PreTick's orchestration hook on first promotion of
-    // a given recipeId; never evicted this milestone (GPU-LRU eviction is explicitly deferred
-    // to a future increment per the plan doc's own scope boundary).
     struct SpecializedRecipePipeline {
         VkShaderModule        shaderModule = VK_NULL_HANDLE;
         VkDescriptorSetLayout descriptorSetLayout = VK_NULL_HANDLE;
@@ -650,39 +614,31 @@ private:
             return descriptorSet;
         }
     };
-    std::unordered_map<uint32_t, SpecializedRecipePipeline> recipeSpecializedPipelineCache_;
-
-    // Row A: CashSystem's generation-keyed canonical snapshot plus persistent dirty-range state per
-    // frame slot. A slot reused with the same generation performs zero writes; a slot catching up
-    // after rotation consumes the ranges it retained until publication succeeds.
-    std::shared_ptr<const CashSystem::RecipeBucketSnapshot> recipeBucketLastSnapshot_;
-    std::vector<CashSystem::RecipeBucketFrameState> recipeBucketFrameStates_;
-    std::vector<uint32_t> recipeBucketLastInstanceRecipes_;
-    uint64_t recipeBucketInstanceGeneration_ = 0;
-    VkBuffer recipeBucketLastSkipMaskBuffer_ = VK_NULL_HANDLE;
-    VkBuffer recipeBucketLastBoundSphereBuffer_ = VK_NULL_HANDLE;
-    VkBuffer recipeBucketLastMetaBuffer_ = VK_NULL_HANDLE;
-    // W2c (wavefront epoch, VIXEN_BUCKETED_SHADE opt-in, requires the bucketed-dispatch
-    // flag): per-recipe MATERIAL (bucket-shade) kernels — the W2b identity skeleton
-    // grown into the real traversal/shade split. The march kernels compile LEAN (no
-    // gradient taps) and each hot recipeId gets a specialized shade pipeline
-    // (EmitSpecializedRecipeShadeShader), queued on the SAME
-    // recipe_specialized_dispatch node AFTER the march passes (autoBarriers_
-    // serializes same-HitRecord passes — ordering inherited, zero graph changes).
-    bool bucketedShadeEnabled_ = false;
-    std::unordered_map<uint32_t, SpecializedRecipePipeline> bucketShadePipelineCache_;
-    // W3b (wavefront epoch, VIXEN_HIT_ACCUM opt-in): the (recipeId, cell@mip)
+    // R877 L3: generated catalogue dispatch pipeline bound from the render-system plan.
+    bool renderSystemPipelineReady_ = false;
+    SpecializedRecipePipeline renderSystemPipeline_;
+    std::vector<uint32_t> generatedRenderSystemRecipeIds_;
+    uint32_t generatedRenderSystemIndex_ = 0;
+    uint32_t generatedRenderSystemWidth_ = 0;
+    uint32_t generatedRenderSystemHeight_ = 0;
+    glm::vec3 generatedRenderSystemCameraPosition_{};
+    glm::vec3 generatedRenderSystemCameraDirection_{0.0f, 0.0f, -1.0f};
+    // W3b (wavefront epoch, hit_accumulation_settings.enabled opt-in): the (recipeId, cell@mip)
     // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
     // kHitAccumTableCapacity (sync comment there; the diag readback's occupancy
     // scan catches a mismatch loudly, not silently). Entry stride = 12 words.
     static constexpr uint32_t kHitAccumTableCapacity   = 65536u;
     static constexpr uint32_t kHitAccumEntryBytes      = 56u;  // 14 words (two-word key rev 2 + W3c-2 repInstIdx)
     static constexpr float    kHitAccumDetailSize0     = 0.5f;  // engagement threshold (world units at mip 0)
+    // R859: the render settings revision the current graph was built from. A later apply of a settings
+    // record (Vixen::RenderGraph::ApplyRenderSettingsRecord) is picked up at the next frame boundary
+    // (PreTick) by rebuilding the graph, the same teardown/rebuild Prepare() uses for a provider retry.
+    uint64_t builtRenderSettingsRevision_ = 0;
     bool hitAccumEnabled_ = false;
-    bool hitAccumResolveEnabled_ = false;      // W3c-2: VIXEN_HIT_ACCUM_RESOLVE (requires VIXEN_HIT_ACCUM)
+    bool hitAccumResolveEnabled_ = false;      // W3c-2: hit_accumulation_settings.resolve (requires hit_accumulation_settings.enabled)
     float hitAccumDetailSize0_ = kHitAccumDetailSize0;  // resolved (env-overridable) engagement threshold
-    float hitAccumTemporalAlpha_ = 0.25f;      // W3c-3: cell-radiance EMA alpha (VIXEN_HIT_ACCUM_TEMPORAL; 1 = off)
-    bool hitAccumLeanEnabled_ = false;         // W-LEAN L1: VIXEN_HIT_ACCUM_LEAN (requires RESOLVE) — skip per-pixel traces for w==1 pixels
+    float hitAccumTemporalAlpha_ = 0.25f;      // W3c-3: cell-radiance EMA alpha (hit_accumulation_settings.temporal_alpha; 1 = off)
+    bool hitAccumLeanEnabled_ = false;         // W-LEAN L1: hit_accumulation_settings.lean (requires RESOLVE) — skip per-pixel traces for w==1 pixels
     NodeHandle hitAccumParamsBuffer_{};        // 48-byte host-written per-frame params (epoch/cone/detail/camera; W3c-1)
     NodeHandle hitAccumCellRadianceBuffer_{};  // W3c-2: vec4 per table slot (the cell shade's output)
     uint32_t hitAccumFrameEpoch_ = 0;
@@ -723,6 +679,7 @@ private:
     NodeHandle photonCellParamsBuffer_{};
     NodeHandle photonCellTableBuffer_{};
     void RunPhotonCellDiagReadback(uint64_t sampleFrame = 0);
+    void WritePhotonCellDebugViews(uint64_t sampleFrame);
 
     NodeHandle windowNode_{};                        // stored so GetWindowHandle() can query the WindowNode live
     NodeHandle inputNode_{};                         // stored so Update() can drain InputNode's event queue live (input-rework slice 1)
@@ -843,9 +800,6 @@ public:
     // shader after a successful bytecode change. Runtime parameter edits stay in recipeParams.
     Vixen::SVO::RecipeRegistry::RegisterResult ReplaceProceduralRecipe(
         uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry);
-    // Refreshes the generated recipe tape SSBO after a material-only edit. This path deliberately
-    // does not mark any shader library dirty: MaterialRef data is runtime operand data.
-    void RefreshProceduralRecipeOperands();
     // Forces BodyInstanceRayMarch.comp to be re-spliced from the CURRENT proceduralRecipes_
     // contents and recompiled (MarkNodeNeedsRecompile on the stored compute_shader_lib node
     // handle). No-op (logs a warning) if the graph hasn't been compiled yet -- there is

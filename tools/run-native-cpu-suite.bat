@@ -6,6 +6,8 @@ REM Overrides: VIXEN_NATIVE_BUILD_DIR (configured tree), VIXEN_NATIVE_CTEST (ful
 set "ROOT=%~dp0.."
 if defined VIXEN_NATIVE_BUILD_DIR (
     set "BUILD_DIR=%VIXEN_NATIVE_BUILD_DIR%"
+) else if exist "%ROOT%\build\ninja-release\CTestTestfile.cmake" (
+    set "BUILD_DIR=%ROOT%\build\ninja-release"
 ) else (
     set "BUILD_DIR=%ROOT%\build\ninja"
 )

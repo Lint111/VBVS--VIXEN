@@ -18,15 +18,14 @@
 // sentinel loses every compare — sky never occludes).
 //
 // Bit set = camera visibility SKIP for the primary march. B1 owns the high
-// word region [6..11]; the bucketed-dispatch CPU writer owns [0..5]. The
-// regions are OR-composed independently so camera bits can never feed shadows.
+// word region [6..11]; the low words remain zeroed compatibility storage. The
+// camera bits never feed shadows.
 //
 // @mirror libraries/RenderGraph/include/Nodes/InstanceOcclusionCullMirror.h
 // 1:1 CPU mirror per the gpu-shader-debug discipline. Any fix here MUST be
 // applied there and vice versa.
 //
-// Self-contained descriptor namespace like RecipeInstanceBucketing.comp — does
-// NOT #include SceneBindings.glsl; bindings 0-3 are this shader's own.
+// Self-contained descriptor namespace; does NOT #include SceneBindings.glsl.
 
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 

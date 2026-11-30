@@ -79,10 +79,50 @@ win_path() {
 }
 
 do_ps() {
-    local ps_exe script win_script check=0
+    local ps_exe script win_script check=0 command_text
     ps_exe="$(find_powershell)" || die "powershell.exe not found (PATH has no Windows entries and no System32 directory was found; set VIXEN_NATIVE_SYSTEM32)"
     case "${1:-}" in
-        -Command) shift; exec "$ps_exe" -NoProfile -ExecutionPolicy Bypass -Command "$@" ;;
+        -Command)
+            shift
+            command_text="$*"
+            # A native debug assertion opens a modal Windows dialog.  In a queued WSL run that
+            # dialog hides the useful failure text, leaves the capture child alive, and makes the
+            # next lane inherit the GPU/process.  Look-dev is the only direct PowerShell route that
+            # intentionally owns a long-lived GUI child; watch only newly-created capture processes
+            # and kill the exact PID whose title proves it is the assertion dialog.
+            if [[ "$command_text" == *vixen_lookdev_capture* ]]; then
+                local taskkill probe candidates candidate pid title path cmdline details
+                need_cmd
+                taskkill="$(dirname "$cmd_exe")/taskkill.exe"
+                probe='Get-CimInstance Win32_Process | Where-Object { $_.Name -eq "vixen_lookdev_capture.exe" } | ForEach-Object { $p=Get-Process -Id $_.ProcessId -ErrorAction SilentlyContinue; if ($p -and $p.MainWindowTitle -match "Assertion Failure") { "{0}`t{1}`t{2}`t{3}" -f $_.ProcessId,$p.MainWindowTitle,$_.ExecutablePath,$_.CommandLine } }'
+                "$ps_exe" -NoProfile -ExecutionPolicy Bypass -Command "$command_text" &
+                run_pid=$!
+                while kill -0 "$run_pid" 2>/dev/null; do
+                    candidates="$("$ps_exe" -NoProfile -Command "$probe" 2>/dev/null || true)"
+                    while IFS=$'\t' read -r pid title path cmdline; do
+                        [[ "$pid" =~ ^[0-9]+$ ]] || continue
+                        [[ -n "$path" && -n "$cmdline" ]] || continue
+                        say "located native assertion dialog: pid=$pid title=$title executable=$path command=$cmdline" >&2
+                        if [[ ! -x "$taskkill" ]]; then
+                            say "ERROR: $taskkill not found; cannot reap the located assertion child PID $pid" >&2
+                            wait "$run_pid" 2>/dev/null || true
+                            return 86
+                        fi
+                        if "$taskkill" /PID "$pid" /T /F >/dev/null 2>&1; then
+                            say "reaped native assertion dialog process tree rooted at PID $pid" >&2
+                        else
+                            say "ERROR: taskkill could not reap located assertion child PID $pid" >&2
+                        fi
+                        wait "$run_pid" 2>/dev/null || true
+                        return 86
+                    done <<< "$candidates"
+                    sleep 0.25
+                done
+                wait "$run_pid"
+                return $?
+            fi
+            exec "$ps_exe" -NoProfile -ExecutionPolicy Bypass -Command "$@"
+            ;;
         -Check) check=1; shift ;;
     esac
     script="${1:?ps needs a .ps1 path (or -Command TEXT)}"; shift
@@ -313,7 +353,7 @@ run_bat() {
     fi
     export VIXEN_FETCHCONTENT_CACHE="${VIXEN_FETCHCONTENT_CACHE:-$(base_dir)/.tmp/fetch}"
     mkdir -p "$VIXEN_FETCHCONTENT_CACHE"
-    local forward="VIXEN_JOBSERVER_AUTH:VIXEN_NATIVE_ARGS:UNDERTOW_ROOT/p:YEROKET_ROOT/p:VIXEN_BINARY_DIR/p:VIXEN_NATIVE_BUILD_DIR/p:VIXEN_FETCHCONTENT_CACHE/p:VIXEN_CAPTURE_ROOT/p:UT_QUEUE_CAPTURE_ROOT/p:VIXEN_LOOKDEV_RECIPE_PATH/p:VIXEN_LOOKDEV_PACK_ROOT/p:VIXEN_LOOKDEV_PACK_SCHEMA/p:VIXEN_LOOKDEV_CAPTURE_DIR/p:VIXEN_LOOKDEV_RECIPE_ID:VIXEN_LOOKDEV_RECIPE_PARAMS:VIXEN_LOOKDEV_RECIPE_SCALE:VIXEN_LOOKDEV_RECIPE_TEXT:VIXEN_LOOKDEV_EXPECT_UNKNOWN_RECIPE:VIXEN_LOOKDEV_CAPTURE_STATE:VIXEN_LOOKDEV_CAPTURE_ANGLE:VIXEN_LOOKDEV_CAPTURE_FRAMES:VIXEN_LOOKDEV_CAPTURE_BUDGET_MS:VIXEN_MAX_BUILD_JOBS:UT_QUEUE_CREDITS:VIXEN_BUILD_LOG_DIR/p:VIXEN_BUILD_ID:VIXEN_BUILD_LOCK_TIMEOUT:VIXEN_SKIP_BUILD_LOCK:VIXEN_QUEUE_TICKET_ID:VIXEN_NATIVE_PIDFILE/p:UT_QUEUE_WINROOT_FILE/p"
+    local forward="VIXEN_JOBSERVER_AUTH:VIXEN_NATIVE_ARGS:UNDERTOW_ROOT/p:YEROKET_ROOT/p:VIXEN_BINARY_DIR/p:VIXEN_NATIVE_BUILD_DIR/p:VIXEN_FETCHCONTENT_CACHE/p:VIXEN_CAPTURE_ROOT/p:UT_QUEUE_CAPTURE_ROOT/p:VIXEN_LOOKDEV_RECIPE_PATH/p:VIXEN_LOOKDEV_PACK_ROOT/p:VIXEN_LOOKDEV_PACK_SCHEMA/p:VIXEN_LOOKDEV_CAPTURE_DIR/p:VIXEN_LOOKDEV_RECIPE_ID:VIXEN_LOOKDEV_RECIPE_PARAMS:VIXEN_LOOKDEV_RECIPE_SCALE:VIXEN_LOOKDEV_RECIPE_TEXT:VIXEN_LOOKDEV_EXPECT_UNKNOWN_RECIPE:VIXEN_LOOKDEV_CAPTURE_STATE:VIXEN_LOOKDEV_CAPTURE_ANGLE:VIXEN_LOOKDEV_CAPTURE_FRAMES:VIXEN_LOOKDEV_CAPTURE_BUDGET_MS:VIXEN_MAX_BUILD_JOBS:VIXEN_CPU_STOP_ON_FAILURE:VIXEN_GPU_STOP_ON_FAILURE:UT_QUEUE_CREDITS:VIXEN_BUILD_LOG_DIR/p:VIXEN_BUILD_ID:VIXEN_BUILD_LOCK_TIMEOUT:VIXEN_SKIP_BUILD_LOCK:VIXEN_QUEUE_TICKET_ID:VIXEN_NATIVE_PIDFILE/p:UT_QUEUE_WINROOT_FILE/p:CCACHE_RECACHE:VIXEN_GPU_CASE_TIMEOUT:VIXEN_CPU_CASE_TIMEOUT"
     export WSLENV="${WSLENV:+$WSLENV:}$forward"
     mkdir -p "$(dirname "$log_file")"
     # The lock scripts write the Windows process-tree root here (Register-NativeRunRoot.ps1) so a

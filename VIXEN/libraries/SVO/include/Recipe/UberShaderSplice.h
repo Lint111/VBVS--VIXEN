@@ -81,6 +81,8 @@ inline std::string SpliceProceduralRecipesIntoSource(
     const RecipeRegistry& registry,
     std::vector<float>* outConcatenatedOccupancyGrid = nullptr,
     std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance>* outConcatenatedGlyphInstances = nullptr,
+    // Optional CPU/editor witness only. The production GPU splice never requests this blob;
+    // R894 keeps tape lowering on the CPU until a recipe is baked.
     std::vector<YkRecipeGpuTapeInstruction>* outConcatenatedRecipeTape = nullptr,
     bool forceMaterialVariant = false)
 {
@@ -111,12 +113,8 @@ inline std::string SpliceProceduralRecipesIntoSource(
     const bool materialVariant = forceMaterialVariant || std::any_of(ids.begin(), ids.end(), [&](uint32_t id) {
         return RecipeRequiresMaterialVariant(registry.Get(id));
     });
-    std::vector<uint32_t> tapeBases;
-    tapeBases.reserve(ids.size());
-    uint32_t tapeOffset = 0u;
     for (uint32_t id : ids) {
         const auto* entry = registry.Get(id);
-        tapeBases.push_back(tapeOffset);
         if (!materialVariant || !entry) continue;
         const auto tape = RecipeGpuTape(entry->bytecode);
         if (tape.status != YK_RECIPE_GPU_OK || tape.instructions.size() != entry->bytecode.size()) {
@@ -127,7 +125,6 @@ inline std::string SpliceProceduralRecipesIntoSource(
             outConcatenatedRecipeTape->insert(outConcatenatedRecipeTape->end(),
                 tape.instructions.begin(), tape.instructions.end());
         }
-        tapeOffset += static_cast<uint32_t>(tape.instructions.size());
     }
 
     std::ostringstream out;
@@ -162,7 +159,10 @@ inline std::string SpliceProceduralRecipesIntoSource(
         std::string field = RecipeGpuField(entry->bytecode, id, declaredPosition,
                                            entry->pathInstances, /*glyphInstanceBase=*/0,
                                            /*boundedGlyph=*/true,
-                                           /*readInstructionOperands=*/materialVariant,
+                                           // R894: material variants carry literal operands in the
+                                           // generated per-recipe function; the tape interpreter is
+                                           // CPU/editor-only until bake completion.
+                                           /*readInstructionOperands=*/false,
                                            /*carryMaterialId=*/materialVariant,
                                            /*materialDefault=*/entry->defaultMaterialId);
         if (field.empty()) {
@@ -196,10 +196,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
     for (uint32_t id : ids) {
         const RecipeRegistry::RecipeEntry* entry = registry.Get(id);
         if (!entry) continue;
-        const auto idIt = std::find(ids.begin(), ids.end(), id);
-        const uint32_t tapeBase = tapeBases[static_cast<std::size_t>(idIt - ids.begin())];
         out << "    case " << id << "u: return sdfRecipe_" << id << "(p, params";
-        if (materialVariant) out << ", " << tapeBase << "u";
         if (usesDeclarePosition(entry)) {
             out << ", unusedDeclaredPos";
         }
@@ -264,9 +261,9 @@ inline std::string SpliceProceduralRecipesIntoSource(
 
     std::string spliced = rawSource.substr(0, insertPos) + out.str() + rawSource.substr(insertPos);
     if (materialVariant) {
-        // R896: the tape binding is declared statically (RecipeEditBindings.glsl, included
-        // before the marker) and allocated by the generator; the splice only selects the
-        // material-capable variant, ahead of that include.
+        // R896: the material side-channel is declared statically by RecipeEditBindings.glsl;
+        // the splice only selects the material-capable variant. R894 deliberately does not
+        // declare or bind a GPU recipe tape.
         const size_t versionPos = spliced.find("#version");
         const size_t lineEnd = versionPos == std::string::npos ? std::string::npos
                                                                : spliced.find('\n', versionPos);

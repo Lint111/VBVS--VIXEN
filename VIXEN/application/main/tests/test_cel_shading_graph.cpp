@@ -1,6 +1,8 @@
 #include "VulkanGraphApplication.h"
 #include "Core/NodeInstance.h"
 #include "Data/Nodes/LightingConfigNodeConfig.h"
+#include <glm/glm.hpp>
+#include "Generated/RenderSystems.g.h"
 #include "Nodes/LightingConfigNode.h"
 #include <stb_image.h>
 
@@ -116,11 +118,9 @@ public:
 
         if (completedFrames_ == 1u) {
             if (action_ == CaptureAction::ModeSwitch) {
-                lighting->SetParameter(LightingConfigNodeConfig::PARAM_SHADING_MODE,
-                    LightingConfigNodeConfig::SHADING_MODE_LAMBERT_GGX);
+                lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
+                    static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX));
             } else {
-                lighting->SetParameter(LightingConfigNodeConfig::PARAM_SHADING_MODE,
-                    LightingConfigNodeConfig::SHADING_MODE_CEL);
                 lighting->SetParameter(LightingConfigNodeConfig::PARAM_CEL_BAND_COUNT,
                     action_ == CaptureAction::BandCount ? CaptureBandCount() : 5u);
                 float rampSoftness = 0.0f;
@@ -137,8 +137,8 @@ public:
         if (action_ == CaptureAction::ModeSwitch) {
             if (completedFrames_ == 2u) {
                 if (!Capture("lambert-ggx")) return false;
-                lighting->SetParameter(LightingConfigNodeConfig::PARAM_SHADING_MODE,
-                    LightingConfigNodeConfig::SHADING_MODE_CEL);
+                lighting->SetParameter(LightingConfigNodeConfig::PARAM_DEFAULT_RENDER_JOB,
+                    static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_CEL));
             } else if (completedFrames_ == 3u) {
                 if (!Capture("cel")) return false;
                 capturedModeSwitch_ = true;

@@ -57,20 +57,22 @@ using PushConstants = ::ShaderInterface::BodyInstanceRayMarch::PushBlock;
 
 // Host-side mirror of shaders/HitRecord.glsl's std430 layout — see
 // test_hitrecord_sdi_parity.cpp for the SPIR-V-reflection proof this matches the shader.
-struct HitRecordCpu {
+struct alignas(16) HitRecordCpu {
     float albedo[3];
+    uint32_t _albedoPad;
     float roughness;
-    float worldNormal[3];
-    float hitT;
-    float worldPos[3];
     uint32_t flags;
-    // See test_hitrecord_sdi_parity.cpp's identical mirror struct for why _pad0 is 4 elements
-    // (16 B), not GLSL's named 3 (12 B): std430's array-stride rule adds a further 4 B of
-    // hidden tail padding after the last named field to round the whole struct up to its
-    // largest member's alignment (16 B) — a plain C++ struct needs that made explicit.
-    uint32_t _pad0[4];
+    uint32_t _pad0[1];
+    float hitT;
+    float worldNormal[3];
+    float primaryFootprint;
+    float emission;
+    uint32_t _pad1[3];
+    float worldPos[3];
+    uint32_t shadowVisibility;
+    uint32_t _pad2[3];
 };
-static_assert(sizeof(HitRecordCpu) == 64, "HitRecordCpu std430 mirror size");
+static_assert(sizeof(HitRecordCpu) == 96, "HitRecordCpu generated FrameHitPayload size");
 
 struct PickTargetPixelCpu {
     uint32_t address;

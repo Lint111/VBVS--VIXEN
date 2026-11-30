@@ -1,4 +1,6 @@
 #include "VulkanGraphApplication.h"
+#include "Settings/RenderSettings.h"
+#include "EnvironmentFlags.h"
 #include "Logger.h"
 #include "FrameTrace.h"
 #include <map>
@@ -27,6 +29,7 @@
 #include "Nodes/InputNode.h"
 #include "Nodes/ReconstructionHistoryStateNode.h"
 #include "Nodes/BodyOctreeSceneNode.h"        // M-wire: SetBodyInstances() downcast target (gaia — before UIRenderNode.h)
+#include "Nodes/ConstantNode.h"                // B1: previous-view/camera/dimension constants
 #include "Nodes/ComputeDispatchNode.h"         // Inc1 M4 Task 6b: GetGPUPerformanceLogger() for the perf-CSV writer
 #include "Nodes/ComputeStageNode.h"            // Task 0.1: GetGPUPerformanceLogger() for direct_lighting/spatial_reuse/probe_update columns
 #include "Nodes/BlitNode.h"                    // Task 0.1: GetGPUPerformanceLogger() for the render_target_blit column
@@ -45,7 +48,6 @@
 #include "Nodes/LightTreeBufferNode.h"        // Sampled Lighting Inc4 M6: SetLightTreeCut() downcast target for the edit-loop demo's live content flip
 #include "Generated/ReservoirRecord.g.h"      // Sampled Lighting Inc3 M4: Vixen::Gpu::ReservoirRecord layout for the readback
 #include "LightTree.h"                        // Sampled Lighting Inc3 M4: Vixen::SVO::LightTreeNode for the DIAG readback recomputation
-#include "Nodes/ConstantNode.h"                // Inc4 M3: refreshing recipe_bucketing_view_proj_constant every frame
 
 // Sampled Lighting Inc3 M4: the world-transformed light-tree cut for the ReSTIR gate demo
 // (VIXEN_RESTIR_GATE_DEMO), stashed by BuildRenderGraph.cpp's demo-scene block and read by
@@ -115,10 +117,10 @@ bool VulkanGraphApplication::Render() {
                                                               fault.providerId)) {
                 lastError_ = "Render failed: upscaler provider '" + fault.providerId +
                              "' faulted and no provider is left: " + fault.message;
-                mainLogger->Error("[VulkanGraphApplication::Render] " + lastError_);
+                VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Render] " + lastError_);
                 return false;
             }
-            mainLogger->Info("[VulkanGraphApplication::Render] Demoting upscaler provider '" +
+            VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Render] Demoting upscaler provider '" +
                              fault.providerId + "' and rebuilding the graph");
             ResetEngineContextForRetry();
             PrepareWithUpscalerFallback();
@@ -160,7 +162,7 @@ bool VulkanGraphApplication::Render() {
         // and the display keeps the last good frame. The next Render() demotes the provider.
         if (reportedUpscalerInitialization_ && !reportedUpscalerInitialization_->initialized &&
             result != VK_ERROR_DEVICE_LOST) {
-            mainLogger->Warning("[VulkanGraphApplication::Render] Upscaler provider '" +
+            VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::Render] Upscaler provider '" +
                                 reportedUpscalerInitialization_->providerId + "' faulted: " +
                                 reportedUpscalerInitialization_->message +
                                 "; this frame is dropped and the next provider is used from the next frame");
@@ -175,20 +177,20 @@ bool VulkanGraphApplication::Render() {
             // rendering — the host just sees a hitched frame. The recovery system lives in the graph; the
             // app merely drives the tick (as it does RecompileDirtyNodes). If the device is genuinely gone
             // the rebuild fails terminally — report it and stop (the host reads GetLastError()).
-            mainLogger->Warning("[VulkanGraphApplication::Render] GPU device lost — attempting recovery (rebuild on a fresh device)");
+            VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::Render] GPU device lost — attempting recovery (rebuild on a fresh device)");
             if (renderGraph->RecoverFromDeviceLoss()) {
                 PublishRecipeCompileFailure();
-                mainLogger->Info("[VulkanGraphApplication::Render] Device recovery succeeded — resuming rendering");
+                VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Render] Device recovery succeeded — resuming rendering");
                 currentFrame++;
                 return true;  // keep the render loop alive
             }
             lastError_ = "GPU device lost (VK_ERROR_DEVICE_LOST) and could not be recovered — the device is unavailable";
-            mainLogger->Error("[VulkanGraphApplication::Render] " + lastError_);
+            VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Render] " + lastError_);
             return false;
         }
         if (result != VK_SUCCESS && result != VK_SUBOPTIMAL_KHR) {
             PublishRecipeCompileFailure();
-            mainLogger->Error("Frame rendering failed with result: " + std::to_string(result));
+            VIXEN_LOG_ERROR(mainLogger, "Frame rendering failed with result: " + std::to_string(result));
             return false;
         }
 
@@ -210,12 +212,12 @@ bool VulkanGraphApplication::Render() {
     } catch (const std::exception& e) {
         PublishRecipeCompileFailure();
         lastError_ = std::string("Render failed: ") + e.what();
-        if (mainLogger) mainLogger->Error("[VulkanGraphApplication::Render] " + lastError_);
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Render] " + lastError_);
         return false;  // stop the loop; the host reads GetLastError()
     } catch (...) {
         PublishRecipeCompileFailure();
         lastError_ = "Render failed: unknown (non-std) exception";
-        if (mainLogger) mainLogger->Error("[VulkanGraphApplication::Render] " + lastError_);
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Render] " + lastError_);
         return false;
     }
 }
@@ -235,17 +237,17 @@ std::vector<std::pair<long, char>> ParseHudScript(const std::string& spec, Vixen
         if (token.empty()) continue;
         const size_t at = token.find('@');
         if (at == std::string::npos) {
-            if (logger) logger->Warning("[VulkanGraphApplication] VIXEN_HUD_SCRIPT: skipping token missing '@frame': " + token);
+            if (logger) VIXEN_LOG_WARNING(logger, "[VulkanGraphApplication] VIXEN_HUD_SCRIPT: skipping token missing '@frame': " + token);
             continue;
         }
         const std::string idPart = token.substr(0, at);
         const std::string framePart = token.substr(at + 1);
         if (idPart.size() != 1 || (idPart[0] != 'A' && idPart[0] != 'B')) {
-            if (logger) logger->Warning("[VulkanGraphApplication] VIXEN_HUD_SCRIPT: payload id must be 'A' or 'B': " + token);
+            if (logger) VIXEN_LOG_WARNING(logger, "[VulkanGraphApplication] VIXEN_HUD_SCRIPT: payload id must be 'A' or 'B': " + token);
             continue;
         }
         if (framePart.empty() || framePart.find_first_not_of("0123456789") != std::string::npos) {
-            if (logger) logger->Warning("[VulkanGraphApplication] VIXEN_HUD_SCRIPT: skipping token with non-numeric frame: " + token);
+            if (logger) VIXEN_LOG_WARNING(logger, "[VulkanGraphApplication] VIXEN_HUD_SCRIPT: skipping token with non-numeric frame: " + token);
             continue;
         }
         actions.emplace_back(std::strtol(framePart.c_str(), nullptr, 10), idPart[0]);
@@ -261,7 +263,7 @@ std::vector<long> ParseHudCaptureFrames(const std::string& spec, Vixen::Log::Log
     while (std::getline(ss, token, ',')) {
         if (token.empty()) continue;
         if (token.find_first_not_of("0123456789") != std::string::npos) {
-            if (logger) logger->Warning("[VulkanGraphApplication] VIXEN_HUD_CAPTURE_FRAMES: skipping non-numeric entry: " + token);
+            if (logger) VIXEN_LOG_WARNING(logger, "[VulkanGraphApplication] VIXEN_HUD_CAPTURE_FRAMES: skipping non-numeric entry: " + token);
             continue;
         }
         frames.push_back(std::strtol(token.c_str(), nullptr, 10));
@@ -271,11 +273,25 @@ std::vector<long> ParseHudCaptureFrames(const std::string& spec, Vixen::Log::Log
 }  // namespace
 
 void VulkanGraphApplication::PreTick() {
+    // R859: a settings record applied since the graph was built takes effect here, at the frame
+    // boundary, by rebuilding the graph (every settings change rebuilds first; live paths come later).
+    if (isPrepared && Vixen::RenderGraph::RenderSettingsRevision() != builtRenderSettingsRevision_) {
+        if (mainLogger) {
+            const std::string profile(Vixen::RenderGraph::RenderSettingsQualityProfile());
+            mainLogger->Info("[VulkanGraphApplication::PreTick] render settings changed (profile " +
+                (profile.empty() ? std::string("<defaults>") : profile) + ", hash " +
+                Vixen::RenderGraph::RenderSettingsHash(Vixen::RenderGraph::ActiveRenderSettings()) +
+                "); rebuilding the render graph");
+        }
+        ResetEngineContextForRetry();
+        PrepareWithUpscalerFallback();
+        if (!isPrepared) return;
+    }
     // Own try/catch (mirrors Update()'s) so a malformed script/env value never throws across the tick.
     try {
         if (!hudScriptParsed_) {
             hudScriptParsed_ = true;
-            if (const char* scriptEnv = std::getenv("VIXEN_HUD_SCRIPT")) {
+            if (const char* scriptEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_HUD_SCRIPT")) {
                 hudScript_ = ParseHudScript(scriptEnv, mainLogger.get());
             }
             if (const char* framesEnv = std::getenv("VIXEN_HUD_CAPTURE_FRAMES")) {
@@ -422,14 +438,6 @@ void VulkanGraphApplication::PreTick() {
             }
         }
 
-        // Recipe-Live-App-Bucketed-Dispatch Inc4 M3: live orchestration, gated behind
-        // VIXEN_RECIPE_BUCKETED_DISPATCH (recipeBucketedDispatchEnabled_, set once in
-        // BuildRenderGraph.cpp). A COMPLETE no-op when unset -- returns before touching any of
-        // the M3 node handles (all default-constructed/invalid in that case anyway).
-        if (recipeBucketedDispatchEnabled_) {
-            RunRecipeBucketedDispatchPreTick();
-        }
-
         // W-SPLIT: the accumulate pass's per-frame params — ONE host-written
         // 48-byte block (epoch, PRIMARY cone, detail, camera). NEVER push
         // constants (record-time bake per ring slot — the W3b finding).
@@ -505,28 +513,18 @@ void VulkanGraphApplication::PreTick() {
         }
 
         // Raster-proxy B1 M4: one-frame-delayed camera feed for the occlusion cull.
-        // Ordering note: runs AFTER RunRecipeBucketedDispatchPreTick's LOW-region CPU fill —
-        // the GPU cull pass writes/OR-composes only its separate HIGH camera-visibility region.
         if (b1OcclusionCullEnabled_) {
             RunB1OcclusionCullPreTick();
         }
     } catch (const std::exception& e) {
         lastError_ = std::string("PreTick failed: ") + e.what();
-        if (mainLogger) mainLogger->Error("[VulkanGraphApplication::PreTick] " + lastError_);
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::PreTick] " + lastError_);
     } catch (...) {
         lastError_ = "PreTick failed: unknown (non-std) exception";
-        if (mainLogger) mainLogger->Error("[VulkanGraphApplication::PreTick] " + lastError_);
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::PreTick] " + lastError_);
     }
 }
 
-// Recipe-Live-App-Bucketed-Dispatch Inc4 M3: per-frame orchestration for the opt-in bucketed-
-// dispatch path. Pure-CPU hotness decision (see file header for why: the CPU already has full
-// recipeId-per-instance knowledge via BodyOctreeSceneNode::GetInstances(), so grouping/counting
-// needs no GPU readback), but the bucketing pre-pass itself still runs for real every frame
-// (Task 3's own wording: wire the pre-pass in, not shortcut around it) -- its OWN output (the
-// per-bucket indirect-dispatch command + screen-space coverage) is what the specialized
-// indirect dispatch actually consumes below, so the mechanism this milestone gives a live home
-// to is the real one, not a CPU-only stand-in.
 // Raster-proxy B1 M4: feed the occlusion cull's push constants. The cull tests instance
 // AABBs against LAST frame's depth tiles, so it must reproject with LAST frame's camera —
 // feed the stashed previous-frame viewProj/cameraPos, then stash this frame's values.
@@ -560,7 +558,7 @@ void VulkanGraphApplication::PostTick() {
         VIXEN_FRAME_TRACE_SCOPE("post", "poll-captures");
         PollPendingCaptures();
     }
-    if (std::getenv("VIXEN_HDR_METER_DEBUG")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_HDR_METER_DEBUG")) {
         RunHdrMeterDebugReadback();
     }
     // B2 determinism slice (VIXEN_HIT_ACCUM_DIAG_FRAME=<n>): sample the hit-accum
@@ -843,7 +841,7 @@ void VulkanGraphApplication::Update() {
                         const int w = updateEnvironmentFlags_.resizeWidth;
                         const int h = updateEnvironmentFlags_.resizeHeight;
                         if (mainLogger) {
-                            mainLogger->Info("[PerfProbe] programmatic resize to " + std::to_string(w) + "x" + std::to_string(h)
+                            VIXEN_LOG_INFO(mainLogger, "[PerfProbe] programmatic resize to " + std::to_string(w) + "x" + std::to_string(h)
                                              + " at update tick " + std::to_string(updateTick));
                         }
                         glfwSetWindowSize(glfwWin, w, h);
@@ -871,9 +869,8 @@ void VulkanGraphApplication::Update() {
         // GEOMETRIC mismatch (a uniform scale/unit bug would give a CONSTANT ratio), not a math
         // bug. Root cause: the assumed point doesn't equal the real per-pixel bestWorldPos. Fixed
         // by mapping hit_record_buffer (ALSO host-visible/host-coherent, per StorageBufferNode --
-        // same read pattern) and reading each pixel's OWN HitRecord.worldPos (offset 32 in the
-        // hand-written std430 layout, see HitRecord.glsl's own field-offset comment) to compute
-        // the brute-force reference AT THE SAME POINT each pixel's own RIS estimate is for --
+        // same read pattern) and reading each pixel's OWN generated FrameHitPayload.position
+        // (offset 64) to compute the brute-force reference AT THE SAME POINT each pixel's own RIS estimate is for --
         // genuinely apples-to-apples, no assumed geometry.
         //
         // Read from ONLY the buffer frameParity says is CURRENT this frame (mirrors the
@@ -930,8 +927,8 @@ void VulkanGraphApplication::Update() {
                             const auto* records = reinterpret_cast<const Vixen::Gpu::ReservoirRecord*>(mapped);
                             const size_t count = static_cast<size_t>(currentBuf->GetSizeBytes()) / sizeof(Vixen::Gpu::ReservoirRecord);
                             const uint8_t* hitBytes = reinterpret_cast<const uint8_t*>(hitMapped);
-                            constexpr size_t kHitRecordStride = 64;   // HitRecord.glsl's own documented struct size
-                            constexpr size_t kHitRecordWorldPosOffset = 32;  // HitRecord.glsl's own documented worldPos offset
+                            constexpr size_t kHitRecordStride = 96;   // generated FrameHitPayload stride
+                            constexpr size_t kHitRecordWorldPosOffset = 64;  // generated Position channel offset
                             const uint32_t centerX = imgWidth / 2u, centerY = imgHeight / 2u;
                             constexpr uint32_t kWindowHalf = 8u;  // a 17x17 center window
                             for (size_t i = 0; i < count && i < static_cast<size_t>(imgWidth) * imgHeight; ++i) {
@@ -981,19 +978,19 @@ void VulkanGraphApplication::Update() {
                     if (mainLogger) {
                         if (bruteForceAvg > 0.0 && validPixels > 0) {
                             const double relError = std::fabs(gpuEstimateAvg - bruteForceAvg) / bruteForceAvg;
-                            mainLogger->Info("[RestirGateDemo] tick " + std::to_string(restirGateTick) +
+                            VIXEN_LOG_INFO(mainLogger, "[RestirGateDemo] tick " + std::to_string(restirGateTick) +
                                               ": validPixels=" + std::to_string(validPixels) +
                                               " gpuEstimateAvg=" + std::to_string(gpuEstimateAvg) +
                                               " bruteForcePerPixelAvg=" + std::to_string(bruteForceAvg) +
                                               " relativeError=" + std::to_string(relError));
                         } else {
-                            mainLogger->Warning("[RestirGateDemo] tick " + std::to_string(restirGateTick) +
+                            VIXEN_LOG_WARNING(mainLogger, "[RestirGateDemo] tick " + std::to_string(restirGateTick) +
                                                  ": no comparable data (bruteForceAvg=" + std::to_string(bruteForceAvg) +
                                                  ", validPixels=" + std::to_string(validPixels) + ")");
                         }
                     }
                 } else if (mainLogger) {
-                    mainLogger->Warning("[RestirGateDemo] tick " + std::to_string(restirGateTick) +
+                    VIXEN_LOG_WARNING(mainLogger, "[RestirGateDemo] tick " + std::to_string(restirGateTick) +
                                          ": reservoir/hit-record buffers, device, or the world-cut stash not found -- readback skipped");
                 }
 
@@ -1031,8 +1028,8 @@ void VulkanGraphApplication::Update() {
                                 const auto* records2 = reinterpret_cast<const Vixen::Gpu::ReservoirRecord*>(mapped2);
                                 const size_t count2 = static_cast<size_t>(spatialDebugBuf->GetSizeBytes()) / sizeof(Vixen::Gpu::ReservoirRecord);
                                 const uint8_t* hitBytes2 = reinterpret_cast<const uint8_t*>(hitMapped2);
-                                constexpr size_t kHitRecordStride2 = 64;
-                                constexpr size_t kHitRecordWorldPosOffset2 = 32;
+                                constexpr size_t kHitRecordStride2 = 96;
+                                constexpr size_t kHitRecordWorldPosOffset2 = 64;
                                 const uint32_t centerX2 = imgWidth2 / 2u, centerY2 = imgHeight2 / 2u;
                                 constexpr uint32_t kWindowHalf2 = 8u;
                                 for (size_t i = 0; i < count2 && i < static_cast<size_t>(imgWidth2) * imgHeight2; ++i) {
@@ -1084,19 +1081,19 @@ void VulkanGraphApplication::Update() {
                         if (mainLogger) {
                             if (bruteForceAvg2 > 0.0 && validPixels2 > 0) {
                                 const double relError2 = std::fabs(gpuEstimateAvg2 - bruteForceAvg2) / bruteForceAvg2;
-                                mainLogger->Info("[RestirGateDemoM6PostSpatial] tick " + std::to_string(restirGateTick) +
+                                VIXEN_LOG_INFO(mainLogger, "[RestirGateDemoM6PostSpatial] tick " + std::to_string(restirGateTick) +
                                                   ": validPixels=" + std::to_string(validPixels2) +
                                                   " gpuEstimateAvg=" + std::to_string(gpuEstimateAvg2) +
                                                   " bruteForcePerPixelAvg=" + std::to_string(bruteForceAvg2) +
                                                   " relativeError=" + std::to_string(relError2));
                             } else {
-                                mainLogger->Warning("[RestirGateDemoM6PostSpatial] tick " + std::to_string(restirGateTick) +
+                                VIXEN_LOG_WARNING(mainLogger, "[RestirGateDemoM6PostSpatial] tick " + std::to_string(restirGateTick) +
                                                      ": no comparable data (bruteForceAvg=" + std::to_string(bruteForceAvg2) +
                                                      ", validPixels=" + std::to_string(validPixels2) + ")");
                             }
                         }
                     } else if (mainLogger) {
-                        mainLogger->Warning("[RestirGateDemoM6PostSpatial] tick " + std::to_string(restirGateTick) +
+                        VIXEN_LOG_WARNING(mainLogger, "[RestirGateDemoM6PostSpatial] tick " + std::to_string(restirGateTick) +
                                              ": spatial-debug/hit-record buffers, device, or the world-cut stash not found -- readback skipped");
                     }
                 }
@@ -1178,7 +1175,7 @@ void VulkanGraphApplication::Update() {
                 if (!loggedOnce && mainLogger) {
                     glm::vec3 p = m5Camera->GetCameraPositionForTest();
                     glm::vec3 oc = m5Camera->GetOrbitCenterForTest();
-                    mainLogger->Info("[M5ShadeGateDemo] DIAG camera pose after script: pos=(" +
+                    VIXEN_LOG_INFO(mainLogger, "[M5ShadeGateDemo] DIAG camera pose after script: pos=(" +
                                       std::to_string(p.x) + "," + std::to_string(p.y) + "," + std::to_string(p.z) +
                                       ") orbitActive=" + std::to_string(m5Camera->GetOrbitActiveForTest()) +
                                       " orbitCenter=(" + std::to_string(oc.x) + "," + std::to_string(oc.y) + "," + std::to_string(oc.z) + ")");
@@ -1241,7 +1238,7 @@ void VulkanGraphApplication::Update() {
                         float luma;
                         std::memcpy(&luma, &bits[12], sizeof(float));
                         if (mainLogger) {
-                            mainLogger->Info("[M5ShadeGateDemo] tick " + std::to_string(m5ShadeGateTick) +
+                            VIXEN_LOG_INFO(mainLogger, "[M5ShadeGateDemo] tick " + std::to_string(m5ShadeGateTick) +
                                               ": shadeM5IndirectLumaMax=" + std::to_string(luma) +
                                               " diagShadeAnyHitCount=" + std::to_string(bits[13]));
                         }
@@ -1257,8 +1254,8 @@ void VulkanGraphApplication::Update() {
                         void* hrMapped = hrBuf->MapForReadback(shadeGateDev);
                         if (hrMapped) {
                             const size_t byteSize = static_cast<size_t>(hrBuf->GetSizeBytes());
-                            constexpr size_t kHitRecordStride = 64;  // sizeof(HitRecord), see HitRecord.glsl
-                            constexpr size_t kFlagsOffset = 44;      // HitRecord.glsl's own std430 layout comment
+                            constexpr size_t kHitRecordStride = 96;  // generated FrameHitPayload stride
+                            constexpr size_t kFlagsOffset = 20;      // legacy hit flags in Roughness padding
                             const auto* bytes = reinterpret_cast<const uint8_t*>(hrMapped);
                             size_t hitCount = 0;
                             const size_t recordCount = byteSize / kHitRecordStride;
@@ -1268,7 +1265,7 @@ void VulkanGraphApplication::Update() {
                                 if (flagsField & 0x1u) ++hitCount;  // HITRECORD_FLAG_HIT
                             }
                             if (mainLogger) {
-                                mainLogger->Info("[M5ShadeGateDemo] DIAG CPU-side HitRecord scan: " +
+                                VIXEN_LOG_INFO(mainLogger, "[M5ShadeGateDemo] DIAG CPU-side HitRecord scan: " +
                                                   std::to_string(hitCount) + "/" + std::to_string(recordCount) + " pixels hit");
                             }
                             hrBuf->UnmapReadback(shadeGateDev);
@@ -1351,7 +1348,7 @@ void VulkanGraphApplication::Update() {
                         const auto* rec = reinterpret_cast<const DDGILeakGateDebugHost*>(probeLogMapped);
                         bool updatedLastTick = (rec->diagNearProbeHitCount != 0xFFFFFFFFu);
                         if (mainLogger) {
-                            mainLogger->Info(std::string("[DdgiAmortizationProbeLog] tick ") + std::to_string(ddgiGateTick - 1) +
+                            VIXEN_LOG_INFO(mainLogger, std::string("[DdgiAmortizationProbeLog] tick ") + std::to_string(ddgiGateTick - 1) +
                                               " nearProbeIndex=" + std::to_string(ddgiLeakGateNearProbeIndex_) +
                                               " updatedThisTick=" + (updatedLastTick ? std::string("1") : std::string("0")) +
                                               " diagNearProbeHitCount=" + std::to_string(rec->diagNearProbeHitCount));
@@ -1402,7 +1399,7 @@ void VulkanGraphApplication::Update() {
                         float shadeM5IndirectLuma;
                         std::memcpy(&shadeM5IndirectLuma, &rec->shadeM5IndirectLumaBits, sizeof(float));
                         if (mainLogger) {
-                            mainLogger->Info(std::string("[DdgiLeakGateDemo] tick ") + std::to_string(ddgiGateTick) +
+                            VIXEN_LOG_INFO(mainLogger, std::string("[DdgiLeakGateDemo] tick ") + std::to_string(ddgiGateTick) +
                                               " [" + label + "]: nearProbeIndex=" + std::to_string(rec->nearProbeIndex) +
                                               " farProbeIndex=" + std::to_string(rec->farProbeIndex) +
                                               " gatheredLuma=" + std::to_string(rec->gatheredLuma) +
@@ -1417,7 +1414,7 @@ void VulkanGraphApplication::Update() {
                     }
                 }
             } else if (mainLogger && ddgiGateTick == 1) {
-                mainLogger->Warning("[DdgiLeakGateDemo] debug buffer or device not found -- gate readback skipped");
+                VIXEN_LOG_WARNING(mainLogger, "[DdgiLeakGateDemo] debug buffer or device not found -- gate readback skipped");
             }
         }
 
@@ -1462,7 +1459,7 @@ void VulkanGraphApplication::Update() {
                         lightTreeInst->SetLightTreeCut(*g_ddgiEditLoopWorldCut);
                         ddgiEditLoopContentAdded_ = true;
                         if (mainLogger) {
-                            mainLogger->Info("[DdgiEditLoopDemo] tick " + std::to_string(editLoopTick) +
+                            VIXEN_LOG_INFO(mainLogger, "[DdgiEditLoopDemo] tick " + std::to_string(editLoopTick) +
                                               ": flipped light-tree cut from empty to real (" +
                                               std::to_string(g_ddgiEditLoopWorldCut->size()) +
                                               " nodes) -- source now ON");
@@ -1514,7 +1511,7 @@ void VulkanGraphApplication::Update() {
                         if (readMapped) {
                             const auto* rec = reinterpret_cast<const DDGILeakGateDebugHost*>(readMapped);
                             if (mainLogger) {
-                                mainLogger->Info(std::string("[DdgiEditLoopDemo] tick ") + std::to_string(editLoopTick) +
+                                VIXEN_LOG_INFO(mainLogger, std::string("[DdgiEditLoopDemo] tick ") + std::to_string(editLoopTick) +
                                                   (editLoopTick < kContentAddTick ? " [pre-edit]" : " [post-edit]") +
                                                   ": diagNearProbeBlendedAtlasLuma=" + std::to_string(rec->diagNearProbeBlendedAtlasLuma) +
                                                   " diagNearProbeAvgRadianceLuma(rawThisTick)=" + std::to_string(rec->diagNearProbeAvgRadianceLuma) +
@@ -1527,15 +1524,15 @@ void VulkanGraphApplication::Update() {
                     }
                 }
             } else if (mainLogger && editLoopTick == 1) {
-                mainLogger->Warning("[DdgiEditLoopDemo] debug buffer or device not found -- gate readback skipped");
+                VIXEN_LOG_WARNING(mainLogger, "[DdgiEditLoopDemo] debug buffer or device not found -- gate readback skipped");
             }
         }
 
         // Cornell demo M1 root-cause hunt (VIXEN_DDGI_CORNELL_BAKED_DEMO=1): decisive GPU
         // readback of the actual traced world-space hit positions, reusing hit_record_buffer
-        // (already populated by BodyInstanceRayMarch.comp -- see HitRecord.glsl, worldPos at
-        // byte offset 32) exactly like the M5 CPU-side HitRecord scan above -- no new shader
-        // binding needed, since HitRecord already carries rayOrigin + rayDir*hitT for every
+        // (already populated by BodyInstanceRayMarch.comp -- generated FrameHitPayload.position
+        // at byte offset 64) exactly like the M5 CPU-side payload scan above -- no new shader
+        // binding needed, since FrameHitPayload already carries rayOrigin + rayDir*hitDistance for every
         // pixel, which is precisely "the actual ray-march transform result" this investigation
         // needs: if the walls are baked at the wrong world scale (renderScale/localToWorld
         // mismatch), the hit positions read back here will disagree with
@@ -1558,7 +1555,7 @@ void VulkanGraphApplication::Update() {
 
             if (cornellDiagTick == kCornellDiagReadTick) {
                 if (auto* bodySceneDiag = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstanceByName("body_octree_scene"))) {
-                    mainLogger->Info(std::string("[CornellDiag] residency at tick 150: requested=") +
+                    VIXEN_LOG_INFO(mainLogger, std::string("[CornellDiag] residency at tick 150: requested=") +
                                       (bodySceneDiag->IsResidencyRequested() ? "true" : "false") +
                                       " brickPoolUploaded=" + (bodySceneDiag->IsBrickPoolUploaded() ? "true" : "false"));
                 }
@@ -1569,11 +1566,12 @@ void VulkanGraphApplication::Update() {
                     vkDeviceWaitIdle(cornellDev->device);
                     void* hrMapped = hrBuf->MapForReadback(cornellDev);
                     if (hrMapped) {
-                        constexpr size_t kHitRecordStride = 64;   // sizeof(HitRecord), HitRecord.glsl
-                        constexpr size_t kWorldPosOffset   = 32;  // HitRecord.glsl's own layout comment
+                        constexpr size_t kHitRecordStride = 96;   // generated FrameHitPayload stride
+                        constexpr size_t kWorldPosOffset   = 64;  // generated Position channel offset
                         constexpr size_t kHitTOffset        = 28;
-                        constexpr size_t kFlagsOffset       = 44;
-                        constexpr size_t kPad0Offset        = 48;  // _pad0[0] = winning instIdx (M3 round 3, TraceWorld.glsl's WorldHit.instIdx)
+                        constexpr size_t kFlagsOffset       = 20;
+                        constexpr size_t kInstanceIndexOffset = 24;
+                        constexpr size_t kDebugPadOffset    = 84;
                         const auto* bytes = reinterpret_cast<const uint8_t*>(hrMapped);
                         const size_t byteSize = static_cast<size_t>(hrBuf->GetSizeBytes());
                         const size_t recordCount = byteSize / kHitRecordStride;
@@ -1628,10 +1626,10 @@ void VulkanGraphApplication::Update() {
                                         float hitT;
                                         std::memcpy(&hitT, bytes + i * kHitRecordStride + kHitTOffset, sizeof(float));
                                         uint32_t winnerInstIdx;
-                                        std::memcpy(&winnerInstIdx, bytes + i * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                            std::memcpy(&winnerInstIdx, bytes + i * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                         float nrm[3];
-                                        std::memcpy(nrm, bytes + i * kHitRecordStride + 16, sizeof(nrm));  // worldNormal @16
-                                        mainLogger->Info("[CornellDiag] OOB pixel(" + std::to_string(px) + "," + std::to_string(py) +
+                                        std::memcpy(nrm, bytes + i * kHitRecordStride + 32, sizeof(nrm));  // generated Normal channel @32
+                                        VIXEN_LOG_INFO(mainLogger, "[CornellDiag] OOB pixel(" + std::to_string(px) + "," + std::to_string(py) +
                                                           ") hitT=" + std::to_string(hitT) +
                                                           " instIdx=" + std::to_string(winnerInstIdx) +
                                                           " worldPos=(" + std::to_string(wp[0]) + "," + std::to_string(wp[1]) + "," + std::to_string(wp[2]) + ")" +
@@ -1641,13 +1639,13 @@ void VulkanGraphApplication::Update() {
                             }
                         }
                         if (mainLogger) {
-                            mainLogger->Info("[CornellDiag] tick " + std::to_string(cornellDiagTick) +
+                            VIXEN_LOG_INFO(mainLogger, "[CornellDiag] tick " + std::to_string(cornellDiagTick) +
                                               ": HitRecord scan " + std::to_string(hitCount) + "/" +
                                               std::to_string(recordCount) + " pixels hit");
-                            mainLogger->Info("[CornellDiag] worldPos range across all hits: min=(" +
+                            VIXEN_LOG_INFO(mainLogger, "[CornellDiag] worldPos range across all hits: min=(" +
                                               std::to_string(minWorld[0]) + "," + std::to_string(minWorld[1]) + "," + std::to_string(minWorld[2]) +
                                               ") max=(" + std::to_string(maxWorld[0]) + "," + std::to_string(maxWorld[1]) + "," + std::to_string(maxWorld[2]) + ")");
-                            mainLogger->Info("[CornellDiag] out-of-bounds hits (any axis outside [" +
+                            VIXEN_LOG_INFO(mainLogger, "[CornellDiag] out-of-bounds hits (any axis outside [" +
                                               std::to_string(kBoundsLo) + "," + std::to_string(kBoundsHi) + "]): " +
                                               std::to_string(oobCount) + "/" + std::to_string(hitCount) +
                                               (oobCount > 0 ? (" first at pixel(" + std::to_string(oobFirstPx) + "," + std::to_string(oobFirstPy) + ")") : std::string()));
@@ -1662,9 +1660,9 @@ void VulkanGraphApplication::Update() {
                             float hitT;
                             std::memcpy(&hitT, bytes + idx * kHitRecordStride + kHitTOffset, sizeof(float));
                             uint32_t winnerInstIdx;
-                            std::memcpy(&winnerInstIdx, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                            std::memcpy(&winnerInstIdx, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                             if (mainLogger) {
-                                mainLogger->Info("[CornellDiag] pixel(" + std::to_string(px) + "," + std::to_string(py) +
+                                VIXEN_LOG_INFO(mainLogger, "[CornellDiag] pixel(" + std::to_string(px) + "," + std::to_string(py) +
                                                   ") hit=" + std::to_string(flagsField & 0x1u) +
                                                   " hitT=" + std::to_string(hitT) +
                                                   " instIdx=" + std::to_string(winnerInstIdx) +
@@ -1695,7 +1693,7 @@ void VulkanGraphApplication::Update() {
                             constexpr int kStep = kImgSize / kGrid;  // 20
                             std::string legend =
                                 "[CornellDiag] instIdx map (25x25, cell=20px; 0=Lwall 1=Rwall 2=back 3=floor 4=ceil 5=light 6=sph 7=box .=miss):";
-                            mainLogger->Info(legend);
+                            VIXEN_LOG_INFO(mainLogger, legend);
                             for (int gy = 0; gy < kGrid; ++gy) {
                                 std::string row;
                                 const int py = gy * kStep + kStep / 2;
@@ -1707,16 +1705,16 @@ void VulkanGraphApplication::Update() {
                                     std::memcpy(&f, bytes + idx * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                     if ((f & 0x1u) == 0u) { row += '.'; continue; }
                                     uint32_t wi;
-                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                     row += (wi <= 7u) ? static_cast<char>('0' + wi) : '?';
                                 }
-                                mainLogger->Info("[CornellDiag] |" + row + "|");
+                                VIXEN_LOG_INFO(mainLogger, "[CornellDiag] |" + row + "|");
                             }
                             // Coarse worldPos.z depth map (same grid) -- one char per cell bucketing
                             // the hit's world Z into a symbol, to see whether a region's depth is
                             // sane for the body it claims to be (walls at known Z, floor/ceiling
                             // spanning Z etc). '-'=z<6, '='=6..16, '#'=16..26, '+'=z>26, '.'=miss.
-                            mainLogger->Info("[CornellDiag] worldPos.z depth map (-:<6 =:6-16 #:16-26 +:>26 .=miss):");
+                            VIXEN_LOG_INFO(mainLogger, "[CornellDiag] worldPos.z depth map (-:<6 =:6-16 #:16-26 +:>26 .=miss):");
                             for (int gy = 0; gy < kGrid; ++gy) {
                                 std::string row;
                                 const int py = gy * kStep + kStep / 2;
@@ -1732,7 +1730,7 @@ void VulkanGraphApplication::Update() {
                                     const float z = wp[2];
                                     row += (z < 6.0f) ? '-' : (z < 16.0f) ? '=' : (z < 26.0f) ? '#' : '+';
                                 }
-                                mainLogger->Info("[CornellDiag] |" + row + "|");
+                                VIXEN_LOG_INFO(mainLogger, "[CornellDiag] |" + row + "|");
                             }
                         }
 
@@ -1744,7 +1742,7 @@ void VulkanGraphApplication::Update() {
                         // wedge) is visible from the log alone. Legend identical to the 25x25 map.
                         if (updateEnvironmentFlags_.IsCornellSeamWindowEnabled()) {
                             constexpr int wx0 = 250, wx1 = 340, wy0 = 355, wy1 = 405;
-                            mainLogger->Info("[CornellDiag] SEAM window instIdx (x=" +
+                            VIXEN_LOG_INFO(mainLogger, "[CornellDiag] SEAM window instIdx (x=" +
                                              std::to_string(wx0) + ".." + std::to_string(wx1) +
                                              " y=" + std::to_string(wy0) + ".." + std::to_string(wy1) +
                                              "; 3=floor 7=box .=miss):");
@@ -1757,10 +1755,10 @@ void VulkanGraphApplication::Update() {
                                     std::memcpy(&f, bytes + idx * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                     if ((f & 0x1u) == 0u) { row += '.'; continue; }
                                     uint32_t wi;
-                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                    std::memcpy(&wi, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                     row += (wi <= 7u) ? static_cast<char>('0' + wi) : '?';
                                 }
-                                mainLogger->Info("[CornellDiag] SW y=" + std::to_string(py) + " |" + row + "|");
+                                VIXEN_LOG_INFO(mainLogger, "[CornellDiag] SW y=" + std::to_string(py) + " |" + row + "|");
                             }
                             // Per-pixel hitT + worldPos along the seam's key column (x=290, the
                             // disagreeing cell's center) so box-vs-floor depth ordering is visible.
@@ -1769,10 +1767,10 @@ void VulkanGraphApplication::Update() {
                                 if (idx >= recordCount) continue;
                                 uint32_t f; std::memcpy(&f, bytes + idx * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                 if ((f & 0x1u) == 0u) continue;
-                                uint32_t wi; std::memcpy(&wi, bytes + idx * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                uint32_t wi; std::memcpy(&wi, bytes + idx * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                 float ht; std::memcpy(&ht, bytes + idx * kHitRecordStride + kHitTOffset, sizeof(float));
                                 float wp[3]; std::memcpy(wp, bytes + idx * kHitRecordStride + kWorldPosOffset, sizeof(wp));
-                                mainLogger->Info("[CornellDiag] SWcol x=290 y=" + std::to_string(py) +
+                                VIXEN_LOG_INFO(mainLogger, "[CornellDiag] SWcol x=290 y=" + std::to_string(py) +
                                                  " instIdx=" + std::to_string(wi) +
                                                  " hitT=" + std::to_string(ht) +
                                                  " wp=(" + std::to_string(wp[0]) + "," + std::to_string(wp[1]) + "," + std::to_string(wp[2]) + ")");
@@ -1802,11 +1800,11 @@ void VulkanGraphApplication::Update() {
                             for (size_t i = 0; i < recordCount; ++i) {
                                 uint32_t f; std::memcpy(&f, bytes + i * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                 if ((f & 0x1u) == 0u) continue;
-                                uint32_t wi; std::memcpy(&wi, bytes + i * kHitRecordStride + kPad0Offset, sizeof(uint32_t));
+                                uint32_t wi; std::memcpy(&wi, bytes + i * kHitRecordStride + kInstanceIndexOffset, sizeof(uint32_t));
                                 const int slot = (wi < 8u) ? static_cast<int>(wi) : 8;
                                 float alb[3]; std::memcpy(alb, bytes + i * kHitRecordStride + 0, sizeof(alb));   // albedo @0
-                                float rgh;    std::memcpy(&rgh, bytes + i * kHitRecordStride + 12, sizeof(float)); // roughness @12
-                                float nrm[3]; std::memcpy(nrm, bytes + i * kHitRecordStride + 16, sizeof(nrm));  // worldNormal @16
+                                float rgh;    std::memcpy(&rgh, bytes + i * kHitRecordStride + 16, sizeof(float)); // roughness @16
+                                float nrm[3]; std::memcpy(nrm, bytes + i * kHitRecordStride + 32, sizeof(nrm));  // worldNormal @32
                                 const double len = std::sqrt((double)nrm[0]*nrm[0] + (double)nrm[1]*nrm[1] + (double)nrm[2]*nrm[2]);
                                 if (nCount[slot] == 0) {
                                     for (int a = 0; a < 3; ++a) { firstAlb[slot][a] = alb[a]; firstNrm[slot][a] = nrm[a]; }
@@ -1822,7 +1820,7 @@ void VulkanGraphApplication::Update() {
                             for (int k = 0; k < kMaxInst; ++k) {
                                 if (nCount[k] == 0) continue;
                                 const double inv = 1.0 / (double)nCount[k];
-                                mainLogger->Info(std::string("[CornellDiag] NRMDUMP ") + names[k] + " n=" + std::to_string(nCount[k]) +
+                                VIXEN_LOG_INFO(mainLogger, std::string("[CornellDiag] NRMDUMP ") + names[k] + " n=" + std::to_string(nCount[k]) +
                                     " |n|mean=" + std::to_string(nLenSum[k]*inv) +
                                     " |n|min=" + std::to_string(nLenMin[k]) + " |n|max=" + std::to_string(nLenMax[k]) +
                                     " meanNrm=(" + std::to_string(nrmSum[k][0]*inv) + "," + std::to_string(nrmSum[k][1]*inv) + "," + std::to_string(nrmSum[k][2]*inv) + ")" +
@@ -1836,7 +1834,7 @@ void VulkanGraphApplication::Update() {
                         // M10 SHADOW DIAGNOSTIC decode (env-gated, off by default): when
                         // VIXEN_SHADOW_DBG_PX/_PY are set, SpatialReuseShade.comp re-ran the
                         // first light's shadow trace for that ONE pixel with capture armed and
-                        // stashed the result into that pixel's HitRecord._pad0[0..2]. Decode it:
+                        // stashed the result into that pixel's HitRecord._pad2[0..2]. Decode it:
                         //   pad0[0]: bit0=occluded, bit1=NdotL>0, [2..9]=step+1, [10..21]=hop+1,
                         //            [22..]=occluderInstIdx+1 (0=none)
                         //   pad0[1]: float d at the crossing sample
@@ -1849,13 +1847,13 @@ void VulkanGraphApplication::Update() {
                             const size_t ti = static_cast<size_t>(tpy) * static_cast<size_t>(kImgSize) + static_cast<size_t>(tpx);
                             if (ti < recordCount) {
                                 uint32_t packed0, dBits, sBits, flagsField;
-                                std::memcpy(&packed0, bytes + ti * kHitRecordStride + kPad0Offset + 0, sizeof(uint32_t));
-                                std::memcpy(&dBits,   bytes + ti * kHitRecordStride + kPad0Offset + 4, sizeof(uint32_t));
-                                std::memcpy(&sBits,   bytes + ti * kHitRecordStride + kPad0Offset + 8, sizeof(uint32_t));
+                                std::memcpy(&packed0, bytes + ti * kHitRecordStride + kDebugPadOffset + 0, sizeof(uint32_t));
+                                std::memcpy(&dBits,   bytes + ti * kHitRecordStride + kDebugPadOffset + 4, sizeof(uint32_t));
+                                std::memcpy(&sBits,   bytes + ti * kHitRecordStride + kDebugPadOffset + 8, sizeof(uint32_t));
                                 std::memcpy(&flagsField, bytes + ti * kHitRecordStride + kFlagsOffset, sizeof(uint32_t));
                                 float dVal, sVal; std::memcpy(&dVal, &dBits, 4); std::memcpy(&sVal, &sBits, 4);
                                 float wp[3]; std::memcpy(wp, bytes + ti * kHitRecordStride + kWorldPosOffset, sizeof(wp));
-                                float nrm[3]; std::memcpy(nrm, bytes + ti * kHitRecordStride + 16, sizeof(nrm));
+                                float nrm[3]; std::memcpy(nrm, bytes + ti * kHitRecordStride + 32, sizeof(nrm));
                                 const bool occluded = (packed0 & 0x1u) != 0u;
                                 const bool ndotlPos = (packed0 & 0x2u) != 0u;
                                 const int  step     = static_cast<int>((packed0 >> 2)  & 0xFFu) - 1;
@@ -1864,7 +1862,7 @@ void VulkanGraphApplication::Update() {
                                 const int  leafKind = static_cast<int>((packed0 >> 28) & 0x7u) - 1;
                                 const char* leafName = (leafKind==0)?"SDF-march":(leafKind==1)?"binaryDDA":(leafKind==2)?"procedural":
                                                        (leafKind==3)?"MIP-tierCross":(leafKind==4)?"MIP-brickNonResident":(leafKind==5)?"MIP-lodSubpixel":"none";
-                                mainLogger->Info("[CornellDiag] SHADOWDBG pixel(" + std::to_string(tpx) + "," + std::to_string(tpy) +
+                                VIXEN_LOG_INFO(mainLogger, "[CornellDiag] SHADOWDBG pixel(" + std::to_string(tpx) + "," + std::to_string(tpy) +
                                     ") primaryHit=" + std::string((flagsField & 0x1u) ? "1" : "0") +
                                     " NdotL>0=" + std::string(ndotlPos ? "1" : "0") +
                                     " OCCLUDED=" + std::string(occluded ? "1" : "0") +
@@ -1877,13 +1875,13 @@ void VulkanGraphApplication::Update() {
                                     " shadePos=(" + std::to_string(wp[0]) + "," + std::to_string(wp[1]) + "," + std::to_string(wp[2]) + ")" +
                                     " normal=(" + std::to_string(nrm[0]) + "," + std::to_string(nrm[1]) + "," + std::to_string(nrm[2]) + ")");
                             } else {
-                                mainLogger->Warning("[CornellDiag] SHADOWDBG target pixel out of range");
+                                VIXEN_LOG_WARNING(mainLogger, "[CornellDiag] SHADOWDBG target pixel out of range");
                             }
                         }
                         hrBuf->UnmapReadback(cornellDev);
                     }
                 } else if (mainLogger) {
-                    mainLogger->Warning("[CornellDiag] hit_record_buffer or device not found -- readback skipped");
+                    VIXEN_LOG_WARNING(mainLogger, "[CornellDiag] hit_record_buffer or device not found -- readback skipped");
                 }
             }
         }
@@ -1923,7 +1921,7 @@ void VulkanGraphApplication::Update() {
                     camera->SetOrbitDistanceForTest(kNear + (kFar - kNear) * t);
                 }
                 if (gateTick % 60 == 0 && mainLogger) {
-                    mainLogger->Info("[ResidencyGateDemo] tick " + std::to_string(gateTick));
+                    VIXEN_LOG_INFO(mainLogger, "[ResidencyGateDemo] tick " + std::to_string(gateTick));
                 }
             }
         }
@@ -1946,7 +1944,7 @@ void VulkanGraphApplication::Update() {
                 camera->SetYawForTest(t * 2.0f * 3.14159265358979323846f);
             }
             if (orbitTick % 60 == 0 && mainLogger) {
-                mainLogger->Info("[RestirOrbitDemo] tick " + std::to_string(orbitTick));
+                VIXEN_LOG_INFO(mainLogger, "[RestirOrbitDemo] tick " + std::to_string(orbitTick));
             }
         }
 
@@ -1966,7 +1964,7 @@ void VulkanGraphApplication::Update() {
                     // Orbit default is centered on (5,5,5); aim far off to one side instead.
                     camera->SetLookTargetForTest(glm::vec3(60.0f, 5.0f, 5.0f));
                     if (mainLogger) {
-                        mainLogger->Info("[LookTargetDemo] tick 1: SetLookTargetForTest(60,5,5)");
+                        VIXEN_LOG_INFO(mainLogger, "[LookTargetDemo] tick 1: SetLookTargetForTest(60,5,5)");
                     }
                 }
             }
@@ -2020,13 +2018,13 @@ void VulkanGraphApplication::Update() {
                         renderGraph->GetInstance(bodyOctreeSceneNode_))) {
                     bodyScene->RequestBrickResidency(true);
                     if (mainLogger) {
-                        mainLogger->Info("[TierZoomDemo] tick " + std::to_string(zoomTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[TierZoomDemo] tick " + std::to_string(zoomTick) +
                                           ": RequestBrickResidency(true) -- mid-flight residency grant");
                     }
                 }
             }
             if (zoomTick % 20 == 0 && mainLogger) {
-                mainLogger->Info("[TierZoomDemo] tick " + std::to_string(zoomTick));
+                VIXEN_LOG_INFO(mainLogger, "[TierZoomDemo] tick " + std::to_string(zoomTick));
             }
         }
 
@@ -2072,7 +2070,7 @@ void VulkanGraphApplication::Update() {
                     // at the current ~236 (matching the boot fixed pose), only yaw changes.
                     camera->SetYawForTest(kPi);
                     if (mainLogger) {
-                        mainLogger->Info("[BootLazyGateDemo] tick 1: camera engaged orbit, "
+                        VIXEN_LOG_INFO(mainLogger, "[BootLazyGateDemo] tick 1: camera engaged orbit, "
                                           "yaw=pi (facing away) — expect mip-shaded boot, no brick upload");
                     }
                 } else if (bootLazyTick <= kAwayHoldEnd) {
@@ -2084,7 +2082,7 @@ void VulkanGraphApplication::Update() {
                 } else if (bootLazyTick == kApproachEnd + 1) {
                     camera->SetYawForTest(0.0f);  // land exactly on-axis, facing the bodies
                     if (mainLogger) {
-                        mainLogger->Info("[BootLazyGateDemo] tick " + std::to_string(bootLazyTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[BootLazyGateDemo] tick " + std::to_string(bootLazyTick) +
                                           ": yaw=0 (facing bodies) — expect the frustum trigger to grant residency");
                     }
                 }
@@ -2108,7 +2106,7 @@ void VulkanGraphApplication::Update() {
                         renderGraph->GetInstance(bodyOctreeSceneNode_))) {
                     bodyScene->SetBakeRecipe({});
                     if (mainLogger) {
-                        mainLogger->Info("[BootLazyGateDemo] tick " + std::to_string(bootLazyTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[BootLazyGateDemo] tick " + std::to_string(bootLazyTick) +
                                           ": SetBakeRecipe({}) -- no-op edit triggering Rematerialize "
                                           "while close + resident (Task 4 Rematerialize-hazard live exercise)");
                     }
@@ -2116,7 +2114,7 @@ void VulkanGraphApplication::Update() {
             }
 
             if (bootLazyTick % 30 == 0 && mainLogger) {
-                mainLogger->Info("[BootLazyGateDemo] tick " + std::to_string(bootLazyTick));
+                VIXEN_LOG_INFO(mainLogger, "[BootLazyGateDemo] tick " + std::to_string(bootLazyTick));
             }
         }
 
@@ -2192,13 +2190,13 @@ void VulkanGraphApplication::Update() {
                         renderGraph->GetInstance(bodyOctreeSceneNode_))) {
                     bodyScene->RequestBrickResidency(true);
                     if (mainLogger) {
-                        mainLogger->Info("[TierEarthZoomDemo] tick " + std::to_string(earthZoomTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[TierEarthZoomDemo] tick " + std::to_string(earthZoomTick) +
                                           ": RequestBrickResidency(true) -- mid-flight residency grant");
                     }
                 }
             }
             if (earthZoomTick % 20 == 0 && mainLogger) {
-                mainLogger->Info("[TierEarthZoomDemo] tick " + std::to_string(earthZoomTick));
+                VIXEN_LOG_INFO(mainLogger, "[TierEarthZoomDemo] tick " + std::to_string(earthZoomTick));
             }
         }
 
@@ -2260,13 +2258,13 @@ void VulkanGraphApplication::Update() {
                         renderGraph->GetInstance(bodyOctreeSceneNode_))) {
                     bodyScene->RequestBrickResidency(true);
                     if (mainLogger) {
-                        mainLogger->Info("[TierObservableZoomDemo] tick " + std::to_string(obsZoomTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[TierObservableZoomDemo] tick " + std::to_string(obsZoomTick) +
                                           ": RequestBrickResidency(true) -- mid-flight residency grant");
                     }
                 }
             }
             if (obsZoomTick % 20 == 0 && mainLogger) {
-                mainLogger->Info("[TierObservableZoomDemo] tick " + std::to_string(obsZoomTick));
+                VIXEN_LOG_INFO(mainLogger, "[TierObservableZoomDemo] tick " + std::to_string(obsZoomTick));
             }
         }
 
@@ -2313,7 +2311,7 @@ void VulkanGraphApplication::Update() {
                 camera->SetOrbitDistanceForTest(static_cast<float>(kObsPlateauDistances[clampedHoldIndex]));
             }
             if ((obsPlateauTick - 1) % kObsPlateauHoldFrames == 0 && mainLogger) {
-                mainLogger->Info(std::string("[TierObservablePlateauDemo] tick ") +
+                VIXEN_LOG_INFO(mainLogger, std::string("[TierObservablePlateauDemo] tick ") +
                                   std::to_string(obsPlateauTick) + " hold=" +
                                   kObsPlateauNames[clampedHoldIndex] + " dist=" +
                                   std::to_string(kObsPlateauDistances[clampedHoldIndex]));
@@ -2349,7 +2347,7 @@ void VulkanGraphApplication::Update() {
                     static_cast<float>(kObsShowcaseDistances[clampedHoldIndex]));
             }
             if ((obsShowcaseTick - 1) % kObsShowcaseHoldFrames == 0 && mainLogger) {
-                mainLogger->Info(std::string("[TierObservableShowcaseDemo] tick ") +
+                VIXEN_LOG_INFO(mainLogger, std::string("[TierObservableShowcaseDemo] tick ") +
                                  std::to_string(obsShowcaseTick) + " hold=" +
                                  kObsShowcaseNames[clampedHoldIndex] + " dist=" +
                                  std::to_string(kObsShowcaseDistances[clampedHoldIndex]));
@@ -2445,7 +2443,7 @@ void VulkanGraphApplication::Update() {
                 } else if (m8ZoomTick == kM8LookTargetReleaseTick) {
                     camera->ClearLookTargetForTest();
                     if (mainLogger) {
-                        mainLogger->Info("[TierM8EarthZoomDemo] tick " + std::to_string(m8ZoomTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[TierM8EarthZoomDemo] tick " + std::to_string(m8ZoomTick) +
                                           ": ClearLookTargetForTest() -- releasing to default body-center aim");
                     }
                 }
@@ -2455,13 +2453,13 @@ void VulkanGraphApplication::Update() {
                         renderGraph->GetInstance(bodyOctreeSceneNode_))) {
                     bodyScene->RequestBrickResidency(true);
                     if (mainLogger) {
-                        mainLogger->Info("[TierM8EarthZoomDemo] tick " + std::to_string(m8ZoomTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[TierM8EarthZoomDemo] tick " + std::to_string(m8ZoomTick) +
                                           ": RequestBrickResidency(true) -- mid-flight residency grant");
                     }
                 }
             }
             if (m8ZoomTick % 20 == 0 && mainLogger) {
-                mainLogger->Info("[TierM8EarthZoomDemo] tick " + std::to_string(m8ZoomTick));
+                VIXEN_LOG_INFO(mainLogger, "[TierM8EarthZoomDemo] tick " + std::to_string(m8ZoomTick));
             }
         }
 
@@ -2582,7 +2580,7 @@ void VulkanGraphApplication::Update() {
                 camera->SetLookTargetNoOrbitForTest(surfacePoint);
 
                 if (m8FlightTick % 20 == 0 && mainLogger) {
-                    mainLogger->Info("[TierM8FlightDemoDebug] tick " + std::to_string(m8FlightTick) +
+                    VIXEN_LOG_INFO(mainLogger, "[TierM8FlightDemoDebug] tick " + std::to_string(m8FlightTick) +
                                       " distToSurface=" + std::to_string(distToSurface) +
                                       " flightPos=(" + std::to_string(flightPos.x) + "," + std::to_string(flightPos.y) + "," + std::to_string(flightPos.z) + ")" +
                                       " surfacePoint=(" + std::to_string(surfacePoint.x) + "," + std::to_string(surfacePoint.y) + "," + std::to_string(surfacePoint.z) + ")" +
@@ -2594,13 +2592,13 @@ void VulkanGraphApplication::Update() {
                         renderGraph->GetInstance(bodyOctreeSceneNode_))) {
                     bodyScene->RequestBrickResidency(true);
                     if (mainLogger) {
-                        mainLogger->Info("[TierM8FlightDemo] tick " + std::to_string(m8FlightTick) +
+                        VIXEN_LOG_INFO(mainLogger, "[TierM8FlightDemo] tick " + std::to_string(m8FlightTick) +
                                           ": RequestBrickResidency(true) -- mid-flight residency grant");
                     }
                 }
             }
             if (m8FlightTick % 20 == 0 && mainLogger) {
-                mainLogger->Info("[TierM8FlightDemo] tick " + std::to_string(m8FlightTick));
+                VIXEN_LOG_INFO(mainLogger, "[TierM8FlightDemo] tick " + std::to_string(m8FlightTick));
             }
         }
 
@@ -2676,7 +2674,7 @@ void VulkanGraphApplication::Update() {
             std::string captureErr;
             if (!CaptureHudFrameToPng(path, captureErr) &&
                 !pendingHudCapture_ && pendingOffscreenCaptures_.empty()) {
-                if (mainLogger) mainLogger->Error("[VulkanGraphApplication] CaptureHudFrameToPng failed for " + path + ": " + captureErr);
+                if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication] CaptureHudFrameToPng failed for " + path + ": " + captureErr);
             }
         }
         ++hudUpdateTick_;
@@ -2684,11 +2682,11 @@ void VulkanGraphApplication::Update() {
         PublishRecipeCompileFailure();
         // Record + continue: a fatal condition also surfaces via the next Render() (which returns false).
         lastError_ = std::string("Update failed: ") + e.what();
-        if (mainLogger) mainLogger->Error("[VulkanGraphApplication::Update] " + lastError_);
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Update] " + lastError_);
     } catch (...) {
         PublishRecipeCompileFailure();
         lastError_ = "Update failed: unknown (non-std) exception";
-        if (mainLogger) mainLogger->Error("[VulkanGraphApplication::Update] " + lastError_);
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::Update] " + lastError_);
     }
 
     // Note: MVP matrix updates now handled by DescriptorSetNode during Execute()
@@ -2699,14 +2697,14 @@ void VulkanGraphApplication::Update() {
 void VulkanGraphApplication::EnableNodeLogger(NodeHandle handle, bool enableTerminal) {
     // Handle-based API not yet implemented - use string-based version
     if (mainLogger && mainLogger->IsEnabled()) {
-        mainLogger->Warning("EnableNodeLogger(NodeHandle) not yet implemented - use string version");
+        VIXEN_LOG_WARNING(mainLogger, "EnableNodeLogger(NodeHandle) not yet implemented - use string version");
     }
 }
 
 void VulkanGraphApplication::EnableNodeLogger(const std::string& nodeName, bool enableTerminal) {
     if (!renderGraph) {
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Error("EnableNodeLogger: RenderGraph not initialized");
+            VIXEN_LOG_ERROR(mainLogger, "EnableNodeLogger: RenderGraph not initialized");
         }
         return;
     }
@@ -2714,7 +2712,7 @@ void VulkanGraphApplication::EnableNodeLogger(const std::string& nodeName, bool 
     NodeInstance* node = renderGraph->GetNodeByName(nodeName);
     if (!node) {
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Error("EnableNodeLogger: Node '" + nodeName + "' not found");
+            VIXEN_LOG_ERROR(mainLogger, "EnableNodeLogger: Node '" + nodeName + "' not found");
         }
         return;
     }
@@ -2724,11 +2722,11 @@ void VulkanGraphApplication::EnableNodeLogger(const std::string& nodeName, bool 
         logger->SetEnabled(true);
         logger->SetTerminalOutput(enableTerminal);
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Info("Enabled logger for node '" + nodeName + "' (terminal=" + std::to_string(enableTerminal) + ")");
+            VIXEN_LOG_INFO(mainLogger, "Enabled logger for node '" + nodeName + "' (terminal=" + std::to_string(enableTerminal) + ")");
         }
     } else {
         if (mainLogger && mainLogger->IsEnabled()) {
-            mainLogger->Warning("Node '" + nodeName + "' has no logger");
+            VIXEN_LOG_WARNING(mainLogger, "Node '" + nodeName + "' has no logger");
         }
     }
 }
@@ -2831,7 +2829,7 @@ void VulkanGraphApplication::SetBodyInstances(std::vector<Vixen::SVO::BodyInstan
         node->SetInstances(std::move(instances));
         AdvanceRecipeEditSerial();
     } else if (mainLogger) {
-        mainLogger->Warning("[VulkanGraphApplication::SetBodyInstances] bodyOctreeSceneNode_ not found — bodies not updated");
+        VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::SetBodyInstances] bodyOctreeSceneNode_ not found — bodies not updated");
     }
 }
 
@@ -2866,7 +2864,7 @@ void VulkanGraphApplication::SetSessionCamera(glm::vec3 eye, glm::vec3 target, g
     auto* camera = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_));
     if (camera) camera->SetExternalCamera(eye, target, up, verticalFov);
     else if (mainLogger)
-        mainLogger->Warning("[VulkanGraphApplication::SetSessionCamera] camera node not found");
+        VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::SetSessionCamera] camera node not found");
 }
 
 void VulkanGraphApplication::SetRecipePool(Vixen::SVO::ConcatenatedOctrees pool) {
@@ -2879,7 +2877,7 @@ void VulkanGraphApplication::SetRecipePool(Vixen::SVO::ConcatenatedOctrees pool)
     if (node) {
         node->SetRecipePool(std::move(pool));
     } else if (mainLogger) {
-        mainLogger->Warning("[VulkanGraphApplication::SetRecipePool] bodyOctreeSceneNode_ not found — recipe pool not applied");
+        VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::SetRecipePool] bodyOctreeSceneNode_ not found — recipe pool not applied");
     }
 }
 
@@ -2890,7 +2888,7 @@ void VulkanGraphApplication::SetRecipePoolProducer(
     if (node) {
         node->SetRecipePoolProducer(std::move(producer));
     } else if (mainLogger) {
-        mainLogger->Warning("[VulkanGraphApplication::SetRecipePoolProducer] bodyOctreeSceneNode_ not found — producer not applied");
+        VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::SetRecipePoolProducer] bodyOctreeSceneNode_ not found — producer not applied");
     }
 }
 
@@ -2900,7 +2898,7 @@ void VulkanGraphApplication::SetMaterialTable(std::vector<std::uint8_t> tableByt
     if (node) {
         node->SetMaterialTable(std::move(tableBytes));
     } else if (mainLogger) {
-        mainLogger->Warning("[VulkanGraphApplication::SetMaterialTable] bodyOctreeSceneNode_ not found — material table not applied");
+        VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::SetMaterialTable] bodyOctreeSceneNode_ not found — material table not applied");
     }
 }
 
@@ -2913,7 +2911,7 @@ void VulkanGraphApplication::RequestBodyBrickResidency(bool resident) {
     if (node) {
         node->RequestBrickResidency(resident);
     } else if (mainLogger) {
-        mainLogger->Warning("[VulkanGraphApplication::RequestBodyBrickResidency] bodyOctreeSceneNode_ not found — residency not requested");
+        VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RequestBodyBrickResidency] bodyOctreeSceneNode_ not found — residency not requested");
     }
 }
 
@@ -3148,14 +3146,14 @@ void VulkanGraphApplication::UpdateBodySceneResidency() {
             if (n != 0) disagreementBodies += ",";
             disagreementBodies += std::to_string(policyDisagreements[n]);
         }
-        mainLogger->Info("[ResidencyGateDemo] PolicyDisagreement old=" +
+        VIXEN_LOG_INFO(mainLogger, "[ResidencyGateDemo] PolicyDisagreement old=" +
                          std::string(oldAnyInstanceWantsBricks ? "true" : "false") +
                          " new=" + std::string(anyInstanceWantsBricks ? "true" : "false") +
                          " bodies=" + (disagreementBodies.empty() ? "-" : disagreementBodies));
         static bool lastLoggedDecision = false;
         static bool everLogged = false;
         if (!everLogged || lastLoggedDecision != anyInstanceWantsBricks) {
-            mainLogger->Info(std::string("[ResidencyGateDemo] RequestBrickResidency(") +
+            VIXEN_LOG_INFO(mainLogger, std::string("[ResidencyGateDemo] RequestBrickResidency(") +
                               (anyInstanceWantsBricks ? "true" : "false") + ") | camDist=" +
                               std::to_string(glm::distance(cam.cameraPos, glm::vec3(0.0f))) +
                               " fov=" + std::to_string(cam.fov));

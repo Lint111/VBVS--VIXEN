@@ -10,7 +10,7 @@ namespace Vixen::RenderGraph {
 
 /**
  * @brief Resolves whether ReSTIR reservoir sampling is enabled: default false,
- * overridden by VIXEN_RESERVOIR_CONFIG_ENABLED if set, else implied true by
+ * overridden by shading_sampling_settings.enabled if set, else implied true by
  * VIXEN_RESTIR_GATE_DEMO (same env vars/precedence ReservoirConfigNode's own
  * MakeDefaultReservoirConfig uses to fill ReservoirConfig::reservoirEnabled).
  *

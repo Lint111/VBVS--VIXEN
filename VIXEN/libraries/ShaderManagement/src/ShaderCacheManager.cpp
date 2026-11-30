@@ -1,4 +1,5 @@
 #include "ShaderCacheManager.h"
+#include "EnvironmentFlags.h"
 #include "Hash.h"
 #include "RuntimeCachePaths.h"
 
@@ -76,7 +77,7 @@ ShaderCacheConfig DefaultShaderCacheConfig() {
     if (const char* dirEnv = std::getenv("VIXEN_SHADER_CACHE_DIR"); dirEnv && *dirEnv) {
         config.cacheDirectory = dirEnv;
     }
-    if (const char* disableEnv = std::getenv("VIXEN_SHADER_CACHE_DISABLE")) {
+    if (const char* disableEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_SHADER_CACHE_DISABLE")) {
         config.enabled = (std::atoi(disableEnv) == 0);
     }
     return config;

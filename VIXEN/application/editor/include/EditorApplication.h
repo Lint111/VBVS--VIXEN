@@ -371,5 +371,5 @@ private:
     std::unordered_map<std::string, PendingReadback> channelReadbacks_;
     std::unordered_map<std::string, std::string> channelReadbackResults_;
     std::unordered_map<std::string, std::string> channelDeferredDispatchResults_;
-    std::shared_ptr<Vixen::Log::Logger> logger_ = std::make_shared<Vixen::Log::Logger>("editor", true);
+    std::shared_ptr<Vixen::Log::Logger> logger_;
 };

@@ -5,12 +5,39 @@
 #include "Core/PerFrameResources.h"
 #include "Data/Nodes/LightingConfigNodeConfig.h"
 #include "Generated/LightingConfig.g.h"
+#include <glm/glm.hpp>
+#include "Generated/RenderSystems.g.h"
 #include "Look/LookResolver.h"
 #include <iterator>
 #include <memory>
 #include <vector>
 
 namespace Vixen::RenderGraph {
+
+// The packed upload is a composition of generated schema rows. The renderer
+// and its legacy passes share it as one descriptor while their migrations
+// converge on the generated Light GPU facet and CelProfile row.
+struct LightingConfigSupportRows {
+    yeroket::render::CelProfile cel{};
+    std::uint8_t celToLightsPadding[8]{};
+    yeroket::render::LightGpuFacet lights[yeroket::render::RENDER_LIGHTS_CAPACITY]{};
+    float lightSpillPurpose[yeroket::render::RENDER_LIGHTS_CAPACITY]{};
+    yeroket::render::Uv uv{};
+};
+struct LightingConfigUpload {
+    Vixen::Gpu::LightingConfig lightingConfig{};
+    LightingConfigSupportRows support{};
+};
+static_assert(offsetof(LightingConfigUpload, support) == sizeof(Vixen::Gpu::LightingConfig));
+static_assert(offsetof(LightingConfigUpload, support) + offsetof(LightingConfigSupportRows, lights) ==
+              sizeof(Vixen::Gpu::LightingConfig) + 48u);
+static_assert(offsetof(LightingConfigSupportRows, lightSpillPurpose) == 48u +
+              sizeof(yeroket::render::LightGpuFacet) * yeroket::render::RENDER_LIGHTS_CAPACITY);
+static_assert(offsetof(LightingConfigSupportRows, uv) ==
+              ((offsetof(LightingConfigSupportRows, lightSpillPurpose) +
+                sizeof(float) * yeroket::render::RENDER_LIGHTS_CAPACITY + 7u) & ~7u));
+static_assert(sizeof(LightingConfigSupportRows) ==
+              ((offsetof(LightingConfigSupportRows, uv) + sizeof(yeroket::render::Uv) + 15u) & ~15u));
 
 /**
  * @brief Node type for LightingConfigNode.
@@ -32,7 +59,8 @@ public:
  *
  * The default content is a single directional light matching Lighting.glsl's
  * previously-hardcoded default. Hosts replace the shared light set (and every other look
- * channel) through a Look() layer without graph rewiring; the light capacity remains four.
+ * channel) through a Look() layer without graph rewiring; the upload carries authored capacity
+ * plus its ambient row.
  *
  * Lifecycle: the ring buffers persist across graph recompile; released on
  * FinalTeardown (see CleanupImpl).
@@ -48,6 +76,24 @@ public:
     // here and the node uploads the resolved result every frame.
     LookResolver& Look() { return look_; }
     const LookResolver& Look() const { return look_; }
+
+    // Generated render support rows share the exposure/sky upload. The GPU
+    // structs are schema-derived; this node packs the emitted rows by offset.
+    static constexpr VkDeviceSize RenderSystemProviderOffset() noexcept {
+        return offsetof(LightingConfigUpload, support);
+    }
+    static constexpr VkDeviceSize RenderSystemProviderLightsOffset() noexcept {
+        return RenderSystemProviderOffset() + offsetof(LightingConfigSupportRows, lights);
+    }
+    static constexpr VkDeviceSize RenderSystemProviderUvOffset() noexcept {
+        return RenderSystemProviderOffset() + offsetof(LightingConfigSupportRows, uv);
+    }
+    static constexpr VkDeviceSize RenderSystemProviderSize() noexcept {
+        return sizeof(LightingConfigSupportRows);
+    }
+    VkBuffer GetRenderSystemProviderBuffer(uint32_t frameIndex) const {
+        return perFrame_.GetUniformBuffer(frameIndex % kRingSize);
+    }
 
 protected:
     void TypedSetupImpl(TypedSetupContext&    ctx) override;

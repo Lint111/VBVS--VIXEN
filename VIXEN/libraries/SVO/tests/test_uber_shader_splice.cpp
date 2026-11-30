@@ -209,15 +209,15 @@ TEST(UberShaderSplice, NeutralRecipeKeepsPreMaterialShaderDigest) {
     // the neutral, non-active-variant text while the active macro remains absent here.
     // R896 re-pinned: the source now spells bindings VXB_<Name> and includes the generated
     // bindings file and RecipeEditBindings.glsl (a text change only; the neutral variant is unchanged).
-    // R860 RL0 re-pinned: the march defines VIXEN_INSTANCE_LOD_BANDS and reads each instance band
-    // (two source lines). A text change: the exact-preset captures stay byte-identical (look-dev 16,
-    // GlyphSdf 20), and at T = 0 every instance marches its own recipe.
-    EXPECT_EQ(Fnv1a(spliced), 0xaa5573ba9697ca0bull)
+    // R879 routes the hit payload through the generated render-system type, and R889 removes
+    // the retired bucketed-dispatch merge block. The merged shader text changes while the
+    // vx12 look-dev (16) and GlyphSdf/SDF (20) captures remain byte-identical.
+    EXPECT_EQ(Fnv1a(spliced), 0xd28c71c26af851e0ull)
         << "digest=" << std::hex << Fnv1a(spliced);
     EXPECT_EQ(spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1"), std::string::npos);
 }
 
-TEST(UberShaderSplice, MaterialRecipeCarriesTapeAndCompiles) {
+TEST(UberShaderSplice, MaterialRecipeUsesLiteralOperandsAndCompiles) {
     const std::string raw = ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH);
     ASSERT_FALSE(raw.empty());
 
@@ -240,19 +240,15 @@ TEST(UberShaderSplice, MaterialRecipeCarriesTapeAndCompiles) {
 
     const auto result = CompileSource(spliced);
     ASSERT_TRUE(result.success) << result.errorMessage;
-    // The tape is a reflected member at its generated binding, and no other resource shares it.
+    // The CPU/editor witness remains available, but the GPU material variant must not expose
+    // a recipe tape binding or a tape operand read.
+    EXPECT_EQ(spliced.find("recipeTape"), std::string::npos);
+    EXPECT_EQ(spliced.find("TAPE_OPERANDS"), std::string::npos);
     ASSERT_TRUE(result.bundle && result.bundle->reflectionData);
     const auto& bindings = result.bundle->reflectionData->descriptorSets;
-    uint32_t tapeBinding = UINT32_MAX;
     for (const auto& [set, list] : bindings) {
         for (const auto& b : list) {
-            if (b.name == "RecipeTapeBuffer") tapeBinding = b.binding;
-        }
-    }
-    ASSERT_NE(tapeBinding, UINT32_MAX) << "RecipeTapeBuffer missing from the material variant";
-    for (const auto& [set, list] : bindings) {
-        for (const auto& b : list) {
-            if (b.name != "RecipeTapeBuffer") EXPECT_NE(b.binding, tapeBinding) << b.name << " aliases the recipe tape";
+            EXPECT_NE(b.name, "RecipeTapeBuffer");
         }
     }
 }

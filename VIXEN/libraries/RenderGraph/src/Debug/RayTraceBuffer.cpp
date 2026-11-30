@@ -1,4 +1,5 @@
 #include "Debug/RayTraceBuffer.h"
+#include "EnvironmentFlags.h"
 #include <cstring>
 #include <algorithm>
 #include <bit>
@@ -211,7 +212,7 @@ bool RayTraceBuffer::Create(VkDevice device, VkPhysicalDevice physicalDevice) {
         // shader-clock probe. They overlap E7 policy-stencil summary slots only
         // when both diagnostics are explicitly requested; the clock capture is
         // run separately from policy-stencil captures.
-        if (std::getenv("VIXEN_SHADER_CLOCK") != nullptr) {
+        if (VIXEN_DIAGNOSTIC_ENV("VIXEN_SHADER_CLOCK") != nullptr) {
             header->farFieldTerminalPixels[28] = 0xFFFFFFFFu; // wave start min
             header->farFieldTerminalPixels[29] = 0u;           // wave end max
             header->farFieldTerminalPixels[30] = 0xFFFFFFFFu; // shade start min

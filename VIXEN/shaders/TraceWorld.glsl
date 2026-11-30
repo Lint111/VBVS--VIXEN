@@ -393,11 +393,8 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
         if (instIdx < 0 || instIdx >= numInstances) continue;
 
-        // Recipe-Live-App-Bucketed-Dispatch Inc4 M1 + B1: skip a caller-specified instance
-        // subset (bucketed-dispatch ownership and camera-visibility culling, see
-        // InstanceSkipMaskBuffer in SceneBindings.glsl). The tile list decides which
-        // instances a ray examines; it never overrides the skip contract. A no-op whenever
-        // both producer regions are empty/unbound.
+        // B1: skip instances hidden by the previous-frame camera visibility cull. The
+        // camera-region mask is intentionally not consulted by shadow traversal below.
         if (isInstanceSkippedForPrimary(instIdx)) {
 #ifdef VIXEN_GPU_TRACE_HOOKS
             instanceIterCount[instIdx] = 0u;
@@ -1121,13 +1118,6 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
     // every shadow invocation to the full load-scenario instance stream here.
     int numInstances = clamp(pc.instanceCount, 0, 3 * 64);
     for (int instIdx = 0; instIdx < numInstances; ++instIdx) {
-
-        // Shadow hard rule: only bucketed-dispatch ownership bits are legal here. B1's
-        // camera-visibility bits live in a separate word region and are intentionally
-        // ignored, so an instance occluded for the camera can still cast this shadow.
-        if (isInstanceSkipped(instIdx)) {
-            continue;
-        }
 
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);

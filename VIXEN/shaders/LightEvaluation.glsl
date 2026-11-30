@@ -1,8 +1,8 @@
-// Shared direction and range falloff for the existing LightingConfig light set.
+// Shared direction and range falloff for the schema-derived render Light.
 #ifndef VIXEN_LIGHT_EVALUATION_GLSL
 #define VIXEN_LIGHT_EVALUATION_GLSL
 
-#include "Generated/LightingConfig.glsl"
+#include "Generated/RenderSystemTypes.glsl"
 
 vec3 lightDirectionAt(Light light, vec3 worldPos, out float distanceToLight) {
     if (light.kind == 1u) {
@@ -20,6 +20,10 @@ float lightRangeAttenuation(Light light, float distanceToLight) {
     if (light.range <= 0.0 || distanceToLight >= light.range) return 0.0;
     float fade = 1.0 - distanceToLight / light.range;
     return fade * fade;
+}
+
+vec3 lightRadiance(Light light) {
+    return light.radiance;
 }
 
 #endif

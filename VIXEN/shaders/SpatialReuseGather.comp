@@ -22,13 +22,13 @@
 // die in registers; no new buffer exists, a debug artifact grew up).
 //
 // Downstream: ShadowVisibilityWave's reservoir phase derives the chosen
-// sample's shadow ray from (this pass's combined reservoir + the HitRecord)
-// and answers HitRecord._pad0[2] bit 4; SpatialReuseShade's apply recomputes
+// sample's shadow ray from (this pass's combined reservoir + the FrameHitPayload)
+// and answers FrameHitPayload.shadowVisibility bit 4; SpatialReuseShade's apply recomputes
 // the contribution deterministically. ALL ReSTIR randomness lives in
 // DirectLighting (RIS + temporal draws) and HERE (spatial draws) — every pass
 // after this one is deterministic (the RNG-confinement seam W1a established).
 //
-// Standalone binding namespace from 0 (the RecipeInstanceBucketing.comp
+// Standalone binding namespace from 0 (the culling consumer's
 // precedent) — this pass needs NO scene traversal, NO images: six SSBOs and a
 // two-field push block. Extents arrive via push (ReservoirConfig carries no
 // width/height, and this pass binds no image to imageSize()-derive from).
@@ -69,10 +69,11 @@ layout(std430, binding = 4) writeonly buffer SpatialReservoirDebugBuffer {
     ReservoirRecord combinedReservoirs[];
 };
 
-#include "HitRecord.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
 layout(std430, binding = 5) readonly buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+    FrameHitPayload hitRecords[];
 };
 
 #include "ReservoirCombine.glsl"
@@ -104,11 +105,11 @@ void main() {
     if (pixelCoords.x >= imgSize.x || pixelCoords.y >= imgSize.y) return;
 
     uint hitRecordIdx = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
-    HitRecord rec = hitRecords[hitRecordIdx];
+    FrameHitPayload rec = hitRecords[hitRecordIdx];
     // Same hit gate the merged shader's ReSTIR block sat behind (anyHitRT):
     // no surface -> no reservoir to fold or publish; the apply gates
     // identically and never reads this pixel's combined slot.
-    if ((rec.flags & HITRECORD_FLAG_HIT) == 0u) return;
+    if ((PAYLOAD_FLAGS(rec) & HITRECORD_FLAG_HIT) == 0u) return;
     if (reservoirConfig.reservoirEnabled == 0u) return;  // belt+suspenders; CPU already gates the dispatch
 
     uint reservoirIdx = hitRecordIdx;
@@ -140,19 +141,19 @@ void main() {
             if (neighborCoords == pixelCoords) continue;  // degenerate zero-offset draw
 
             uint neighborHitIdx = uint(neighborCoords.y) * uint(imgSize.x) + uint(neighborCoords.x);
-            HitRecord neighborHit = hitRecords[neighborHitIdx];
-            bool neighborHasHit = (neighborHit.flags & HITRECORD_FLAG_HIT) != 0u;
+            FrameHitPayload neighborHit = hitRecords[neighborHitIdx];
+            bool neighborHasHit = (PAYLOAD_FLAGS(neighborHit) & HITRECORD_FLAG_HIT) != 0u;
             if (!neighborHasHit) continue;  // no valid surface at the neighbor -> no reservoir to reuse
 
             // Geometric similarity reject (KI-023 epsilon class) — a far
             // neighbor surface is a DIFFERENT surface; reusing its reservoir
             // leaks light across a silhouette/depth discontinuity.
             const float kMaxSpatialWorldPosDelta = 0.1; // world-space units, mirrors KI-023's own epsilon
-            if (distance(neighborHit.worldPos, rec.worldPos) > kMaxSpatialWorldPosDelta) continue;
+            if (distance(PAYLOAD_POSITION(neighborHit), PAYLOAD_POSITION(rec)) > kMaxSpatialWorldPosDelta) continue;
 
             // Normal similarity reject: spatial-reuse ghosting across a sharp
             // corner, bounded by a generous angle (dot > 0.5 ~= 60 degrees).
-            if (dot(neighborHit.worldNormal, rec.worldNormal) < 0.5) continue;
+            if (dot(PAYLOAD_NORMAL(neighborHit), PAYLOAD_NORMAL(rec)) < 0.5) continue;
 
             uint neighborReservoirIdx = neighborHitIdx;
             ReservoirRecord neighborReservoir = parityEven
@@ -165,7 +166,7 @@ void main() {
             // Re-evaluate p_hat at THIS pixel's shading point (keeps the
             // combine unbiased — ReservoirCombine.glsl's header) via the SAME
             // primitive DirectLighting.comp's temporal reuse used.
-            float pHatAtNeighborY = lightTreeNodePHat(neighborReservoir.y, rec.worldPos);
+            float pHatAtNeighborY = lightTreeNodePHat(neighborReservoir.y, PAYLOAD_POSITION(rec));
             reservoirCombine(current, neighborReservoir, pHatAtNeighborY, rngNextFloat(rngState));
         }
     }

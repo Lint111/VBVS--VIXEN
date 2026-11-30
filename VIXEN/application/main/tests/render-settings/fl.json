@@ -1,0 +1,1 @@
+{"formatVersion":1,"settings":{"accumulation_settings":{"enabled":1},"photon_gi_settings":{"cell_size":1.0,"enabled":1},"probe_gi_settings":{"amortization_factor":16,"enabled":1,"rays_per_probe":16},"render_path_settings":{"quality":"core:low"},"shading_sampling_settings":{"enabled":1,"spatial_count":2}}}

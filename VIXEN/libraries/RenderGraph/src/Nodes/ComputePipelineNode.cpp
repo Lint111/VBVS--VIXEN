@@ -81,8 +81,8 @@ void ComputePipelineNode::TypedSetupImpl(TypedSetupContext& ctx) {
     NODE_LOG_INFO("[ComputePipelineNode] Graph-scope initialization...");
 
     // Create specialized performance logger (disabled by default)
-    perfLogger_ = std::make_shared<ComputePerformanceLogger>(instanceName);
-    perfLogger_->SetEnabled(false);  // Enable manually when needed for debugging
+    VIXEN_COMPUTE_PERF_LOGGER_CREATE(perfLogger_, instanceName);
+    VIXEN_COMPUTE_PERF_LOGGER_CONFIGURE(perfLogger_, false, false);  // Enable manually when needed for debugging
 
     // Register to node logger hierarchy for shared ownership
     if (nodeLogger) {
@@ -204,7 +204,7 @@ VkShaderModule ComputePipelineNode::CreateShaderModule(
                   std::to_string(reinterpret_cast<uint64_t>(shaderModuleWrapper_->shaderModule)));
 
     if (perfLogger_) {
-        perfLogger_->LogShaderModule(spirv.size() * sizeof(uint32_t), 1);
+        VIXEN_COMPUTE_PERF_LOG_SHADER_MODULE(perfLogger_, spirv.size() * sizeof(uint32_t), 1);
     }
 
     return shaderModuleWrapper_->shaderModule;
@@ -311,7 +311,7 @@ void ComputePipelineNode::CreateComputePipeline(
     float timeMs = std::chrono::duration<float, std::milli>(pipelineCreateEnd - pipelineCreateStart).count();
 
     if (perfLogger_) {
-        perfLogger_->LogPipelineCreation(reinterpret_cast<uint64_t>(pipeline_), shaderBundle->uuid, timeMs);
+        VIXEN_COMPUTE_PERF_LOG_PIPELINE(perfLogger_, reinterpret_cast<uint64_t>(pipeline_), shaderBundle->uuid, timeMs);
     }
 
     NODE_LOG_INFO("[ComputePipelineNode] Pipeline: " + std::to_string(reinterpret_cast<uint64_t>(pipeline_)));

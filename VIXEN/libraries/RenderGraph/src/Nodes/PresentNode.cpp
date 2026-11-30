@@ -1,4 +1,5 @@
 #include "Nodes/PresentNode.h"
+#include "EnvironmentFlags.h"
 #include "Core/NodeRegistration.h"
 #include "VulkanDevice.h"
 #include "Core/NodeLogging.h"
@@ -130,7 +131,7 @@ VkResult PresentNode::Present(Context& ctx) {
         GetOwningGraph()->ReportGpuFault("PresentNode::vkQueuePresentKHR", lastResult);
     }
 #if UNDERSET_NATIVE_BENCHMARK
-    if (std::getenv("VIXEN_GPUYIELD_TRACE")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
         const auto completed = std::chrono::steady_clock::now();
         std::fprintf(stderr, "[GPUYIELD_HOST] operation=present-and-idle elapsed_ms=%.6f start_ns=%lld end_ns=%lld\n",
             std::chrono::duration<double, std::milli>(completed - presentStarted).count(),

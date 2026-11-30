@@ -51,6 +51,10 @@ public:
     // Pure function; public so the sizing math is unit-testable without a device round-trip.
     static VkExtent2D ComputeFollowExtent(VkExtent2D source, float scale);
 
+    // The extent of the current target (what imageSize(outputImage) reports in the shaders),
+    // for headless readbacks that index per-pixel buffers sized to this target.
+    VkExtent2D Extent() const { return {width_, height_}; }
+
 protected:
     void TypedSetupImpl(TypedSetupContext&    ctx) override;
     void TypedCompileImpl(TypedCompileContext& ctx) override;
