@@ -3,6 +3,7 @@
 #include "CacheKeyHasher.h"
 #include "CacheCodec.h"
 #include "VulkanDevice.h"
+#include "PrepareCompileProbe.h"
 #include <fstream>
 #include <sstream>
 #include <stdexcept>
@@ -120,10 +121,22 @@ std::shared_ptr<ShaderModuleWrapper> ShaderModuleCacher::GetOrCreateFromSpirv(
 
     // Check cache first (lock-free probe of the published generation)
     if (auto hit = Find(key)) {
+        ::Vixen::PrepareCompileProbe::RecordSpirvRequest(spirvCode.size() * sizeof(uint32_t), true);
+        if (::Vixen::PrepareCompileProbe::Enabled()) {
+            std::fprintf(stderr, "[PREP_SPIRV] node=%s shader=%s bytes=%zu module_cache=hit\n",
+                ::Vixen::PrepareCompileProbe::ActiveNodeName(), shaderName.c_str(),
+                spirvCode.size() * sizeof(uint32_t));
+        }
         LOG_DEBUG("CACHE HIT for SPIR-V " + shaderName + " (key=" + std::to_string(key) + ")");
         return hit;
     }
 
+    ::Vixen::PrepareCompileProbe::RecordSpirvRequest(spirvCode.size() * sizeof(uint32_t), false);
+    if (::Vixen::PrepareCompileProbe::Enabled()) {
+        std::fprintf(stderr, "[PREP_SPIRV] node=%s shader=%s bytes=%zu module_cache=miss\n",
+            ::Vixen::PrepareCompileProbe::ActiveNodeName(), shaderName.c_str(),
+            spirvCode.size() * sizeof(uint32_t));
+    }
     LOG_DEBUG("CACHE MISS for SPIR-V " + shaderName + " (key=" + std::to_string(key) + "), creating new VkShaderModule...");
 
     // Create wrapper directly from SPIR-V

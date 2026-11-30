@@ -30,6 +30,7 @@
 #include <unordered_map>  // Baked-Perf M7 Task 7.2: ConcatenateSdfWithMips precomputed-serialize map
 #include <unordered_set>
 #include "Recipe/UberShaderSplice.h"  // Inc0 M5: SpliceProceduralRecipesIntoSource
+#include "PrepareCompileProbe.h"
 #include "graph/CornellBoxSceneDefinition.h"
 #include "graph/AntiAliasingModule.h"
 #include "graph/UpscalerModules.h"
@@ -1910,12 +1911,25 @@ void VulkanGraphApplication::BuildRenderGraph() {
             std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphOutlineBlob;
             std::vector<YkRecipeGpuTapeInstruction> recipeTapeBlob;
             try {
+                const bool materialVariant = ForceProceduralMaterialVariant() ||
+                    Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
                 splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                     rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
-                    ForceProceduralMaterialVariant() ||
-                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                    materialVariant,
                     pendingProceduralEditMode_,
                     EditorRecipeTapeRoute());
+                if (Vixen::PrepareCompileProbe::Enabled()) {
+                    const auto recipeIds = proceduralRecipes_.Ids();
+                    std::fprintf(stderr,
+                        "[PREP_SPLICE] consumer=BodyInstanceRayMarch recipes=%zu material=%d "
+                        "tape_axis=%d edit_axis=%d lod_band_axis=0 source_bytes=%zu splice_delta_bytes=%lld "
+                        "tape_instructions=%zu occupancy_floats=%zu glyph_instances=%zu\n",
+                        recipeIds.size(), materialVariant ? 1 : 0, EditorRecipeTapeRoute() ? 1 : 0,
+                        pendingProceduralEditMode_.empty() ? 0 : 1,
+                        splicedSource.size(),
+                        static_cast<long long>(splicedSource.size()) - static_cast<long long>(rawSource.size()),
+                        recipeTapeBlob.size(), occupancyGridBlob.size(), glyphOutlineBlob.size());
+                }
             } catch (const std::exception& e) {
                 if (mainLogger && mainLogger->IsEnabled()) {
                     VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
@@ -2405,7 +2419,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         cfg.name = programName;
         cfg.stage = ShaderManagement::ShaderStage::Compute;
         auto family = std::make_shared<ShaderManagement::ShaderFamily>(cfg,
-            [this, shaderName, findLightingShaderPath]() {
+            [this, shaderName, programName, findLightingShaderPath]() {
                 const std::filesystem::path compPath = findLightingShaderPath(shaderName);
                 if (compPath.empty()) {
                     throw std::runtime_error(std::string(shaderName) +
@@ -2445,11 +2459,22 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 if (source.find("// VIXEN_UBER_RECIPE_SPLICE_MARKER") != std::string::npos) {
                     // Every traversal consumer compiles the registry's same emitted
                     // fields and grid offsets. The march owns the shared grid upload.
+                    const std::size_t sourceBytesBeforeSplice = source.size();
+                    const bool materialVariant = ForceProceduralMaterialVariant() ||
+                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
                     source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                         source, proceduralRecipes_, nullptr, nullptr, nullptr,
-                        ForceProceduralMaterialVariant() ||
-                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                        materialVariant,
                         Vixen::SVO::Recipe::RecipeEditSet{}, EditorRecipeTapeRoute());
+                    if (Vixen::PrepareCompileProbe::Enabled()) {
+                        const auto recipeIds = proceduralRecipes_.Ids();
+                        std::fprintf(stderr,
+                            "[PREP_SPLICE] consumer=%s program=%s recipes=%zu material=%d "
+                            "tape_axis=%d edit_axis=0 lod_band_axis=0 source_bytes=%zu splice_delta_bytes=%lld\n",
+                            shaderName.c_str(), programName.c_str(), recipeIds.size(),
+                            materialVariant ? 1 : 0, EditorRecipeTapeRoute() ? 1 : 0, source.size(),
+                            static_cast<long long>(source.size()) - static_cast<long long>(sourceBytesBeforeSplice));
+                    }
                 }
                 return source;
             });

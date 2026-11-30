@@ -8,6 +8,7 @@
 #include "CapabilityGraph.h"
 #include "Core/IGraphCompilable.h"
 #include "Core/PhaseTiming.h"
+#include "PrepareCompileProbe.h"
 #include "FrameTrace.h"
 #include "Core/ICommandBufferPreallocator.h"  // Capability interface — command-buffer pre-allocation without concrete-node coupling (AR#3/#4)
 #include "KernelDispatch/TaskExecutor.h"
@@ -2328,6 +2329,7 @@ void RenderGraph::GeneratePipelines() {
 
         GRAPH_LOG_DEBUG("[GeneratePipelines] Calling Compile() on node: " + instance->GetInstanceName());
         const auto compileStart = PhaseTiming::Clock::now();
+        Vixen::PrepareCompileProbe::ScopedNode prepareProbe(instance->GetInstanceName().c_str(), true);
         instance->Compile();
         if (PhaseTiming::Enabled()) {
             std::fprintf(stderr, "[PHASE] stage=node-compile node=%s ms=%.3f\n",

@@ -8,6 +8,7 @@
 #include "CacheCodec.h"
 #include "SharedPipelineCacheStore.h"
 #include "RuntimeCachePaths.h"
+#include "PrepareCompileProbe.h"
 #include <stdexcept>
 #include <atomic>
 #include <chrono>
@@ -61,6 +62,8 @@ const ComputePipelineCreationProbe& GetComputePipelineCreationProbe() {
 std::shared_ptr<ComputePipelineWrapper> ComputePipelineCacher::GetOrCreate(
     const ComputePipelineCreateParams& ci
 ) {
+    ::Vixen::PrepareCompileProbe::RecordPipelineRequest(
+        ::Vixen::PrepareCompileProbe::PipelineKind::Compute, Has(ComputeKey(ci)));
     // Call base class GetOrCreate (which uses Create() override)
     return TypedCacher<ComputePipelineWrapper, ComputePipelineCreateParams>::GetOrCreate(ci);
 }
@@ -72,6 +75,11 @@ std::shared_ptr<ComputePipelineWrapper> ComputePipelineCacher::GetOrCreate(
 std::shared_ptr<ComputePipelineWrapper> ComputePipelineCacher::Create(
     const ComputePipelineCreateParams& ci
 ) {
+    ::Vixen::PrepareCompileProbe::RecordPipelineCreated(::Vixen::PrepareCompileProbe::PipelineKind::Compute);
+    if (::Vixen::PrepareCompileProbe::Enabled()) {
+        std::fprintf(stderr, "[PREP_PIPELINE_CREATE] node=%s kind=compute shader=%s\n",
+            ::Vixen::PrepareCompileProbe::ActiveNodeName(), ci.shaderKey.c_str());
+    }
     LOG_INFO("[ComputePipelineCacher::Create] Creating compute pipeline for shader: " + ci.shaderKey);
 
     auto wrapper = std::make_shared<ComputePipelineWrapper>();
@@ -267,8 +275,8 @@ void ComputePipelineCacher::CreateComputePipeline(
     );
 #if UNDERSET_NATIVE_BENCHMARK
     if (timePipeline) {
-        std::fprintf(stderr, "[PHASE] stage=vkCreateComputePipelines shader=%s ms=%.3f warm_cache=%d\n",
-            ci.shaderKey.c_str(),
+        std::fprintf(stderr, "[PHASE] stage=vkCreateComputePipelines node=%s shader=%s ms=%.3f warm_cache=%d\n",
+            ::Vixen::PrepareCompileProbe::ActiveNodeName(), ci.shaderKey.c_str(),
             std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - createStart).count(),
             entry.Seeded() ? 1 : 0);
     }
