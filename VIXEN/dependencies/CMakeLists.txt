@@ -6,6 +6,16 @@
 
 include(FetchContent)
 
+# Populate each dependency inside this CMake process (policy CMP0168, CMake 3.30+). Without it
+# FetchContent generates, configures and builds one small sub-project per dependency on EVERY
+# configure, also when the dependency is already there: 16 sub-builds of 2.5 to 5.5 s each, 60 s of
+# a 96 s reconfigure of an unchanged tree and 107 s of a 169 s first configure (ws, 2026-11-22,
+# cmake --profiling-format=google-trace). The policy is set here because the root
+# cmake_minimum_required leaves every policy newer than 3.15 unset.
+if(POLICY CMP0168)
+    cmake_policy(SET CMP0168 NEW)
+endif()
+
 # One CRT for every target, including fetched libraries that honour CMAKE_MSVC_RUNTIME_LIBRARY: VIXEN
 # is /MD (/MDd in Debug). A library that picks its own runtime (msdfgen below) is wired from this value.
 if(MSVC AND NOT DEFINED CMAKE_MSVC_RUNTIME_LIBRARY)

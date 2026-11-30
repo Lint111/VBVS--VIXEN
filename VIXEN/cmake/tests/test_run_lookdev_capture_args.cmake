@@ -58,3 +58,19 @@ if(_rc EQUAL 0 OR NOT _err MATCHES "LOOKDEV_CAPTURE_UPSCALER='dlss'")
     message(FATAL_ERROR "unknown upscaler must fail naming the value; rc=${_rc}: ${_err}")
 endif()
 message(STATUS "run_lookdev_capture.cmake forwards render-scale/upscaler per config and rejects bad values")
+
+# A capture process that reports a failed cache save fails the test, even though it exited 0 and
+# wrote its frames (every shutdown used to log "Some caches failed to save" unnoticed).
+foreach(_line "[CacheCodec] Failed to save DescriptorSetLayoutCacher at C:/x/DescriptorSetLayoutCacher.cache: cacher serializer failed"
+              "[12:00:00.000] [VulkanAppBase] [WARNING] [RenderGraph::Clear] Warning: Some caches failed to save")
+    file(WRITE "${_fake}" "#!/bin/sh\nmkdir -p \"$VIXEN_LOOKDEV_CAPTURE_DIR\"\nfor a in 0 1 2 3; do printf png > \"$VIXEN_LOOKDEV_CAPTURE_DIR/midday-angle-$a.png\"; done\necho '${_line}' >&2\n")
+    file(CHMOD "${_fake}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+    run_wrapper(cache-save-failure)
+    if(_rc EQUAL 0)
+        message(FATAL_ERROR "a capture that logged '${_line}' must fail the wrapper")
+    endif()
+    if(NOT _err MATCHES "a persistent cache failed to save")
+        message(FATAL_ERROR "the cache-save failure must be named; got:\n${_err}")
+    endif()
+endforeach()
+

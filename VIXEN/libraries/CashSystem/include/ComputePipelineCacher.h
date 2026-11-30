@@ -94,6 +94,10 @@ struct ComputePipelineCreationProbe {
     unsigned waveOrdinal = 0;
     int marchVkCacheNonNull = 0;
     int waveVkCacheNonNull = 0;
+    // Pipelines created from a stored per-pipeline cache entry, and entries written because the
+    // driver compiled something the store did not have. A warm run reports stored == 0.
+    unsigned entriesSeeded = 0;
+    unsigned entriesStored = 0;
 };
 const ComputePipelineCreationProbe& GetComputePipelineCreationProbe();
 
@@ -105,19 +109,19 @@ public:
     // Override to add cache hit/miss logging
     std::shared_ptr<ComputePipelineWrapper> GetOrCreate(const ComputePipelineCreateParams& ci);
 
-    // The compute pipeline cache (created lazily or loaded from the persisted blob)
+    // The in-process compute pipeline cache handle (created lazily, empty, never persisted)
     VkPipelineCache GetPipelineCache() const { return m_globalCache.load(std::memory_order_acquire); }
 
-    // The device-wide VkPipelineCache every compute pipeline uses, created on first use and seeded
-    // from the device/driver-keyed shared store. Compute pipelines built outside this cacher pass it
-    // too, so PersistWarmState() carries them across runs and build trees.
+    // An empty device-wide VkPipelineCache, created on first use, for callers that need a valid
+    // handle (the node's PIPELINE_CACHE slot). Driver-compiled pipelines are not kept in it: each
+    // pipeline is created with, and stored as, its own entry of the shared store
+    // (SharedPipelineCacheStore.h, "One blob per pipeline"), keyed by ComputeKey().
     VkPipelineCache SharedPipelineCache();
 
-    // Serialization
+    // Serialization: no per-tree payload (see ComputePipelineCacher.cpp, SERIALIZATION)
     bool SerializePayloadToFile(const std::filesystem::path& path) const override;
     bool DeserializePayloadFromFile(const std::filesystem::path& path, void* device) override;
     std::string_view name() const noexcept override { return "ComputePipelineCacher"; }
-    void PersistWarmState() const override;
 
 protected:
     // TypedCacher implementation
@@ -138,18 +142,6 @@ private:
     // Read unlocked on the pipeline-creation path, cleared by Cleanup(): an atomic handle, not a
     // lock (P4 removed TypedCacher's shared lock it used to borrow).
     std::atomic<VkPipelineCache> m_globalCache{VK_NULL_HANDLE};
-    std::atomic<bool> m_warmCacheLoaded{false};
-
-    // The driver's current blob, read with vkGetPipelineCacheData. Empty when there is no cache.
-    std::vector<uint8_t> ReadPipelineCacheBlob() const;
-    // Write `blob` to the shared store unless the store already holds exactly these bytes.
-    void PersistBlobToSharedStore(const std::vector<uint8_t>& blob) const;
-
-    // The ~300 MB baseline blob and its source are set once during cache initialization, then
-    // immutable. Shared-store persistence compares the actual stored bytes before writing, so
-    // concurrent teardown saves need no lock or mutable destination bookkeeping.
-    std::vector<uint8_t> m_knownBlob;
-    bool m_treeFileHoldsKnownBlob = false;
 };
 
 } // namespace CashSystem

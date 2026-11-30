@@ -186,34 +186,34 @@ do_checkout() {
     [[ ! -e "$dir" ]] || die "$dir exists but is not a git checkout; refusing to touch it"
     mkdir -p "$native_base"
     say "cloning $branch into $dir"
-    git clone --quiet --no-hardlinks --branch "$branch" "$repo_root" "$dir"
+    git clone --quiet --depth 1 --branch "$branch" "file://$repo_root" "$dir" # file:// makes --depth apply locally
     ignore_drvfs_filemode "$dir"
 }
 
 do_sync() {
     do_checkout
-    local dir tip head tree_src tree_native
-    dir="$(native_dir)"
+    local dir tip head tree_src on_branch synced lane_ref="refs/remotes/vixen-lane/$branch"; dir="$(native_dir)"
     if [[ -n "$(git -C "$repo_root" status --porcelain --untracked-files=no)" ]]; then
         say "WARNING: $repo_root has uncommitted changes; only the committed tip is synchronized"
     fi
     tip="$(git -C "$repo_root" rev-parse "refs/heads/$branch")"
-    git -C "$dir" -c core.fileMode=false diff --quiet HEAD -- || die "$dir has uncommitted tracked changes; refusing to move it"
-    # A raw SHA is not an advertised ref, so fetch the branch ref and move to its tip.
-    git -C "$dir" fetch --quiet --no-tags "$repo_root" "+refs/heads/$branch:refs/remotes/vixen-lane/$branch"
-    if [[ "$(git -C "$dir" symbolic-ref --short -q HEAD || true)" != "$branch" ]]; then
-        git -C "$dir" checkout --quiet -B "$branch" "refs/remotes/vixen-lane/$branch" || die "could not switch $dir to $branch"
-    else
-        git -C "$dir" merge --quiet --ff-only "refs/remotes/vixen-lane/$branch" || die "$dir has diverged from $branch (not a fast-forward)"
-    fi
-    head="$(git -C "$dir" rev-parse HEAD)"
-    [[ "$head" == "$tip" ]] || die "$dir is at $head, expected $tip"
-    git -C "$dir" reset --quiet --mixed HEAD
     tree_src="$(git -C "$repo_root" rev-parse "$tip^{tree}")"
-    tree_native="$(git -C "$dir" rev-parse "HEAD^{tree}")"
-    [[ "$tree_src" == "$tree_native" ]] || die "tree mismatch after sync: $tree_src vs $tree_native"
-    git -C "$dir" -c core.fileMode=false diff --quiet HEAD -- || die "$dir worktree differs from $tip after sync"
-    say "synced $dir to ${tip:0:12} ($branch, tree ${tree_native:0:12} verified)"
+    # The only scan of the tracked files (about 10 s) when the checkout is already at the tip.
+    git -C "$dir" -c core.fileMode=false diff --quiet HEAD -- || die "$dir has uncommitted tracked changes; refusing to move it"
+    head="$(git -C "$dir" rev-parse HEAD)"
+    on_branch="$(git -C "$dir" symbolic-ref --short -q HEAD || true)"
+    if [[ "$head" != "$tip" || "$on_branch" != "$branch" ]]; then
+        # Depth 1 cannot test ancestry: on the lane branch HEAD must be what the last sync left.
+        synced="$(git -C "$dir" rev-parse -q --verify "$lane_ref" || git -C "$dir" rev-parse -q --verify "refs/remotes/origin/$branch" || true)"
+        [[ "$on_branch" != "$branch" || -z "$synced" || "$head" == "$synced" ]] || die "$dir has diverged from $branch (its HEAD is not the commit the last sync left; the native checkout must not carry its own commits)"
+        # A raw SHA is not an advertised ref, so fetch the branch ref and move to its tip.
+        git -C "$dir" fetch --quiet --no-tags --depth 1 "file://$repo_root" "+refs/heads/$branch:$lane_ref"
+        git -C "$dir" checkout --quiet -B "$branch" "$lane_ref" || die "could not move $dir to the tip of $branch"
+        git -C "$dir" -c core.fileMode=false diff --quiet HEAD -- || die "$dir worktree differs from $tip after sync"
+    fi
+    [[ "$(git -C "$dir" rev-parse HEAD)" == "$tip" ]] || die "$dir is at $(git -C "$dir" rev-parse HEAD), expected $tip"
+    [[ "$(git -C "$dir" rev-parse "HEAD^{tree}")" == "$tree_src" ]] || die "tree mismatch after sync: $tree_src vs $(git -C "$dir" rev-parse "HEAD^{tree}")"
+    say "synced $dir to ${tip:0:12} ($branch, tree ${tree_src:0:12} verified)"
 }
 
 # The Windows build cannot probe the WSL layout itself, so export the same roots the Linux route

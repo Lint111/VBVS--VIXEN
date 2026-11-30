@@ -1579,7 +1579,7 @@ TEST_F(RayQueryFeasibilityTest, ProductionRayGenerationTilesMatchFullLaunchBytes
     }
     writes[0].pImageInfo = &imageDescriptor; writes[1].pNext = &asWrite; writes[2].pBufferInfo = &configDescriptor;
     vkUpdateDescriptorSets(device_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
-    const auto shaderRoot = std::filesystem::path(__FILE__).parent_path().parent_path().parent_path().parent_path() / "shaders";
+    const std::filesystem::path shaderRoot(VIXEN_SHADERS_DIR);
     const auto readShader = [&](const char* name) {
         std::ifstream file(shaderRoot / name); return std::string(std::istreambuf_iterator<char>(file), {});
     };

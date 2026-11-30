@@ -726,8 +726,8 @@ bool UIRenderNode::RealizePendingMountBetweenFrames() {
     if (!context_ || renderedFrameCounter_ < 2 || pendingMounts_.empty()) return false;
     const PendingMount_& pending = pendingMounts_.front();
     std::fprintf(stderr,
-        "[ui-host] realize queued document phase=between-frames after_frame=%u path='%s'\n",
-        renderedFrameCounter_, pending.documentPath.c_str());
+        "[ui-host] realize queued document phase=between-frames after_frame=%llu path='%s'\n",
+        static_cast<unsigned long long>(renderedFrameCounter_), pending.documentPath.c_str());
     RealizeNextPendingMount();
     return true;
 }

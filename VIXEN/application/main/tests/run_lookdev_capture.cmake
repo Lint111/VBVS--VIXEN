@@ -84,6 +84,21 @@ foreach(_state IN LISTS _states)
         if(NOT _result STREQUAL "0")
             message(FATAL_ERROR "Look-dev ${_state} capture failed (${_result})\n${_stdout}\n${_stderr}")
         endif()
+        # A persistent cache that fails to save is a defect, not a warning to scroll past: every
+        # run after it starts cold and nothing else reports it. The codec names the cacher and the
+        # file on stderr ("[CacheCodec] Failed to save <cacher> at <path>: <reason>"); the graph and
+        # the application summarise it as "caches failed to save". Either line fails the capture.
+        string(REGEX MATCH "\\[CacheCodec\\] Failed to save[^\n]*|[^\n]*caches failed to save[^\n]*"
+            _cache_save_failure "${_stdout}\n${_stderr}")
+        if(_cache_save_failure)
+            message(FATAL_ERROR
+                "Look-dev ${_state} capture: a persistent cache failed to save.\n"
+                "  ${_cache_save_failure}\n"
+                "Why: a cacher's SerializePayloadToFile returned false or the cache file could not be written.\n"
+                "Fix: the line above names the cacher and the path. A cacher with nothing to persist returns true "
+                "without writing its payload file; a real write failure is in the path (permissions, a full disk, "
+                "a cache directory on a \\\\wsl.localhost path where the atomic rename fails).")
+        endif()
         string(TIMESTAMP _run_end "%s")
         math(EXPR _run_s "${_run_end} - ${_run_start}")
         string(REGEX MATCHALL "\\[CAPTURE_TIMING\\][^\n]*" _timing_lines "${_stdout}")

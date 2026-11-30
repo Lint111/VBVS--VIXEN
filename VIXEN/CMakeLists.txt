@@ -3,9 +3,12 @@
 # Graph-Based Rendering Environment
 #
 
-cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)  # 3.15: add_custom_target(... JOB_POOL) (task #29)
+cmake_minimum_required(VERSION 3.15...4.2 FATAL_ERROR)  # 3.15: add_custom_target(... JOB_POOL) (task #29)
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
+# The policy state of this build tree, as a file: <build>/cmake-policies.txt.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/VixenPolicyReport.cmake" NO_POLICY_SCOPE)
 
 # Root of the VIXEN engine tree. Use this (NOT CMAKE_SOURCE_DIR) for engine-relative source paths so
 # VIXEN works both standalone AND when add_subdirectory'd into a super-build (e.g. the UNDERTOW
@@ -155,8 +158,9 @@ if(USE_CCACHE)
             vixen_resolve_windows_compiler_cache_dir(${_vixen_compiler_cache_kind} _vixen_compiler_cache_path
                 "${VIXEN_COMPILER_CACHE_DIR}" "${_vixen_legacy_compiler_cache_dir}"
                 "$ENV{${_vixen_compiler_cache_env}}" "$ENV{SystemDrive}")
+            vixen_compiler_cache_base_dir(_vixen_compiler_cache_base "${VIXEN_ROOT}" "$ENV{CCACHE_BASEDIR}")
             vixen_compiler_cache_launcher_env(_vixen_compiler_cache_env_list ${_vixen_compiler_cache_kind}
-                "${_vixen_compiler_cache_path}" "$ENV{CCACHE_MAXSIZE}"
+                "${_vixen_compiler_cache_path}" "${_vixen_compiler_cache_base}" "$ENV{CCACHE_MAXSIZE}"
                 "${VIXEN_CCACHE_SLOPPINESS}")
             set(_vixen_compiler_launcher
                 "${CMAKE_COMMAND};-E;env;${_vixen_compiler_cache_env_list};${_vixen_compiler_cache_program}")
@@ -175,7 +179,9 @@ if(USE_CCACHE)
         endforeach()
         if(WIN32)
             message(STATUS "VIXEN compiler cache data: ${_vixen_compiler_cache_path}")
-            message(STATUS "VIXEN compiler cache base_dir: ${_vixen_compiler_cache_base} (shared by every tree under it)")
+            if(_vixen_compiler_cache_kind STREQUAL "ccache")
+                message(STATUS "VIXEN compiler cache base_dir: ${_vixen_compiler_cache_base} (depend mode; trees under it share objects, checked by header content)")
+            endif()
         endif()
     endif()
 else()

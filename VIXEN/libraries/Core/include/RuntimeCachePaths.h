@@ -60,6 +60,12 @@ bool AtomicWriteFile(
     std::string* error = nullptr
 );
 
+/// Remove the temporaries AtomicWriteFile left in `directory` when their writer died before the
+/// rename: files named `<destination>.tmp.<pid>.<stamp>.<sequence>` whose process no longer exists.
+/// A temporary of a live process (this one included) is never touched, so a concurrent writer is
+/// safe. Not recursive. Returns the number of files removed.
+std::size_t SweepDeadAtomicWriteTemporaries(const std::filesystem::path& directory) noexcept;
+
 /// Byte convenience wrapper over AtomicWriteFile.
 bool AtomicWriteBytes(
     const std::filesystem::path& destination,

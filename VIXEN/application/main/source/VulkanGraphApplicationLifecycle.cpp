@@ -463,20 +463,30 @@ void VulkanGraphApplication::CompileRenderGraph() {
     {
         auto& shaderTelemetry = ShaderManagement::ShaderLogger::GetTelemetry();
         if (mainLogger && mainLogger->IsEnabled()) {
-            VIXEN_LOG_INFO(mainLogger, "[CompileRenderGraph] Shader cache telemetry: hits=" +
-                              std::to_string(shaderTelemetry.cacheHits.load()) + " misses=" +
-                              std::to_string(shaderTelemetry.cacheMisses.load()));
+            // The counters are only compiled into benchmark builds (R889). Anywhere else they
+            // read 0/0 while the SPIR-V cache is hitting, which reads as "the cache never hits".
+#if UNDERSET_NATIVE_BENCHMARK
+            const std::string shaderHits = std::to_string(shaderTelemetry.cacheHits.load());
+            const std::string shaderMisses = std::to_string(shaderTelemetry.cacheMisses.load());
+#else
+            const std::string shaderHits = "not-counted";
+            const std::string shaderMisses = "not-counted";
+            (void)shaderTelemetry;
+#endif
+            VIXEN_LOG_INFO(mainLogger, "[CompileRenderGraph] Shader cache telemetry: hits=" + shaderHits +
+                              " misses=" + shaderMisses);
             // E3-T1 probe (temporary, log-only): joins the aggregate SPIR-V control above with the
             // per-program Vulkan pipeline creation ordinals. create=0 means an in-process cache hit
             // (no VkPipeline created). vkcache is expected 0 at this revision (compute cache stub).
             const auto& pipeProbe = CashSystem::GetComputePipelineCreationProbe();
-            VIXEN_LOG_INFO(mainLogger, "[BootPipelineProbe] shader_hits=" +
-                              std::to_string(shaderTelemetry.cacheHits.load()) + " shader_misses=" +
-                              std::to_string(shaderTelemetry.cacheMisses.load()) + " march_create=" +
+            VIXEN_LOG_INFO(mainLogger, "[BootPipelineProbe] shader_hits=" + shaderHits + " shader_misses=" +
+                              shaderMisses + " march_create=" +
                               std::to_string(pipeProbe.marchOrdinal) + " wave_create=" +
                               std::to_string(pipeProbe.waveOrdinal) + " march_vkcache=" +
                               std::to_string(pipeProbe.marchVkCacheNonNull) + " wave_vkcache=" +
-                              std::to_string(pipeProbe.waveVkCacheNonNull));
+                              std::to_string(pipeProbe.waveVkCacheNonNull) + " entries_seeded=" +
+                              std::to_string(pipeProbe.entriesSeeded) + " entries_stored=" +
+                              std::to_string(pipeProbe.entriesStored));
         }
     }
 

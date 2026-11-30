@@ -101,6 +101,19 @@ add_test(NAME Native.CompilerCacheShared
     COMMAND "${CMAKE_COMMAND}" -P "${VIXEN_ROOT}/cmake/tests/test_compiler_cache_shared.cmake")
 set_tests_properties(Native.CompilerCacheShared PROPERTIES LABELS "cpu")
 
+# The same launcher environment with the real cl.exe and ccache: a tree never receives an object
+# compiled from another tree's different header, and an identical tree does (base-reds 141).
+if(WIN32 AND MSVC AND _vixen_compiler_cache_kind STREQUAL "ccache")
+    add_test(NAME Native.CompilerCacheCrossTreeHazard
+        COMMAND "${CMAKE_COMMAND}"
+                "-DVIXEN_HAZARD_ROOT=${CMAKE_CURRENT_BINARY_DIR}/compiler-cache-hazard"
+                "-DVIXEN_HAZARD_CL=${CMAKE_CXX_COMPILER}"
+                "-DVIXEN_HAZARD_CCACHE=${_vixen_compiler_cache_program}"
+                "-DVIXEN_HAZARD_SLOPPINESS=${VIXEN_CCACHE_SLOPPINESS}"
+                -P "${VIXEN_ROOT}/cmake/tests/test_compiler_cache_cross_tree_hazard.cmake")
+    set_tests_properties(Native.CompilerCacheCrossTreeHazard PROPERTIES LABELS "cpu")
+endif()
+
 add_test(NAME Native.KernelSnapshotReuse
     COMMAND "${CMAKE_COMMAND}" "-DVIXEN_SNAPSHOT_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/kernel-snapshot-reuse"
             -P "${VIXEN_ROOT}/cmake/tests/test_kernel_snapshot_reuse.cmake")
