@@ -156,6 +156,7 @@ TEST(BodyOctreeRecipeTapeGeneration, StagesAndCommitsOneLatestGeneration) {
     ASSERT_NE(nodeBase, nullptr);
     auto* node = dynamic_cast<BodyOctreeSceneNode*>(nodeBase.get());
     ASSERT_NE(node, nullptr);
+    node->SetEditorRecipeTapeRoute(true);  // R894: the tape generation exists for the editor preview only
 
     const auto tape = [](std::size_t count) {
         return std::vector<YkRecipeGpuTapeInstruction>(count);
