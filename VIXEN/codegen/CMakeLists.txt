@@ -1110,6 +1110,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         "${_yk_dll_run}"
         --recipe-simd-cpp
         --carry-output MaterialId
+        --carry-output Emission
         --namespace Vixen::SVO::Recipe
         --include <glm/glm.hpp>
         --include Recipe/RecipeRegistry.h
@@ -1169,6 +1170,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         --recipe-kernels-extra "${_recipe_kernel_extra_source_run}"
         --recipe-kernels-extra "${_recipe_glyph_outline_source_run}"
         --recipe-kernels-extra "${_recipe_value_kernel_source_run}"
+        --recipe-kernels-extra "${_recipe_element_kinds_source_run}"
         --out-header "${_out_sdf_opcodes_run}")
     vixen_add_codegen_check(recipe_opcode_mirror_check ALL
         COMMAND ${_CODEGEN_RUNNER} ${_recipe_opcode_mirror_args} --check
