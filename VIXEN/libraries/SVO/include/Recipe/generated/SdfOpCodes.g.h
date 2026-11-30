@@ -366,6 +366,7 @@ enum class SdfOpCode : uint8_t {
     Filter                 = 120,
     Count                  = 121,
     ReadElement            = 122,
+    AttachEmission         = 123,
     Hash32                 = 151,
     Hash32Combine          = 152,
     U32Add                 = 153,
@@ -402,7 +403,7 @@ enum class SdfOpCode : uint8_t {
 };
 struct StackArity { std::int8_t vPop, vPush, pPop, pPush; };
 struct RecipeOpcodeStackInfo { std::uint8_t opcode; std::int8_t vPop, vPush, pPop, pPush; std::uint64_t inputTypes, outputTypes; RecipeContinuityKind continuity; RecipeMipFilterMode mipFilter; };
-inline constexpr std::array<RecipeOpcodeStackInfo, 133> RecipeOpcodeStackTable{{
+inline constexpr std::array<RecipeOpcodeStackInfo, 134> RecipeOpcodeStackTable{{
     {0, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
     {1, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
     {2, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
@@ -503,6 +504,7 @@ inline constexpr std::array<RecipeOpcodeStackInfo, 133> RecipeOpcodeStackTable{{
     {120, 0, 0, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
     {121, 0, 1, 0, 0, 0ull, 1ull, RecipeContinuityKind::DeclaredBound, RecipeMipFilterMode::NotApplicable},
     {122, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
+    {123, 2, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::DeclaredBound, RecipeMipFilterMode::NotApplicable},
     {151, 1, 1, 0, 0, 1ull, 1ull, RecipeContinuityKind::DeclaredBound, RecipeMipFilterMode::NotApplicable},
     {152, 2, 1, 0, 0, 5ull, 1ull, RecipeContinuityKind::DeclaredBound, RecipeMipFilterMode::NotApplicable},
     {153, 2, 1, 0, 0, 5ull, 1ull, RecipeContinuityKind::DeclaredBound, RecipeMipFilterMode::NotApplicable},
@@ -821,7 +823,7 @@ inline constexpr std::array<SdfOpArgument, 269> SdfOpArgumentTable{{
     {183, "p", SdfArgumentSource::Position, -1, 3, "float3", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "p"},
     {183, "path", SdfArgumentSource::FixedBucketInstance, 0, 0, "PathInstance", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "path"},
 }};
-inline constexpr std::array<SdfOpInfo, 133> SdfOpInfoTable{{
+inline constexpr std::array<SdfOpInfo, 134> SdfOpInfoTable{{
     {0, "Sphere", SdfOpCategory::Primitive, 0, 3, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
     {1, "Box", SdfOpCategory::Primitive, 3, 2, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
     {2, "BoxRounded", SdfOpCategory::Primitive, 5, 3, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
@@ -922,6 +924,7 @@ inline constexpr std::array<SdfOpInfo, 133> SdfOpInfoTable{{
     {120, "Filter", SdfOpCategory::Set, 209, 2, 0, 0, 0, 0, 0ull, 0ull, 0, 0},
     {121, "Count", SdfOpCategory::Input, 211, 1, 0, 1, 0, 0, 0ull, 1ull, 0, 0},
     {122, "ReadElement", SdfOpCategory::Input, 212, 1, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
+    {123, "AttachEmission", SdfOpCategory::Expression, 213, 0, 2, 1, 0, 0, 0ull, 0ull, 0, 0},
     {151, "Hash32", SdfOpCategory::Expression, 213, 1, 1, 1, 0, 0, 1ull, 1ull, 0, 0},
     {152, "Hash32Combine", SdfOpCategory::Expression, 214, 2, 2, 1, 0, 0, 5ull, 1ull, 0, 0},
     {153, "U32Add", SdfOpCategory::Expression, 216, 2, 2, 1, 0, 0, 5ull, 1ull, 0, 0},

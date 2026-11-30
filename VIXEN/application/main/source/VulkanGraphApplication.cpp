@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstdlib>     // std::getenv/atoi for VIXEN_WINDOW_WIDTH/HEIGHT overrides
 #include <cstring>     // std::memcpy for M5's shadeM5IndirectLumaBits float reinterpretation
+#include <bit>
 #include <iostream>    // E11-T1: std::cout for the [PolicyStencilTiles] teardown readback print
 #include <string_view>
 #include <unordered_map>  // Sampled Lighting Inc4 M5: VIXEN_DUMP_SYNC_EDGES groupId->name lookup
@@ -48,6 +49,9 @@
 #include "Nodes/LightTreeBufferNode.h"        // Sampled Lighting Inc4 M6: SetLightTreeCut() downcast target for the edit-loop demo's live content flip
 #include "Generated/ReservoirRecord.g.h"      // Sampled Lighting Inc3 M4: Vixen::Gpu::ReservoirRecord layout for the readback
 #include "LightTree.h"                        // Sampled Lighting Inc3 M4: Vixen::SVO::LightTreeNode for the DIAG readback recomputation
+#include "Nodes/ConstantNode.h"                // Inc4 M3: refreshing recipe_bucketing_view_proj_constant every frame
+#include "Nodes/TileBinViewProjection.h"       // temporary editor march diagnostic
+#include "Nodes/InstanceBoundDerivation.h"      // temporary editor march diagnostic
 
 // Sampled Lighting Inc3 M4: the world-transformed light-tree cut for the ReSTIR gate demo
 // (VIXEN_RESTIR_GATE_DEMO), stashed by BuildRenderGraph.cpp's demo-scene block and read by
@@ -156,6 +160,175 @@ bool VulkanGraphApplication::Render() {
                 static_cast<long long>(wallUs));
         }
 #endif
+
+        // Temporary one-shot diagnostic for cx-edblank1: read the actual rank-word tile lists
+        // and HitRecords after a submitted editor frame, and compare the center camera ray to
+        // the exact per-instance bound source used by TileBinScatterSystem. Remove after the
+        // native march diagnosis; this is opt-in and has no effect on ordinary frames.
+        if (result == VK_SUCCESS && std::getenv("VIXEN_EDITOR_MARCH_DIAGNOSTICS")) {
+            static bool dumpedMarchDiagnostics = false;
+            if (!dumpedMarchDiagnostics) {
+                dumpedMarchDiagnostics = true;
+                auto* deviceNode = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
+                auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstanceByName("body_octree_scene"));
+                auto* cameraNode = static_cast<CameraNode*>(renderGraph->GetInstanceByName("raymarch_camera"));
+                auto* hitBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstanceByName("hit_record_buffer"));
+                auto* rankBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstanceByName("tile_bin_rank_words_buffer"));
+                auto* orderBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstanceByName("tile_bin_order_buffer"));
+                auto* target = renderGraph->GetInstanceByName("compute_render_target");
+                VulkanDevice* device = deviceNode ? deviceNode->GetVulkanDevice() : nullptr;
+                if (device && bodyScene && cameraNode && hitBuffer && rankBuffer && orderBuffer && target) {
+                    vkDeviceWaitIdle(device->device);
+                    auto* widthResource = target->GetOutput(3, 0);
+                    auto* heightResource = target->GetOutput(4, 0);
+                    const uint32_t imageWidth = widthResource ? widthResource->GetHandle<uint32_t>() : 0u;
+                    const uint32_t imageHeight = heightResource ? heightResource->GetHandle<uint32_t>() : 0u;
+                    constexpr uint32_t tileSize = 8u;
+                    const uint32_t tilesX = (imageWidth + tileSize - 1u) / tileSize;
+                    const uint32_t tilesY = (imageHeight + tileSize - 1u) / tileSize;
+                    const uint32_t tileCount = tilesX * tilesY;
+                    constexpr uint32_t rankWordCapacity = 128u;
+                    void* hitMapped = hitBuffer->MapForReadback(device);
+                    void* rankMapped = rankBuffer->MapForReadback(device);
+                    void* orderMapped = orderBuffer->MapForReadback(device);
+                    std::fprintf(stderr, "[MarchDiag] extent=%ux%u tileGrid=%ux%u hitBytes=%llu rankBytes=%llu orderBytes=%llu mapped=%d/%d/%d\n",
+                        imageWidth, imageHeight, tilesX, tilesY,
+                        static_cast<unsigned long long>(hitBuffer->GetSizeBytes()),
+                        static_cast<unsigned long long>(rankBuffer->GetSizeBytes()),
+                        static_cast<unsigned long long>(orderBuffer->GetSizeBytes()),
+                        hitMapped != nullptr, rankMapped != nullptr, orderMapped != nullptr);
+                    uint64_t activeTiles = 0, listedInstances = 0, hitPixels = 0, activeTileRayPixels = 0;
+                    uint64_t nonzeroHitRecords = 0, nonzeroHitTRecords = 0;
+                    uint64_t candidateCenterTiles = 0;
+                    const auto* rankWords = static_cast<const uint32_t*>(rankMapped);
+                    const auto* hitBytes = static_cast<const uint8_t*>(hitMapped);
+                    const auto* orderBytes = static_cast<const uint8_t*>(orderMapped);
+                    if (rankWords && tileCount > 0u) {
+                        for (uint32_t tile = 0; tile < tileCount; ++tile) {
+                            uint32_t candidates = 0u;
+                            for (uint32_t word = 0; word < rankWordCapacity; ++word)
+                                candidates += std::popcount(rankWords[static_cast<size_t>(word) * tileCount + tile]);
+                            if (candidates != 0u) ++activeTiles;
+                            listedInstances += candidates;
+                            const uint32_t tx = tile % tilesX, ty = tile / tilesX;
+                            const uint32_t rays = std::min(tileSize, imageWidth - tx * tileSize) *
+                                                  std::min(tileSize, imageHeight - ty * tileSize);
+                            if (candidates != 0u && rays != 0u) {
+                                ++candidateCenterTiles;
+                                activeTileRayPixels += rays;
+                                std::fprintf(stderr, "[MarchDiag] tile=%u xy=(%u,%u) rayCount=%u candidates=%u\n",
+                                    tile, tx, ty, rays, candidates);
+                            }
+                            if (hitBytes) {
+                                for (uint32_t y = ty * tileSize; y < std::min(imageHeight, (ty + 1u) * tileSize); ++y) {
+                                    for (uint32_t x = tx * tileSize; x < std::min(imageWidth, (tx + 1u) * tileSize); ++x) {
+                                        const size_t recordOffset = (static_cast<size_t>(y) * imageWidth + x) * 64u;
+                                        uint32_t flags = 0u, hitTBits = 0u;
+                                        std::memcpy(&flags, hitBytes + recordOffset + 44u, sizeof(flags));
+                                        std::memcpy(&hitTBits, hitBytes + recordOffset + 28u, sizeof(hitTBits));
+                                        if ((flags & 1u) != 0u) ++hitPixels;
+                                        bool recordNonzero = false;
+                                        for (size_t byte = 0u; byte < 64u; ++byte)
+                                            recordNonzero = recordNonzero || hitBytes[recordOffset + byte] != 0u;
+                                        if (recordNonzero) ++nonzeroHitRecords;
+                                        if (hitTBits != 0u) ++nonzeroHitTRecords;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    std::fprintf(stderr, "[MarchDiag] rayPixels=%llu activeTiles=%llu activeTileRayPixels=%llu listedTileCandidates=%llu candidateTiles=%llu hitPixels=%llu nonzeroHitRecords=%llu nonzeroHitTRecords=%llu\n",
+                        static_cast<unsigned long long>(imageWidth) * imageHeight,
+                        static_cast<unsigned long long>(activeTiles),
+                        static_cast<unsigned long long>(activeTileRayPixels),
+                        static_cast<unsigned long long>(listedInstances),
+                        static_cast<unsigned long long>(candidateCenterTiles),
+                        static_cast<unsigned long long>(hitPixels),
+                        static_cast<unsigned long long>(nonzeroHitRecords),
+                        static_cast<unsigned long long>(nonzeroHitTRecords));
+
+                    const auto& camera = cameraNode->GetCurrentCameraData();
+                    std::fprintf(stderr, "[MarchDiag] camera pos=(%.6g,%.6g,%.6g) dir=(%.6g,%.6g,%.6g) up=(%.6g,%.6g,%.6g) right=(%.6g,%.6g,%.6g) fov=%.6g aspect=%.6g\n",
+                        camera.cameraPos.x, camera.cameraPos.y, camera.cameraPos.z,
+                        camera.cameraDir.x, camera.cameraDir.y, camera.cameraDir.z,
+                        camera.cameraUp.x, camera.cameraUp.y, camera.cameraUp.z,
+                        camera.cameraRight.x, camera.cameraRight.y, camera.cameraRight.z,
+                        camera.fov, camera.aspect);
+                    const glm::vec3 orbitCenter = cameraNode->GetOrbitCenterForTest();
+                    const glm::vec3 livePosition = cameraNode->GetCameraPositionForTest();
+                    std::fprintf(stderr, "[MarchDiag] cameraState orbitActive=%d orbitCenter=(%.6g,%.6g,%.6g) livePosition=(%.6g,%.6g,%.6g)\n",
+                        cameraNode->GetOrbitActiveForTest(), orbitCenter.x, orbitCenter.y, orbitCenter.z,
+                        livePosition.x, livePosition.y, livePosition.z);
+                    std::fprintf(stderr, "[MarchDiag] invView translation=(%.6g,%.6g,%.6g) viewProj row0=(%.6g,%.6g,%.6g,%.6g) row1=(%.6g,%.6g,%.6g,%.6g)\n",
+                        camera.invView[3][0], camera.invView[3][1], camera.invView[3][2],
+                        cameraNode->GetCurrentViewProj()[0][0], cameraNode->GetCurrentViewProj()[1][0], cameraNode->GetCurrentViewProj()[2][0], cameraNode->GetCurrentViewProj()[3][0],
+                        cameraNode->GetCurrentViewProj()[0][1], cameraNode->GetCurrentViewProj()[1][1], cameraNode->GetCurrentViewProj()[2][1], cameraNode->GetCurrentViewProj()[3][1]);
+
+                    const auto& instances = bodyScene->GetInstances();
+                    const auto recipeBounds = Vixen::RenderGraph::CollectRecipeBoundSpheres(ProceduralRecipes());
+                    const float centerU = 0.5f, centerV = 0.5f;
+                    glm::vec2 ndc(centerU * 2.0f - 1.0f, -(centerV * 2.0f - 1.0f));
+                    glm::vec3 centerRay = glm::normalize(camera.cameraDir + camera.cameraRight * ndc.x *
+                        std::tan(glm::radians(camera.fov * 0.5f)) * camera.aspect + camera.cameraUp * ndc.y *
+                        std::tan(glm::radians(camera.fov * 0.5f)));
+                    const auto& viewProjection = cameraNode->GetCurrentViewProj();
+                    for (size_t i = 0; i < instances.size(); ++i) {
+                        const auto& instance = instances[i];
+                        const auto* found = instance.material.providerKind == 1u
+                            ? ProceduralRecipes().Get(instance.material.recipeId) : nullptr;
+                        const auto bound = Vixen::RenderGraph::DeriveInstanceBound(instance, recipeBounds);
+                        const glm::vec3 center(bound.centerX, bound.centerY, bound.centerZ);
+                        const glm::vec3 oc = camera.cameraPos - center;
+                        const float b = glm::dot(oc, centerRay);
+                        const float c = glm::dot(oc, oc) - bound.radius * bound.radius;
+                        const float discriminant = b * b - c;
+                        const float root = discriminant >= 0.0f ? std::sqrt(discriminant) : -1.0f;
+                        const float tNear = root >= 0.0f ? -b - root : -1.0f;
+                        const float tFar = root >= 0.0f ? -b + root : -1.0f;
+                        const glm::vec4 clip = viewProjection * glm::vec4(center, 1.0f);
+                        const float forwardDepth = glm::dot(center - camera.cameraPos, camera.cameraDir);
+                        const bool firstHit = discriminant >= 0.0f && tFar >= 0.0f;
+                        std::fprintf(stderr, "[MarchDiag] instance=%zu provider=%u recipe=%u registry=%d boundCenter=(%.6g,%.6g,%.6g) radius=%.6g centerRayDisc=%.6g tNear=%.6g tFar=%.6g firstHit=%d cameraDepth=%.6g clip=(%.6g,%.6g,%.6g,%.6g) ndc=(%.6g,%.6g,%.6g) bytecode=%zu plan=%zu planContext=%d\n",
+                            i, instance.material.providerKind, instance.material.recipeId, found != nullptr,
+                            center.x, center.y, center.z, bound.radius, discriminant,
+                            tNear, tFar, firstHit, forwardDepth, clip.x, clip.y, clip.z, clip.w,
+                            clip.w != 0.0f ? clip.x / clip.w : 0.0f,
+                            clip.w != 0.0f ? clip.y / clip.w : 0.0f,
+                            clip.w != 0.0f ? clip.z / clip.w : 0.0f,
+                            found ? found->bytecode.size() : 0u,
+                            found ? found->planInstructions.size() : 0u,
+                            found ? found->planContextAvailable : 0);
+                    }
+                    const uint32_t centerTile = (imageHeight / 2u / tileSize) * tilesX + imageWidth / 2u / tileSize;
+                    uint32_t centerCandidates = 0u;
+                    if (rankWords && orderBytes) {
+                        for (uint32_t word = 0; word < rankWordCapacity; ++word) {
+                            uint32_t bits = rankWords[static_cast<size_t>(word) * tileCount + centerTile];
+                            while (bits != 0u) {
+                                const uint32_t bit = std::countr_zero(bits);
+                                bits &= bits - 1u;
+                                const size_t orderIndex = static_cast<size_t>(word) * 32u + bit;
+                                uint32_t instanceIndex = 0u;
+                                float depth = 0.0f;
+                                std::memcpy(&instanceIndex, orderBytes + orderIndex * 12u, sizeof(instanceIndex));
+                                std::memcpy(&depth, orderBytes + orderIndex * 12u + 8u, sizeof(depth));
+                                if (centerCandidates < 16u) std::fprintf(stderr, "[MarchDiag] centerTileCandidate rank=%u instance=%u depth=%.6g\n", word * 32u + bit, instanceIndex, depth);
+                                ++centerCandidates;
+                            }
+                        }
+                    }
+                    std::fprintf(stderr, "[MarchDiag] centerTile=%u candidates=%u centerRay=(%.6g,%.6g,%.6g)\n",
+                        centerTile, centerCandidates, centerRay.x, centerRay.y, centerRay.z);
+                    if (orderMapped) orderBuffer->UnmapReadback(device);
+                    if (rankMapped) rankBuffer->UnmapReadback(device);
+                    if (hitMapped) hitBuffer->UnmapReadback(device);
+                } else {
+                    std::fprintf(stderr, "[MarchDiag] setup unavailable device=%d scene=%d camera=%d hit=%d rank=%d order=%d target=%d\n",
+                        device != nullptr, bodyScene != nullptr, cameraNode != nullptr, hitBuffer != nullptr,
+                        rankBuffer != nullptr, orderBuffer != nullptr, target != nullptr);
+                }
+            }
+        }
 
 
         // A provider record fault aborted this frame inside the graph, so nothing new was presented
@@ -2628,6 +2801,7 @@ void VulkanGraphApplication::Update() {
                 VIXEN_FRAME_TRACE_SCOPE("update", "process-events");
                 renderGraph->ProcessEvents();
             }
+            ExpireProceduralRecipeEdits();
             PollProceduralShaderSwap();  // swap point: a finished off-thread shader compile is applied here
             {
                 VIXEN_FRAME_TRACE_SCOPE("update", "recompile-dirty");

@@ -140,6 +140,9 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 #include "RecipeGlyphBindings.glsl"
 #include "recipe/SdfCoreKernels.g.glsl"
 #undef SdfCore_GlyphOutline
+// Generated RecipeTapeEval also contains the glyph opcode branch. Keep that generic
+// evaluator on the packed, bounded binding even when this recipe has no glyph rows.
+#define SdfCore_GlyphOutline SdfCore_GlyphOutlineBounded
 #include "RecipeEditBindings.glsl"  // R896: material-variant recipe tape
 // VIXEN_UBER_RECIPE_SPLICE_MARKER
 

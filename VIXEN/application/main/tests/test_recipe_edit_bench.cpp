@@ -60,7 +60,8 @@ constexpr glm::vec3 kSceneCenter{5.0f, 5.0f, 5.0f};
 constexpr std::array<int, 4> kTierSide{{1, 3, 7, 13}};
 constexpr uint32_t kExtraRecipeBase = 0x45580000u;   // "EX": filler recipes for registry-size scaling
 constexpr uint32_t kNewRecipeBase = 0x4e450000u;     // "NE": recipes added by the newrecipe edit
-constexpr uint32_t kWarmFrames = 90;
+constexpr uint32_t kWarmFrames = 240;
+constexpr uint32_t kTailFrames = 240;
 constexpr uint32_t kSettleFrames = 12;               // frames between a visible edit and the next one
 constexpr uint32_t kFrameCap = 20000;                // safety cap; the schedule ends the run
 
@@ -69,7 +70,7 @@ uint64_t Now() {
         std::chrono::steady_clock::now().time_since_epoch()).count());
 }
 
-enum class EditClass : uint8_t { Param, Transform, Material, Literal, Revert, Structural, NewRecipe };
+enum class EditClass : uint8_t { Param, Transform, Material, Literal, Revert, Structural, NewRecipe, Leave };
 
 const char* Name(EditClass c) {
     switch (c) {
@@ -80,6 +81,7 @@ const char* Name(EditClass c) {
         case EditClass::Revert: return "revert";
         case EditClass::Structural: return "structural";
         case EditClass::NewRecipe: return "newrecipe";
+        case EditClass::Leave: return "leave";
     }
     return "?";
 }
@@ -90,12 +92,13 @@ bool Compiles(EditClass c) {
 }
 
 // One cycle; each compile edit is followed by a revert so the next edit starts from the base source.
-constexpr std::array<EditClass, 10> kCycle{{
+constexpr std::array<EditClass, 11> kCycle{{
     EditClass::Param, EditClass::Transform, EditClass::Material,
     EditClass::Literal, EditClass::Revert,
     EditClass::Structural, EditClass::Revert,
     EditClass::NewRecipe,
-    EditClass::Literal, EditClass::Revert}};
+    EditClass::Literal, EditClass::Revert,
+    EditClass::Leave}};
 
 struct EditRecord {
     uint32_t index = 0;
@@ -121,7 +124,7 @@ public:
         edits_ << "edit,class,frame_call,t_call,t_mutated,t_call_end,frame_swap,t_swap_begin,t_swap_end,t_submit,"
                   "tier,instances,registered_recipes,edited_rows,tlas_epoch_delta\n";
         frames_.open(out_ / "frames.csv");
-        frames_ << "frame,update_ms,render_ms,swap_pending,edit_in_flight\n";
+        frames_ << "frame,update_ms,render_ms,swap_pending,edit_in_flight,live_edit_recipes\n";
     }
 
     void BuildRenderGraph() override {
@@ -206,10 +209,11 @@ public:
             WriteEdit(*inFlight_);
             inFlight_.reset();
             nextEditFrame_ = frame_ + kSettleFrames;
-            if (next_ >= schedule_.size()) doneFrame_ = frame_ + kSettleFrames;
+            if (next_ >= schedule_.size()) doneFrame_ = frame_ + kTailFrames;
         }
         frames_ << frame_ << ',' << updateMs_ << ',' << static_cast<double>(r1 - r0) / 1e6 << ','
-                << (IsProceduralShaderSwapPending() ? 1 : 0) << ',' << (inFlight_ ? 1 : 0) << '\n';
+                << (IsProceduralShaderSwapPending() ? 1 : 0) << ',' << (inFlight_ ? 1 : 0) << ','
+                << LiveProceduralEditRecipeCount() << '\n';
         swapThisFrame_ = false;
         ++frame_;
         if (doneFrame_ != 0 && frame_ >= doneFrame_) done_ = true;
@@ -318,6 +322,11 @@ private:
                 result = ReplaceProceduralRecipe(hullId_, hullBase_);
                 recompile = true;
                 break;
+            case EditClass::Leave:
+                // Idle timeout ends edit mode and schedules the background re-bake.
+                rec.tMutated = rec.tCallEnd = Now();
+                inFlight_ = rec;
+                return true;
             case EditClass::NewRecipe: {
                 auto entry = hullOriginal_;
                 entry.bytecode.front().data[1] *= 1.0f + 0.0005f * k;
@@ -336,7 +345,9 @@ private:
             error_ = std::string("edit ") + Name(cls) + " was rejected by the registry";
             return false;
         }
-        if (recompile) RecompileProceduralShader();
+        if (recompile) {
+            RecompileProceduralShader();
+        }
         rec.tCallEnd = Now();
         inFlight_ = rec;
         return true;

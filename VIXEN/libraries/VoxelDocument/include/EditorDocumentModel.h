@@ -7,6 +7,7 @@
 #include <cstdint>
 #include <array>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -16,6 +17,7 @@
 #include "Recipe/generated/VoxelDocument.g.h"
 #include "Recipe/SdfInstruction.h"
 #include "Recipe/RecipeRegistry.h"
+#include "Recipe/RecipeServices.h"
 
 namespace Vixen::Editor {
 
@@ -145,6 +147,22 @@ struct LayerGraph {
     bool raw = true;
 };
 
+// R876.3/LM-C1: the set producer's display state is derived from the pinned plan service. The
+// model owns the words; the view only renders them. `status` is empty for ordinary field layers.
+struct LayerSetState {
+    bool producer = false;
+    bool offSpine = false;
+    bool stale = false;
+    uint32_t requested = 0;
+    uint32_t produced = 0;
+    uint32_t limit = 0;
+    uint32_t capacityClass = 0;
+    uint32_t producerEvaluations = 0;
+    double recomputeMs = 0.0;
+    std::string status;
+    std::string diagnostic;
+};
+
 struct DocumentBakeSnapshot {
     uint64_t revision = 0;
     std::array<float, 6> parameterValues{};
@@ -157,6 +175,13 @@ class EditorDocumentModel {
 public:
     static constexpr uint32_t kMaximumLayerCount = 32;
     static constexpr size_t kMaximumLayerNameBytes = 31;
+
+    // Production uses the pinned process services. Tests and headless callers may supply an
+    // explicitly owned service table to prove the editor's loud degradation when optional
+    // analysis/plan services are absent; the pointer must outlive this model.
+    explicit EditorDocumentModel(
+        const Vixen::SVO::Recipe::RecipeServiceApis* serviceApis = nullptr)
+        : serviceApis_(serviceApis) {}
 
     bool Load(const std::string& path, DocumentDiagnostic& diagnostic);
 
@@ -173,6 +198,7 @@ public:
     const std::vector<LayerWire>& Wires() const { return wires_; }
     const std::vector<LayerBinding>& Bindings() const { return bindings_; }
     std::vector<std::string> LayerWarnings(uint32_t layerId) const;
+    LayerSetState GetLayerSetState(uint32_t index) const;
 
     uint32_t ParameterCount() const;
     std::string ParameterName(uint32_t index) const;
@@ -449,6 +475,20 @@ private:
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphNode>> layerGraphNodes_;
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphInputSocket>> layerGraphInputs_;
     std::vector<std::vector<Vixen::SVO::Recipe::SdfGraphOutputSocket>> layerGraphOutputs_;
+    const Vixen::SVO::Recipe::RecipeServiceApis* serviceApis_ = nullptr;
+    // The plan service owns the keyed producer memory across preview refreshes. It is mutable
+    // because flattening is a const snapshot operation; the document state itself remains
+    // immutable while a worker consumes the generated plan and caller-owned set bytes.
+    mutable std::unique_ptr<Vixen::SVO::Recipe::RecipePlanWorkspace> planWorkspace_;
+    struct PlanPreviewStats {
+        uint32_t setLayerId = 0;
+        uint32_t capacityClass = 0;
+        uint32_t producerEvaluations = 0;
+        double recomputeMs = 0.0;
+        uint64_t revision = 0;
+        bool valid = false;
+    };
+    mutable PlanPreviewStats planPreviewStats_;
 };
 
 }  // namespace Vixen::Editor

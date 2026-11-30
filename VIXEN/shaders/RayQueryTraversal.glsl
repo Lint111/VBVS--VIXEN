@@ -124,6 +124,7 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
     g_lastFootprintRegime = 1u;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
     g_lastRecipeMaterialId = 0u;
+    g_lastRecipeEmission = 0.0;
 #endif
     debugInfo.hitFlag = 0u;
     debugInfo.exitCode = DEBUG_EXIT_NONE;
@@ -145,6 +146,7 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
     bool  bestProcedural = false;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
     uint  bestMaterialId = 0u;
+    float bestRecipeEmission = 0.0;
 #endif
 #endif
 
@@ -232,9 +234,12 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
                     hitColor = vec3(1.0);
                     hitNormal = instanceLocalToWorldNormal(ci, candidateNormal);
                     hitRoughness = 0.5;
-                    hitEmission = candidateInst.recipeParams[3];
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
+                    bestRecipeEmission = g_lastRecipeEmission;
+                    hitEmission = g_lastRecipeEmission > 0.0 ? g_lastRecipeEmission : candidateInst.recipeParams[3];
                     bestMaterialId = g_lastRecipeMaterialId;
+#else
+                    hitEmission = candidateInst.recipeParams[3];
 #endif
                     rayQueryGenerateIntersectionEXT(rq, worldT);
                 }
@@ -534,6 +539,7 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
     if (bestProcedural) {
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
         g_lastRecipeMaterialId = bestMaterialId;
+        g_lastRecipeEmission = bestRecipeEmission;
 #endif
         hitBrickIndex = 0u;
         hitVoxelLinearIdx = 0u;

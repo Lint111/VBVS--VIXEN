@@ -48,6 +48,10 @@ public:
 
     bool Succeeded(uint64_t serial) const noexcept {
         if (serial == 0) return true;
+        // A serial is not successful until a frame fence (or an explicit failure) has
+        // published it. Treating an unpublished serial as successful lets an editor waiter
+        // capture the old/empty frame before the requested generation has been drawn.
+        if (serial > PublishedSerial()) return false;
         const auto failedSerials = failedSerials_.load(std::memory_order_acquire);
         for (const uint64_t failed : *failedSerials) {
             if (failed == serial) return false;

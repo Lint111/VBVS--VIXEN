@@ -13,6 +13,8 @@
 #include "BrickConfigUpload.h" // generation-keyed brick/config dirty ranges
 #include "Recipe/SdfInstruction.h"  // Vixen::SVO::Recipe::SdfInstruction
 #include "Recipe/RecipeChunkBounds.h" // optional procedural RT/software chunk candidates
+#include "Recipe/RecipeGpuTables.h"   // R864.1 operand/metadata/occupancy tables
+#include "Recipe/RecipeServices.h" // material-capable procedural operand tape ABI
 #include "Recipe/generated/GlyphOutlineInstance.g.hpp"
 #include "InstanceSort.h"     // Vixen::SVO::SortInstancesFrontToBack (Inc1 M4b)
 #include "RecipeEmitterTable.h" // R502.2: Vixen::SVO::{EmitterTable, RecipeEmitterShapes}
@@ -233,6 +235,25 @@ public:
         std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphInstances,
         std::vector<std::uint32_t> glyphBakeStream);
 
+    // Runtime operand tape for material-capable procedural fields. A material-only edit refreshes
+    // this SSBO and leaves the generated shader/pipeline untouched.
+    void SetRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
+    [[nodiscard]] std::size_t RecipeTapeInstructionCount() const noexcept { return recipeTape_.size(); }
+    [[nodiscard]] bool HasStagedRecipeGpuTables() const noexcept { return stagedRecipeGpuTables_.has_value(); }
+
+    // A procedural shader precompile may emit the next tape before its matching pipeline is
+    // installed. Keep the currently presented tape live until the frame-boundary swap.
+    void StageRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape);
+    void CommitStagedRecipeTape();
+    // R864.1: publish the edit-mode operand/meta/occupancy generation. The operand table is
+    // RecipeTapeBuffer; metadata is RecipeMetaBuffer and occupancy remains OccupancyGridBuffer.
+    void SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables);
+    // The node owns the complete staged generation. Tape-only callers use the compatibility
+    // wrappers above; descriptor-visible operand, metadata, and occupancy buffers commit together.
+    void StageRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables);
+    void CommitStagedRecipeGpuTables();
+    uint64_t RecipeGpuTablesPublished() const { return recipeTablesPublished_; }
+
     /**
      * @brief R502.2 (count-agnostic lighting S0) — per-recipe surface-cell lists and areas the
      * emitter table needs, built from the RecipeRegistry by BuildRecipeEmitterShapes. Called
@@ -403,6 +424,8 @@ private:
     void RefreshGlyphOutlineBuffer();                                  // replace the shader-build payload only
     void RefreshMaterialTableBuffer();                                 // replace the runtime material table only
     void RefreshRecipeChunkBuffer();
+    void RefreshRecipeTapeBuffer();
+    void RefreshRecipeMetaAndOccupancyBuffers();
     void EnsureRingAllocated(Vixen::Vulkan::Resources::VulkanDevice* device,
                              VkDeviceSize transformCapacity,
                              VkDeviceSize materialCapacity);           // allocate/grow both instance rings
@@ -634,6 +657,16 @@ private:
     VkDeviceSize   recipeChunkCapacity_ = 0;
     uint32_t       recipeChunkCount_    = 0;
     std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> recipeChunkBoxes_;
+    std::vector<YkRecipeGpuTapeInstruction> recipeTape_;
+    std::optional<Vixen::SVO::Recipe::RecipeGpuTables> stagedRecipeGpuTables_;
+    VkBuffer       recipeTapeBuffer_     = VK_NULL_HANDLE;
+    VkDeviceMemory recipeTapeMemory_     = VK_NULL_HANDLE;
+    VkDeviceSize    recipeTapeCapacity_  = 0;
+    std::vector<Vixen::SVO::Recipe::RecipeMetaRowGpu> recipeMeta_;
+    VkBuffer       recipeMetaBuffer_     = VK_NULL_HANDLE;
+    VkDeviceMemory recipeMetaMemory_     = VK_NULL_HANDLE;
+    bool           recipeTablesDirty_    = false;
+    uint64_t       recipeTablesPublished_ = 0;
     // R631: flattened GlyphOutlineInstance SSBO (binding 51 in the shared recipe shaders).
     VkBuffer       glyphOutlineBuffer_   = VK_NULL_HANDLE;
     VkDeviceMemory glyphOutlineMemory_   = VK_NULL_HANDLE;

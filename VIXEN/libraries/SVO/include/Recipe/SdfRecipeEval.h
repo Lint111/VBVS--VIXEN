@@ -86,6 +86,8 @@ inline float evalRecipe(const SdfInstruction* prog, uint32_t count, glm::vec3 p,
     // can preserve it through combines without changing this evaluator's public ABI.
     float materialStack[64]{};
     bool materialPresent[64]{};
+    // Emission uses the same generated carry path but has no legacy scalar return value here.
+    float emissionStack[64]{};
     glm::vec3 pos = p;                   // current sample point (mirrors C# VM ctx.Pos)
     glm::vec3 posStack[64]; int psp = 0; // domain-transform save stack (C# VM ctx.PosStack)
     float distScaleStack[64];            // distance-scale per saved frame (pushed 1.0f for non-scaling transforms; M4b Transform uses data[11])

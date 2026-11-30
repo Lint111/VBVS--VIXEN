@@ -194,12 +194,11 @@ bool traceProceduralBody(uint recipeId, vec3 center, vec3 params, vec3 ro, vec3 
 // picks the real per-step distance x, functionally identical to +infinity for this formula.
 const float kNoGridSentinel = 1.0e30;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-// g_lastRecipeMaterialId (RecipeEditBindings.glsl) is set by the last successful procedural
-// field evaluation; TraceWorld and the ray-query twin read it only after a certified hit.
-uint recipeMaterialAt(uint recipeId, vec3 p, float params[6]) {
-    uint materialId = 0u;
-    float unusedDistance = evalRecipeField(recipeId, p, params, materialId);
-    return materialId;
+// Recipe channel outputs are set at the certified hit, not at each intermediate march sample.
+void recipeChannelsAt(uint recipeId, vec3 p, float params[6], out uint materialId, out float emission) {
+    materialId = 0u;
+    emission = 0.0;
+    float unusedDistance = evalRecipeField(recipeId, p, params, materialId, emission);
 }
 #endif
 
@@ -271,6 +270,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
     stepsUsed = 0u;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
     g_lastRecipeMaterialId = 0u;
+    g_lastRecipeEmission = 0.0;
 #endif
 
     vec3  oc   = ro - boundCenter;
@@ -357,7 +357,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
             }
             hitT      = t;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-            if (!occlusionOnly) g_lastRecipeMaterialId = recipeMaterialAt(recipeId, p, params);
+            if (!occlusionOnly) recipeChannelsAt(recipeId, p, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
 #endif
 #ifdef VIXEN_SDF_TRACE_PROBE
             sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_HIT, recipeId,
@@ -447,7 +447,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                     }
                     hitT = t;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-                    if (!occlusionOnly) g_lastRecipeMaterialId = recipeMaterialAt(recipeId, p, params);
+                    if (!occlusionOnly) recipeChannelsAt(recipeId, p, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
 #endif
 #ifdef VIXEN_SDF_TRACE_PROBE
                     traceLastT = t;

@@ -583,6 +583,157 @@ void BodyOctreeSceneNode::RefreshRecipeChunkBuffer() {
                   std::to_string(static_cast<uint64_t>(size)) + "B)");
 }
 
+void BodyOctreeSceneNode::SetRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape) {
+    recipeTape_ = std::move(tape);
+    if (GetDevice() != nullptr) RefreshRecipeTapeBuffer();
+    NODE_LOG_INFO("[BodyOctreeSceneNode] SetRecipeTape: " +
+                  std::to_string(recipeTape_.size()) + " instructions staged");
+}
+
+void BodyOctreeSceneNode::StageRecipeTape(std::vector<YkRecipeGpuTapeInstruction> tape) {
+    Vixen::SVO::Recipe::RecipeGpuTables tables;
+    static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
+                  "recipe table operands and the GLSL tape must share one record ABI");
+    tables.operands.resize(tape.size());
+    if (!tape.empty()) {
+        std::memcpy(tables.operands.data(), tape.data(),
+                    tape.size() * sizeof(YkRecipeGpuTapeInstruction));
+    }
+    tables.meta = recipeMeta_;
+    tables.occupancy = occupancyGrid_;
+    StageRecipeGpuTables(std::move(tables));
+}
+
+void BodyOctreeSceneNode::CommitStagedRecipeTape() {
+    CommitStagedRecipeGpuTables();
+}
+
+void BodyOctreeSceneNode::SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables) {
+    static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
+                  "recipe table operands and the GLSL tape must share one record ABI");
+    recipeTape_.resize(tables.operands.size());
+    if (!tables.operands.empty()) {
+        std::memcpy(recipeTape_.data(), tables.operands.data(),
+                    tables.operands.size() * sizeof(Vixen::SVO::Recipe::SdfInstruction));
+    }
+    recipeMeta_ = std::move(tables.meta);
+    occupancyGrid_ = std::move(tables.occupancy);
+    if (GetDevice() != nullptr && nodesBuffer_ != VK_NULL_HANDLE) {
+        RefreshRecipeTapeBuffer();
+        RefreshRecipeMetaAndOccupancyBuffers();
+        recipeTablesDirty_ = false;
+    } else {
+        // The shader builder can run before the node owns a device. CreateOctreeBuffers consumes
+        // these staged vectors during the first Compile and publishes the same generation.
+        recipeTablesDirty_ = true;
+    }
+}
+
+void BodyOctreeSceneNode::StageRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables) {
+    stagedRecipeGpuTables_ = std::move(tables);
+    NODE_LOG_INFO("[BodyOctreeSceneNode] staged recipe GPU generation (" +
+                  std::to_string(stagedRecipeGpuTables_->operands.size()) + " tape instructions, " +
+                  std::to_string(stagedRecipeGpuTables_->meta.size()) + " metadata rows)");
+}
+
+void BodyOctreeSceneNode::CommitStagedRecipeGpuTables() {
+    if (!stagedRecipeGpuTables_) return;
+    auto tables = std::move(*stagedRecipeGpuTables_);
+    stagedRecipeGpuTables_.reset();
+    SetRecipeGpuTables(std::move(tables));
+    NODE_LOG_INFO("[BodyOctreeSceneNode] committed recipe GPU generation at shader swap");
+}
+
+void BodyOctreeSceneNode::RefreshRecipeMetaAndOccupancyBuffers() {
+    VulkanDevice* device = GetDevice();
+    if (!device) return;
+    const VkDeviceSize metaSize = std::max<VkDeviceSize>(
+        recipeMeta_.size() * sizeof(Vixen::SVO::Recipe::RecipeMetaRowGpu), 1);
+    const VkDeviceSize occupancySize = std::max<VkDeviceSize>(occupancyGrid_.size() * sizeof(float), 1);
+    VkBuffer meta = VK_NULL_HANDLE;
+    VkDeviceMemory metaMemory = VK_NULL_HANDLE;
+    VkBuffer occupancy = VK_NULL_HANDLE;
+    VkDeviceMemory occupancyMemory = VK_NULL_HANDLE;
+    CreateHostBuffer(device, metaSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        recipeMeta_.empty() ? nullptr : recipeMeta_.data(), meta, metaMemory, "recipe metadata SSBO refresh");
+    CreateHostBuffer(device, occupancySize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        occupancyGrid_.empty() ? nullptr : occupancyGrid_.data(), occupancy, occupancyMemory,
+        "occupancy grid SSBO refresh");
+
+    RetiredBufferGeneration retired;
+    retired.retiredAtFrame = executeFrameCounter_;
+    retired.buffers.emplace_back(recipeMetaBuffer_, recipeMetaMemory_);
+    retired.buffers.emplace_back(occupancyGridBuffer_, occupancyGridMemory_);
+    pendingRetire_.push_back(std::move(retired));
+    recipeMetaBuffer_ = meta;
+    recipeMetaMemory_ = metaMemory;
+    occupancyGridBuffer_ = occupancy;
+    occupancyGridMemory_ = occupancyMemory;
+    if (Resource* output = GetOutput(BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER.index, 0))
+        output->SetHandle<VkBuffer>(VkBuffer(recipeMetaBuffer_));
+    if (Resource* output = GetOutput(BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER.index, 0))
+        output->SetHandle<VkBuffer>(VkBuffer(occupancyGridBuffer_));
+    RecordWholeBufferUpload(static_cast<uint64_t>(metaSize));
+    RecordWholeBufferUpload(static_cast<uint64_t>(occupancySize));
+    ++recipeTablesPublished_;
+    NODE_LOG_INFO("[BodyOctreeSceneNode] Published recipe metadata/occupancy tables (" +
+                  std::to_string(recipeMeta_.size()) + " slots, " +
+                  std::to_string(occupancyGrid_.size()) + " occupancy floats)");
+}
+
+void BodyOctreeSceneNode::RefreshRecipeTapeBuffer() {
+    VulkanDevice* device = GetDevice();
+    if (!device) return;
+    const VkDeviceSize size = std::max<VkDeviceSize>(
+        recipeTape_.size() * sizeof(YkRecipeGpuTapeInstruction), 1);
+
+    // The recipe tape is connected to the live descriptor set during graph compile. Replacing
+    // its VkBuffer here changes the Resource handle but does not rebuild that descriptor set, so
+    // a data-only material edit would leave the march reading a retired buffer (the body vanished
+    // on the first material edit). Keep the descriptor identity stable whenever the existing
+    // allocation fits and publish the new operand bytes in place.
+    if (recipeTapeBuffer_ != VK_NULL_HANDLE && recipeTapeMemory_ != VK_NULL_HANDLE &&
+        size <= recipeTapeCapacity_) {
+        if (vkQueueWaitIdle(device->queue) != VK_SUCCESS) {
+            throw std::runtime_error("[BodyOctreeSceneNode] recipe operand tape queue wait failed");
+        }
+        void* mapped = nullptr;
+        if (vkMapMemory(device->device, recipeTapeMemory_, 0, recipeTapeCapacity_, 0, &mapped) != VK_SUCCESS) {
+            throw std::runtime_error("[BodyOctreeSceneNode] recipe operand tape map failed");
+        }
+        std::memset(mapped, 0, static_cast<size_t>(recipeTapeCapacity_));
+        if (!recipeTape_.empty()) {
+            std::memcpy(mapped, recipeTape_.data(), static_cast<size_t>(size));
+        }
+        vkUnmapMemory(device->device, recipeTapeMemory_);
+        RecordWholeBufferUpload(static_cast<uint64_t>(size));
+        NODE_LOG_INFO("[BodyOctreeSceneNode] Refreshed recipe operand tape in place (" +
+                      std::to_string(static_cast<uint64_t>(size)) + "B)");
+        return;
+    }
+
+    VkBuffer replacement = VK_NULL_HANDLE;
+    VkDeviceMemory replacementMemory = VK_NULL_HANDLE;
+    CreateHostBuffer(device, size,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        recipeTape_.empty() ? nullptr : recipeTape_.data(),
+        replacement, replacementMemory, "recipe operand tape SSBO refresh");
+    if (recipeTapeBuffer_ != VK_NULL_HANDLE || recipeTapeMemory_ != VK_NULL_HANDLE) {
+        RetiredBufferGeneration retired;
+        retired.retiredAtFrame = executeFrameCounter_;
+        retired.buffers.emplace_back(recipeTapeBuffer_, recipeTapeMemory_);
+        pendingRetire_.push_back(std::move(retired));
+    }
+    recipeTapeBuffer_ = replacement;
+    recipeTapeMemory_ = replacementMemory;
+    recipeTapeCapacity_ = size;
+    if (Resource* output = GetOutput(BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER.index, 0)) {
+        output->SetHandle<VkBuffer>(VkBuffer(recipeTapeBuffer_));
+    }
+    RecordWholeBufferUpload(static_cast<uint64_t>(size));
+    NODE_LOG_INFO("[BodyOctreeSceneNode] Refreshed recipe operand tape buffer (" +
+                  std::to_string(static_cast<uint64_t>(size)) + "B)");
+}
 
 void BodyOctreeSceneNode::SetGlyphOutlineInstances(
     std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphInstances,
@@ -884,6 +1035,8 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // Always emitted — placeholder for a scene with no derivable procedural recipe grids.
     ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER, occupancyGridBuffer_);
     ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER,       recipeChunkBuffer_);
+    ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER,        recipeTapeBuffer_);
+    ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER,        recipeMetaBuffer_);
     // R631: runtime glyph-outline SSBO (GlyphOutlineBuffer), always emitted with a descriptor-valid
     // one-byte placeholder when the active recipe set contains no glyph data.
     ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
@@ -1134,8 +1287,16 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         RefreshGlyphOutlineBuffer();
         glyphOutlineBufferDirty_ = false;
     }
+    if (recipeTablesDirty_ && GetDevice() != nullptr) {
+        RefreshRecipeTapeBuffer();
+        RefreshRecipeMetaAndOccupancyBuffers();
+        recipeTablesDirty_ = false;
+    }
     ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
     ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER, glyphOutlineFlatBuffer_);
+    ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, recipeTapeBuffer_);
+    ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, recipeMetaBuffer_);
+    ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER, occupancyGridBuffer_);
 
     // Re-emit the octree slots with the freshly-created handles after a re-materialize,
     // so GetOutput()->GetHandle() (and any per-frame descriptor re-bind) sees the new buffers.
@@ -1150,6 +1311,8 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_TIERREFTABLE_BUFFER, tierRefTableBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER, occupancyGridBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER,       recipeChunkBuffer_);
+        ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER,        recipeTapeBuffer_);
+        ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER,        recipeMetaBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER, glyphOutlineFlatBuffer_);
         // Publish shell handles with the config created from the same complete pool.
@@ -1690,6 +1853,22 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
         recipeChunkBoxes_.empty() ? nullptr : recipeChunkBoxes_.data(),
         recipeChunkBuffer_, recipeChunkMemory_, "recipe chunk AABB SSBO");
 
+    const VkDeviceSize recipeTapeSize = std::max<VkDeviceSize>(
+        recipeTape_.size() * sizeof(YkRecipeGpuTapeInstruction), 1);
+    CreateHostBuffer(device, recipeTapeSize,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        recipeTape_.empty() ? nullptr : recipeTape_.data(),
+        recipeTapeBuffer_, recipeTapeMemory_, "recipe operand tape SSBO");
+    recipeTapeCapacity_ = recipeTapeSize;
+
+    const VkDeviceSize recipeMetaSize = std::max<VkDeviceSize>(
+        recipeMeta_.size() * sizeof(Vixen::SVO::Recipe::RecipeMetaRowGpu), 1);
+    CreateHostBuffer(device, recipeMetaSize,
+        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+        recipeMeta_.empty() ? nullptr : recipeMeta_.data(),
+        recipeMetaBuffer_, recipeMetaMemory_, "recipe metadata SSBO");
+    recipeTablesDirty_ = false;
+
     // R631: the glyph outline payload is runtime data. Keeping it out of the generated GLSL
     // source prevents the driver from unrolling one large compile-time object per recipe.
     const VkDeviceSize glyphOutlineSize = std::max<VkDeviceSize>(
@@ -1720,6 +1899,8 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
     RecordWholeBufferUpload(static_cast<uint64_t>(tierRefTableSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(occupancyGridSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(recipeChunkSize));
+    RecordWholeBufferUpload(static_cast<uint64_t>(recipeTapeSize));
+    RecordWholeBufferUpload(static_cast<uint64_t>(recipeMetaSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(glyphOutlineSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(glyphOutlineFlatSize));
 
@@ -1734,7 +1915,9 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
                   std::to_string(static_cast<uint64_t>(tierRefTableSize)) + "B, occupancyGrid=" +
         std::to_string(static_cast<uint64_t>(occupancyGridSize)) + "B, glyphOutline=" +
                   std::to_string(static_cast<uint64_t>(glyphOutlineSize)) + "B, recipeChunks=" +
-                  std::to_string(static_cast<uint64_t>(recipeChunkSize)) + "B)");
+                  std::to_string(static_cast<uint64_t>(recipeChunkSize)) + "B, recipeTape=" +
+                  std::to_string(static_cast<uint64_t>(recipeTapeSize)) + "B, recipeMeta=" +
+                  std::to_string(static_cast<uint64_t>(recipeMetaSize)) + "B)");
 
     // Batch 10 (validator-requested cheap add): NODE_LOG_INFO above is disabled
     // by default for these nodes and its absence blocked settling the batch-9
@@ -2116,6 +2299,8 @@ void BodyOctreeSceneNode::RetireOctreeBuffers(uint64_t retiredAtFrame) {
     retire(tierRefTableBuffer_,  tierRefTableMemory_);
     retire(occupancyGridBuffer_, occupancyGridMemory_);
     retire(recipeChunkBuffer_,   recipeChunkMemory_);
+    retire(recipeTapeBuffer_,    recipeTapeMemory_);
+    retire(recipeMetaBuffer_,    recipeMetaMemory_);
     recipeChunkCapacity_ = 0;
     recipeChunkCount_ = 0;
     retire(glyphOutlineBuffer_,  glyphOutlineMemory_);
@@ -2527,6 +2712,8 @@ void BodyOctreeSceneNode::DestroyOctreeBuffers() {
     recipeChunkCapacity_ = 0;
     recipeChunkCount_ = 0;
     destroy(recipeChunkBuffer_, recipeChunkMemory_);
+    destroy(recipeTapeBuffer_,  recipeTapeMemory_);
+    destroy(recipeMetaBuffer_,  recipeMetaMemory_);
     destroy(glyphOutlineBuffer_,  glyphOutlineMemory_);  // R631
     destroy(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_); // R768
 }

@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -86,10 +87,32 @@ struct LightingPreset {
     float floodIntensity;
 };
 
+// The editor and the capture harness share the same review pose. Keeping the angle labels beside
+// LightingPresets() makes the look-dev stage one declaration rather than two independently-tuned
+// camera lists.
+struct ReviewAngle {
+    const char* name;
+    float yawRadians;
+};
+
+inline constexpr float kReviewPitchRadians = 0.55f;
+inline constexpr float kReviewVerticalFovDegrees = 60.0f;
+
+inline const std::array<ReviewAngle, 4>& ReviewAngles() {
+    static const std::array<ReviewAngle, 4> angles{{
+        {"three-quarter", 0.0f},
+        {"profile", 1.57079632679f},
+        {"rear", 3.14159265359f},
+        {"reverse-profile", 4.71238898038f},
+    }};
+    return angles;
+}
+
 inline constexpr int kResolution = 64;
 inline constexpr int kBrickDepth = 3;
 inline constexpr float kWorldSpan = 10.0f;
-// Runtime and editor recipe previews place the object at the authored stage anchor.
+// vx11 recipe previews place their object at (5, 2.4, 5); keep document previews
+// on that authored stage while the ordinary capture camera keeps its (5,5,5) target.
 inline constexpr glm::vec3 kStageAnchor{kWorldSpan * 0.5f, 2.4f, kWorldSpan * 0.5f};
 inline constexpr glm::vec3 kFloodlightGridPosition{39.0f, 36.0f, 25.0f};
 inline constexpr glm::vec3 kNightFloodlightGridPosition{47.0f, 26.0f, 16.0f};
@@ -106,7 +129,7 @@ inline const std::array<LightingPreset, 4>& LightingPresets() {
         {"midday",          {-0.35f, 0.88f, 0.32f}, {0xfc/255.0f, 0xc6/255.0f, 0x64/255.0f}, 1.10f, 0.14f, -0.38f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
         {"late-afternoon",  {-0.78f, 0.38f, 0.22f}, {0xe9/255.0f, 0xb1/255.0f, 0x63/255.0f}, 1.00f, 0.13f, -0.41f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
         {"overcast",        {-0.18f, 0.96f, 0.16f}, {0xd6/255.0f, 0xdf/255.0f, 0xe7/255.0f}, 0.78f, 0.24f, -0.50f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
-        {"night-service",   {-0.28f, 0.78f, 0.38f}, {0x99/255.0f, 0xb5/255.0f, 0xca/255.0f}, 0.10f, 0.05f, -2.34f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 8.0f},
+        {"night-service",   {-0.28f, 0.78f, 0.38f}, {0x99/255.0f, 0xb5/255.0f, 0xca/255.0f}, 0.10f, 0.12f, -2.34f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 8.0f},
     }};
     return presets;
 }
@@ -363,7 +386,7 @@ inline std::vector<MaterialRecipe> BuildMaterialRecipes(
         const bool hullRecipe = materialTable != nullptr && materialTable->Loaded() &&
                                 material == Material::Hull;
         entry.boundCenter = hullRecipe ? glm::vec3(static_cast<float>(kResolution) * 0.5f)
-                                       : glm::vec3(5.0f);
+                                       : kStageAnchor;
         entry.boundRadius = hullRecipe ? 26.0f : 9.0f;
         entry.stepRelaxation = 0.9f;
         entry.bytecode.reserve(primitives.size() * 2 - 1);
@@ -463,7 +486,8 @@ inline HullCoverageMeasurement MeasureHullMaterialCoverage(
     std::uint8_t distanceOffset = std::numeric_limits<std::uint8_t>::max();
     std::uint8_t materialOffset = std::numeric_limits<std::uint8_t>::max();
     for (const auto& output : outputSet.outputs) {
-        const auto* channel = Vixen::SVO::FindRecipeOutputChannelForDescriptor(output.channel);
+        const auto* channel = Vixen::SVO::FindRecipeOutputChannelForDescriptor(
+            output.channel, output.materialSidecar || output.emissionSidecar);
         if (channel == nullptr) continue;
         if (channel->semantic == Vixen::SVO::SEM_SDF) distanceOffset = output.valueOffset;
         if (channel->semantic == Vixen::SVO::SEM_MATERIAL_ID) materialOffset = output.valueOffset;
@@ -573,6 +597,24 @@ inline std::vector<float> CelSpillPurposeScales(const LightingPreset& preset) {
     return ServiceLightsEnabled(preset)
         ? std::vector<float>{1.0f, 4.0f, 4.0f, 4.0f}
         : std::vector<float>{1.0f, 1.0f};
+}
+
+inline const LightingPreset* FindLightingPreset(std::string_view name) {
+    for (const auto& preset : LightingPresets()) {
+        if (name == preset.name) return &preset;
+    }
+    return nullptr;
+}
+
+inline Vixen::RenderGraph::LookLightSet LookLightSetFor(const LightingPreset& preset) {
+    return Vixen::RenderGraph::LookLightSet::From(Lights(preset), preset.ambient,
+                                                    CelSpillPurposeScales(preset));
+}
+
+inline SceneLook SceneLookFor(const LightingPreset& preset) {
+    SceneLook look = SceneLookDeclaration();
+    look.exposure.compensationEV = preset.exposureCompensationEV;
+    return look;
 }
 
 } // namespace Vixen::App::Lookdev

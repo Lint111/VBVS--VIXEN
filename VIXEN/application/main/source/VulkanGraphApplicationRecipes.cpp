@@ -20,6 +20,8 @@
 #include "Nodes/ShaderLibraryNode.h"
 #include "Nodes/ComputePipelineNode.h"
 #include "Nodes/CommandPoolNode.h"
+#include "Recipe/SpecializedRecipeShaderGlsl.h"
+#include "Recipe/UberShaderSplice.h"
 #include "ShaderCompiler.h"
 #include "Data/Nodes/RenderTargetNodeConfig.h"
 #include "Data/Nodes/SceneRadianceNodeConfig.h"
@@ -517,7 +519,9 @@ void VulkanGraphApplication::RegisterRecipeContent(
         CashSystem::RecipeContentCacheCreateInfo
     >(cacherType);
     if (recipeCacher) {
-        recipeCacher->RegisterRecipe(recipeId, entry.bytecode, entry.pathInstances);
+        std::vector<Vixen::SVO::Recipe::SdfInstruction> contentProgram = entry.bytecode;
+        contentProgram.insert(contentProgram.end(), entry.planInstructions.begin(), entry.planInstructions.end());
+        recipeCacher->RegisterRecipe(recipeId, contentProgram, entry.pathInstances);
     } else if (mainLogger) {
         VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RegisterRecipeContent] recipeId=" +
                             std::to_string(recipeId) + " failed to get RecipeContentCacher — cache not populated");
@@ -583,6 +587,10 @@ void VulkanGraphApplication::PublishReadyRecipeAnalyses(bool wait) {
         }
         it = pendingRecipeAnalyses_.erase(it);
     }
+    if (pendingRecipeAnalyses_.empty() && refreshRecipeTablesAfterAnalysis_) {
+        refreshRecipeTablesAfterAnalysis_ = false;
+        PublishProceduralRecipeTables();
+    }
 }
 
 Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::RegisterProceduralRecipe(
@@ -590,12 +598,23 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::RegisterProce
     // Before the graph compiles, the first Compile() reads the registry: derive in place.
     if (graphCompiled) {
         const auto result = SubmitRecipeMutation(recipeId, std::move(entry), /*replace=*/false);
-        if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) AdvanceRecipeEditSerial();
+        if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
+            proceduralShapeDirty_ = true;
+            AdvanceRecipeEditSerial();
+        }
         return result;
     }
 
     const auto analysis = AnalyzeEntry(entry, renderPathConfig_.shellTolerancePx > 0.0f);
     if (mainLogger && mainLogger->IsEnabled()) {
+        if (analysis.status == YK_RECIPE_ANALYSIS_UNAVAILABLE) {
+            mainLogger->Warning("[VulkanGraphApplication::RegisterProceduralRecipe] " +
+                                (analysis.diagnostic.empty()
+                                     ? std::string("kernel analysis service unavailable: bounds/occupancy "
+                                                   "fall back to the conservative hull/default; rebuild the pinned "
+                                                   "kernel provider with this service and restart the editor")
+                                     : analysis.diagnostic));
+        }
         auto sourceName = [](Vixen::SVO::Recipe::RecipeRegistrationAnalysis::BoundSource s) {
             switch (s) {
                 case Vixen::SVO::Recipe::RecipeRegistrationAnalysis::BoundSource::Authored: return "authored";
@@ -692,8 +711,28 @@ void VulkanGraphApplication::RegisterDerivedShells(uint32_t recipeId,
 Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProceduralRecipe(
     uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry) {
     if (graphCompiled) {
+        const bool editing = proceduralEditMode_.count(recipeId) != 0;
+        const auto* previous = proceduralRecipes_.Get(recipeId);
+        const bool materialVariant = ForceProceduralMaterialVariant() ||
+            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_) ||
+            Vixen::SVO::Recipe::RecipeRequiresChannelVariant(&entry);
+        const std::string previousShape = editing && previous
+            ? Vixen::SVO::Recipe::RecipeUberField(*previous, recipeId, true, materialVariant, materialVariant)
+            : std::string{};
+        const std::string nextShape = editing
+            ? Vixen::SVO::Recipe::RecipeUberField(entry, recipeId, true, materialVariant, materialVariant)
+            : std::string{};
         const auto result = SubmitRecipeMutation(recipeId, std::move(entry), /*replace=*/true);
-        if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) AdvanceRecipeEditSerial();
+        if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
+            if (!editing) {
+                proceduralEditMode_.insert(recipeId);
+                proceduralShapeDirty_ = true;
+            } else if (previousShape.empty() || nextShape.empty() || previousShape != nextShape) {
+                proceduralShapeDirty_ = true;
+            }
+            proceduralLastEdit_[recipeId] = std::chrono::steady_clock::now();
+            AdvanceRecipeEditSerial();
+        }
         return result;
     }
 
@@ -706,6 +745,103 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProced
     return result;
 }
 
+void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
+    PublishProceduralRecipeTables();
+}
+
+void VulkanGraphApplication::PublishProceduralRecipeTables() {
+    if (!renderGraph || !bodyOctreeSceneNode_.IsValid()) return;
+    auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+        renderGraph->GetInstance(bodyOctreeSceneNode_));
+    if (!bodyScene) return;
+
+    const bool materialVariant = ForceProceduralMaterialVariant() ||
+        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
+    auto buffered = proceduralEditMode_;
+    if (materialVariant) {
+        for (const uint32_t id : proceduralRecipes_.Ids()) buffered.insert(id);
+    }
+    auto tables = Vixen::SVO::Recipe::BuildRecipeGpuTables(proceduralRecipes_, buffered);
+    if (!buffered.empty()) {
+        std::vector<YkRecipeGpuTapeInstruction> loweredTape;
+        for (const uint32_t id : proceduralRecipes_.Ids()) {
+            if (!materialVariant && proceduralEditMode_.count(id) == 0) continue;
+            const auto* entry = proceduralRecipes_.Get(id);
+            if (!entry) continue;
+            const auto appendTape = [&](const Vixen::SVO::Recipe::RecipeGpuTapeResult& lowered,
+                                        const char* stage) {
+                if (lowered.status != YK_RECIPE_GPU_OK || lowered.instructions.empty()) {
+                    if (mainLogger) {
+                        mainLogger->Error("[VulkanGraphApplication::PublishProceduralRecipeTables] recipe " +
+                            std::to_string(id) + " " + stage + " refused: " +
+                            (lowered.diagnostic.empty() ? "GPU tape lowering failed" : lowered.diagnostic));
+                    }
+                    return false;
+                }
+                loweredTape.insert(loweredTape.end(), lowered.instructions.begin(), lowered.instructions.end());
+                return true;
+            };
+            if (!appendTape(Vixen::SVO::Recipe::RecipeGpuTape(
+                    std::span<const Vixen::SVO::Recipe::SdfInstruction>(entry->bytecode)), "field tape"))
+                return;
+            if (entry->planContextAvailable && !appendTape(
+                    Vixen::SVO::Recipe::RecipeGpuTape(*entry), "plan tape"))
+                return;
+        }
+        static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction));
+        tables.operands.resize(loweredTape.size());
+        std::memcpy(tables.operands.data(), loweredTape.data(),
+                    loweredTape.size() * sizeof(YkRecipeGpuTapeInstruction));
+    }
+    if (deferProceduralRecipeTables_ || proceduralSwapPending_) {
+        // The BodyOctreeSceneNode is the sole owner of the staged generation. Keeping the
+        // complete tape/meta/occupancy table together prevents an earlier application-level
+        // snapshot from overwriting the generation produced by the shader precompile.
+        bodyScene->StageRecipeGpuTables(std::move(tables));
+        return;
+    }
+    bodyScene->SetRecipeGpuTables(std::move(tables));
+}
+
+void VulkanGraphApplication::StageProceduralRecipeOperands() {
+    // The BodyOctreeSceneNode is the sole owner of the staged generation. The transient app
+    // flag only selects the node's staging entry point; commit still happens at the device-idle
+    // shader swap boundary below.
+    const bool wasDeferred = deferProceduralRecipeTables_;
+    deferProceduralRecipeTables_ = true;
+    PublishProceduralRecipeTables();
+    deferProceduralRecipeTables_ = wasDeferred;
+}
+
+void VulkanGraphApplication::ExpireProceduralRecipeEdits() {
+    if (proceduralEditMode_.empty()) return;
+    const auto now = std::chrono::steady_clock::now();
+    const auto idle = std::chrono::duration<double>(proceduralEditIdleSeconds_);
+    bool leftEditMode = false;
+    for (auto it = proceduralEditMode_.begin(); it != proceduralEditMode_.end();) {
+        const auto last = proceduralLastEdit_.find(*it);
+        if (last == proceduralLastEdit_.end() || now - last->second >= idle) {
+            if (last != proceduralLastEdit_.end()) proceduralLastEdit_.erase(last);
+            it = proceduralEditMode_.erase(it);
+            leftEditMode = true;
+        } else {
+            ++it;
+        }
+    }
+    if (leftEditMode) {
+        proceduralShapeDirty_ = true;
+        RecompileProceduralShader();
+    }
+}
+
+void VulkanGraphApplication::EndProceduralRecipeEdits() {
+    if (proceduralEditMode_.empty()) return;
+    proceduralEditMode_.clear();
+    proceduralLastEdit_.clear();
+    proceduralShapeDirty_ = true;
+    RecompileProceduralShader();
+}
+
 void VulkanGraphApplication::StartProceduralPrecompile() {
     // Compile off the frame thread: the builders run here (they read the live recipe table), their
     // Build() runs on workers and fills the shader cache; the swap happens in PollProceduralShaderSwap.
@@ -713,6 +849,9 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
     // R864.4: the precompile workers also create every downstream compute pipeline through its
     // cacher key, so the swap's RecompileDirtyNodes finds them instead of compiling on the frame thread.
     const auto pipelineNodes = renderGraph->GetInstancesOfType<Vixen::RenderGraph::ComputePipelineNodeType>();
+    proceduralShaderPrecompileBuilding_ = true;
+    deferProceduralRecipeTables_ = true;
+    pendingProceduralEditMode_ = proceduralEditMode_;
     for (const auto handle : proceduralShaderLibNodes_) {
         auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
         if (!lib) continue;
@@ -725,6 +864,9 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
         }
         lib->BeginPrecompile(std::move(warmers));
     }
+    proceduralShaderPrecompileBuilding_ = false;
+    deferProceduralRecipeTables_ = false;
+    proceduralShapeDirty_ = false;
     proceduralSwapPending_ = true;
 }
 
@@ -750,6 +892,19 @@ void VulkanGraphApplication::RecompileProceduralShader() {
         if (mainLogger) {
             VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::RecompileProceduralShader] forced recipe preview compile failure");
         }
+        return;
+    }
+    if (!proceduralShapeDirty_) {
+        // The generated field shape is unchanged: publish bounds, occupancy and operands as
+        // data only. If analysis is still pending, wait for its authoritative metadata first.
+        if (!pendingRecipeAnalyses_.empty()) {
+            if (!lockstepProceduralRecompile_) {
+                refreshRecipeTablesAfterAnalysis_ = true;
+                return;
+            }
+            PublishReadyRecipeAnalyses(/*wait=*/true);
+        }
+        if (pendingRecipeAnalyses_.empty()) PublishProceduralRecipeTables();
         return;
     }
     if (!pendingRecipeAnalyses_.empty()) {
@@ -827,6 +982,13 @@ void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
                 return;
             }
         }
+    }
+    liveProceduralEditMode_ = pendingProceduralEditMode_;
+    if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+            renderGraph->GetInstance(bodyOctreeSceneNode_))) {
+        // The node owns the complete staged tape/meta/occupancy generation. Commit only after
+        // the existing device-idle boundary, before the matching shader graph is dirtied.
+        bodyScene->CommitStagedRecipeGpuTables();
     }
     for (const auto handle : proceduralShaderLibNodes_)
         renderGraph->MarkNodeNeedsRecompile(handle);

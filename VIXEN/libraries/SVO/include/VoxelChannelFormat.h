@@ -23,9 +23,9 @@ static_assert(SEM_COUNT <= 32u,
               "recipe output request masks use one uint32 bit per semantic ordinal");
 
 // Authored Output instructions carry the generated compact output slot. GPU request masks use
-// the semantic ordinal bit, and the generated material sidecar is the one descriptor that uses
-// the semantic ordinal directly. Keep these ABI conversions named so a channel-table expansion
-// cannot silently make slot 8 mean AO instead of MaterialId.
+// semantic ordinal bits; generated recipe sidecars use the semantic ordinal as their channel.
+// Keep these ABI conversions named so a channel-table expansion cannot silently make a compact
+// output slot mean a different channel.
 constexpr std::uint32_t RecipeOutputInstructionChannelFor(SemanticId semantic) noexcept {
     return RecipeOutputSlotFor(semantic);
 }
@@ -34,19 +34,25 @@ constexpr std::uint32_t RecipeMaterialSidecarChannelFor(SemanticId semantic) noe
     return static_cast<std::uint32_t>(semantic);
 }
 
-constexpr std::uint32_t RecipeOutputRequestMaskFor(SemanticId semantic) noexcept {
-    return 1u << RecipeMaterialSidecarChannelFor(semantic);
+constexpr std::uint32_t RecipeSidecarChannelFor(SemanticId semantic) noexcept {
+    return static_cast<std::uint32_t>(semantic);
 }
 
-// Resolve ordinary output descriptors by generated slot. RecipePipelineCppEmitter also appends
-// a material sidecar descriptor with channel SEM_MATERIAL_ID; recognize that one explicit
-// generated descriptor in addition to the ordinary slot encoding.
+constexpr std::uint32_t RecipeOutputRequestMaskFor(SemanticId semantic) noexcept {
+    return 1u << RecipeSidecarChannelFor(semantic);
+}
+
+// Resolve ordinary output descriptors by generated slot. The generated pipeline can append a
+// sidecar descriptor whose channel is the semantic ordinal; sidecar identity comes from the
+// generated descriptor flags rather than treating a compact slot as a semantic.
 constexpr const RecipeOutputChannelSpec* FindRecipeOutputChannelForDescriptor(
-    std::uint32_t channel) noexcept {
+    std::uint32_t channel, bool sidecar = false) noexcept {
+    if (sidecar) {
+        for (const auto& spec : kOutputtableChannelSpecs)
+            if (static_cast<std::uint32_t>(spec.semantic) == channel) return &spec;
+        return nullptr;
+    }
     if (const auto* spec = FindRecipeOutputChannel(channel); spec != nullptr) return spec;
-    if (channel != RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID)) return nullptr;
-    for (const auto& spec : kOutputtableChannelSpecs)
-        if (spec.semantic == SEM_MATERIAL_ID) return &spec;
     return nullptr;
 }
 

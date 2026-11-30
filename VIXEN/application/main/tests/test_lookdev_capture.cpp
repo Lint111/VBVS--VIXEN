@@ -48,6 +48,7 @@
 #include "Recipe/RecipeServices.h"
 #include "Nodes/RecipeLodBandTable.h"
 #include "Generated/RenderSystems.g.h"
+#include "RuntimeMaterialTable.h"
 
 #include <gtest/gtest.h>
 #include <stb_image.h>
@@ -192,7 +193,7 @@ constexpr uint32_t kDefaultFramesPerScenario = 2 * kRingSlotCount;
 constexpr double kDefaultProcessBudgetMs = 300000.0; // Cold-driver dzn compile is ~100 s; see reports/capturespeed.md.
 constexpr double kBudgetReferencePixels = 500.0 * 500.0; // The default window the 300 s budget was measured at.
 constexpr double kMaxScaledProcessBudgetMs = 900000.0;   // Same ceiling the registered high-resolution CTests set.
-constexpr float kPitchRadians = 0.45f;
+constexpr float kCapturePitchRadians = 0.45f;
 constexpr uint32_t kGlyphSdfRecipeId = 0x47594c50u; // GLYP
 constexpr uint32_t kGlyphSdfRtlPairRecipeId = kGlyphSdfRecipeId + 1U;
 constexpr uint32_t kSdfFilterNonTextRecipeId = 0x5344464eu; // SDFN
@@ -477,7 +478,7 @@ std::vector<CaptureScenario> BuildExposureRoomScenarios(ExposureRoomMode mode) {
 }
 
 std::vector<CaptureScenario> BuildScenarios() {
-    constexpr std::array<float, 4> yaws{{0.0f, 1.57079632679f, 3.14159265359f, 4.71238898038f}};
+    const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
     const auto& presets = Vixen::App::Lookdev::LightingPresets();
     const char* requestedState = std::getenv("VIXEN_LOOKDEV_CAPTURE_STATE");
     const char* requestedAngleText = std::getenv("VIXEN_LOOKDEV_CAPTURE_ANGLE");
@@ -520,7 +521,7 @@ std::vector<CaptureScenario> BuildScenarios() {
 
     const bool slowPan = std::getenv("VIXEN_LOOKDEV_CAPTURE_PAN") != nullptr;
     constexpr size_t kPanAngles = 24;
-    const size_t angleCount = slowPan ? kPanAngles : yaws.size();
+    const size_t angleCount = slowPan ? kPanAngles : reviewAngles.size();
     // VIXEN_LOOKDEV_CAPTURE_STATE selects one state, or an ordered comma list
     // (e.g. "night-service,midday") so one process witnesses exposure adaptation
     // across a lighting switch.
@@ -542,7 +543,7 @@ std::vector<CaptureScenario> BuildScenarios() {
                 continue;
             float yaw = slowPan
                 ? 6.28318530718f * static_cast<float>(angle) / static_cast<float>(kPanAngles)
-                : yaws[angle];
+                : reviewAngles[angle].yawRadians;
             if (const char* offsetText = std::getenv("VIXEN_LOOKDEV_CAPTURE_YAW_OFFSET_DEGREES"))
                 yaw += std::strtof(offsetText, nullptr) * 0.017453292519943295f;
             std::ostringstream filename;
@@ -571,7 +572,6 @@ struct RecipePreviewSceneBundle {
     glm::vec3 frameCenter = Vixen::App::Lookdev::kStageAnchor;
     float scale = 0.08f;
     float boundRadius = 0.0f;
-    bool boundsDerived = false;
     uint32_t nestingDepth = 0;
     std::vector<std::pair<uint32_t, Vixen::SVO::RecipeRegistry::RecipeEntry>> dependencies;
 };
@@ -766,6 +766,7 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
     } else if (extension == ".vxd") {
         Vixen::Editor::EditorDocumentModel document;
         Vixen::Editor::DocumentDiagnostic diagnostic;
+        uint32_t documentDefaultMaterial = Vixen::SVO::kMaterialRefNone;
         const Vixen::Editor::EditorDocumentModel::MaterialReferenceResolver materialResolver =
             [materialTable](const std::string& reference, uint32_t& materialId) {
                 if (!materialTable || !materialTable->Loaded()) return false;
@@ -774,11 +775,20 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
             };
         if (!document.Load(sourcePath, diagnostic) ||
             !document.FlattenToRecipeEntry(entry, document.CaptureBakeSnapshot(), {}, materialResolver,
-                                           true, diagnostic)) {
+                                           true, documentDefaultMaterial, diagnostic)) {
             error = "R796 recipe preview failed for '" + sourcePath + "': " + diagnostic.message +
                 "; fix: repair the VDC1 layers or export a valid VRC1 blob";
             return false;
         }
+        if (materialTable && materialTable->Loaded()) {
+            std::string materialError;
+            if (!materialTable->ConvertMaterialHandlesToRuntimeRows(
+                    entry.bytecode, documentDefaultMaterial, materialError)) {
+                error = "R796 recipe preview failed for '" + sourcePath + "': " + materialError;
+                return false;
+            }
+        }
+        entry.defaultMaterialId = documentDefaultMaterial;
         std::array<float, 3> previewCenter{};
         float previewRadius = 0.0f;
         document.DeriveBoundsOf(entry, previewCenter, previewRadius);
@@ -835,12 +845,11 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
 
     const bool editorDocumentPlacement = std::filesystem::path(sourcePath).extension() == ".vxd";
     if (editorDocumentPlacement) {
-        // VDC1 geometry is already expressed in document-space units and belongs at the
-        // authored stage anchor, unlike pack recipes whose scale is supplied by the caller.
+        // VDC1 documents keep their document-space geometry, but the look-dev turntable stages
+        // each preview at the same authored anchor as the ordinary recipe preview.
         scene.frameCenter = Vixen::App::Lookdev::kStageAnchor;
         scene.scale = 1.0f;
     }
-
     if (!ParseRecipeParams(scene.params, error) || !ParseRecipeScale(scene.scale, error)) return false;
     if (!LoadRecipeGlyphRows(scene.entry, scene.recipeId, sourcePath, error)) return false;
     std::vector<uint32_t> pending;
@@ -909,20 +918,22 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
     // Recipe space is the document's own bake domain, not the origin: a pack document is authored
     // about the grid centre, so a fixed origin-centred fallback sphere would cull the whole body.
     Vixen::SVO::Recipe::RecipeBoundsResult bounds{};
+    const char* boundsSource = "derived-interval";
     if (editorDocumentPlacement) {
         bounds.center = scene.entry.boundCenter;
         bounds.radius = scene.entry.boundRadius;
         bounds.ok = std::isfinite(bounds.radius) && bounds.radius > 0.0f;
-        scene.boundsDerived = bounds.ok;
+        boundsSource = "document-model";
     } else {
         const std::span<const float> boundParams(scene.params.data(), scene.params.size());
         bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
             scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()), boundParams);
-        scene.boundsDerived = bounds.ok;
-        if (!bounds.ok)
+        if (!bounds.ok) {
             bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
                 scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()),
                 boundParams, scene.entry.bakeResolution);
+            boundsSource = "sampled";
+        }
     }
     if (!bounds.ok) {
         error = RecipePreviewFailure(sourcePath, "a program whose bounds cannot be derived (no surface in the bake domain, or InvokeRecipe)",
@@ -934,7 +945,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
     scene.boundRadius = bounds.radius;
     std::printf("[RECIPE_PREVIEW] id=%s source=%s ops=%zu nesting=%u bounds=%s center=%.2f,%.2f,%.2f radius=%.3f bucket=single\n",
                 scene.recipeId.c_str(), scene.sourcePath.c_str(), scene.entry.bytecode.size(),
-                scene.nestingDepth, scene.boundsDerived ? "derived-interval" : "sampled",
+                scene.nestingDepth, boundsSource,
                 scene.entry.boundCenter.x, scene.entry.boundCenter.y, scene.entry.boundCenter.z,
                 scene.boundRadius);
     std::fflush(stdout);
@@ -1948,7 +1959,15 @@ public:
         // requested, keep its six FORMAT_STORED_SDF instances and frame the
         // central displaced-sphere recipe (world center 64,64,64) for the capture.
         const bool storedSdfScene = std::getenv("VIXEN_BRICKMAP_SCENE") != nullptr;
-        camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_FOV, kCaptureFovDegrees);
+        // The regular capture camera remains byte-compatible with vx11; document previews use the
+        // editor's review pose so the VDC1 preview can be compared directly to the viewport.
+        const float cameraFovDegrees = recipePreview
+            ? Vixen::App::Lookdev::kReviewVerticalFovDegrees
+            : kCaptureFovDegrees;
+        const float cameraPitchRadians = recipePreview
+            ? Vixen::App::Lookdev::kReviewPitchRadians
+            : kCapturePitchRadians;
+        camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_FOV, cameraFovDegrees);
         if (lodSwitch) {
             if (!PoseLodSwitchScenarios()) return;
         } else if (exposureRoom) {
@@ -1969,7 +1988,7 @@ public:
                     recipeScene.entry.boundCenter, recipeScene.boundRadius, glm::vec3(0.0f),
                     static_cast<int>(recipeScene.entry.bakeResolution),
                     static_cast<float>(recipeScene.entry.bakeResolution), recipeScene.scale,
-                    kCaptureFovDegrees);
+                    cameraFovDegrees);
             const glm::vec3 orbitCenter = framedScene
                 ? (recipePreview
                     ? recipeScene.frameCenter + recipeFrame.center
@@ -1995,7 +2014,7 @@ public:
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_ORBIT_CENTER_Z, orbitCenterZ);
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_ORBIT_DISTANCE, orbitDistance);
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_YAW, scenarios_.front().yawRadians);
-            camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_PITCH, kPitchRadians);
+            camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_PITCH, cameraPitchRadians);
             if (const char* shiftText = std::getenv("VIXEN_LOOKDEV_CAPTURE_LOOK_SHIFT")) {
                 char* end = nullptr;
                 const float shiftX = std::strtof(shiftText, &end);
@@ -2039,9 +2058,12 @@ public:
             const glm::mat4 model = glm::translate(glm::mat4(1.0f), recipeScene.frameCenter) *
                 glm::scale(glm::mat4(1.0f), glm::vec3(recipeScene.scale));
             Vixen::SVO::SetInstanceTransform(instance, model);
-            instance.material.color[0] = Vixen::App::Lookdev::SrgbChannelToLinear(0xB8 / 255.0f);
-            instance.material.color[1] = Vixen::App::Lookdev::SrgbChannelToLinear(0x78 / 255.0f);
-            instance.material.color[2] = Vixen::App::Lookdev::SrgbChannelToLinear(0x3F / 255.0f);
+            // Authored MaterialRef rows supply the recipe's albedo. Keep the instance multiplier
+            // neutral, as the editor preview does, so a legacy presentation tint cannot repaint
+            // every resolved material row.
+            instance.material.color[0] = 1.0f;
+            instance.material.color[1] = 1.0f;
+            instance.material.color[2] = 1.0f;
             instance.material.providerKind = 1u;
             instance.material.recipeId = recipeScene.numericRecipeId;
             std::copy(recipeScene.params.begin(), recipeScene.params.end(),
@@ -2385,7 +2407,9 @@ public:
             const auto& next = scenarios_[scenarioIndex_];
             if (!next.posed) {
                 camera_->SetYawForTest(next.yawRadians);
-                camera_->SetPitchForTest(kPitchRadians);
+                camera_->SetPitchForTest(RecipePreviewRequested()
+                    ? Vixen::App::Lookdev::kReviewPitchRadians
+                    : kCapturePitchRadians);
             }
             Vixen::App::SetSceneLightsLayer(*lighting_, LightSetFor(next.lighting));
             sceneLook_.exposure.compensationEV = next.lighting.exposureCompensationEV;
@@ -2400,8 +2424,7 @@ public:
 
 private:
     static Vixen::RenderGraph::LookLightSet LightSetFor(const Vixen::App::Lookdev::LightingPreset& preset) {
-        return Vixen::RenderGraph::LookLightSet::From(Vixen::App::Lookdev::Lights(preset), preset.ambient,
-                                                      Vixen::App::Lookdev::CelSpillPurposeScales(preset));
+        return Vixen::App::Lookdev::LookLightSetFor(preset);
     }
 
     bool ReadTargetBytesNow(Vixen::Vulkan::Resources::VulkanDevice* device,
