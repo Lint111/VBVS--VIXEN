@@ -211,7 +211,7 @@ TEST(UberShaderSplice, NeutralRecipeKeepsPreMaterialShaderDigest) {
     // bindings file and RecipeEditBindings.glsl (a text change only; the neutral variant is unchanged).
     // The source also names the bounded glyph outline helper for the generic plan evaluator.
     // This digest includes that source annotation while the neutral compiled variant stays unchanged.
-    EXPECT_EQ(Fnv1a(spliced), 0x6d7697d05e8a0c44ull)
+    EXPECT_EQ(Fnv1a(spliced), 0x3a2422aff63f9dbbull)
         << "digest=" << std::hex << Fnv1a(spliced);
     EXPECT_EQ(spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1"), std::string::npos);
 }
@@ -232,6 +232,7 @@ TEST(UberShaderSplice, MaterialRecipeUsesLiteralOperandsAndCompiles) {
     // include); it never prints a binding line of its own.
     const size_t definePos = spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1");
     EXPECT_NE(definePos, std::string::npos);
+    EXPECT_EQ(spliced.find("VIXEN_UBER_RECIPE_TAPE"), std::string::npos);  // R894: production never selects the tape variant
     EXPECT_LT(definePos, spliced.find("#include \"RecipeEditBindings.glsl\""));
     EXPECT_EQ(spliced.find("binding = 53"), std::string::npos);
     ASSERT_EQ(tape.size(), entry.bytecode.size());
@@ -283,9 +284,15 @@ TEST(UberShaderSplice, PlanAwareTapeIsConsumedByTheMaterialVariant) {
     ASSERT_EQ(registry.Register(3771822081u, entry), RecipeRegistry::RegisterResult::Ok);
 
     std::vector<YkRecipeGpuTapeInstruction> tape;
+    // R894: plan tape evaluation is the editor preview route only; production stays literal.
+    const std::string production = SpliceProceduralRecipesIntoSource(raw, registry);
+    EXPECT_EQ(production.find("VIXEN_UBER_RECIPE_TAPE"), std::string::npos);
+    EXPECT_EQ(production.find("EvalRecipeTape("), std::string::npos);
     const std::string spliced = SpliceProceduralRecipesIntoSource(
-        raw, registry, nullptr, nullptr, &tape);
+        raw, registry, nullptr, nullptr, &tape,
+        /*forceMaterialVariant=*/false, RecipeEditSet{}, /*editorTapeRoute=*/true);
     ASSERT_GT(tape.size(), entry.bytecode.size());
+    EXPECT_NE(spliced.find("#define VIXEN_UBER_RECIPE_TAPE 1"), std::string::npos);
     EXPECT_NE(spliced.find("#include \"recipe/RecipeTapeEval.g.glsl\""), std::string::npos);
     EXPECT_NE(spliced.find("EvalRecipeTape("), std::string::npos);
     EXPECT_NE(spliced.find("SdfCore_Union(baseDistance, planDistance)"), std::string::npos);

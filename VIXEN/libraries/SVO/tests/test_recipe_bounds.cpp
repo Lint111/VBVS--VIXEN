@@ -179,7 +179,7 @@ TEST(RecipeBounds, TransformFrameWithRestoreDerivesBound) {
     EXPECT_NEAR(r.entry.boundRadius, 4.f, 0.001f);
 }
 
-TEST(RecipeBounds, MirrorAndRepeatLimitedRemainUncertified) {
+TEST(RecipeBounds, MirrorAndRepeatLimitedAreCertifiedByTheKernelExtentTransfer) {
     SdfInstruction mirror{};
     mirror.opCode = (uint8_t)SdfOpCode::MirrorX;
     SdfInstruction repeat{};
@@ -190,9 +190,9 @@ TEST(RecipeBounds, MirrorAndRepeatLimitedRemainUncertified) {
     restore.opCode = (uint8_t)SdfOpCode::RestorePos;
 
     const auto mirrored = AnalyzeBounds({ mirror, sphere({0,0,0}, 1.f), restore });
-    EXPECT_EQ(mirrored.result.boundSource, RecipeRegistrationAnalysis::BoundSource::EngineDefault);
+    EXPECT_EQ(mirrored.result.boundSource, RecipeRegistrationAnalysis::BoundSource::Derived);
     const auto repeated = AnalyzeBounds({ repeat, sphere({0,0,0}, 1.f), restore });
-    EXPECT_EQ(repeated.result.boundSource, RecipeRegistrationAnalysis::BoundSource::EngineDefault);
+    EXPECT_EQ(repeated.result.boundSource, RecipeRegistrationAnalysis::BoundSource::Derived);
 }
 
 TEST(RecipeBounds, DisplacementBailsOut) {

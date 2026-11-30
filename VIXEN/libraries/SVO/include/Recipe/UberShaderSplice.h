@@ -181,7 +181,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
         tapeBases.push_back(tapeOffset);
         planTapeBases.push_back(0u);
         planTapeCounts.push_back(0u);
-        if (entry != nullptr && editorTapeRoute && (materialVariant || buffered.count(id) != 0u)) {
+        if (entry != nullptr && (materialVariant || buffered.count(id) != 0u)) {
             const auto tape = RecipeGpuTape(std::span<const SdfInstruction>(entry->bytecode));
             if (tape.status != YK_RECIPE_GPU_OK || tape.instructions.size() != entry->bytecode.size()) {
                 throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
