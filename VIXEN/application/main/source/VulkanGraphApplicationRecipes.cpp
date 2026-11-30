@@ -710,7 +710,7 @@ void VulkanGraphApplication::RegisterDerivedShells(uint32_t recipeId,
 Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProceduralRecipe(
     uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry) {
     if (graphCompiled) {
-        const bool editing = proceduralEditMode_.count(recipeId) != 0;
+        const bool editing = EditorRecipeTapeRoute() && proceduralEditMode_.count(recipeId) != 0;
         const auto* previous = proceduralRecipes_.Get(recipeId);
         const bool materialVariant = ForceProceduralMaterialVariant() ||
             Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_) ||
@@ -724,7 +724,7 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProced
         const auto result = SubmitRecipeMutation(recipeId, std::move(entry), /*replace=*/true);
         if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
             if (!editing) {
-                proceduralEditMode_.insert(recipeId);
+                if (EditorRecipeTapeRoute()) proceduralEditMode_.insert(recipeId);
                 proceduralShapeDirty_ = true;
             } else if (previousShape.empty() || nextShape.empty() || previousShape != nextShape) {
                 proceduralShapeDirty_ = true;
@@ -749,6 +749,7 @@ void VulkanGraphApplication::RefreshProceduralRecipeOperands() {
 }
 
 void VulkanGraphApplication::PublishProceduralRecipeTables() {
+    if (!EditorRecipeTapeRoute()) return;  // R894: no GPU tape/meta tables outside the editor preview
     if (!renderGraph || !bodyOctreeSceneNode_.IsValid()) return;
     auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
         renderGraph->GetInstance(bodyOctreeSceneNode_));
@@ -893,7 +894,7 @@ void VulkanGraphApplication::RecompileProceduralShader() {
         }
         return;
     }
-    if (!proceduralShapeDirty_) {
+    if (!proceduralShapeDirty_ && EditorRecipeTapeRoute()) {
         // The generated field shape is unchanged: publish bounds, occupancy and operands as
         // data only. If analysis is still pending, wait for its authoritative metadata first.
         if (!pendingRecipeAnalyses_.empty()) {

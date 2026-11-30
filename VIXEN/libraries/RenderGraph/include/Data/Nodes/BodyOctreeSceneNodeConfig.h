@@ -18,10 +18,9 @@ namespace BodyOctreeSceneNodeCounts {
     // + RTQUERY_TLAS handle (W-RTQUERY Slice A: per-brick-AABB TLAS for the ray_query backend).
     // + raster-proxy AABB buffer and its exact live element count (Slice B2 binder seam).
     // + flattened runtime glyph-outline buffer (R631) + packed glyph words (R768).
-    // + recipe chunk boxes, recipe tape, GB1 instance bound spheres (own slot 22: it shared
-    //   slot 21 with the recipe tape, so whichever Out ran last fed both consumers).
-    // + R896 instance recipe and LOD-band buffers (slots 23-25).
-    // + recipe edit metadata rows (R864.1, slot 26).
+    // + recipe chunk boxes, GB1 instance bounds, base recipe ids, per-recipe LOD bands and per-instance
+    //   LOD selection (slots 20-24, as in production).
+    // + R894 editor-preview-only recipe tape and edit metadata (slots 25-26, null outside the editor).
     static constexpr size_t OUTPUTS = 27;
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
@@ -156,12 +155,6 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
-    // Runtime procedural field operands (RecipeTapeBuffer, generated binding). Only recipes in edit mode (or the
-    // material-capable variant) use this stream; baked recipes remain literal in GLSL.
-    OUTPUT_SLOT(RECIPE_TAPE_BUFFER, VkBuffer, 21,
-        SlotNullability::Required,
-        SlotMutability::WriteOnly);
-
     // W-RTQUERY Slice A: TLAS handle for the ray_query traversal backend (VIXEN_RTQUERY_TRAVERSAL).
     // VK_NULL_HANDLE when the flag is off or the device lacks RTXCapabilities.rayQuery — same
     // "always emitted, placeholder when inactive" convention as the other optional slots above.
@@ -190,26 +183,32 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         SlotMutability::WriteOnly);
 
     // GB1 (R857): lean world-space sphere stream consumed by generated tile scatter.
-    OUTPUT_SLOT(INSTANCE_BOUND_BUFFER, VkBuffer, 22,
+    OUTPUT_SLOT(INSTANCE_BOUND_BUFFER, VkBuffer, 21,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
     // R860 RL0: the instance's base recipe id beside its bound, the per-recipe LOD band table
     // (RecipeLodBand, four rows per recipe id) and the band the generated binning pass chooses
     // per instance this frame (InstanceBand), which the march, shadows and GI read.
-    OUTPUT_SLOT(INSTANCE_RECIPE_BUFFER, VkBuffer, 23,
+    OUTPUT_SLOT(INSTANCE_RECIPE_BUFFER, VkBuffer, 22,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
-    OUTPUT_SLOT(RECIPE_LOD_BAND_BUFFER, VkBuffer, 24,
+    OUTPUT_SLOT(RECIPE_LOD_BAND_BUFFER, VkBuffer, 23,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
-    OUTPUT_SLOT(INSTANCE_BAND_BUFFER, VkBuffer, 25,
+    OUTPUT_SLOT(INSTANCE_BAND_BUFFER, VkBuffer, 24,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
-    // Per-recipe bounds/occupancy/operand-base metadata for edit-mode fields (RecipeMetaBuffer).
+    // R894 editor preview variant ONLY (null in production and look-dev, which keep literal unrolled
+    // operands): runtime procedural field operands (RecipeTapeBuffer) and per-recipe
+    // bounds/occupancy/operand-base rows (RecipeMetaBuffer), generated bindings gated by the SDI
+    // VIXEN_UBER_RECIPE_TAPE/_EDIT axes. Appended after the production slots so those keep their indices.
+    OUTPUT_SLOT(RECIPE_TAPE_BUFFER, VkBuffer, 25,
+        SlotNullability::Optional,
+        SlotMutability::WriteOnly);
     OUTPUT_SLOT(RECIPE_META_BUFFER, VkBuffer, 26,
-        SlotNullability::Required,
+        SlotNullability::Optional,
         SlotMutability::WriteOnly);
 
     // Constructor: runtime descriptor initialization
@@ -375,14 +374,14 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
     static_assert(GLYPH_OUTLINE_BUFFER_Slot::index == 18, "GLYPH_OUTLINE_BUFFER must be at index 18");
     static_assert(GLYPH_OUTLINE_FLAT_BUFFER_Slot::index == 19, "GLYPH_OUTLINE_FLAT_BUFFER must be at index 19");
     static_assert(RECIPE_CHUNK_BUFFER_Slot::index == 20, "RECIPE_CHUNK_BUFFER must be at index 20");
-    static_assert(RECIPE_TAPE_BUFFER_Slot::index == 21, "RECIPE_TAPE_BUFFER must be at index 21");
-    static_assert(INSTANCE_BOUND_BUFFER_Slot::index == 22, "INSTANCE_BOUND_BUFFER must be at index 22");
-    static_assert(INSTANCE_RECIPE_BUFFER_Slot::index == 23, "INSTANCE_RECIPE_BUFFER must be at index 23");
-    static_assert(RECIPE_LOD_BAND_BUFFER_Slot::index == 24, "RECIPE_LOD_BAND_BUFFER must be at index 24");
-    static_assert(INSTANCE_BAND_BUFFER_Slot::index == 25, "INSTANCE_BAND_BUFFER must be at index 25");
+    static_assert(INSTANCE_BOUND_BUFFER_Slot::index == 21, "INSTANCE_BOUND_BUFFER must be at index 21");
+    static_assert(INSTANCE_RECIPE_BUFFER_Slot::index == 22, "INSTANCE_RECIPE_BUFFER must be at index 22");
+    static_assert(RECIPE_LOD_BAND_BUFFER_Slot::index == 23, "RECIPE_LOD_BAND_BUFFER must be at index 23");
+    static_assert(INSTANCE_BAND_BUFFER_Slot::index == 24, "INSTANCE_BAND_BUFFER must be at index 24");
+    static_assert(RECIPE_TAPE_BUFFER_Slot::index == 25, "RECIPE_TAPE_BUFFER must be at index 25");
     static_assert(RECIPE_META_BUFFER_Slot::index == 26, "RECIPE_META_BUFFER must be at index 26");
     // Output slot indices are positions in one storage array: two outputs on one index alias
-    // (RECIPE_TAPE_BUFFER and INSTANCE_BOUND_BUFFER both sat at 21 until R896 found it).
+    //.
     static_assert([] {
         constexpr size_t indices[] = {
             OCTREE_NODES_BUFFER_Slot::index, OCTREE_BRICKS_BUFFER_Slot::index,
@@ -394,9 +393,9 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
             RTQUERY_TLAS_Slot::index, PROXY_AABB_BUFFER_Slot::index, PROXY_AABB_COUNT_Slot::index,
             INSTANCE_TRANSFORM_BUFFER_Slot::index, INSTANCE_MOTION_BUFFER_Slot::index,
             GLYPH_OUTLINE_BUFFER_Slot::index, GLYPH_OUTLINE_FLAT_BUFFER_Slot::index,
-            RECIPE_CHUNK_BUFFER_Slot::index, RECIPE_TAPE_BUFFER_Slot::index,
-            INSTANCE_BOUND_BUFFER_Slot::index, INSTANCE_RECIPE_BUFFER_Slot::index,
-            RECIPE_LOD_BAND_BUFFER_Slot::index, INSTANCE_BAND_BUFFER_Slot::index,
+            RECIPE_CHUNK_BUFFER_Slot::index, INSTANCE_BOUND_BUFFER_Slot::index,
+            INSTANCE_RECIPE_BUFFER_Slot::index, RECIPE_LOD_BAND_BUFFER_Slot::index,
+            INSTANCE_BAND_BUFFER_Slot::index, RECIPE_TAPE_BUFFER_Slot::index,
             RECIPE_META_BUFFER_Slot::index};
         static_assert(std::size(indices) == BodyOctreeSceneNodeCounts::OUTPUTS,
                       "list every output slot here");

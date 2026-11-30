@@ -656,6 +656,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // INSTANCE_BUFFER (binding 10) and INSTANCE_COUNT.
     NodeHandle bodyOctreeSceneNode = renderGraph->AddNode<BodyOctreeSceneNodeType>("body_octree_scene");
     static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))->SetMotionGuidesEnabled(reconstructionInputsEnabled);
+    static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))->SetEditorRecipeTapeRoute(EditorRecipeTapeRoute());
     bodyOctreeSceneNode_ = bodyOctreeSceneNode;      // store so SetBodyInstances() can forward to it
     NodeHandle tileBinViewNode = renderGraph->AddNode<TileBinViewNodeType>("tile_bin_view");
     // GB1: the hand-authored march reads the generated tile outputs through
@@ -1913,7 +1914,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
                     ForceProceduralMaterialVariant() ||
                         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
-                    pendingProceduralEditMode_);
+                    pendingProceduralEditMode_,
+                    EditorRecipeTapeRoute());
             } catch (const std::exception& e) {
                 if (mainLogger && mainLogger->IsEnabled()) {
                     VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
@@ -1941,6 +1943,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
             }
             if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
                     renderGraph->GetInstance(bodyOctreeSceneNode_))) {
+                if (!EditorRecipeTapeRoute()) {
+                    // R894: production and look-dev publish only the baked occupancy grid; no GPU tape.
+                    bodyScene->SetOccupancyGrid(std::move(occupancyGridBlob));
+                } else {
                 auto tableBuffered = pendingProceduralEditMode_;
                 if (ForceProceduralMaterialVariant() ||
                     Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
@@ -1963,6 +1969,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     bodyScene->StageRecipeGpuTables(std::move(recipeTables));
                 } else {
                     bodyScene->SetRecipeGpuTables(std::move(recipeTables));
+                }
                 }
                 bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
                     ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
@@ -2441,7 +2448,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
                         source, proceduralRecipes_, nullptr, nullptr, nullptr,
                         ForceProceduralMaterialVariant() ||
-                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_));
+                            Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
+                        Vixen::SVO::Recipe::RecipeEditSet{}, EditorRecipeTapeRoute());
                 }
                 return source;
             });
@@ -4213,10 +4221,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeChunkAabbBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
+    // R894: the tape and edit-metadata providers exist only for the editor preview variant.
+    if (EditorRecipeTapeRoute()) {
     sceneProviders.Provide("RecipeTapeBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeMetaBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, kSceneRoles);
+    }
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
@@ -4387,8 +4398,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // initial graph and a later shader swap never introduces a binding without a provider; a
     // binding the active shader does not declare keeps its gatherer placeholder entry. The
     // MATERIAL axis follows the march splice: editor override or a registered material need.
-    marchFeatures.Enable(kFeatureRecipeTape);
-    marchFeatures.Enable(kFeatureRecipeEdit);
+    if (EditorRecipeTapeRoute()) {
+        marchFeatures.Enable(kFeatureRecipeTape);
+        marchFeatures.Enable(kFeatureRecipeEdit);
+    }
     if (ForceProceduralMaterialVariant() ||
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
         marchFeatures.Enable(kFeatureRecipeMaterial);
@@ -4615,7 +4628,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     SdiFeatureSet lightingRecipeFeatures;
     const bool lightingRecipeMaterial =
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
-    lightingRecipeFeatures.Enable(kFeatureRecipeTape);
+    if (EditorRecipeTapeRoute()) lightingRecipeFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) lightingRecipeFeatures.Enable(kFeatureRecipeMaterial);
     if (mainLogger && mainLogger->IsEnabled()) {
         mainLogger->Info(std::string("[BuildRenderGraph] R896 recipe material variant: march=") +
@@ -4746,7 +4759,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // the providers-before-synthesis rule, third application.
     SdiFeatureSet srsSdiFeatures;
     srsSdiFeatures.Enable(kFeatureMiningBeam);
-    srsSdiFeatures.Enable(kFeatureRecipeTape);
+    if (EditorRecipeTapeRoute()) srsSdiFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) srsSdiFeatures.Enable(kFeatureRecipeMaterial);
     if (testIndirectLightingProvider.group.IsValid()) {
         batch.Connect(testIndirectLightingProvider.group,
@@ -5676,7 +5689,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // VIXEN_POLICY_STENCIL_TILES define or the compiled variant and the wire
     // plan disagree.
     SdiFeatureSet waveSdiFeatures;
-    waveSdiFeatures.Enable(kFeatureRecipeTape);
+    if (EditorRecipeTapeRoute()) waveSdiFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) waveSdiFeatures.Enable(kFeatureRecipeMaterial);
     if (rtLightingMode != RtLightingMode::Off) {
         waveSdiFeatures.Enable(kFeatureRayQueryLighting);
@@ -5770,7 +5783,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
 
         SdiFeatureSet waveReservoirSdiFeatures;
         waveReservoirSdiFeatures.Enable(kFeatureWaveReservoirPhase);
-        waveReservoirSdiFeatures.Enable(kFeatureRecipeTape);
+        if (EditorRecipeTapeRoute()) waveReservoirSdiFeatures.Enable(kFeatureRecipeTape);
         if (lightingRecipeMaterial) waveReservoirSdiFeatures.Enable(kFeatureRecipeMaterial);
         if (rtLightingMode != RtLightingMode::Off) {
             waveReservoirSdiFeatures.Enable(kFeatureRayQueryLighting);

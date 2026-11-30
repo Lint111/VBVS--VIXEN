@@ -182,6 +182,11 @@ public:
     // first graph build, so assigning a layer material only updates the recipe operand tape.
     virtual bool ForceProceduralMaterialVariant() const { return false; }
 
+    // R894: the GPU recipe tape, edit-table metadata and live operand refresh exist ONLY for the editor
+    // preview (live edits before the bake/compile completes). Production, the game app and look-dev
+    // captures keep literal unrolled per-recipe operands and never splice or bind the tape.
+    virtual bool EditorRecipeTapeRoute() const { return false; }
+
     // Production graph construction is split by graph family.  These seams keep the
     // registration order in BuildRenderGraph while letting the expensive recipe/SVO
     // scene authoring compile independently from the driver and lighting wiring.

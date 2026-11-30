@@ -609,6 +609,7 @@ void BodyOctreeSceneNode::CommitStagedRecipeTape() {
 }
 
 void BodyOctreeSceneNode::SetRecipeGpuTables(Vixen::SVO::Recipe::RecipeGpuTables tables) {
+    if (!editorRecipeTapeRoute_) return;  // R894: no GPU tape/meta tables outside the editor preview
     static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
                   "recipe table operands and the GLSL tape must share one record ABI");
     recipeTape_.resize(tables.operands.size());
@@ -1853,17 +1854,17 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
         recipeChunkBoxes_.empty() ? nullptr : recipeChunkBoxes_.data(),
         recipeChunkBuffer_, recipeChunkMemory_, "recipe chunk AABB SSBO");
 
-    const VkDeviceSize recipeTapeSize = std::max<VkDeviceSize>(
-        recipeTape_.size() * sizeof(YkRecipeGpuTapeInstruction), 1);
-    CreateHostBuffer(device, recipeTapeSize,
+    const VkDeviceSize recipeTapeSize = editorRecipeTapeRoute_ ? std::max<VkDeviceSize>(
+        recipeTape_.size() * sizeof(YkRecipeGpuTapeInstruction), 1) : 0;
+    if (editorRecipeTapeRoute_) CreateHostBuffer(device, recipeTapeSize,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         recipeTape_.empty() ? nullptr : recipeTape_.data(),
         recipeTapeBuffer_, recipeTapeMemory_, "recipe operand tape SSBO");
     recipeTapeCapacity_ = recipeTapeSize;
 
-    const VkDeviceSize recipeMetaSize = std::max<VkDeviceSize>(
-        recipeMeta_.size() * sizeof(Vixen::SVO::Recipe::RecipeMetaRowGpu), 1);
-    CreateHostBuffer(device, recipeMetaSize,
+    const VkDeviceSize recipeMetaSize = editorRecipeTapeRoute_ ? std::max<VkDeviceSize>(
+        recipeMeta_.size() * sizeof(Vixen::SVO::Recipe::RecipeMetaRowGpu), 1) : 0;
+    if (editorRecipeTapeRoute_) CreateHostBuffer(device, recipeMetaSize,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         recipeMeta_.empty() ? nullptr : recipeMeta_.data(),
         recipeMetaBuffer_, recipeMetaMemory_, "recipe metadata SSBO");
@@ -1899,8 +1900,10 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
     RecordWholeBufferUpload(static_cast<uint64_t>(tierRefTableSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(occupancyGridSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(recipeChunkSize));
-    RecordWholeBufferUpload(static_cast<uint64_t>(recipeTapeSize));
-    RecordWholeBufferUpload(static_cast<uint64_t>(recipeMetaSize));
+    if (editorRecipeTapeRoute_) {
+        RecordWholeBufferUpload(static_cast<uint64_t>(recipeTapeSize));
+        RecordWholeBufferUpload(static_cast<uint64_t>(recipeMetaSize));
+    }
     RecordWholeBufferUpload(static_cast<uint64_t>(glyphOutlineSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(glyphOutlineFlatSize));
 

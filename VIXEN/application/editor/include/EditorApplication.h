@@ -76,6 +76,7 @@ public:
 
     void BuildRenderGraph() override;
     bool ForceProceduralMaterialVariant() const override { return true; }
+    bool EditorRecipeTapeRoute() const override { return true; }
     void DeInitialize() override;  // frees the channel's readback ring before the device goes
     void PreTick() override;   // attaches the event bus; parses the capture-fixture env once
     void Update() override;

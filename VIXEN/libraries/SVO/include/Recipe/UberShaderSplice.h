@@ -131,8 +131,13 @@ inline std::string SpliceProceduralRecipesIntoSource(
     // R894 keeps tape lowering on the CPU until a recipe is baked.
     std::vector<YkRecipeGpuTapeInstruction>* outConcatenatedRecipeTape = nullptr,
     bool forceMaterialVariant = false,
-    const RecipeEditSet& buffered = {})
+    const RecipeEditSet& editSetIn = {},
+    // R894: only the editor preview may read operands from the GPU tape (live edits, before the bake
+    // completes). Production, look-dev and every baked recipe keep literal unrolled operands.
+    bool editorTapeRoute = false)
 {
+    static const RecipeEditSet kNoEdits;
+    const RecipeEditSet& buffered = editorTapeRoute ? editSetIn : kNoEdits;
     if (outConcatenatedOccupancyGrid) outConcatenatedOccupancyGrid->clear();
     if (outConcatenatedGlyphInstances) outConcatenatedGlyphInstances->clear();
     if (outConcatenatedRecipeTape) outConcatenatedRecipeTape->clear();
@@ -176,7 +181,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
         tapeBases.push_back(tapeOffset);
         planTapeBases.push_back(0u);
         planTapeCounts.push_back(0u);
-        if (entry != nullptr && (materialVariant || buffered.count(id) != 0u)) {
+        if (entry != nullptr && editorTapeRoute && (materialVariant || buffered.count(id) != 0u)) {
             const auto tape = RecipeGpuTape(std::span<const SdfInstruction>(entry->bytecode));
             if (tape.status != YK_RECIPE_GPU_OK || tape.instructions.size() != entry->bytecode.size()) {
                 throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
@@ -190,7 +195,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
             }
             tapeOffset += static_cast<uint32_t>(tape.instructions.size());
         }
-        if (entry != nullptr && entry->planContextAvailable) {
+        if (entry != nullptr && editorTapeRoute && entry->planContextAvailable) {
             const auto planTape = RecipeGpuTape(*entry);
             if (planTape.status != YK_RECIPE_GPU_OK || planTape.instructions.empty()) {
                 throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
@@ -241,7 +246,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
         // defensive only, mirrors the assert-not-throw discipline the CPU emitter itself uses.
         if (!entry) continue;
         const bool bufferedRecipe = buffered.count(id) != 0u;
-        const bool usesTape = materialVariant || bufferedRecipe;
+        const bool usesTape = editorTapeRoute && (materialVariant || bufferedRecipe);
         std::string field = RecipeUberField(*entry, id, usesTape, materialVariant, materialVariant);
         if (field.empty()) {
             for (std::size_t instructionIndex = 0; instructionIndex < entry->bytecode.size(); ++instructionIndex) {
@@ -277,9 +282,9 @@ inline std::string SpliceProceduralRecipesIntoSource(
         const auto idIt = std::find(ids.begin(), ids.end(), id);
         const std::size_t index = static_cast<std::size_t>(idIt - ids.begin());
         const uint32_t tapeBase = tapeBases[index];
-        const bool usesTape = materialVariant || buffered.count(id) != 0u;
+        const bool usesTape = editorTapeRoute && (materialVariant || buffered.count(id) != 0u);
         out << "    case " << id << "u: ";
-        if (entry->planContextAvailable) {
+        if (editorTapeRoute && entry->planContextAvailable) {
             if (planTapeCounts[index] == 0u) {
                 throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
                     " has plan provenance but no lowered plan tape");
@@ -392,7 +397,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
     // variant, ahead of that include: TAPE whenever any field reads operands from the tape,
     // MATERIAL for the material-capable fields, EDIT for the active edit set's metadata rows.
     std::string variantDefines;
-    if (materialVariant || hasBuffered || hasPlanTape) variantDefines += "#define VIXEN_UBER_RECIPE_TAPE 1\n";
+    if (editorTapeRoute && (materialVariant || hasBuffered || hasPlanTape)) variantDefines += "#define VIXEN_UBER_RECIPE_TAPE 1\n";
     if (materialVariant) variantDefines += "#define VIXEN_UBER_RECIPE_MATERIAL 1\n";
     if (hasBuffered) variantDefines += "#define VIXEN_UBER_RECIPE_EDIT 1\n";
     if (!variantDefines.empty()) {
@@ -414,7 +419,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
     const RecipeRegistry& registry,
     const RecipeEditSet& buffered) {
     return SpliceProceduralRecipesIntoSource(rawSource, registry, nullptr, nullptr, nullptr,
-                                             false, buffered);
+                                             false, buffered, /*editorTapeRoute=*/true);
 }
 
 inline std::string SpliceProceduralRecipesIntoSource(
@@ -424,7 +429,8 @@ inline std::string SpliceProceduralRecipesIntoSource(
     std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance>* outConcatenatedGlyphInstances,
     const RecipeEditSet& buffered) {
     return SpliceProceduralRecipesIntoSource(rawSource, registry, outConcatenatedOccupancyGrid,
-                                             outConcatenatedGlyphInstances, nullptr, false, buffered);
+                                             outConcatenatedGlyphInstances, nullptr, false, buffered,
+                                             /*editorTapeRoute=*/true);
 }
 
 } // namespace Vixen::SVO::Recipe

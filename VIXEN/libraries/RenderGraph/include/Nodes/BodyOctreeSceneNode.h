@@ -135,6 +135,8 @@ public:
     // TLAS rebuild requests so far (diagnostic; the bench reads the delta around an edit).
     uint64_t GetInstanceEpoch() const { return rtQueryInstanceEpoch_; }
     void SetMotionGuidesEnabled(bool enabled) { motionGuidesEnabled_ = enabled; RefreshInstanceStreams(); }
+    // R894: allocate and publish the recipe tape and edit-metadata buffers (editor preview only).
+    void SetEditorRecipeTapeRoute(bool enabled) { editorRecipeTapeRoute_ = enabled; }
 
     /// Instances the host asked for (the size of the last SetInstances list).
     int32_t RequestedInstanceCount() const { return instanceCount_; }
@@ -657,6 +659,7 @@ private:
     VkDeviceSize   recipeChunkCapacity_ = 0;
     uint32_t       recipeChunkCount_    = 0;
     std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> recipeChunkBoxes_;
+    bool           editorRecipeTapeRoute_ = false;
     std::vector<YkRecipeGpuTapeInstruction> recipeTape_;
     std::optional<Vixen::SVO::Recipe::RecipeGpuTables> stagedRecipeGpuTables_;
     VkBuffer       recipeTapeBuffer_     = VK_NULL_HANDLE;

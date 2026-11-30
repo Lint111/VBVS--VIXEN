@@ -66,7 +66,8 @@ inline constexpr ShaderFeature kFeatureReconstructionInputs{"VIXEN_RECONSTRUCTIO
 // Interface-invariant: uses only the resources declared by reconstruction inputs.
 inline constexpr ShaderFeature kFeaturePrimaryJitter{"VIXEN_PRIMARY_JITTER"};
 inline constexpr ShaderFeature kFeatureB1OcclusionCull{"VIXEN_B1_OCCLUSION_CULL"};
-// R896: recipe tape variants. UberShaderSplice defines them at the top of the source and
+// R896/R894: recipe tape variants (TAPE and EDIT are the EDITOR PREVIEW variant only; production and
+// look-dev compile MATERIAL alone with literal operands). UberShaderSplice defines them at the top of the source and
 // RecipeEditBindings.glsl declares the resources under them; sdi-variants.json lists the same
 // axes, so the members are in the merged SDI and wire by name from the scene providers.
 //   TAPE      RecipeTapeBuffer: some field reads its operands from the tape (MATERIAL or EDIT)

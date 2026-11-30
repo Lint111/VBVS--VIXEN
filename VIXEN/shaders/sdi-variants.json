@@ -116,6 +116,9 @@
           "VIXEN_RECONSTRUCTION_INPUTS"
         ],
         [
+          "VIXEN_UBER_RECIPE_MATERIAL"
+        ],
+        [
           "VIXEN_UBER_RECIPE_TAPE"
         ],
         [
@@ -143,6 +146,9 @@
         ],
         [
           "VIXEN_GPU_TRACE_HOOKS"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_MATERIAL"
         ],
         [
           "VIXEN_UBER_RECIPE_TAPE"
@@ -228,6 +234,9 @@
           "VIXEN_GPU_TRACE_HOOKS",
           "VIXEN_MINING_BEAM",
           "VIXEN_SRS_CELL_RESOLVE"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_MATERIAL"
         ],
         [
           "VIXEN_UBER_RECIPE_TAPE"
@@ -353,6 +362,9 @@
           "VIXEN_WAVE_SLOT_SWIZZLE"
         ],
         [
+          "VIXEN_UBER_RECIPE_MATERIAL"
+        ],
+        [
           "VIXEN_UBER_RECIPE_TAPE"
         ],
         [
@@ -389,6 +401,9 @@
         [],
         [
           "VIXEN_GPU_TRACE_HOOKS"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_MATERIAL"
         ],
         [
           "VIXEN_UBER_RECIPE_TAPE"
@@ -429,6 +444,9 @@
           "VIXEN_GPU_TRACE_HOOKS"
         ],
         [
+          "VIXEN_UBER_RECIPE_MATERIAL"
+        ],
+        [
           "VIXEN_UBER_RECIPE_TAPE"
         ],
         [
@@ -444,6 +462,9 @@
         [],
         [
           "VIXEN_GPU_TRACE_HOOKS"
+        ],
+        [
+          "VIXEN_UBER_RECIPE_MATERIAL"
         ],
         [
           "VIXEN_UBER_RECIPE_TAPE"
