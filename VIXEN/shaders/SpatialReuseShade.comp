@@ -44,7 +44,7 @@ layout(binding = VXB_sceneRadianceImage) uniform writeonly image2D sceneRadiance
 #include "recipe/SdfCoreKernels.g.glsl"
 
 // W1b (wavefront epoch): this pass NO LONGER TRACES on the default path — the
-// ShadowVisibilityWave answers every shadow question into HitRecord._pad0
+// ShadowVisibilityWave answers every shadow question into FrameHitPayload._pad0
 // before this pass runs (see that shader's header for the _pad0 ledger). The
 // default variant therefore takes only the non-traversal core (pc push block +
 // getRayDir via SceneCommon.glsl); the VIXEN_SHADOW_DBG variant keeps the full
@@ -66,12 +66,9 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 // ============================================================================
 // LIGHTING CONFIG (binding 16)
 // ============================================================================
-#include "Generated/LightingConfig.glsl"
+#include "LightingSupport.glsl"
 #include "LightEvaluation.glsl"
-
-layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigSSBO {
-    LightingConfig lightingConfig;
-};
+VIXEN_DECLARE_LIGHTING_SUPPORT_BLOCK(VXB_LightingConfigSSBO);
 
 // W1b: the shading math (evalBRDF/normalShading/computeLighting) used to
 // arrive through SceneBindings' shared-include chain; the default variant no
@@ -85,18 +82,19 @@ layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigS
 // ============================================================================
 // HIT RECORD BUFFER (binding 17) — this pass READS ONLY
 // ============================================================================
-#include "HitRecord.glsl"
+#include "Generated/RenderSystemTypes.glsl"
+#include "FrameHitPayloadAccess.glsl"
 
 #ifdef VIXEN_SHADOW_DBG
 // M10 shadow diagnostic: needs write access to stash the per-pixel shadow-trace
-// result into the target pixel's HitRecord._pad0[] (read back by CornellDiag).
+// result into the target pixel's FrameHitPayload._pad0[] (read back by CornellDiag).
 // Off-by-default; the production build keeps this buffer readonly.
 layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+    FrameHitPayload hitRecords[];
 };
 #else
 layout(std430, binding = VXB_HitRecordBuffer) readonly buffer HitRecordBuffer {
-    HitRecord hitRecords[];
+    FrameHitPayload hitRecords[];
 };
 #endif
 
@@ -310,17 +308,17 @@ layout(std430, binding = VXB_HitAccumCellRadiance) readonly buffer HitAccumCellR
 // The retired standalone's own math, verbatim: re-derive the key the fused
 // wave packed for this record, walk the WHOLE probe chain, count-weighted-
 // average every live duplicate (selection-independent — the W3c-3 finding).
-bool CellResolveLookup(HitRecord rec, out vec3 cellMean, out float cellW) {
+bool CellResolveLookup(FrameHitPayload rec, out vec3 cellMean, out float cellW) {
     cellMean = vec3(0.0); cellW = 0.0;
     if (hitAccumParams.primaryCoef <= 0.0) return false;
-    float footprint = rec.hitT * hitAccumParams.primaryCoef + hitAccumParams.primaryBias;
+    float footprint = PayloadHitDistance(rec) * hitAccumParams.primaryCoef + hitAccumParams.primaryBias;
     uint mip = HitAccumSelectMip(footprint, hitAccumParams.detailSize0);
     if (mip == 0u) return false;  // un-engaged: the per-pixel result stands
-    uint instIdx = rec._pad0[0];
+    uint instIdx = PAYLOAD_INSTANCE_INDEX(rec);
     if (instIdx >= bodyInstances.length()) return false;
     uint recipeId = bodyInstances[instIdx].recipeId;
     float cellSize = HitAccumCellSize(mip, hitAccumParams.detailSize0);
-    ivec3 cell   = HitAccumCellCoord(rec.worldPos, cellSize);
+    ivec3 cell   = HitAccumCellCoord(PAYLOAD_POSITION(rec), cellSize);
     ivec3 anchor = HitAccumAnchorCell(hitAccumParams.camPos.xyz, hitAccumParams.camForward.xyz,
                                       hitAccumParams.primaryCoef, hitAccumParams.detailSize0, mip);
     uint keyLo = HitAccumPackCellKeyLo(cell, anchor);
@@ -542,55 +540,9 @@ void CompositeMiningBeams(inout vec4 outputRadiance, vec3 rayOrigin, vec3 rayDir
 // ============================================================================
 // PUSH CONSTANTS: the `pc` block is declared once in SceneBindings.glsl.
 // ============================================================================
-// DIRECT LIGHTING WITH SHADOW RAYS (moved verbatim from BodyInstanceRayMarch.comp,
-// Sampled Lighting Inc1 M4 -> DirectLighting.comp M1 -> here M5)
-// ============================================================================
-// W1b: takes the pixel's wave-computed visibility bitmask (HitRecord._pad0[2]
-// bits 0..3, bit i = light i unoccluded — [0] stays the march's instIdx)
-// instead of tracing inline — the derivation, the
-// NdotL-before-trace gate, and shadowConfig semantics all live in
-// ShadowVisibilityWave.comp now, mirroring this function's own original order
-// exactly. Arithmetic below is UNTOUCHED from the merged shader (bit-exact:
-// shadowFactor is the same 0.0/1.0 the inline trace produced).
-vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
-                                   LightingConfig lighting, uint visBits,
-                                   ivec2 pixelCoords, ivec2 imageExtent);
-
-vec3 computeLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos, vec3 rayDir,
-                                float roughness, LightingConfig lighting, uint visBits,
-                                ivec2 pixelCoords, ivec2 imageExtent) {
-    if (lighting.shadingMode != 0u) {
-        return computeCelLightingWithShadows(color, normal, worldPos, lighting, visBits,
-                                             pixelCoords, imageExtent);
-    }
-
-    vec3 viewDir = normalize(-rayDir);
-
-    vec3 Lo = lighting.ambientIntensity * color;
-    for (uint i = 0u; i < lighting.lightCount; ++i) {
-        Light light = lighting.lights[i];
-        float distanceToLight;
-        vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
-        float attenuation = lightRangeAttenuation(light, distanceToLight);
-
-        // NdotL gate BEFORE consuming the shadow bit (audit C3 / Top #3): evalBRDF's
-        // return is (diffuse + specular) * NdotL (Brdf.glsl:71), so NdotL <= 0 makes
-        // the light's entire contribution provably zero regardless of visibility --
-        // and the wave skipped this light's trace under the SAME gate, leaving its
-        // bit at 1 (never consumed here). Mirrors ProbeUpdate's own idiom.
-        float NdotL = max(dot(normal, lightDir), 0.0);
-        if (NdotL <= 0.0 || attenuation <= 0.0) continue;
-
-        float shadowFactor = 1.0;
-        if (shadowConfig.enabled != 0u) {
-            shadowFactor = ((visBits >> i) & 1u) != 0u ? 1.0 : 0.0;
-        }
-
-        Lo += evalBRDF(color, roughness, normal, viewDir, lightDir) * light.radiance *
-              shadowFactor * attenuation;
-    }
-    return Lo;
-}
+// The R879 change derives the hit and support layouts. Keep the vx11 per-pixel
+// shade equations in this composite pass so that deriving those layouts does
+// not also select a new visual algorithm.
 
 vec3 celHueShiftRgb(vec3 color, float shiftDegrees) {
     vec3 nonnegative = max(color, vec3(0.0));
@@ -612,18 +564,17 @@ vec3 celHueShiftRgb(vec3 color, float shiftDegrees) {
     vec3 hsv = vec3(fract(hue + shiftDegrees / 360.0), saturation, maximum);
     vec3 hueRgb = clamp(abs(mod(hsv.x * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0,
                         0.0, 1.0);
-    // HSV rotation changes hue only; saturation and value remain those of the hull albedo.
     return hsv.z * mix(vec3(1.0), hueRgb, hsv.y);
 }
 
-uint celBandCountAtDistance(LightingConfig lighting, float cameraDistance) {
-    uint maximumBands = clamp(lighting.celBandCount, 2u, 5u);
-    if (lighting.celBandFalloffEnd <= lighting.celBandFalloffStart ||
-        cameraDistance <= lighting.celBandFalloffStart) {
+uint celBandCountAtDistance(CelProfile profile, float cameraDistance) {
+    uint maximumBands = clamp(profile.band_count, 2u, 5u);
+    if (profile.band_falloff_end <= profile.band_falloff_start ||
+        cameraDistance <= profile.band_falloff_start) {
         return maximumBands;
     }
-    float falloff = clamp((cameraDistance - lighting.celBandFalloffStart) /
-                          max(lighting.celBandFalloffEnd - lighting.celBandFalloffStart, 1e-4),
+    float falloff = clamp((cameraDistance - profile.band_falloff_start) /
+                          max(profile.band_falloff_end - profile.band_falloff_start, 1e-4),
                           0.0, 1.0);
     return clamp(uint(floor(mix(float(maximumBands), 2.0, falloff) + 0.5)), 2u, maximumBands);
 }
@@ -634,43 +585,37 @@ float celNeighborNdotL(ivec2 pixelCoords, ivec2 imageExtent, vec3 fallbackNormal
         return centerNdotL;
     }
     uint neighborIndex = uint(pixelCoords.y) * uint(imageExtent.x) + uint(pixelCoords.x);
-    HitRecord neighbor = hitRecords[neighborIndex];
-    if ((neighbor.flags & HITRECORD_FLAG_HIT) == 0u) return centerNdotL;
+    FrameHitPayload neighbor = hitRecords[neighborIndex];
+    if ((PAYLOAD_FLAGS(neighbor) & HITRECORD_FLAG_HIT) == 0u) return centerNdotL;
 
     float distanceToLight;
-    vec3 lightDir = lightDirectionAt(light, neighbor.worldPos, distanceToLight);
-    vec3 neighborNormal = neighbor.worldNormal;
+    vec3 lightDir = lightDirectionAt(light, PAYLOAD_POSITION(neighbor), distanceToLight);
+    vec3 neighborNormal = PAYLOAD_NORMAL(neighbor);
     if (dot(neighborNormal, neighborNormal) <= 1e-8) neighborNormal = fallbackNormal;
     return max(dot(neighborNormal, lightDir), 0.0);
 }
 
 float celNdotLFootprint(ivec2 pixelCoords, ivec2 imageExtent, vec3 normal,
                         Light light, float centerNdotL) {
-    // R677 stopgap: this legacy SSBO shade pass has no KernelSystem/callable lowering
-    // seam yet. Keep the finite-difference footprint local until that pass is converted.
     float footprint = 0.0;
     footprint = max(footprint, abs(celNeighborNdotL(pixelCoords + ivec2(-1, 0), imageExtent,
-                                                     normal, light, centerNdotL)
-                                   - centerNdotL));
+                                                     normal, light, centerNdotL) - centerNdotL));
     footprint = max(footprint, abs(celNeighborNdotL(pixelCoords + ivec2(1, 0), imageExtent,
-                                                     normal, light, centerNdotL)
-                                   - centerNdotL));
+                                                     normal, light, centerNdotL) - centerNdotL));
     footprint = max(footprint, abs(celNeighborNdotL(pixelCoords + ivec2(0, -1), imageExtent,
-                                                     normal, light, centerNdotL)
-                                   - centerNdotL));
+                                                     normal, light, centerNdotL) - centerNdotL));
     footprint = max(footprint, abs(celNeighborNdotL(pixelCoords + ivec2(0, 1), imageExtent,
-                                                     normal, light, centerNdotL)
-                                   - centerNdotL));
+                                                     normal, light, centerNdotL) - centerNdotL));
     return footprint;
 }
 
-float celBandValue(float NdotL, float pixelFootprint, uint bandCount, LightingConfig lighting) {
-    float thresholdSpan = max(lighting.celLitThreshold - lighting.celShadowThreshold, 1e-4);
-    float ramp = clamp((NdotL - lighting.celShadowThreshold) / thresholdSpan, 0.0, 1.0);
+float celBandValue(float NdotL, float pixelFootprint, uint bandCount, CelProfile profile) {
+    float thresholdSpan = max(profile.lit_threshold - profile.shadow_threshold, 1e-4);
+    float ramp = clamp((NdotL - profile.shadow_threshold) / thresholdSpan, 0.0, 1.0);
     float bandPosition = ramp * float(bandCount - 1u);
     float lowerBand = floor(bandPosition);
     float withinBand = fract(bandPosition);
-    float softness = clamp(lighting.celRampSoftness, 0.0, 0.5);
+    float softness = clamp(profile.ramp_softness, 0.0, 0.5);
     float footprintWidth = pixelFootprint * float(bandCount - 1u) / thresholdSpan;
     float transitionWidth = clamp(max(softness, footprintWidth), 0.0, 0.5);
     float transition = transitionWidth <= 0.0
@@ -680,17 +625,17 @@ float celBandValue(float NdotL, float pixelFootprint, uint bandCount, LightingCo
     return clamp((lowerBand + transition) / float(bandCount - 1u), 0.0, 1.0);
 }
 
-vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos, LightingConfig lighting,
+vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
                                    uint visBits, ivec2 pixelCoords, ivec2 imageExtent) {
-    vec3 shadowColor = celHueShiftRgb(color, lighting.celShadowHueShiftDegrees);
-    vec3 Lo = lighting.ambientIntensity * shadowColor;
-    uint bandCount = celBandCountAtDistance(lighting, length(worldPos - pc.cameraPos));
-    // Reserve 30% of the configured ramp for the minor shadow hue and 70% for
-    // the major lit hue, matching the hull palette ratio in R419.2/R419.3.
-    float litSideThreshold = mix(lighting.celShadowThreshold, lighting.celLitThreshold, 0.3);
+    vec3 shadowColor = celHueShiftRgb(color, celProfile.shadow_hue_shift);
+    float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
+    vec3 Lo = ambientIntensity * shadowColor;
+    uint bandCount = celBandCountAtDistance(celProfile, length(worldPos - pc.cameraPos));
+    float litSideThreshold = mix(celProfile.shadow_threshold, celProfile.lit_threshold, 0.3);
 
-    for (uint i = 0u; i < lighting.lightCount; ++i) {
-        Light light = lighting.lights[i];
+    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
+        Light light = lights[i];
+        if (light.kind == 2u) continue;
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
         float attenuation = lightRangeAttenuation(light, distanceToLight);
@@ -699,34 +644,69 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos, Light
 
         float shadowFactor = 1.0;
         if (shadowConfig.enabled != 0u) {
-            shadowFactor = ((visBits >> i) & 1u) != 0u ? 1.0 : 0.0;
+            // Ambient is row 0; authored rows 1..4 map to analytic bits 0..3.
+            shadowFactor = ((visBits >> (i - 1u)) & 1u) != 0u ? 1.0 : 0.0;
         }
         if (shadowFactor <= 0.0) continue;
 
-        float luminosity = max(dot(max(light.radiance, vec3(0.0)),
-                                   vec3(0.2126, 0.7152, 0.0722)), 0.0);
-        vec3 lightSpectrum = max(light.radiance, vec3(0.0));
+        vec3 radiance = lightRadiance(light);
+        float luminosity = max(dot(max(radiance, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)), 0.0);
+        vec3 lightSpectrum = max(radiance, vec3(0.0));
         float peakRadiance = max(max(lightSpectrum.r, lightSpectrum.g), lightSpectrum.b);
         vec3 celLightColor = lightSpectrum / max(peakRadiance, 1.0);
-        float purposeScale = clamp(lighting.celSpillPurposeScales[i], 0.0, 4.0);
-        float spill = clamp(luminosity * purposeScale * lighting.celLightSpillScale * attenuation,
+        float purposeScale = clamp(lightSpillPurpose[i], 0.0, 4.0);
+        float spill = clamp(luminosity * purposeScale * celProfile.light_spill_scale * attenuation,
                             0.0, 1.0);
         float spilledNdotL = clamp(NdotL + spill * (1.0 - NdotL), 0.0, 1.0);
         float pixelFootprint = celNdotLFootprint(pixelCoords, imageExtent, normal, light, NdotL);
-        float band = celBandValue(spilledNdotL, pixelFootprint, bandCount, lighting);
+        float band = celBandValue(spilledNdotL, pixelFootprint, bandCount, celProfile);
         float hueTransition = pixelFootprint <= 0.0
             ? step(litSideThreshold, spilledNdotL)
             : smoothstep(litSideThreshold - 0.5 * pixelFootprint,
                          litSideThreshold + 0.5 * pixelFootprint,
                          spilledNdotL);
-        vec3 shadowSideColor = celHueShiftRgb(color, lighting.celShadowHueShiftDegrees);
-        vec3 litSideColor = celHueShiftRgb(color, lighting.celLitHueShiftDegrees);
+        vec3 shadowSideColor = celHueShiftRgb(color, celProfile.shadow_hue_shift);
+        vec3 litSideColor = celHueShiftRgb(color, celProfile.lit_hue_shift);
         vec3 sideColor = mix(shadowSideColor, litSideColor, hueTransition);
-        // dimBandFloor lifts band 0 to a dim band; geometric ramp so a floor of 0 stays a no-op.
-        float celValue = lighting.dimBandFloor > 0.0 ? pow(lighting.dimBandFloor, 1.0 - band) : band;
+        float celValue = celProfile.dim_band_floor > 0.0
+            ? pow(celProfile.dim_band_floor, 1.0 - band) : band;
         Lo += sideColor * celLightColor * celValue * shadowFactor * attenuation;
     }
     return Lo;
+}
+
+vec3 computeLambertGgxLightingWithShadows(vec3 color, float roughness, vec3 normal,
+                                          vec3 worldPos, vec3 rayDir, uint visBits) {
+    vec3 viewDir = normalize(-rayDir);
+    float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
+    vec3 Lo = ambientIntensity * color;
+    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
+        Light light = lights[i];
+        if (light.kind == 2u) continue;
+        float distanceToLight;
+        vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
+        float attenuation = lightRangeAttenuation(light, distanceToLight);
+        float NdotL = max(dot(normal, lightDir), 0.0);
+        if (NdotL <= 0.0 || attenuation <= 0.0) continue;
+        float shadowFactor = 1.0;
+        if (shadowConfig.enabled != 0u) {
+            // Ambient is row 0; authored rows 1..4 map to analytic bits 0..3.
+            shadowFactor = ((visBits >> (i - 1u)) & 1u) != 0u ? 1.0 : 0.0;
+        }
+        Lo += evalBRDF(color, roughness, normal, viewDir, lightDir) * lightRadiance(light) *
+              shadowFactor * attenuation;
+    }
+    return Lo;
+}
+
+vec3 computeLegacyShade(vec3 color, vec3 normal, vec3 worldPos, vec3 rayDir,
+                        float roughness, uint visBits, ivec2 pixelCoords, ivec2 imageExtent) {
+    if (lightingConfig.defaultRenderSystem == 1u) {
+        return computeLambertGgxLightingWithShadows(color, roughness, normal, worldPos,
+                                                    rayDir, visBits);
+    }
+    return computeCelLightingWithShadows(color, normal, worldPos, visBits,
+                                         pixelCoords, imageExtent);
 }
 
 // ============================================================================
@@ -759,13 +739,13 @@ void main() {
         : lightingConfig.skyColor * (1.0 - uv.y * lightingConfig.skyGradientSlope);
 
     uint hitRecordIdx = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
-    HitRecord recReadback = hitRecords[hitRecordIdx];
+    FrameHitPayload recReadback = hitRecords[hitRecordIdx];
 
-    bool  anyHitRT      = (recReadback.flags & HITRECORD_FLAG_HIT) != 0u;
-    vec3  bestColor      = recReadback.albedo;
-    vec3  bestNormal     = recReadback.worldNormal;
-    float bestRoughness  = recReadback.roughness;
-    vec3  bestWorldPos   = recReadback.worldPos;
+    bool  anyHitRT      = (PAYLOAD_FLAGS(recReadback) & HITRECORD_FLAG_HIT) != 0u;
+    vec3  bestColor      = PAYLOAD_ALBEDO(recReadback);
+    vec3  bestNormal     = PAYLOAD_NORMAL(recReadback);
+    float bestRoughness  = PAYLOAD_ROUGHNESS(recReadback);
+    vec3  bestWorldPos   = PAYLOAD_POSITION(recReadback);
 
     // GATE INFRASTRUCTURE (M5, permanent -- read by the M5 shade-pass numeric gate):
     // unconditional (not gated by probeGridEnabled) anyHitRT pixel count, disambiguating
@@ -777,23 +757,23 @@ void main() {
 
     vec3 outColor;
     if (anyHitRT) {
-        outColor = computeLightingWithShadows(bestColor, bestNormal, bestWorldPos, rayDir,
-                                               bestRoughness, lightingConfig,
-                                               recReadback._pad0[2], pixelCoords, imgSize);
+        outColor = computeLegacyShade(bestColor, bestNormal, bestWorldPos, rayDir,
+                                      bestRoughness, PAYLOAD_SHADOW_VISIBILITY(recReadback),
+                                      pixelCoords, imgSize);
 
         // M11.2: self-lit emissive term at the PRIMARY (camera) hit. Without this the
         // ceiling light panel only ever acts as a light SOURCE (via the light-tree/DDGI
         // gather below) -- its own camera-visible face renders at whatever the analytic
         // direct-lighting term above gives it, same as any other diffuse surface, so it
-        // never reads as "glowing". recReadback._pad0[1] carries WorldHit.emission
-        // (BodyInstanceRayMarch.comp's HitRecord write) -- 0.0 for every non-emissive
+        // never reads as "glowing". PAYLOAD_EMISSION(recReadback) carries WorldHit.emission
+        // (BodyInstanceRayMarch.comp's FrameHitPayload write) -- 0.0 for every non-emissive
         // body, so this is a no-op everywhere else in the scene. Tinted by bestColor
         // (the light body's own instance color, flat white per BuildRenderGraph.cpp's
         // light-body seeding) rather than a bare scalar, matching how every other
         // shading term here composes color * intensity. Purely additive, applied BEFORE
         // ReSTIR/DDGI accumulate their own terms below -- does not touch or double-count
         // against the light-tree's independent emission sampling for indirect bounces.
-        float emission = uintBitsToFloat(recReadback._pad0[1]);
+        float emission = PAYLOAD_EMISSION(recReadback);
         outColor += bestColor * emission;
     } else {
         // Keep the existing assignment as the exact disabled path. An opt-in image marks valid
@@ -809,19 +789,19 @@ void main() {
 #ifdef VIXEN_SHADOW_DBG
     // M10 shadow diagnostic: for a SINGLE target pixel, re-run the first light's
     // shadow trace with capture armed and stash the result into this pixel's
-    // HitRecord._pad0[0..2] (CornellDiag reads it back at tick 150). Uses the
+    // FrameHitPayload._pad0[0..2] (CornellDiag reads it back at tick 150). Uses the
     // SAME shadowOrigin/lightDir/tmax as computeLightingWithShadows above, so the
     // captured occlusion decision is byte-identical to the one that actually shaded.
     // Does NOT alter outColor. Costs one extra shadow ray for one pixel per frame.
     if (anyHitRT && pixelCoords.x == VIXEN_SHADOW_DBG_PX && pixelCoords.y == VIXEN_SHADOW_DBG_PY
-        && lightingConfig.lightCount > 0u) {
-        Light dlight = lightingConfig.lights[0];
+        && any(greaterThan(lightRadiance(lights[1]), vec3(0.0)))) {
+        Light dlight = lights[1];
         float dLightDistance;
         vec3 dLightDir = lightDirectionAt(dlight, bestWorldPos, dLightDistance);
         float dNdotL = max(dot(bestNormal, dLightDir), 0.0);
         float dOriginBias = storedSdfShadowOriginBias(
-            recReadback._pad0[0], shadowConfig.biasEpsilon, bestNormal, dLightDir,
-            recReadback.primaryFootprint);
+            PAYLOAD_INSTANCE_INDEX(recReadback), shadowConfig.biasEpsilon, bestNormal, dLightDir,
+            PayloadPrimaryFootprint(recReadback));
         vec3 dShadowOrigin = bestWorldPos + bestNormal * dOriginBias;
         g_shadowDbgArm      = 1;
         g_shadowDbgInst     = -1;
@@ -833,7 +813,8 @@ void main() {
         if (shadowConfig.enabled != 0u && dNdotL > 0.0) {
             if (dlight.kind == 1u) {
                 dOccluded = TraceWorldShadowToPoint(dShadowOrigin, dLightDir, 0.0,
-                    min(shadowConfig.maxShadowDistance, dLightDistance), dlight.direction_or_position);
+                    min(shadowConfig.maxShadowDistance, dLightDistance),
+                    dlight.direction_or_position);
             } else {
                 dOccluded = TraceWorldShadow(dShadowOrigin, dLightDir, 0.0,
                                              shadowConfig.maxShadowDistance);
@@ -847,9 +828,9 @@ void main() {
                      | (uint(g_shadowDbgHops + 1) << 10)         // [10..21] hops
                      | ((uint(g_shadowDbgInst + 1) & 0x3Fu) << 22)   // [22..27] instIdx+1 (0=none)
                      | ((uint(g_shadowDbgLeafKind + 1) & 0x7u) << 28); // [28..30] leafKind+1 (0=none,1=SDF,2=binary,3=proc)
-        hitRecords[hitRecordIdx]._pad0[0] = packed0;
-        hitRecords[hitRecordIdx]._pad0[1] = floatBitsToUint(g_shadowDbgD);
-        hitRecords[hitRecordIdx]._pad0[2] = floatBitsToUint(g_shadowDbgSHitGrid);
+        PAYLOAD_DEBUG_WORD(hitRecords[hitRecordIdx], 0) = packed0;
+        PAYLOAD_DEBUG_WORD(hitRecords[hitRecordIdx], 1) = floatBitsToUint(g_shadowDbgD);
+        PAYLOAD_DEBUG_WORD(hitRecords[hitRecordIdx], 2) = floatBitsToUint(g_shadowDbgSHitGrid);
     }
 #endif
 
@@ -886,15 +867,15 @@ void main() {
                 float shadowFactor = 1.0;
                 if (shadowConfig.enabled != 0u) {
                     // W1b/W2 seam: the reservoir ray's answer arrives via the
-                    // wave in HitRecord._pad0[2] BIT 4 (bits 0..3 are the
-                    // analytic-light bitmask; see HitRecord.glsl's ledger) —
+                    // wave in FrameHitPayload.shadowVisibility BIT 4 (bits 0..3 are the
+                    // authored-light bitmask (rows 1..4 map to bits 0..3) —
                     // the ray itself is derivable from the combined reservoir
                     // + this record, so no inline trace and no request buffer.
                     // ⚠ Until the wave's reservoir section lands (W2's seam
                     // design), bit 4 is unwritten (0 = occluded) and an
                     // enabled-ReSTIR build gets zero direct-reservoir
                     // contribution — ReSTIR is opt-in-OFF everywhere today.
-                    shadowFactor = ((recReadback._pad0[2] >> 4) & 1u) != 0u ? 1.0 : 0.0;
+                    shadowFactor = ((PAYLOAD_SHADOW_VISIBILITY(recReadback) >> 4) & 1u) != 0u ? 1.0 : 0.0;
                 }
 
                 float emittedPower = chosen.intensity * chosen.coverage *
@@ -1031,7 +1012,7 @@ void main() {
         }
 #endif
 #ifdef VIXEN_MINING_BEAM
-        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, recReadback.hitT);
+        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 #endif
         imageStore(sceneRadianceImage, pixelCoords, outStore);
         // The HDR display transform consumes this same-frame post-composite value. Store it
@@ -1046,7 +1027,7 @@ void main() {
         }
 #endif
 #ifdef VIXEN_MINING_BEAM
-        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, recReadback.hitT);
+        CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 #endif
         imageStore(sceneRadianceImage, pixelCoords, outStore);
     }
@@ -1054,7 +1035,7 @@ void main() {
     // Sampled Lighting Inc3 M2 (KI-023): write this frame's worldPos/hitT into the
     // companion history buffer — moved here verbatim from DirectLighting.comp (M5).
     if (accumulationConfig.reprojectionEnabled != 0u) {
-        imageStore(worldPosHistoryOutput, pixelCoords, vec4(bestWorldPos, recReadback.hitT));
+        imageStore(worldPosHistoryOutput, pixelCoords, vec4(bestWorldPos, PayloadHitDistance(recReadback)));
     }
 #ifdef VIXEN_LEAF_SHADER_CLOCK
     recordLeafShaderClockShade(leafClockStart, uint(clockRealtimeEXT()));

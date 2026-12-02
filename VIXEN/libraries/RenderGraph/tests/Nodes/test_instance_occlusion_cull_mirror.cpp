@@ -13,7 +13,7 @@
 //     any corner w<=1e-5, undilated rect fully offscreen, >64 covered tiles,
 //     camera inside the AABB (distance 0), any covered miss tile (1e30)
 //   - one thread owns one 32-bit mask word; bit set = SKIP; OR-composed over
-//     the word's existing content (the bucketed-dispatch CPU writer's bits)
+//     the word's existing content (the pre-existing ownership writer's bits)
 // Any fix here MUST be applied to the .comp and vice versa.
 
 #include <gtest/gtest.h>
@@ -231,7 +231,7 @@ TEST(InstanceOcclusionCullMirror, MaskWordSetsBitsOnlyForOccludedInstances) {
 }
 
 TEST(InstanceOcclusionCullMirror, MaskWordOrComposesExistingBits) {
-    // The bucketed-dispatch CPU writer already set bit 5; the cull's word must
+    // The ownership writer already set bit 5; the cull's word must
     // preserve it while adding its own occlusion bits.
     std::vector<CullInstance> insts = {BoxInstance()};
     std::vector<CullOctreeConfig> cfgs = {BoxConfig()};

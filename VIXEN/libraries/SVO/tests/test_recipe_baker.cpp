@@ -283,7 +283,7 @@ TEST(RecipeBaker, ExplicitMaterialOutputSlotStaysInOrdinaryOutputStack) {
         if (descriptor.channel == RecipeOutputInstructionChannelFor(SEM_MATERIAL_ID)) material = &descriptor;
     ASSERT_NE(material, nullptr) << "explicit MaterialId output slot must survive stored baking";
     EXPECT_FALSE(material->materialSidecar);
-    EXPECT_EQ(FindRecipeOutputChannelForDescriptor(material->channel)->semantic, SEM_MATERIAL_ID);
+    EXPECT_EQ(FindRecipeOutputChannelForDescriptor(material->channel, material->materialSidecar)->semantic, SEM_MATERIAL_ID);
     for (const auto& descriptor : output.outputs)
         EXPECT_NE(descriptor.channel, RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID))
             << "ordinary output slot must not synthesize a material sidecar";

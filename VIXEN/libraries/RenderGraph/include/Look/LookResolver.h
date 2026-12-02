@@ -5,7 +5,7 @@
 // (scene < volumes < flow < dev overrides, priority within a layer), each a partial look whose channels are
 // unset or a value, blended per channel in that channel's own space.
 
-#include "Generated/LightingConfig.g.h"
+#include "Generated/RenderSystems.g.h"
 
 #include <algorithm>
 #include <array>
@@ -18,26 +18,58 @@ namespace Vixen::RenderGraph {
 
 enum class LookLayer : uint8_t { Scene = 0, Volume = 1, Flow = 2, DevOverride = 3 };
 
-// The light set is one discrete channel: ambient and per-light purpose scales travel with the lights.
+// The CPU light set is one discrete channel. The generated GPU facet reserves
+// one leading ambient row and leaves the full authored Lights capacity intact.
 struct LookLightSet {
-    std::array<Vixen::Gpu::Light, 4> lights{};
+    std::array<yeroket::render::Light, yeroket::render::RENDER_LIGHTS_CAPACITY> lights{};
     uint32_t lightCount = 0;
-    float ambientIntensity = 0.3f;
-    std::array<float, 4> celSpillPurposeScales{1.0f, 1.0f, 1.0f, 1.0f};
 
-    // Excess lights are clipped to the capacity of four; missing purpose scales default to 1.0.
-    static LookLightSet From(const std::vector<Vixen::Gpu::Light>& lights, float ambientIntensity,
+    static LookLightSet From(const std::vector<yeroket::render::Light>& lights, float ambientIntensity,
                              const std::vector<float>& celSpillPurposeScales = {}) {
         LookLightSet set;
-        set.ambientIntensity = ambientIntensity;
-        set.lightCount = static_cast<uint32_t>(std::min(lights.size(), set.lights.size()));
-        for (uint32_t i = 0; i < set.lightCount; ++i) {
-            set.lights[i] = lights[i];
-            set.celSpillPurposeScales[i] = i < celSpillPurposeScales.size() ? celSpillPurposeScales[i] : 1.0f;
+        auto& ambient = set.lights[0];
+        ambient.kind = 2u;
+        ambient.intensity = ambientIntensity;
+        ambient.spill_purpose = 1.0f;
+        ambient.color = {1.0f, 1.0f, 1.0f};
+        const uint32_t authoredCount = static_cast<uint32_t>(std::min<std::size_t>(
+            lights.size(), yeroket::render::RENDER_LIGHTS_AUTHORED_CAPACITY));
+        for (uint32_t i = 0; i < authoredCount; ++i) {
+            set.lights[i + 1u] = lights[i];
+            set.lights[i + 1u].spill_purpose = i < celSpillPurposeScales.size()
+                ? celSpillPurposeScales[i] : 1.0f;
         }
+        set.lightCount = authoredCount + 1u;
         return set;
     }
 };
+
+inline yeroket::render::Light MakeDirectionalLight(float x, float y, float z,
+    float r, float g, float b, float spillPurpose = 1.0f) {
+    yeroket::render::Light light{};
+    light.kind = 0u;
+    light.intensity = 1.0f;
+    light.spill_purpose = spillPurpose;
+    light.local.M02 = x;
+    light.local.M12 = y;
+    light.local.M22 = z;
+    light.color = {r, g, b};
+    return light;
+}
+
+inline yeroket::render::Light MakePointLight(float x, float y, float z,
+    float r, float g, float b, float range, float spillPurpose = 1.0f) {
+    yeroket::render::Light light{};
+    light.kind = 1u;
+    light.intensity = 1.0f;
+    light.range = range;
+    light.spill_purpose = spillPurpose;
+    light.local.Tx = x;
+    light.local.Ty = y;
+    light.local.Tz = z;
+    light.color = {r, g, b};
+    return light;
+}
 
 // The fully resolved look. Defaults are the node's own, so an empty resolver reproduces the pre-resolver upload.
 struct ResolvedLook {

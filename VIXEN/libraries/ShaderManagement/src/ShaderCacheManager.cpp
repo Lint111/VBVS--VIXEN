@@ -1,6 +1,8 @@
 #include "ShaderCacheManager.h"
+#include "EnvironmentFlags.h"
 #include "Hash.h"
 #include "RuntimeCachePaths.h"
+#include "PrepareCompileProbe.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -76,7 +78,7 @@ ShaderCacheConfig DefaultShaderCacheConfig() {
     if (const char* dirEnv = std::getenv("VIXEN_SHADER_CACHE_DIR"); dirEnv && *dirEnv) {
         config.cacheDirectory = dirEnv;
     }
-    if (const char* disableEnv = std::getenv("VIXEN_SHADER_CACHE_DISABLE")) {
+    if (const char* disableEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_SHADER_CACHE_DISABLE")) {
         config.enabled = (std::atoi(disableEnv) == 0);
     }
     return config;
@@ -116,6 +118,7 @@ std::optional<std::vector<uint32_t>> ShaderCacheManager::Lookup(const std::strin
 
     if (!std::filesystem::exists(cachePath)) {
         stats.totalCacheMisses.fetch_add(1, std::memory_order_relaxed);
+        Vixen::PrepareCompileProbe::RecordShaderCompileCacheLookup(false);
         return std::nullopt;
     }
 
@@ -124,11 +127,13 @@ std::optional<std::vector<uint32_t>> ShaderCacheManager::Lookup(const std::strin
     auto spirv = ReadShaderCacheFile(cachePath, cacheKey, config.validateCache);
     if (!spirv) {
         stats.totalCacheMisses.fetch_add(1, std::memory_order_relaxed);
+        Vixen::PrepareCompileProbe::RecordShaderCompileCacheLookup(false);
         return std::nullopt;
     }
 
     stats.totalCacheHits.fetch_add(1, std::memory_order_relaxed);
     stats.totalBytesRead.fetch_add(spirv->size() * sizeof(uint32_t), std::memory_order_relaxed);
+    Vixen::PrepareCompileProbe::RecordShaderCompileCacheLookup(true);
 
     return spirv;
 }

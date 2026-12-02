@@ -50,6 +50,7 @@ inline RecipeBoundsResult DeriveConservativeBounds(
         float radius;
         bool scalar = false;
         float scalarValue = 0.0f;
+        glm::vec3 spread = glm::vec3(0.0f);  // mirror/limited-repeat extent the generated transfers accumulate
     };
     Bound stk[64];
     int sp = 0;
@@ -279,7 +280,8 @@ inline RecipeBoundsResult DeriveConservativeBounds(
     RecipeBoundsResult out;
     out.ok     = true;
     out.center = stk[0].center;
-    out.radius = stk[0].radius;
+    out.radius = stk[0].radius + glm::length(stk[0].spread);
+    if (!std::isfinite(out.radius) || out.radius < 0.0f) return {};
     return out;
 }
 

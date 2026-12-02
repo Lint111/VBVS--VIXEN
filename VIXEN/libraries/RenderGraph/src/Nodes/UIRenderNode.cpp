@@ -1,4 +1,5 @@
 #include "Nodes/Common/PresentationSynchronization.h"
+#include "EnvironmentFlags.h"
 #include "Nodes/UIRenderNode.h"
 #include "Text/RmlFontEngine.h"
 #include "Text/RmlTextElement.h"
@@ -85,7 +86,7 @@ UIRenderNode::~UIRenderNode() = default;
 void UIRenderNode::TypedSetupImpl(TypedSetupContext& /*ctx*/) {}
 
 void UIRenderNode::ConfigureHudHotReload() {
-    const char* hotReloadEnv = std::getenv("VIXEN_HOTRELOAD_HUD");
+    const char* hotReloadEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_HOTRELOAD_HUD");
     hudHotReloadEnabled_ = hotReloadEnv && *hotReloadEnv && std::string(hotReloadEnv) != "0";
     if (!hudHotReloadEnabled_) return;
     if (nodeLogger) {
@@ -477,7 +478,8 @@ void UIRenderNode::RecordFrame(VkCommandBuffer cmd, VkFramebuffer framebuffer, u
     // skipped -- the render pass still LOADs/STOREs the framebuffer (PARAM_COLOR_LOAD_OP=Load,
     // BuildRenderGraph.cpp) so the voxel scene already drawn into it by the prior pass is
     // untouched. Off-path (env unset) byte-identical: same Update()/Render() calls as before.
-    const bool hudSuppressed = std::getenv("VIXEN_HUD_SUPPRESS") != nullptr;
+    const bool hudSuppressed = hudSuppressedForCapture_ ||
+                               VIXEN_DIAGNOSTIC_ENV("VIXEN_HUD_SUPPRESS") != nullptr;
     if (context_ && !hudSuppressed) {
         ApplyPlacements();
         context_->SetDimensions(Rml::Vector2i(static_cast<int>(extent_.width), static_cast<int>(extent_.height)));
@@ -724,8 +726,8 @@ bool UIRenderNode::RealizePendingMountBetweenFrames() {
     if (!context_ || renderedFrameCounter_ < 2 || pendingMounts_.empty()) return false;
     const PendingMount_& pending = pendingMounts_.front();
     std::fprintf(stderr,
-        "[ui-host] realize queued document phase=between-frames after_frame=%u path='%s'\n",
-        renderedFrameCounter_, pending.documentPath.c_str());
+        "[ui-host] realize queued document phase=between-frames after_frame=%llu path='%s'\n",
+        static_cast<unsigned long long>(renderedFrameCounter_), pending.documentPath.c_str());
     RealizeNextPendingMount();
     return true;
 }

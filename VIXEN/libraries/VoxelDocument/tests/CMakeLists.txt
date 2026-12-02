@@ -7,6 +7,7 @@ file(MAKE_DIRECTORY "${CMAKE_BINARY_DIR}/VoxelDocument-tests")
 file(TO_CMAKE_PATH "$ENV{UNDERTOW_ROOT}" _vixen_undertow_root)
 target_compile_definitions(test_editor_document_model_preview PRIVATE
     VXD_GOLDEN_PATH="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
+    VXD_RIVET_PLAN_PATH="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/rivet_plate-editor.vxd"
     VXD_ASTEROID_PATH="${_vixen_undertow_root}/core/content/core/recipes/asteroid.vxd"
     VXD_BOULDER_PATH="${_vixen_undertow_root}/modpacks/_templates/render_recipe/boulder.vxd"
     UNDERTOW_CONTENT_IDS_PATH="${_vixen_undertow_root}/core/content/content-ids.g.json"

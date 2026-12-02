@@ -3,9 +3,12 @@
 # Graph-Based Rendering Environment
 #
 
-cmake_minimum_required(VERSION 3.15..4.2 FATAL_ERROR)  # 3.15: add_custom_target(... JOB_POOL) (task #29)
+cmake_minimum_required(VERSION 3.15...4.2 FATAL_ERROR)  # 3.15: add_custom_target(... JOB_POOL) (task #29)
 
 set(CMAKE_POLICY_VERSION_MINIMUM 3.5)
+
+# The policy state of this build tree, as a file: <build>/cmake-policies.txt.
+include("${CMAKE_CURRENT_LIST_DIR}/cmake/VixenPolicyReport.cmake" NO_POLICY_SCOPE)
 
 # Root of the VIXEN engine tree. Use this (NOT CMAKE_SOURCE_DIR) for engine-relative source paths so
 # VIXEN works both standalone AND when add_subdirectory'd into a super-build (e.g. the UNDERTOW
@@ -155,8 +158,9 @@ if(USE_CCACHE)
             vixen_resolve_windows_compiler_cache_dir(${_vixen_compiler_cache_kind} _vixen_compiler_cache_path
                 "${VIXEN_COMPILER_CACHE_DIR}" "${_vixen_legacy_compiler_cache_dir}"
                 "$ENV{${_vixen_compiler_cache_env}}" "$ENV{SystemDrive}")
+            vixen_compiler_cache_base_dir(_vixen_compiler_cache_base "${VIXEN_ROOT}" "$ENV{CCACHE_BASEDIR}")
             vixen_compiler_cache_launcher_env(_vixen_compiler_cache_env_list ${_vixen_compiler_cache_kind}
-                "${_vixen_compiler_cache_path}" "$ENV{CCACHE_MAXSIZE}"
+                "${_vixen_compiler_cache_path}" "${_vixen_compiler_cache_base}" "$ENV{CCACHE_MAXSIZE}"
                 "${VIXEN_CCACHE_SLOPPINESS}")
             set(_vixen_compiler_launcher
                 "${CMAKE_COMMAND};-E;env;${_vixen_compiler_cache_env_list};${_vixen_compiler_cache_program}")
@@ -175,7 +179,9 @@ if(USE_CCACHE)
         endforeach()
         if(WIN32)
             message(STATUS "VIXEN compiler cache data: ${_vixen_compiler_cache_path}")
-            message(STATUS "VIXEN compiler cache base_dir: ${_vixen_compiler_cache_base} (shared by every tree under it)")
+            if(_vixen_compiler_cache_kind STREQUAL "ccache")
+                message(STATUS "VIXEN compiler cache base_dir: ${_vixen_compiler_cache_base} (depend mode; trees under it share objects, checked by header content)")
+            endif()
         endif()
     endif()
 else()
@@ -292,6 +298,23 @@ if(UNDERSET_NATIVE_BENCHMARK)
 else()
     add_compile_definitions(UNDERSET_NATIVE_BENCHMARK=0)
 endif()
+
+# Logger output is a compile-time facility. Release defaults to no output; Debug keeps the
+# historical logger behavior unless a consumer explicitly overrides the option. The macros in
+# LoggerMacros.h erase their message argument before preprocessing the call site when this is OFF.
+set(_vixen_log_output_default OFF)
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_CONFIGURATION_TYPES)
+    set(_vixen_log_output_default ON)
+endif()
+option(VIXEN_LOG_OUTPUT "Compile VIXEN logger output and sinks" ${_vixen_log_output_default})
+set(VIXEN_LOG_MIN_LEVEL "0" CACHE STRING "Compile-time minimum VIXEN log level (0=debug..4=critical)")
+set_property(CACHE VIXEN_LOG_MIN_LEVEL PROPERTY STRINGS 0 1 2 3 4)
+if(VIXEN_LOG_OUTPUT)
+    add_compile_definitions(VIXEN_LOG_OUTPUT=1)
+else()
+    add_compile_definitions(VIXEN_LOG_OUTPUT=0)
+endif()
+add_compile_definitions(VIXEN_LOG_MIN_LEVEL=${VIXEN_LOG_MIN_LEVEL})
 
 # Fail-scenario simulation (Inc 1): declarations, injection seams, and the live sweep harness.
 # OFF by default — zero footprint in real builds (everything guarded compiles out). ON must be a

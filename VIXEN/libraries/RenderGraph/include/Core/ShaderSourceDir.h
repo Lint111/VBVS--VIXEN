@@ -1,6 +1,8 @@
 // Copyright (C) 2025 Lior Yanai (eLiorg). Licensed under the MIT License.
 #pragma once
 
+#include "EnvironmentFlags.h"
+
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -15,7 +17,7 @@ namespace Vixen::RenderGraph {
 // of the shaders without swapping tracked files under concurrent GPU runs in the same tree.
 // A set-but-invalid override throws instead of silently falling back to the compiled path.
 inline std::string ResolveShaderSourceDir(const char* compiledDir) {
-    const char* override_ = std::getenv("VIXEN_SHADER_SOURCE_DIR_OVERRIDE");
+    const char* override_ = VIXEN_DIAGNOSTIC_ENV("VIXEN_SHADER_SOURCE_DIR_OVERRIDE");
     if (!override_ || !*override_) return compiledDir;
     std::error_code ec;
     if (!std::filesystem::is_directory(override_, ec)) {

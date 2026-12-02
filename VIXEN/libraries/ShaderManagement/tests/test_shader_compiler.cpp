@@ -340,6 +340,9 @@ TEST_F(ShaderCompilerTest, DumpDir_WritesGlslAndSpirvForFreshAndCachedCompiles) 
     ASSERT_TRUE(fresh.success) << fresh.errorLog;
     EXPECT_TRUE(cached.fromCache);
 
+#if UNDERSET_NATIVE_BENCHMARK
+    ASSERT_TRUE(std::filesystem::exists(dumpDir))
+        << "benchmark builds with UNDERSET_NATIVE_BENCHMARK must write shader dumps";
     size_t glsl = 0, spv = 0;
     for (const auto& entry : std::filesystem::directory_iterator(dumpDir)) {
         if (entry.path().extension() == ".glsl") ++glsl;
@@ -350,6 +353,10 @@ TEST_F(ShaderCompilerTest, DumpDir_WritesGlslAndSpirvForFreshAndCachedCompiles) 
     }
     EXPECT_EQ(glsl, 1u) << "same source hashes to one dump name";
     EXPECT_EQ(spv, 1u);
+#else
+    EXPECT_FALSE(std::filesystem::exists(dumpDir))
+        << "Release builds without UNDERSET_NATIVE_BENCHMARK must not write shader dumps";
+#endif
 }
 
 TEST_F(ShaderCompilerTest, CompileCache_OptionChangeIsAMiss) {

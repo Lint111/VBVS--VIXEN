@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <limits>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -31,10 +32,10 @@ inline SceneLook SceneLookDeclaration() {
     look.environment.gradientSlope = 0.4f;
     look.environment.starfield = false;
     look.presentationMode = PresentationMode::Presentation;
-    look.cel.shadowThreshold = 0.16f;   // R432 cel defaults
-    look.cel.litThreshold = 0.86f;
-    look.cel.rampSoftness = 0.08f;
-    look.cel.dimBandFloor = 0.0f;       // black shadow step: indoor and night look-dev lights fill by ambient
+    look.cel.shadow_threshold = 0.16f;   // R432 cel defaults
+    look.cel.lit_threshold = 0.86f;
+    look.cel.ramp_softness = 0.08f;
+    look.cel.dim_band_floor = 0.0f;       // black shadow step: indoor and night look-dev lights fill by ambient
     // An ordinary lit scene: the meter adapts with the default preset's -8 EV100 floor (R670.2).
     look.exposure.mode = ExposureDeclaration::Mode::Auto;
     look.exposure.preset = "default";
@@ -86,9 +87,33 @@ struct LightingPreset {
     float floodIntensity;
 };
 
+// The editor and the capture harness share the same review pose. Keeping the angle labels beside
+// LightingPresets() makes the look-dev stage one declaration rather than two independently-tuned
+// camera lists.
+struct ReviewAngle {
+    const char* name;
+    float yawRadians;
+};
+
+inline constexpr float kReviewPitchRadians = 0.55f;
+inline constexpr float kReviewVerticalFovDegrees = 60.0f;
+
+inline const std::array<ReviewAngle, 4>& ReviewAngles() {
+    static const std::array<ReviewAngle, 4> angles{{
+        {"three-quarter", 0.0f},
+        {"profile", 1.57079632679f},
+        {"rear", 3.14159265359f},
+        {"reverse-profile", 4.71238898038f},
+    }};
+    return angles;
+}
+
 inline constexpr int kResolution = 64;
 inline constexpr int kBrickDepth = 3;
 inline constexpr float kWorldSpan = 10.0f;
+// vx11 recipe previews place their object at (5, 2.4, 5); keep document previews
+// on that authored stage while the ordinary capture camera keeps its (5,5,5) target.
+inline constexpr glm::vec3 kStageAnchor{kWorldSpan * 0.5f, 2.4f, kWorldSpan * 0.5f};
 inline constexpr glm::vec3 kFloodlightGridPosition{39.0f, 36.0f, 25.0f};
 inline constexpr glm::vec3 kNightFloodlightGridPosition{47.0f, 26.0f, 16.0f};
 inline constexpr glm::vec3 kWindowLightGridPosition{32.0f, 37.0f, 20.0f};
@@ -104,7 +129,7 @@ inline const std::array<LightingPreset, 4>& LightingPresets() {
         {"midday",          {-0.35f, 0.88f, 0.32f}, {0xfc/255.0f, 0xc6/255.0f, 0x64/255.0f}, 1.10f, 0.14f, -0.38f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
         {"late-afternoon",  {-0.78f, 0.38f, 0.22f}, {0xe9/255.0f, 0xb1/255.0f, 0x63/255.0f}, 1.00f, 0.13f, -0.41f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
         {"overcast",        {-0.18f, 0.96f, 0.16f}, {0xd6/255.0f, 0xdf/255.0f, 0xe7/255.0f}, 0.78f, 0.24f, -0.50f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 0.0f},
-        {"night-service",   {-0.28f, 0.78f, 0.38f}, {0x99/255.0f, 0xb5/255.0f, 0xca/255.0f}, 0.10f, 0.05f, -2.34f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 8.0f},
+        {"night-service",   {-0.28f, 0.78f, 0.38f}, {0x99/255.0f, 0xb5/255.0f, 0xca/255.0f}, 0.10f, 0.12f, -2.34f, {0xf9/255.0f, 0xb5/255.0f, 0x5c/255.0f}, 8.0f},
     }};
     return presets;
 }
@@ -361,7 +386,7 @@ inline std::vector<MaterialRecipe> BuildMaterialRecipes(
         const bool hullRecipe = materialTable != nullptr && materialTable->Loaded() &&
                                 material == Material::Hull;
         entry.boundCenter = hullRecipe ? glm::vec3(static_cast<float>(kResolution) * 0.5f)
-                                       : glm::vec3(5.0f);
+                                       : kStageAnchor;
         entry.boundRadius = hullRecipe ? 26.0f : 9.0f;
         entry.stepRelaxation = 0.9f;
         entry.bytecode.reserve(primitives.size() * 2 - 1);
@@ -461,7 +486,8 @@ inline HullCoverageMeasurement MeasureHullMaterialCoverage(
     std::uint8_t distanceOffset = std::numeric_limits<std::uint8_t>::max();
     std::uint8_t materialOffset = std::numeric_limits<std::uint8_t>::max();
     for (const auto& output : outputSet.outputs) {
-        const auto* channel = Vixen::SVO::FindRecipeOutputChannelForDescriptor(output.channel);
+        const auto* channel = Vixen::SVO::FindRecipeOutputChannelForDescriptor(
+            output.channel, output.materialSidecar || output.emissionSidecar);
         if (channel == nullptr) continue;
         if (channel->semantic == Vixen::SVO::SEM_SDF) distanceOffset = output.valueOffset;
         if (channel->semantic == Vixen::SVO::SEM_MATERIAL_ID) materialOffset = output.valueOffset;
@@ -536,52 +562,33 @@ inline std::vector<Vixen::SVO::BodyInstanceGpu> BodyInstances(
     return instances;
 }
 
-inline std::vector<Vixen::Gpu::Light> Lights(const LightingPreset& preset) {
+inline std::vector<yeroket::render::Light> Lights(const LightingPreset& preset) {
     auto normalized = [](glm::vec3 v) { return glm::normalize(v); };
     const glm::vec3 keyColor = SrgbToLinear(preset.keyColorSrgb);
     const glm::vec3 floodColor = SrgbToLinear(preset.floodColorSrgb);
     const glm::vec3 serviceColor = Srgb8ToLinear(0xe9bf6b);
 
-    Vixen::Gpu::Light key{};
     const glm::vec3 keyDirection = normalized(preset.keyDirection);
-    key.direction_or_positionX = keyDirection.x;
-    key.direction_or_positionY = keyDirection.y;
-    key.direction_or_positionZ = keyDirection.z;
-    key.kind = 0u;
-    key.radianceX = keyColor.x * preset.keyIntensity;
-    key.radianceY = keyColor.y * preset.keyIntensity;
-    key.radianceZ = keyColor.z * preset.keyIntensity;
+    const auto key = Vixen::RenderGraph::MakeDirectionalLight(keyDirection.x, keyDirection.y,
+        keyDirection.z, keyColor.x * preset.keyIntensity, keyColor.y * preset.keyIntensity,
+        keyColor.z * preset.keyIntensity);
 
-    Vixen::Gpu::Light flood{};
     const bool serviceLightsEnabled = ServiceLightsEnabled(preset);
     const glm::vec3 floodPosition = GridToWorld(serviceLightsEnabled
         ? kNightFloodlightGridPosition : kFloodlightGridPosition);
-    flood.direction_or_positionX = floodPosition.x;
-    flood.direction_or_positionY = floodPosition.y;
-    flood.direction_or_positionZ = floodPosition.z;
-    flood.kind = 1u;
-    flood.radianceX = floodColor.x * preset.floodIntensity;
-    flood.radianceY = floodColor.y * preset.floodIntensity;
-    flood.radianceZ = floodColor.z * preset.floodIntensity;
-    flood.range = 7.0f;
+    auto flood = Vixen::RenderGraph::MakePointLight(floodPosition.x, floodPosition.y, floodPosition.z,
+        floodColor.x * preset.floodIntensity, floodColor.y * preset.floodIntensity,
+        floodColor.z * preset.floodIntensity, 7.0f);
     if (!serviceLightsEnabled) return {key, flood};
 
     auto pointLight = [](const glm::vec3& position, const glm::vec3& color, float intensity, float range) {
-        Vixen::Gpu::Light light{};
         const glm::vec3 worldPosition = GridToWorld(position);
-        light.direction_or_positionX = worldPosition.x;
-        light.direction_or_positionY = worldPosition.y;
-        light.direction_or_positionZ = worldPosition.z;
-        light.kind = 1u;
-        light.radianceX = color.r * intensity;
-        light.radianceY = color.g * intensity;
-        light.radianceZ = color.b * intensity;
-        light.range = range;
-        return light;
+        return Vixen::RenderGraph::MakePointLight(worldPosition.x, worldPosition.y, worldPosition.z,
+            color.r * intensity, color.g * intensity, color.b * intensity, range);
     };
 
-    Vixen::Gpu::Light windows = pointLight(kWindowLightGridPosition, serviceColor, 3.5f, 8.0f);
-    Vixen::Gpu::Light worklight = pointLight(kWorklightGridPosition, floodColor, 5.0f, 8.0f);
+    auto windows = pointLight(kWindowLightGridPosition, serviceColor, 3.5f, 8.0f);
+    auto worklight = pointLight(kWorklightGridPosition, floodColor, 5.0f, 8.0f);
     flood.range = 8.0f;
     return {key, windows, worklight, flood};
 }
@@ -590,6 +597,24 @@ inline std::vector<float> CelSpillPurposeScales(const LightingPreset& preset) {
     return ServiceLightsEnabled(preset)
         ? std::vector<float>{1.0f, 4.0f, 4.0f, 4.0f}
         : std::vector<float>{1.0f, 1.0f};
+}
+
+inline const LightingPreset* FindLightingPreset(std::string_view name) {
+    for (const auto& preset : LightingPresets()) {
+        if (name == preset.name) return &preset;
+    }
+    return nullptr;
+}
+
+inline Vixen::RenderGraph::LookLightSet LookLightSetFor(const LightingPreset& preset) {
+    return Vixen::RenderGraph::LookLightSet::From(Lights(preset), preset.ambient,
+                                                    CelSpillPurposeScales(preset));
+}
+
+inline SceneLook SceneLookFor(const LightingPreset& preset) {
+    SceneLook look = SceneLookDeclaration();
+    look.exposure.compensationEV = preset.exposureCompensationEV;
+    return look;
 }
 
 } // namespace Vixen::App::Lookdev

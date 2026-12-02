@@ -161,15 +161,38 @@ TEST(RecipeBounds, RepeatInfiniteBailsOut) {
     EXPECT_EQ(r.result.boundSource, RecipeRegistrationAnalysis::BoundSource::EngineDefault);
 }
 
-TEST(RecipeBounds, TransformWithScaleBailsOut) {
+TEST(RecipeBounds, TransformFrameWithRestoreDerivesBound) {
     SdfInstruction xf{};
     xf.opCode = (uint8_t)SdfOpCode::Transform;
-    xf.data[7] = 1.f;    // invRot.w
-    xf.data[8] = 2.f; xf.data[9] = 2.f; xf.data[10] = 2.f; // invScale
-    xf.data[11] = 2.f;   // distScale
-    std::vector<SdfInstruction> prog = { sphere({0,0,0}, 1.f), xf };
+    xf.data[0] = 24.f;
+    xf.data[7] = 1.f; // invRot.w
+    xf.data[8] = 1.f; xf.data[9] = 1.f; xf.data[10] = 1.f; // invScale
+    xf.data[11] = 1.f; // distScale
+    SdfInstruction restore{};
+    restore.opCode = (uint8_t)SdfOpCode::RestorePos;
+    std::vector<SdfInstruction> prog = { xf, sphere({0,0,0}, 4.f), restore };
     const auto r = AnalyzeBounds(prog);
-    EXPECT_EQ(r.result.boundSource, RecipeRegistrationAnalysis::BoundSource::EngineDefault);
+    ASSERT_EQ(r.result.boundSource, RecipeRegistrationAnalysis::BoundSource::Derived);
+    EXPECT_FLOAT_EQ(r.entry.boundCenter.x, 24.f);
+    EXPECT_FLOAT_EQ(r.entry.boundCenter.y, 0.f);
+    EXPECT_FLOAT_EQ(r.entry.boundCenter.z, 0.f);
+    EXPECT_NEAR(r.entry.boundRadius, 4.f, 0.001f);
+}
+
+TEST(RecipeBounds, MirrorAndRepeatLimitedAreCertifiedByTheKernelExtentTransfer) {
+    SdfInstruction mirror{};
+    mirror.opCode = (uint8_t)SdfOpCode::MirrorX;
+    SdfInstruction repeat{};
+    repeat.opCode = (uint8_t)SdfOpCode::RepeatLimited;
+    repeat.data[0] = 8.f;
+    repeat.data[1] = 1.f;
+    SdfInstruction restore{};
+    restore.opCode = (uint8_t)SdfOpCode::RestorePos;
+
+    const auto mirrored = AnalyzeBounds({ mirror, sphere({0,0,0}, 1.f), restore });
+    EXPECT_EQ(mirrored.result.boundSource, RecipeRegistrationAnalysis::BoundSource::Derived);
+    const auto repeated = AnalyzeBounds({ repeat, sphere({0,0,0}, 1.f), restore });
+    EXPECT_EQ(repeated.result.boundSource, RecipeRegistrationAnalysis::BoundSource::Derived);
 }
 
 TEST(RecipeBounds, DisplacementBailsOut) {

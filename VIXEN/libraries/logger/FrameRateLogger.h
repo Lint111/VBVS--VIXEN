@@ -5,6 +5,7 @@
 
 namespace Vixen::Log {
 
+#if VIXEN_LOG_OUTPUT
 class FrameRateLogger : public Logger {
 public:
     explicit FrameRateLogger(const std::string& name, bool enabled = true);
@@ -34,6 +35,19 @@ private:
 
     bool isFirstFrame;
 };
+#else
+class FrameRateLogger : public Logger {
+public:
+    explicit FrameRateLogger(const std::string& name, bool enabled = true) : Logger(name, enabled) {}
+    void FrameStart() {}
+    void FrameEnd() {}
+    double GetAverageFPS() const { return 0.0; }
+    double GetMinFPS() const { return 0.0; }
+    double GetMaxFPS() const { return 0.0; }
+    double GetCurrentFPS() const { return 0.0; }
+    void ResetStats() {}
+};
+#endif
 
 } // namespace Vixen::Log
 

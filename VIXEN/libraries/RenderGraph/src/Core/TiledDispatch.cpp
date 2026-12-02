@@ -1,5 +1,6 @@
 // Copyright (C) 2025 Lior Yanai (eLiorg). Licensed under the MIT License.
 #include "Core/TiledDispatch.h"
+#include "EnvironmentFlags.h"
 
 #include <algorithm>
 #include <array>
@@ -24,7 +25,7 @@ namespace {
 // diagnostic for separating tiling cost from shader cost, not a production control.
 long EdgeOverride() {
     static const long value = [] {
-        const char* text = std::getenv("VIXEN_GPUYIELD_EDGE");
+        const char* text = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_EDGE");
         return text && *text ? std::strtol(text, nullptr, 10) : -1L;
     }();
     return value;
@@ -199,7 +200,7 @@ bool TiledDispatch::CollectFlight(uint32_t flight, Vixen::Log::Logger* reporter,
     for (uint32_t i = 0; i < state.tiles; ++i) {
         const double ms = query.GetElapsedMs(0, i * 4, i * 4 + 3);
 #if UNDERSET_NATIVE_BENCHMARK
-        if (trace_ && std::getenv("VIXEN_GPUYIELD_TRACE")) {
+        if (trace_ && VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
             Trace("[GPUYIELD_CHUNK] node=" + pass_ +
                 " flight=" + std::to_string(flight) + " chunk=" + std::to_string(i) +
                 " start_ticks=" + std::to_string(query.GetRawTimestampTicks(0, i * 4)) +
@@ -253,7 +254,7 @@ bool TiledDispatch::CollectFlight(uint32_t flight, Vixen::Log::Logger* reporter,
         if (groups) cost_.ObserveBatch(groups, batch.count, elapsed * 1.0e6);
         totalMs += elapsed;
 #if UNDERSET_NATIVE_BENCHMARK
-        if (trace_ && std::getenv("VIXEN_GPUYIELD_TRACE")) {
+        if (trace_ && VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
             Trace("[GPUYIELD_SUBMISSION] node=" + pass_ +
                 " first_chunk=" + std::to_string(batch.first) +
                 " chunks=" + std::to_string(batch.count) +

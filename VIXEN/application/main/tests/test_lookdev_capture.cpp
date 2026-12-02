@@ -1,4 +1,7 @@
 #include "VulkanGraphApplication.h"
+#include "Settings/RenderSettings.h"
+#include <iostream>
+#include "EnvironmentFlags.h"
 #include "FrameTrace.h"
 #include "graph/LookdevSceneDefinition.h"
 #include "Nodes/CameraNode.h"
@@ -14,6 +17,7 @@
 #include "Nodes/SceneRadianceNode.h"
 #include "Nodes/PickIdTargetNode.h"
 #include "Nodes/VoxelSelectionProviderNode.h"
+#include "Nodes/UIRenderNode.h"
 #include "Data/Nodes/SceneRadianceNodeConfig.h"
 #include <glm/gtc/packing.hpp>
 #include "Debug/RenderTargetReadback.h"
@@ -39,9 +43,12 @@
 #include "Recipe/RecipeIngest.h"
 #include "Recipe/RecipeMarchReplay.h"
 #include "Recipe/SdfRecipeEval.h"
+#include "RuntimeMaterialTable.h"
 #include "Recipe/LodSelection.h"
 #include "Recipe/RecipeServices.h"
 #include "Nodes/RecipeLodBandTable.h"
+#include "Generated/RenderSystems.g.h"
+#include "RuntimeMaterialTable.h"
 
 #include <gtest/gtest.h>
 #include <stb_image.h>
@@ -55,6 +62,7 @@
 #include <bit>
 #include <cctype>
 #include <chrono>
+#include <cstddef>
 #include <cstdio>
 #include <cmath>
 #include <cstddef>
@@ -156,6 +164,15 @@ public:
         std::memcpy(bytes.data(), mapped, bytes.size());
         return true;
     }
+
+    static bool ReadSupportRows(const LightingConfigNode& node, uint32_t frameIndex,
+                                LightingConfigSupportRows& rows) {
+        if (frameIndex >= node.perFrame_.GetFrameCount()) return false;
+        const auto* mapped = static_cast<const std::byte*>(node.perFrame_.GetUniformBufferMapped(frameIndex));
+        if (!mapped) return false;
+        std::memcpy(&rows, mapped + LightingConfigNode::RenderSystemProviderOffset(), sizeof(rows));
+        return true;
+    }
 };
 
 } // namespace Vixen::RenderGraph
@@ -176,7 +193,7 @@ constexpr uint32_t kDefaultFramesPerScenario = 2 * kRingSlotCount;
 constexpr double kDefaultProcessBudgetMs = 300000.0; // Cold-driver dzn compile is ~100 s; see reports/capturespeed.md.
 constexpr double kBudgetReferencePixels = 500.0 * 500.0; // The default window the 300 s budget was measured at.
 constexpr double kMaxScaledProcessBudgetMs = 900000.0;   // Same ceiling the registered high-resolution CTests set.
-constexpr float kPitchRadians = 0.45f;
+constexpr float kCapturePitchRadians = 0.45f;
 constexpr uint32_t kGlyphSdfRecipeId = 0x47594c50u; // GLYP
 constexpr uint32_t kGlyphSdfRtlPairRecipeId = kGlyphSdfRecipeId + 1U;
 constexpr uint32_t kSdfFilterNonTextRecipeId = 0x5344464eu; // SDFN
@@ -461,7 +478,7 @@ std::vector<CaptureScenario> BuildExposureRoomScenarios(ExposureRoomMode mode) {
 }
 
 std::vector<CaptureScenario> BuildScenarios() {
-    constexpr std::array<float, 4> yaws{{0.0f, 1.57079632679f, 3.14159265359f, 4.71238898038f}};
+    const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
     const auto& presets = Vixen::App::Lookdev::LightingPresets();
     const char* requestedState = std::getenv("VIXEN_LOOKDEV_CAPTURE_STATE");
     const char* requestedAngleText = std::getenv("VIXEN_LOOKDEV_CAPTURE_ANGLE");
@@ -504,7 +521,7 @@ std::vector<CaptureScenario> BuildScenarios() {
 
     const bool slowPan = std::getenv("VIXEN_LOOKDEV_CAPTURE_PAN") != nullptr;
     constexpr size_t kPanAngles = 24;
-    const size_t angleCount = slowPan ? kPanAngles : yaws.size();
+    const size_t angleCount = slowPan ? kPanAngles : reviewAngles.size();
     // VIXEN_LOOKDEV_CAPTURE_STATE selects one state, or an ordered comma list
     // (e.g. "night-service,midday") so one process witnesses exposure adaptation
     // across a lighting switch.
@@ -526,7 +543,7 @@ std::vector<CaptureScenario> BuildScenarios() {
                 continue;
             float yaw = slowPan
                 ? 6.28318530718f * static_cast<float>(angle) / static_cast<float>(kPanAngles)
-                : yaws[angle];
+                : reviewAngles[angle].yawRadians;
             if (const char* offsetText = std::getenv("VIXEN_LOOKDEV_CAPTURE_YAW_OFFSET_DEGREES"))
                 yaw += std::strtof(offsetText, nullptr) * 0.017453292519943295f;
             std::ostringstream filename;
@@ -552,10 +569,9 @@ struct RecipePreviewSceneBundle {
     uint32_t numericRecipeId = 0;
     Vixen::SVO::RecipeRegistry::RecipeEntry entry;
     std::array<float, 6> params{};
-    glm::vec3 frameCenter{5.0f, 2.4f, 5.0f};
+    glm::vec3 frameCenter = Vixen::App::Lookdev::kStageAnchor;
     float scale = 0.08f;
     float boundRadius = 0.0f;
-    bool boundsDerived = false;
     uint32_t nestingDepth = 0;
     std::vector<std::pair<uint32_t, Vixen::SVO::RecipeRegistry::RecipeEntry>> dependencies;
 };
@@ -731,7 +747,8 @@ uint32_t RecipePreviewNumericId(std::string_view name) {
 }
 
 bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
-                    std::array<float, 6>& params, std::string& error) {
+                    std::array<float, 6>& params, const Vixen::SVO::RuntimeMaterialTable* materialTable,
+                    std::string& error) {
     const std::string extension = std::filesystem::path(sourcePath).extension().string();
     if (extension == ".vrc") {
         std::vector<uint8_t> blob;
@@ -749,12 +766,34 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
     } else if (extension == ".vxd") {
         Vixen::Editor::EditorDocumentModel document;
         Vixen::Editor::DocumentDiagnostic diagnostic;
+        uint32_t documentDefaultMaterial = Vixen::SVO::kMaterialRefNone;
+        const Vixen::Editor::EditorDocumentModel::MaterialReferenceResolver materialResolver =
+            [materialTable](const std::string& reference, uint32_t& materialId) {
+                if (!materialTable || !materialTable->Loaded()) return false;
+                materialId = materialTable->GlobalRefFor(reference);
+                return materialId != Vixen::SVO::kMaterialRefNone;
+            };
         if (!document.Load(sourcePath, diagnostic) ||
-            !document.FlattenToRecipeEntry(entry, diagnostic)) {
+            !document.FlattenToRecipeEntry(entry, document.CaptureBakeSnapshot(), {}, materialResolver,
+                                           true, documentDefaultMaterial, diagnostic)) {
             error = "R796 recipe preview failed for '" + sourcePath + "': " + diagnostic.message +
                 "; fix: repair the VDC1 layers or export a valid VRC1 blob";
             return false;
         }
+        if (materialTable && materialTable->Loaded()) {
+            std::string materialError;
+            if (!materialTable->ConvertMaterialHandlesToRuntimeRows(
+                    entry.bytecode, documentDefaultMaterial, materialError)) {
+                error = "R796 recipe preview failed for '" + sourcePath + "': " + materialError;
+                return false;
+            }
+        }
+        entry.defaultMaterialId = documentDefaultMaterial;
+        std::array<float, 3> previewCenter{};
+        float previewRadius = 0.0f;
+        document.DeriveBoundsOf(entry, previewCenter, previewRadius);
+        entry.boundCenter = glm::vec3(previewCenter[0], previewCenter[1], previewCenter[2]);
+        entry.boundRadius = previewRadius;
         params = document.EffectiveParameterValues();
     } else {
         error = "R796 recipe preview failed: unsupported recipe file '" + sourcePath +
@@ -764,7 +803,8 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
     return true;
 }
 
-bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error) {
+bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
+                            const Vixen::SVO::RuntimeMaterialTable* materialTable = nullptr) {
     if (!RecipePreviewRequested()) return true;
 
     std::string sourcePath;
@@ -801,8 +841,15 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error)
 
     scene.sourcePath = sourcePath;
     scene.numericRecipeId = RecipePreviewNumericId(scene.recipeId);
-    if (!LoadRecipeFile(sourcePath, scene.entry, scene.params, error)) return false;
+    if (!LoadRecipeFile(sourcePath, scene.entry, scene.params, materialTable, error)) return false;
 
+    const bool editorDocumentPlacement = std::filesystem::path(sourcePath).extension() == ".vxd";
+    if (editorDocumentPlacement) {
+        // VDC1 documents keep their document-space geometry, but the look-dev turntable stages
+        // each preview at the same authored anchor as the ordinary recipe preview.
+        scene.frameCenter = Vixen::App::Lookdev::kStageAnchor;
+        scene.scale = 1.0f;
+    }
     if (!ParseRecipeParams(scene.params, error) || !ParseRecipeScale(scene.scale, error)) return false;
     if (!LoadRecipeGlyphRows(scene.entry, scene.recipeId, sourcePath, error)) return false;
     std::vector<uint32_t> pending;
@@ -831,7 +878,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error)
             }
             Vixen::SVO::RecipeRegistry::RecipeEntry dependencyEntry;
             std::array<float, 6> dependencyParams{};
-            if (!LoadRecipeFile(recipe->path, dependencyEntry, dependencyParams, error) ||
+            if (!LoadRecipeFile(recipe->path, dependencyEntry, dependencyParams, materialTable, error) ||
                 !LoadRecipeGlyphRows(dependencyEntry, recipe->id, recipe->path, error)) return false;
             for (const auto& instruction : dependencyEntry.bytecode)
                 if (static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==
@@ -870,14 +917,24 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error)
 
     // Recipe space is the document's own bake domain, not the origin: a pack document is authored
     // about the grid centre, so a fixed origin-centred fallback sphere would cull the whole body.
-    const std::span<const float> boundParams(scene.params.data(), scene.params.size());
-    auto bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
-        scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()), boundParams);
-    scene.boundsDerived = bounds.ok;
-    if (!bounds.ok)
-        bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
-            scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()),
-            boundParams, scene.entry.bakeResolution);
+    Vixen::SVO::Recipe::RecipeBoundsResult bounds{};
+    const char* boundsSource = "derived-interval";
+    if (editorDocumentPlacement) {
+        bounds.center = scene.entry.boundCenter;
+        bounds.radius = scene.entry.boundRadius;
+        bounds.ok = std::isfinite(bounds.radius) && bounds.radius > 0.0f;
+        boundsSource = "document-model";
+    } else {
+        const std::span<const float> boundParams(scene.params.data(), scene.params.size());
+        bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
+            scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()), boundParams);
+        if (!bounds.ok) {
+            bounds = Vixen::SVO::Recipe::DeriveSampledBounds(
+                scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()),
+                boundParams, scene.entry.bakeResolution);
+            boundsSource = "sampled";
+        }
+    }
     if (!bounds.ok) {
         error = RecipePreviewFailure(sourcePath, "a program whose bounds cannot be derived (no surface in the bake domain, or InvokeRecipe)",
                                      "author geometry inside the document's bake grid; bounds for callee programs need an authored bound");
@@ -888,7 +945,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error)
     scene.boundRadius = bounds.radius;
     std::printf("[RECIPE_PREVIEW] id=%s source=%s ops=%zu nesting=%u bounds=%s center=%.2f,%.2f,%.2f radius=%.3f bucket=single\n",
                 scene.recipeId.c_str(), scene.sourcePath.c_str(), scene.entry.bytecode.size(),
-                scene.nestingDepth, scene.boundsDerived ? "derived-interval" : "sampled",
+                scene.nestingDepth, boundsSource,
                 scene.entry.boundCenter.x, scene.entry.boundCenter.y, scene.entry.boundCenter.z,
                 scene.boundRadius);
     std::fflush(stdout);
@@ -1800,7 +1857,7 @@ public:
         const bool recipePreview = RecipePreviewRequested();
         RecipePreviewSceneBundle recipeScene;
         if (recipePreview) {
-            if (!LoadNamedRecipePreview(recipeScene, captureError_)) return;
+            if (!LoadNamedRecipePreview(recipeScene, captureError_, &materialTable)) return;
             for (auto dependency = recipeScene.dependencies.rbegin();
                  dependency != recipeScene.dependencies.rend(); ++dependency) {
                 const auto result = RegisterProceduralRecipe(dependency->first, dependency->second);
@@ -1864,6 +1921,11 @@ public:
         }
 
         VulkanGraphApplication::BuildRenderGraph();
+        // R889 removes diagnostic getenv reads from Release product objects. Preserve the test's
+        // HUD-free capture contract through an explicit test-only node seam instead.
+        if (std::getenv("VIXEN_HUD_SUPPRESS") != nullptr) {
+            if (auto* ui = GetUiRenderNode()) ui->SetHudSuppressedForCapture(true);
+        }
         auto* graph = GetRenderGraph();
         camera_ = graph ? dynamic_cast<Vixen::RenderGraph::CameraNode*>(
             graph->GetInstanceByName("raymarch_camera")) : nullptr;
@@ -1897,7 +1959,15 @@ public:
         // requested, keep its six FORMAT_STORED_SDF instances and frame the
         // central displaced-sphere recipe (world center 64,64,64) for the capture.
         const bool storedSdfScene = std::getenv("VIXEN_BRICKMAP_SCENE") != nullptr;
-        camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_FOV, kCaptureFovDegrees);
+        // The regular capture camera remains byte-compatible with vx11; document previews use the
+        // editor's review pose so the VDC1 preview can be compared directly to the viewport.
+        const float cameraFovDegrees = recipePreview
+            ? Vixen::App::Lookdev::kReviewVerticalFovDegrees
+            : kCaptureFovDegrees;
+        const float cameraPitchRadians = recipePreview
+            ? Vixen::App::Lookdev::kReviewPitchRadians
+            : kCapturePitchRadians;
+        camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_FOV, cameraFovDegrees);
         if (lodSwitch) {
             if (!PoseLodSwitchScenarios()) return;
         } else if (exposureRoom) {
@@ -1918,7 +1988,7 @@ public:
                     recipeScene.entry.boundCenter, recipeScene.boundRadius, glm::vec3(0.0f),
                     static_cast<int>(recipeScene.entry.bakeResolution),
                     static_cast<float>(recipeScene.entry.bakeResolution), recipeScene.scale,
-                    kCaptureFovDegrees);
+                    cameraFovDegrees);
             const glm::vec3 orbitCenter = framedScene
                 ? (recipePreview
                     ? recipeScene.frameCenter + recipeFrame.center
@@ -1944,7 +2014,7 @@ public:
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_ORBIT_CENTER_Z, orbitCenterZ);
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_ORBIT_DISTANCE, orbitDistance);
             camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_YAW, scenarios_.front().yawRadians);
-            camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_PITCH, kPitchRadians);
+            camera_->SetParameter(Vixen::RenderGraph::CameraNodeConfig::PARAM_PITCH, cameraPitchRadians);
             if (const char* shiftText = std::getenv("VIXEN_LOOKDEV_CAPTURE_LOOK_SHIFT")) {
                 char* end = nullptr;
                 const float shiftX = std::strtof(shiftText, &end);
@@ -1988,9 +2058,12 @@ public:
             const glm::mat4 model = glm::translate(glm::mat4(1.0f), recipeScene.frameCenter) *
                 glm::scale(glm::mat4(1.0f), glm::vec3(recipeScene.scale));
             Vixen::SVO::SetInstanceTransform(instance, model);
-            instance.material.color[0] = Vixen::App::Lookdev::SrgbChannelToLinear(0xB8 / 255.0f);
-            instance.material.color[1] = Vixen::App::Lookdev::SrgbChannelToLinear(0x78 / 255.0f);
-            instance.material.color[2] = Vixen::App::Lookdev::SrgbChannelToLinear(0x3F / 255.0f);
+            // Authored MaterialRef rows supply the recipe's albedo. Keep the instance multiplier
+            // neutral, as the editor preview does, so a legacy presentation tint cannot repaint
+            // every resolved material row.
+            instance.material.color[0] = 1.0f;
+            instance.material.color[1] = 1.0f;
+            instance.material.color[2] = 1.0f;
             instance.material.providerKind = 1u;
             instance.material.recipeId = recipeScene.numericRecipeId;
             std::copy(recipeScene.params.begin(), recipeScene.params.end(),
@@ -2334,7 +2407,9 @@ public:
             const auto& next = scenarios_[scenarioIndex_];
             if (!next.posed) {
                 camera_->SetYawForTest(next.yawRadians);
-                camera_->SetPitchForTest(kPitchRadians);
+                camera_->SetPitchForTest(RecipePreviewRequested()
+                    ? Vixen::App::Lookdev::kReviewPitchRadians
+                    : kCapturePitchRadians);
             }
             Vixen::App::SetSceneLightsLayer(*lighting_, LightSetFor(next.lighting));
             sceneLook_.exposure.compensationEV = next.lighting.exposureCompensationEV;
@@ -2349,8 +2424,7 @@ public:
 
 private:
     static Vixen::RenderGraph::LookLightSet LightSetFor(const Vixen::App::Lookdev::LightingPreset& preset) {
-        return Vixen::RenderGraph::LookLightSet::From(Vixen::App::Lookdev::Lights(preset), preset.ambient,
-                                                      Vixen::App::Lookdev::CelSpillPurposeScales(preset));
+        return Vixen::App::Lookdev::LookLightSetFor(preset);
     }
 
     bool ReadTargetBytesNow(Vixen::Vulkan::Resources::VulkanDevice* device,
@@ -2464,7 +2538,7 @@ private:
         float maxViewError = 0.0f, maxNormalizedError = 0.0f;
         std::vector<uint8_t> preview(count * 3);
         if (viewBytes.size() != count * sizeof(float) || normalizedBytes.size() != viewBytes.size() ||
-            snapshotSize_ < count * 64) {
+            snapshotSize_ < count * sizeof(yeroket::render::FrameHitPayload)) {
             vkUnmapMemory(device->device, snapshotMemory_);
             captureError_ = "depth readback byte count does not match the internal extent";
             return false;
@@ -2473,10 +2547,10 @@ private:
             float viewDepth, normalizedDepth, hitT;
             uint32_t flags;
             glm::vec3 world;
-            const auto* record = static_cast<const uint8_t*>(mapped) + i * 64;
+            const auto* record = static_cast<const uint8_t*>(mapped) + i * sizeof(yeroket::render::FrameHitPayload);
             std::memcpy(&hitT, record + 28, sizeof(hitT));
-            std::memcpy(&world, record + 32, sizeof(world));
-            std::memcpy(&flags, record + 44, sizeof(flags));
+            std::memcpy(&world, record + offsetof(yeroket::render::FrameHitPayload, position), sizeof(world));
+            std::memcpy(&flags, record + offsetof(yeroket::render::FrameHitPayload, roughness) + sizeof(float), sizeof(flags));
             std::memcpy(&viewDepth, viewBytes.data() + i * 4, 4);
             std::memcpy(&normalizedDepth, normalizedBytes.data() + i * 4, 4);
             if ((flags & 1u) != 0u) {
@@ -2536,11 +2610,11 @@ private:
             float vector[2], correspondence;
             std::memcpy(vector, motionBytes.data() + i * 8u, 8u);
             std::memcpy(&correspondence, validityBytes.data() + i * 4u, 4u);
-            const auto* record = static_cast<const uint8_t*>(mapped) + i * 64u;
+            const auto* record = static_cast<const uint8_t*>(mapped) + i * sizeof(yeroket::render::FrameHitPayload);
             uint32_t flags;
             glm::vec3 world;
-            std::memcpy(&world, record + 32u, sizeof(world));
-            std::memcpy(&flags, record + 44u, sizeof(flags));
+            std::memcpy(&world, record + offsetof(yeroket::render::FrameHitPayload, position), sizeof(world));
+            std::memcpy(&flags, record + offsetof(yeroket::render::FrameHitPayload, roughness) + sizeof(float), sizeof(flags));
             glm::vec2 expected(0.0f);
             float expectedCorrespondence = 0.0f;
             if (flags & 1u) {
@@ -2797,7 +2871,7 @@ private:
         std::ofstream scene(stem.string() + ".scene.json");
         const auto recipes = Vixen::App::Lookdev::BuildMaterialRecipes(scenario.lighting);
         scene << std::setprecision(9) << "{\"lightCapacity\":"
-              << std::size(Vixen::Gpu::LightingConfig{}.lights)
+              << std::size(Vixen::RenderGraph::LightingConfigSupportRows{}.lights)
               << ",\"exposureOffset\":" << offsetof(Vixen::Gpu::LightingConfig, exposureCompensationEV)
               << ",\"instances\":[";
         const auto* bodyScene = dynamic_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
@@ -2861,13 +2935,50 @@ private:
             captureError_ = "pixel replay needs the device, the body scene and the HitRecord snapshot";
             return false;
         }
-        struct Record {
-            glm::vec3 albedo; float roughness;
-            glm::vec3 worldNormal; float hitT;
-            glm::vec3 worldPos; std::uint32_t flags;
-            std::uint32_t pad0[3]; float primaryFootprint;
+        using Record = yeroket::render::FrameHitPayload;
+        auto wordAt = [](const Record& record, std::size_t offset) {
+            std::uint32_t word = 0;
+            std::memcpy(&word, record._pad0 + offset, sizeof(word));
+            return word;
         };
-        static_assert(sizeof(Record) == 64, "HitRecord.glsl stride");
+        auto flagsOf = [&](const Record& record) { return wordAt(record, 0); };
+        auto instanceIndexOf = [&](const Record& record) { return wordAt(record, 4); };
+        auto hitDistanceOf = [&](const Record& record) {
+            const std::uint32_t bits = wordAt(record, 8);
+            return std::bit_cast<float>(bits);
+        };
+        auto setWordAt = [](Record& record, std::size_t offset, std::uint32_t word) {
+            std::memcpy(record._pad0 + offset, &word, sizeof(word));
+        };
+        auto setHitDistance = [&](Record& record, float distance) {
+            setWordAt(record, 8, std::bit_cast<std::uint32_t>(distance));
+        };
+        auto setFootprint = [](Record& record, float footprint) {
+            const std::uint32_t bits = std::bit_cast<std::uint32_t>(footprint);
+            std::memcpy(record.normal._pad0, &bits, sizeof(bits));
+        };
+        auto setPosition = [](Record& record, const glm::vec3& position) {
+            record.position.value = {position.x, position.y, position.z};
+        };
+        auto setNormal = [](Record& record, const glm::vec3& normal) {
+            record.normal.value = {normal.x, normal.y, normal.z};
+        };
+        auto shadowMaskOf = [](const Record& record) {
+            std::uint32_t mask = 0;
+            std::memcpy(&mask, record._pad2, sizeof(mask));
+            return mask;
+        };
+        auto footprintOf = [](const Record& record) {
+            std::uint32_t bits = 0;
+            std::memcpy(&bits, record.normal._pad0, sizeof(bits));
+            return std::bit_cast<float>(bits);
+        };
+        auto positionOf = [](const Record& record) {
+            return glm::vec3(record.position.value[0], record.position.value[1], record.position.value[2]);
+        };
+        auto normalOf = [](const Record& record) {
+            return glm::vec3(record.normal.value[0], record.normal.value[1], record.normal.value[2]);
+        };
         std::vector<Record> records(static_cast<std::size_t>(snapshotSize_ / sizeof(Record)));
         void* mapped = nullptr;
         if (vkMapMemory(device->device, snapshotMemory_, 0, snapshotSize_, 0, &mapped) != VK_SUCCESS) {
@@ -2879,16 +2990,29 @@ private:
 
         // The lights are static over a capture; a short capture has not written every ring slot,
         // so take a slot that holds them.
-        Vixen::Gpu::LightingConfig lighting{};
+        Vixen::RenderGraph::LightingConfigSupportRows lighting{};
+        std::uint32_t activeLightCount = 0;
+        std::uint32_t firstActiveLight = static_cast<std::uint32_t>(std::size(lighting.lights));
         for (uint32_t slot = 0; slot < Vixen::RenderGraph::LightingConfigNodeTestAccess::FrameCount(*lighting_); ++slot) {
-            std::array<std::byte, sizeof(Vixen::Gpu::LightingConfig)> lightingBytes{};
-            Vixen::Gpu::LightingConfig candidate{};
-            if (!Vixen::RenderGraph::LightingConfigNodeTestAccess::ReadMappedBytes(*lighting_, slot, lightingBytes)) continue;
-            std::memcpy(&candidate, lightingBytes.data(), sizeof(candidate));
-            if (candidate.lightCount > lighting.lightCount && candidate.lightCount <= 4U) lighting = candidate;
+            Vixen::RenderGraph::LightingConfigSupportRows candidate{};
+            if (!Vixen::RenderGraph::LightingConfigNodeTestAccess::ReadSupportRows(*lighting_, slot, candidate)) continue;
+            std::uint32_t candidateCount = 0;
+            std::uint32_t candidateFirst = static_cast<std::uint32_t>(std::size(candidate.lights));
+            for (std::uint32_t i = 0; i < std::size(candidate.lights); ++i) {
+                const auto& light = candidate.lights[i];
+                if (light.kind == 2U ||
+                    (light.radiance[0] == 0.0f && light.radiance[1] == 0.0f && light.radiance[2] == 0.0f)) continue;
+                if (candidateFirst == std::size(candidate.lights)) candidateFirst = i;
+                ++candidateCount;
+            }
+            if (candidateCount > activeLightCount) {
+                lighting = candidate;
+                activeLightCount = candidateCount;
+                firstActiveLight = candidateFirst;
+            }
         }
-        if (lighting.lightCount == 0U) {
-            captureError_ = "no LightingConfig ring slot holds a light for the pixel replay";
+        if (activeLightCount == 0U) {
+            captureError_ = "no generated Light rows are active for the pixel replay";
             return false;
         }
 
@@ -2986,23 +3110,23 @@ private:
             bool occluded = false;
         };
         // ShadowVisibilityWave's analytic phase for one light, from the pixel's own HitRecord.
-        auto replayShadow = [&](const Body& body, const Record& record, const Vixen::Gpu::Light& light) {
+        auto replayShadow = [&](const Body& body, const Record& record, const yeroket::render::LightGpuFacet& light) {
             ShadowRay ray;
-            const glm::vec3 lightVector(light.direction_or_positionX, light.direction_or_positionY,
-                                        light.direction_or_positionZ);
+            const glm::vec3 lightVector(light.direction_or_position[0], light.direction_or_position[1],
+                                        light.direction_or_position[2]);
             float distanceToLight = 0.0f;
             if (light.kind == 1U) {
-                const glm::vec3 toLight = lightVector - record.worldPos;
+                const glm::vec3 toLight = lightVector - positionOf(record);
                 distanceToLight = glm::length(toLight);
                 ray.direction = distanceToLight > 1e-6f ? toLight / distanceToLight : glm::vec3(0.0f);
             } else {
                 ray.direction = glm::normalize(lightVector);
             }
-            ray.nDotL = std::max(glm::dot(record.worldNormal, ray.direction), 0.0f);
+            ray.nDotL = std::max(glm::dot(normalOf(record), ray.direction), 0.0f);
             if (ray.nDotL <= 0.0f) return ray;
             ray.traced = true;
-            ray.bias = std::max(kBiasEpsilon, 4.0f * 0.25f * std::max(record.primaryFootprint, 0.0f));
-            const glm::vec3 origin = record.worldPos + record.worldNormal * ray.bias;
+            ray.bias = std::max(kBiasEpsilon, 4.0f * 0.25f * std::max(footprintOf(record), 0.0f));
+            const glm::vec3 origin = positionOf(record) + normalOf(record) * ray.bias;
             float tmax = kMaxShadowDistance;
             if (light.kind == 1U) tmax = std::min(tmax, distanceToLight);
             RecipeMarchReplayInput in = marchInput(body);
@@ -3036,11 +3160,15 @@ private:
         out << "image " << width << "x" << height << " camera pos=(" << camera.cameraPos.x << ',' << camera.cameraPos.y
             << ',' << camera.cameraPos.z << ") dir=(" << camera.cameraDir.x << ',' << camera.cameraDir.y << ','
             << camera.cameraDir.z << ") fov=" << camera.fov << " primaryCone=" << primaryCone
-            << " secondaryCone=" << secondaryCone << " bias=" << kBiasEpsilon << " lights=" << lighting.lightCount << '\n';
-        for (std::uint32_t i = 0; i < lighting.lightCount && i < 4U; ++i) {
+            << " secondaryCone=" << secondaryCone << " bias=" << kBiasEpsilon << " lights=" << activeLightCount << '\n';
+        for (std::uint32_t i = 0; i < std::size(lighting.lights); ++i) {
             const auto& light = lighting.lights[i];
-            out << "light " << i << " kind=" << light.kind << " dir_or_pos=(" << light.direction_or_positionX << ','
-                << light.direction_or_positionY << ',' << light.direction_or_positionZ << ")\n";
+            if (light.kind == 2U ||
+                (light.radiance[0] == 0.0f && light.radiance[1] == 0.0f && light.radiance[2] == 0.0f)) continue;
+            const glm::vec3 lightVector(light.direction_or_position[0], light.direction_or_position[1],
+                                        light.direction_or_position[2]);
+            out << "light " << i << " kind=" << light.kind << " dir_or_pos=(" << lightVector.x << ','
+                << lightVector.y << ',' << lightVector.z << ")\n";
         }
 
         const char* cursor = std::getenv("VIXEN_LOOKDEV_REPLAY_PIXELS");
@@ -3057,13 +3185,17 @@ private:
                 continue;
             }
             const Record& record = records[static_cast<std::size_t>(py) * width + px];
-            out << "\n=== pixel (" << px << ',' << py << ") flags=0x" << std::hex << record.flags << " word2=0x"
-                << record.pad0[2] << std::dec << " instance=" << record.pad0[0] << " hitT=" << record.hitT
-                << " footprint=" << record.primaryFootprint << "\n  gpu worldPos=(" << record.worldPos.x << ','
-                << record.worldPos.y << ',' << record.worldPos.z << ") normal=(" << record.worldNormal.x << ','
-                << record.worldNormal.y << ',' << record.worldNormal.z << ")\n";
+            const glm::vec3 worldPosition = positionOf(record);
+            const glm::vec3 worldNormal = normalOf(record);
+            const std::uint32_t flags = flagsOf(record);
+            const std::uint32_t instanceIndex = instanceIndexOf(record);
+            out << "\n=== pixel (" << px << ',' << py << ") flags=0x" << std::hex << flags << " word2=0x"
+                << wordAt(record, 8) << std::dec << " instance=" << instanceIndex << " hitT=" << hitDistanceOf(record)
+                << " footprint=" << footprintOf(record) << "\n  gpu worldPos=(" << worldPosition.x << ','
+                << worldPosition.y << ',' << worldPosition.z << ") normal=(" << worldNormal.x << ','
+                << worldNormal.y << ',' << worldNormal.z << ")\n";
             Body body;
-            if ((record.flags & 1U) == 0U) {
+            if ((flags & 1U) == 0U) {
                 // A pixel without a hit: replay the camera ray against every registry instance and
                 // say how each march ended (a hole in a solid shows here as a march that left its
                 // interval or used its budget).
@@ -3093,12 +3225,12 @@ private:
                 }
                 continue;
             }
-            if (!bodyOf(record.pad0[0], body)) {
+            if (!bodyOf(instanceIndex, body)) {
                 out << "  not a registry recipe hit on an axis-aligned uniform instance: no replay\n";
                 continue;
             }
             auto field = fieldOf(body);
-            const glm::vec3 hitLocal = (record.worldPos - body.translation) / body.scale;
+            const glm::vec3 hitLocal = (worldPosition - body.translation) / body.scale;
             const glm::vec3 gradientAtHit = Vixen::SVO::Recipe::MarchReplayDetail::FieldGradient(field, hitLocal);
             out << "  local hit=(" << hitLocal.x << ',' << hitLocal.y << ',' << hitLocal.z << ") field there="
                 << field(hitLocal) << " gradient there=(" << gradientAtHit.x << ',' << gradientAtHit.y << ','
@@ -3111,15 +3243,18 @@ private:
                 << primary.hitT * body.scale << " outsideT(world)=" << primary.outsideT * body.scale << " normal=("
                 << primaryNormal.x << ',' << primaryNormal.y << ',' << primaryNormal.z << ") gradient length/2h="
                 << glm::length(primary.gradient) / 2e-3f << " retreated=" << primary.gradientRetreated
-                << " normal.gpu=" << glm::dot(primaryNormal, record.worldNormal) << '\n';
+                << " normal.gpu=" << glm::dot(primaryNormal, worldNormal) << '\n';
             const std::size_t tail = primary.samples.size() > 6 ? primary.samples.size() - 6 : 0;
             for (std::size_t i = tail; i < primary.samples.size(); ++i)
                 out << "    primary sample " << i << " t(local)=" << primary.samples[i].t << " d=" << primary.samples[i].d
                     << " step=" << primary.samples[i].step << '\n';
 
-            for (std::uint32_t lightIndex = 0; lightIndex < lighting.lightCount && lightIndex < 4U; ++lightIndex) {
+            for (std::uint32_t lightIndex = 0; lightIndex < std::size(lighting.lights); ++lightIndex) {
+                const auto& light = lighting.lights[lightIndex];
+                if (light.kind == 2U ||
+                    (light.radiance[0] == 0.0f && light.radiance[1] == 0.0f && light.radiance[2] == 0.0f)) continue;
                 const ShadowRay ray = replayShadow(body, record, lighting.lights[lightIndex]);
-                const bool gpuVisible = (record.pad0[2] >> lightIndex) & 1U;
+                const bool gpuVisible = (shadowMaskOf(record) >> lightIndex) & 1U;
                 out << "  light " << lightIndex << ": gpu " << (gpuVisible ? "visible" : "occluded") << ", NdotL=" << ray.nDotL;
                 if (!ray.traced) {
                     out << ", not traced (faces away)\n";
@@ -3171,11 +3306,12 @@ private:
                         const RecipeMarchReplay sub = replayPrimaryAt(body, fx, fy);
                         if (!sub.hit) continue;
                         Record subRecord{};
-                        subRecord.hitT = sub.hitT * body.scale;
-                        subRecord.worldPos = camera.cameraPos + cameraRay(fx, fy) * subRecord.hitT;
-                        subRecord.worldNormal = glm::normalize(sub.gradient);
-                        subRecord.primaryFootprint = subRecord.hitT * primaryCone;
-                        const ShadowRay subRay = replayShadow(body, subRecord, lighting.lights[0]);
+                        const float hitDistance = sub.hitT * body.scale;
+                        setHitDistance(subRecord, hitDistance);
+                        setPosition(subRecord, camera.cameraPos + cameraRay(fx, fy) * hitDistance);
+                        setNormal(subRecord, glm::normalize(sub.gradient));
+                        setFootprint(subRecord, hitDistance * primaryCone);
+                        const ShadowRay subRay = replayShadow(body, subRecord, lighting.lights[firstActiveLight]);
                         const float lit = subRay.traced && !subRay.occluded ? subRay.nDotL : 0.0f;
                         grey[static_cast<std::size_t>(sy) * side + sx] = static_cast<unsigned char>(40.0f + 215.0f * lit);
                     }
@@ -3199,25 +3335,27 @@ private:
                     if (x < 0 || y < 0 || x >= width || y >= height) { out << " .. "; continue; }
                     const Record& other = records[static_cast<std::size_t>(y) * width + x];
                     Body otherBody;
-                    if ((other.flags & 1U) == 0U || !bodyOf(other.pad0[0], otherBody)) { out << " .. "; continue; }
+                    const glm::vec3 otherPosition = positionOf(other);
+                    const glm::vec3 otherNormal = normalOf(other);
+                    if ((flagsOf(other) & 1U) == 0U || !bodyOf(instanceIndexOf(other), otherBody)) { out << " .. "; continue; }
                     // Surface of the capture hit: W wall (normal across z), else a +z face above (T),
                     // below (P) or at (=) the height of this pixel's hit; ? other.
-                    const float otherZ = (other.worldPos.z - otherBody.translation.z) / otherBody.scale;
-                    const float hitZ = (record.worldPos.z - body.translation.z) / body.scale;
-                    out << (std::abs(other.worldNormal.z) < 0.5f ? 'W'
-                            : other.worldNormal.z < 0.9f ? '?' : otherZ > hitZ + 0.5f ? 'T' : otherZ < hitZ - 0.5f ? 'P' : '=');
+                    const float otherZ = (otherPosition.z - otherBody.translation.z) / otherBody.scale;
+                    const float hitZ = (worldPosition.z - body.translation.z) / body.scale;
+                    out << (std::abs(otherNormal.z) < 0.5f ? 'W'
+                            : otherNormal.z < 0.9f ? '?' : otherZ > hitZ + 0.5f ? 'T' : otherZ < hitZ - 0.5f ? 'P' : '=');
                     const RecipeMarchReplay otherPrimary = replayPrimary(otherBody, x, y);
                     ++compared;
                     if (otherPrimary.hit) {
-                        const float dt = std::abs(otherPrimary.hitT * otherBody.scale - other.hitT);
-                        const float nn = glm::dot(glm::normalize(otherPrimary.gradient), other.worldNormal);
+                        const float dt = std::abs(otherPrimary.hitT * otherBody.scale - hitDistanceOf(other));
+                        const float nn = glm::dot(glm::normalize(otherPrimary.gradient), otherNormal);
                         if (dt < 1e-3f && nn > 0.999f) ++hitAgree;
                         worstT = std::max(worstT, dt);
                         worstNormal = std::min(worstNormal, nn);
                     }
-                    const ShadowRay otherRay = lighting.lightCount > 0U
-                        ? replayShadow(otherBody, other, lighting.lights[0]) : ShadowRay{};
-                    const char gpuBit = (other.pad0[2] & 1U) ? 'V' : 'O';
+                    const ShadowRay otherRay = activeLightCount > 0U
+                        ? replayShadow(otherBody, other, lighting.lights[firstActiveLight]) : ShadowRay{};
+                    const char gpuBit = (shadowMaskOf(other) & (1U << firstActiveLight)) ? 'V' : 'O';
                     if (!otherRay.traced) { out << gpuBit << "- "; continue; }
                     ++shadowCompared;
                     const char cpuBit = otherRay.occluded ? 'O' : 'V';
@@ -3328,7 +3466,12 @@ bool CaptureSequence(const std::filesystem::path& outputDir,
     // nested calls therefore fail before the GPU run starts, with the source and repair.
     if (RecipePreviewRequested()) {
         RecipePreviewSceneBundle preflight;
-        if (!LoadNamedRecipePreview(preflight, error)) return false;
+        const char* packRoot = std::getenv("VIXEN_LOOKDEV_PACK_ROOT");
+        const auto materialTable = packRoot != nullptr
+            ? Vixen::SVO::RuntimeMaterialTable::LoadFromPackRoot(packRoot)
+            : Vixen::SVO::RuntimeMaterialTable::Neutral(
+                "material table unavailable: VIXEN_LOOKDEV_PACK_ROOT is unset");
+        if (!LoadNamedRecipePreview(preflight, error, &materialTable)) return false;
     }
 
     LookdevCaptureApplication app(outputDir, scenarios, framesPerScenario);
@@ -3791,7 +3934,7 @@ TEST(LookdevCapture, RendersGlyphSdfLocalizedSign) {
             outputDir / scenarios.front().filename, std::getenv("VIXEN_GLYPHSDF_RTL_PROOF") != nullptr, error))
             << error;
     }
-    if (std::getenv("VIXEN_GPU_SUBMIT_GUARD")) {
+    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPU_SUBMIT_GUARD")) {
         // Row 106: this scene lost the device (Windows TDR) when its per-pixel glyph walk ran every
         // segment of every merged row. Every measured submission must stay under the guard, a quarter
         // of the native watchdog, so a return of unbounded per-invocation work fails here first.
@@ -3977,6 +4120,20 @@ TEST(LookdevCapture, RendersSdfFilterNonText) {
 } // namespace
 
 int main(int argc, char** argv) {
+    // R859: a capture refuses a settings record it cannot fully resolve (strict), so the image always
+    // names the settings it was rendered with.
+    {
+        std::string settingsError;
+        if (!Vixen::RenderGraph::ConsumeRenderSettingsArgument(argc, argv, /*strict=*/true, settingsError)) {
+            std::cerr << settingsError << std::endl;
+            return 2;
+        }
+        const std::string profile(Vixen::RenderGraph::RenderSettingsQualityProfile());
+        std::cout << "[lookdev] render quality profile "
+                  << (profile.empty() ? "<defaults>" : profile) << std::endl;
+        std::cout << "[lookdev] render settings hash "
+                  << Vixen::RenderGraph::RenderSettingsHash(Vixen::RenderGraph::ActiveRenderSettings()) << std::endl;
+    }
     int forwardedArgc = 1;
     for (int index = 1; index < argc; ++index) {
         const std::string argument(argv[index]);

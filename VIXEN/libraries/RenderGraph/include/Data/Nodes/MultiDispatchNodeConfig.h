@@ -196,7 +196,6 @@ CONSTEXPR_NODE_CONFIG(MultiDispatchNodeConfig,
         SlotRole::Execute,
         SlotMutability::ReadOnly,
         SlotScope::NodeLevel);
-
     // ===== OUTPUTS (3) =====
 
     /**
@@ -218,7 +217,6 @@ CONSTEXPR_NODE_CONFIG(MultiDispatchNodeConfig,
     OUTPUT_SLOT(COMMAND_BUFFERS, std::vector<VkCommandBuffer>, 2,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
-
     // ===== CONSTRUCTOR (Runtime descriptor initialization) =====
 
     MultiDispatchNodeConfig() {
@@ -264,7 +262,6 @@ CONSTEXPR_NODE_CONFIG(MultiDispatchNodeConfig,
         HandleDescriptor timelineBaseDesc{"uint64_t"};
         INIT_INPUT_DESC(TIMELINE_FRAME_BASE_IN, "timeline_frame_base_in",
             ResourceLifetime::Transient, timelineBaseDesc);
-
         // Initialize output descriptors
         HandleDescriptor cmdBufferDesc{"VkCommandBuffer"};
         INIT_OUTPUT_DESC(COMMAND_BUFFER, "command_buffer",

@@ -15,7 +15,7 @@ static_assert(offsetof(ChannelDesc, semanticId) == 0, "semanticId@0");
 static_assert(offsetof(ChannelDesc, elemCount) == 4, "elemCount@4");
 static_assert(offsetof(ChannelDesc, channelBaseFloats) == 8, "channelBaseFloats@8");
 static_assert(offsetof(ChannelDesc, fieldKind) == 12, "fieldKind@12");
-struct OctreeConfig {
+struct alignas(16) OctreeConfig {
     int32_t esvoMaxScale;
     int32_t userMaxLevels;
     int32_t brickDepthLevels;

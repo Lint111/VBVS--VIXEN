@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <vector>
 
+#if VIXEN_LOG_OUTPUT
 namespace Vixen::Log {
 
 // Process-wide minimum log level (see Logger::SetGlobalMinLevel). Default LOG_DEBUG = no filtering,
@@ -231,3 +232,4 @@ std::string Logger::GetIndent(int level) const
 }
 
 } // namespace Vixen::Log
+#endif

@@ -12,6 +12,7 @@
 #include "VoxelChannelFormat.h"
 #include "RuntimeMaterialTable.h"
 #include "ShellOctreeGpu.h"
+#include <array>
 #include <filesystem>
 #include <fstream>
 using namespace Vixen::SVO;
@@ -60,27 +61,86 @@ TEST(ChannelFormat, RuntimeMaterialTableLoadsPackRowsInDeclarationOrder) {
     {
     std::ofstream out(root / "core" / "materials.utdl");
         out << "namespace core { type: material\n"
-               "{ id: rock, color_hex: \"#A5946C\", default_edge_smoothness: 192, visibility: 1 }\n"
-               "{ id: ice, color_hex: \"#BBC6D9\", default_edge_smoothness: 240, visibility: 0 }\n}\n";
+               "{ id: hull_metal_major, color_hex: \"#2A3234\", default_edge_smoothness: 192, visibility: 1 }\n"
+               "{ id: hull_metal_minor, color_hex: \"#D9DBDB\", default_edge_smoothness: 240, visibility: 0 }\n"
+               "{ id: dark_trim, color_hex: \"#1A1B21\", default_edge_smoothness: 64, visibility: 1 }\n"
+               "{ id: emissive_trim, color_hex: \"#F3D7AD\", default_edge_smoothness: 32, visibility: 1 }\n}\n";
     }
     std::filesystem::create_directories(root / "content", ec);
     {
         std::ofstream out(root / "content" / "content-ids.g.json");
-        out << R"({"ids":["0","core:rock","core:other","core:ice"]})";
+        out << R"({"ids":["0","core:other","core:hull_metal_major","core:unused","core:hull_metal_minor","core:unused2","core:dark_trim","core:unused3","core:emissive_trim"]})";
     }
     const RuntimeMaterialTable table = RuntimeMaterialTable::LoadFromPackRoot(root.string());
     ASSERT_TRUE(table.Loaded()) << table.Diagnostic();
-    ASSERT_EQ(table.Rows().size(), 2u);
-    EXPECT_EQ(table.RefFor("core:rock"), 1u);
-    EXPECT_EQ(table.RefFor("core:ice"), 2u);
-    EXPECT_EQ(table.GlobalRefFor("core:rock"), 2u);
-    EXPECT_EQ(table.GlobalRefFor("core:ice"), 4u);
-    EXPECT_EQ(table.RuntimeRefForGlobal(2u), 1u);
-    EXPECT_EQ(table.RuntimeRefForGlobal(4u), 2u);
+    ASSERT_EQ(table.Rows().size(), 4u);
+    EXPECT_EQ(table.RefFor("core:hull_metal_major"), 1u);
+    EXPECT_EQ(table.RefFor("core:hull_metal_minor"), 2u);
+    EXPECT_EQ(table.GlobalRefFor("core:hull_metal_major"), 3u);
+    EXPECT_EQ(table.GlobalRefFor("core:hull_metal_minor"), 5u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(3u), 1u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(5u), 2u);
+    EXPECT_EQ(table.GlobalRefFor("core:dark_trim"), 7u);
+    EXPECT_EQ(table.GlobalRefFor("core:emissive_trim"), 9u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(7u), 3u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(9u), 4u);
     EXPECT_EQ(table.Rows()[0].defaultEdgeSmoothness, 192u);
-    EXPECT_EQ(table.BuildGpuBuffer().size(), 64u * sizeof(GPUMaterial));
+
+    std::vector<Recipe::SdfInstruction> instructions(4u);
+    const std::array<float, 4> globalRefs{{3.0f, 5.0f, 7.0f, 9.0f}};
+    for (std::size_t index = 0u; index < instructions.size(); ++index) {
+        instructions[index].opCode = static_cast<std::uint8_t>(Recipe::SdfOpCode::MaterialRef);
+        instructions[index].data[0] = globalRefs[index];
+    }
+    std::uint32_t defaultMaterial = 3u;
+    std::string conversionError;
+    ASSERT_TRUE(table.ConvertMaterialHandlesToRuntimeRows(instructions, defaultMaterial, conversionError))
+        << conversionError;
+    for (std::size_t index = 0u; index < instructions.size(); ++index)
+        EXPECT_FLOAT_EQ(instructions[index].data[0], static_cast<float>(index + 1u));
+    EXPECT_EQ(defaultMaterial, 1u);
+
+    const auto gpuBytes = table.BuildGpuBuffer();
+    ASSERT_EQ(gpuBytes.size(), 64u * sizeof(GPUMaterial));
+    const std::array<std::array<float, 3>, 4> expectedLinearAlbedo{{
+        {{0.02315337f, 0.03189603f, 0.03433981f}},
+        {{0.69387176f, 0.70837578f, 0.70837578f}},
+        {{0.01032982f, 0.01096009f, 0.01520851f}},
+        {{0.89626935f, 0.67954247f, 0.41788507f}},
+    }};
+    for (std::size_t rowIndex = 0u; rowIndex < table.Rows().size(); ++rowIndex) {
+        GPUMaterial gpuRow{};
+        std::memcpy(&gpuRow, gpuBytes.data() + (rowIndex + 1u) * sizeof(GPUMaterial), sizeof(gpuRow));
+        for (std::size_t channel = 0u; channel < 3u; ++channel) {
+            EXPECT_NEAR(table.Rows()[rowIndex].linearAlbedo[channel], expectedLinearAlbedo[rowIndex][channel], 1.0e-6f);
+            EXPECT_FLOAT_EQ(gpuRow.albedo[channel], table.Rows()[rowIndex].linearAlbedo[channel]);
+        }
+    }
     std::filesystem::remove_all(root, ec);
 }
+
+TEST(ChannelFormat, RuntimeMaterialTableUsesPackOrderWithoutFrozenContentIds) {
+    const std::filesystem::path root =
+        std::filesystem::temp_directory_path() / "vixen-edmat2-standalone-material-table-test";
+    std::error_code ec;
+    std::filesystem::remove_all(root, ec);
+    std::filesystem::create_directories(root / "core", ec);
+    ASSERT_FALSE(ec);
+    {
+        std::ofstream out(root / "core" / "materials.utdl");
+        out << "namespace core { type: material\n"
+               "{ id: hull_metal_major, color_hex: \"#2A3234\", default_edge_smoothness: 24, visibility: 0 }\n"
+               "{ id: emissive_trim, color_hex: \"#F3D7AD\", default_edge_smoothness: 96, visibility: 0 }\n}\n";
+    }
+    const RuntimeMaterialTable table = RuntimeMaterialTable::LoadFromPackRoot(root.string());
+    ASSERT_TRUE(table.Loaded()) << table.Diagnostic();
+    EXPECT_EQ(table.GlobalRefFor("core:hull_metal_major"), 1u);
+    EXPECT_EQ(table.GlobalRefFor("core:emissive_trim"), 2u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(1u), 1u);
+    EXPECT_EQ(table.RuntimeRefForGlobal(2u), 2u);
+    std::filesystem::remove_all(root, ec);
+}
+
 TEST(ChannelFormat, OctreeConfigStillMatchesShaderStride) {
     EXPECT_EQ(sizeof(OctreeConfig), 432u);
 }

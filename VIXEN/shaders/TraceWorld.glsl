@@ -80,6 +80,7 @@ bool traceRecipeChunks(uint recipeId, vec3 boundCenter, float boundRadius, float
         if (candidateHit) {
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
             const uint candidateMaterial = g_lastRecipeMaterialId;
+            const float candidateEmission = g_lastRecipeEmission;
 #endif
             if (!found || candidateT < closest) {
                 found = true;
@@ -88,6 +89,7 @@ bool traceRecipeChunks(uint recipeId, vec3 boundCenter, float boundRadius, float
                 hitT = candidateT;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
                 g_lastRecipeMaterialId = candidateMaterial;
+                g_lastRecipeEmission = candidateEmission;
 #endif
             }
         }
@@ -393,11 +395,8 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
         if (instIdx < 0 || instIdx >= numInstances) continue;
 
-        // Recipe-Live-App-Bucketed-Dispatch Inc4 M1 + B1: skip a caller-specified instance
-        // subset (bucketed-dispatch ownership and camera-visibility culling, see
-        // InstanceSkipMaskBuffer in SceneBindings.glsl). The tile list decides which
-        // instances a ray examines; it never overrides the skip contract. A no-op whenever
-        // both producer regions are empty/unbound.
+        // B1: skip instances hidden by the previous-frame camera visibility cull. The
+        // camera-region mask is intentionally not consulted by shadow traversal below.
         if (isInstanceSkippedForPrimary(instIdx)) {
 #ifdef VIXEN_GPU_TRACE_HOOKS
             instanceIterCount[instIdx] = 0u;
@@ -560,8 +559,8 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                     pT      = entryT;
                     pNormal = normalize(-instDir);  // local-space normal; transformed after the march
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-                    g_lastRecipeMaterialId = recipeMaterialAt(
-                        fieldRecipe, instOrigin + instDir * entryT, uberParams);
+                    recipeChannelsAt(fieldRecipe, instOrigin + instDir * entryT, uberParams,
+                                     g_lastRecipeMaterialId, g_lastRecipeEmission);
 #endif
                 } else {
                     uint pSteps;
@@ -607,13 +606,13 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 bestBrickIndex = 0u;
                 bestVoxelIdx   = 0u;
                 bestInstIdx    = uint(instIdx);
-                // M11.2: recipeParams[3..5] are unused by every registered Cornell recipe
-                // (recipeId>=2 bodies sample world p directly, see BuildRenderGraph.cpp's
-                // VIXEN_DDGI_CORNELL_VIRTUAL_DEMO seeding comment) and recipeId<2's legacy
-                // analytic path only reads recipeParams[0..2] -- recipeParams[3] is genuinely
-                // spare for both, so it carries the light body's emission intensity (0.0 for
-                // every non-emissive body) without a new BodyInstance field.
+                // Recipe Emission is the winning surface's intensive output. Keep the existing
+                // recipeParams[3] light payload as a fallback for legacy procedural lights.
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+                bestEmission   = g_lastRecipeEmission > 0.0 ? g_lastRecipeEmission : inst.recipeParams[3];
+#else
                 bestEmission   = inst.recipeParams[3];
+#endif
                 bestFootprintRegime = 1u;
                 bestPathClass = 1u;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
@@ -1121,13 +1120,6 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
     // every shadow invocation to the full load-scenario instance stream here.
     int numInstances = clamp(pc.instanceCount, 0, 3 * 64);
     for (int instIdx = 0; instIdx < numInstances; ++instIdx) {
-
-        // Shadow hard rule: only bucketed-dispatch ownership bits are legal here. B1's
-        // camera-visibility bits live in a separate word region and are intentionally
-        // ignored, so an instance occluded for the camera can still cast this shadow.
-        if (isInstanceSkipped(instIdx)) {
-            continue;
-        }
 
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);

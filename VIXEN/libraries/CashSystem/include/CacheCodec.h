@@ -93,8 +93,15 @@ bool SerializeCacheFileAtomically(
     }
 
     // Some cache types are intentionally no-op serializers. Preserve that behavior without
-    // publishing an empty envelope that would claim the cacher has persistent state.
-    if (!std::filesystem::exists(payloadPath, ec)) return !ec;
+    // publishing an empty envelope that would claim the cacher has persistent state. A file an
+    // older format of the cacher left at the destination is then stale: nothing would ever replace
+    // it, and every start would read it again, so it is removed here.
+    if (!std::filesystem::exists(payloadPath, ec)) {
+        if (ec) return false;
+        std::filesystem::remove(destination, ec);
+        if (ec && error) *error = "cannot remove the stale cache file of a cacher with no payload: " + ec.message();
+        return !ec;
+    }
     std::ifstream in(payloadPath, std::ios::binary | std::ios::ate);
     if (!in) {
         std::filesystem::remove(payloadPath, ec);

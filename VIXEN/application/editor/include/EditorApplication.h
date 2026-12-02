@@ -76,6 +76,7 @@ public:
 
     void BuildRenderGraph() override;
     bool ForceProceduralMaterialVariant() const override { return true; }
+    bool EditorRecipeTapeRoute() const override { return true; }
     void DeInitialize() override;  // frees the channel's readback ring before the device goes
     void PreTick() override;   // attaches the event bus; parses the capture-fixture env once
     void Update() override;
@@ -274,8 +275,12 @@ private:
     Vixen::Editor::DocumentBakeSnapshot lastBakeSnapshot_{};
     std::array<float, 6> lastPreviewParameterValues_{};
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralProgram_;
+    std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralPlanProgram_;
     uint32_t lastProceduralMaterialDefault_ = 0;
     bool proceduralPreviewRegistered_ = false;
+    uint64_t previewRevisionRequested_ = 0;
+    uint64_t previewRevisionSerial_ = 0;
+    uint64_t previewRevisionPresented_ = 0;
     struct MaterialRow {
         uint32_t slot = 0;
         std::string name;
@@ -302,6 +307,10 @@ private:
     void TranslateCameraInput();
     Vixen::RenderGraph::CameraNode* EditorCamera();   // live lookup, never cached across recompiles
     void SetViewAngle(uint32_t index);
+    void SetLookdevStateIndex(uint32_t index);
+    uint32_t lookdevState_ = 0;
+    uint32_t viewAngle_ = 0;
+    bool viewAngleSelected_ = false;
     // The one parameter-edit path: clamp to the declared range, one ActionStack entry (nothing when unchanged).
     void CommitParameter(Vixen::AppFlow::Generated::FlowActionId actionId, uint32_t index, float value);
     void ApplyCameraFrame();           // FrameAsset: restore the orbit centre/distance fit
@@ -371,5 +380,5 @@ private:
     std::unordered_map<std::string, PendingReadback> channelReadbacks_;
     std::unordered_map<std::string, std::string> channelReadbackResults_;
     std::unordered_map<std::string, std::string> channelDeferredDispatchResults_;
-    std::shared_ptr<Vixen::Log::Logger> logger_ = std::make_shared<Vixen::Log::Logger>("editor", true);
+    std::shared_ptr<Vixen::Log::Logger> logger_;
 };

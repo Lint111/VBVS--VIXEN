@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -185,6 +186,14 @@ RuntimeMaterialTable RuntimeMaterialTable::LoadFromPackRoot(const std::string& p
         }
         break;
     }
+    if (result.globalRefs_.empty()) {
+        // Standalone editor witness packs may intentionally contain only their material table.
+        // Their authored names are already pack-local, so declaration order is the only valid
+        // global handle until a frozen content-id table is supplied.
+        result.globalRefs_.reserve(result.ids_.size());
+        for (std::size_t i = 0; i < result.ids_.size(); ++i)
+            result.globalRefs_.push_back(static_cast<std::uint32_t>(i + 1u));
+    }
     result.loaded_ = true;
     return result;
 }
@@ -208,6 +217,43 @@ std::uint32_t RuntimeMaterialTable::RuntimeRefForGlobal(std::uint32_t globalRef)
         if (globalRefs_[i] == globalRef) return static_cast<std::uint32_t>(i + 1u);
     }
     return kMaterialRefNone;
+}
+
+bool RuntimeMaterialTable::ConvertMaterialHandlesToRuntimeRows(
+    std::vector<Recipe::SdfInstruction>& instructions,
+    std::uint32_t& defaultMaterial,
+    std::string& error) const {
+    error.clear();
+    const auto convert = [this, &error](float& operand) {
+        if (!std::isfinite(operand) || operand < 0.0f || std::floor(operand) != operand) {
+            error = "MaterialRef contains a non-integral global content-id handle";
+            return false;
+        }
+        const auto global = static_cast<std::uint32_t>(operand);
+        const auto runtime = RuntimeRefForGlobal(global);
+        if (global != kMaterialRefNone && runtime == kMaterialRefNone) {
+            error = "material content-id handle " + std::to_string(global) +
+                    " is absent from the runtime material table";
+            return false;
+        }
+        operand = static_cast<float>(runtime);
+        return true;
+    };
+
+    for (auto& instruction : instructions) {
+        if (static_cast<Recipe::SdfOpCode>(instruction.opCode) != Recipe::SdfOpCode::MaterialRef) continue;
+        if (!convert(instruction.data[0])) return false;
+    }
+    if (defaultMaterial == kMaterialRefNone) return true;
+
+    const auto runtime = RuntimeRefForGlobal(defaultMaterial);
+    if (runtime == kMaterialRefNone) {
+        error = "default material content-id handle " + std::to_string(defaultMaterial) +
+                " is absent from the runtime material table";
+        return false;
+    }
+    defaultMaterial = runtime;
+    return true;
 }
 
 std::vector<std::uint8_t> RuntimeMaterialTable::BuildGpuBuffer() const {

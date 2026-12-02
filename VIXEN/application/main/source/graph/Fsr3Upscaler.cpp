@@ -1,5 +1,6 @@
 #include "graph/Fsr3Upscaler.h"
 #include "graph/UpscalerContract.h"
+#include "EnvironmentFlags.h"
 
 #include "IRenderTarget.h"
 #include "Nodes/Common/SwapchainBarriers.h"
@@ -243,7 +244,7 @@ private:
 
 #if UNDERSET_NATIVE_BENCHMARK
     void CreateTimingPool() {
-        if (!std::getenv("VIXEN_FSR3_GPU_TIMING")) return;
+        if (!VIXEN_DIAGNOSTIC_ENV("VIXEN_FSR3_GPU_TIMING")) return;
         VkPhysicalDeviceProperties properties{};
         vkGetPhysicalDeviceProperties(*device_->gpu, &properties);
         if (!properties.limits.timestampComputeAndGraphics ||

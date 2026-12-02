@@ -66,11 +66,16 @@ inline constexpr ShaderFeature kFeatureReconstructionInputs{"VIXEN_RECONSTRUCTIO
 // Interface-invariant: uses only the resources declared by reconstruction inputs.
 inline constexpr ShaderFeature kFeaturePrimaryJitter{"VIXEN_PRIMARY_JITTER"};
 inline constexpr ShaderFeature kFeatureB1OcclusionCull{"VIXEN_B1_OCCLUSION_CULL"};
-// R896: the material-capable recipe variant. UberShaderSplice defines it when the registry (or
-// the editor override, march only) needs the recipe tape; RecipeEditBindings.glsl declares
-// RecipeTapeBuffer under it and sdi-variants.json lists the axis, so the tape member is in the
-// merged SDI and wires by name from the scene providers. Every splice consumer carries it.
+// R896/R894: recipe tape variants (TAPE and EDIT are the EDITOR PREVIEW variant only; production and
+// look-dev compile MATERIAL alone with literal operands). UberShaderSplice defines them at the top of the source and
+// RecipeEditBindings.glsl declares the resources under them; sdi-variants.json lists the same
+// axes, so the members are in the merged SDI and wire by name from the scene providers.
+//   TAPE      RecipeTapeBuffer: some field reads its operands from the tape (MATERIAL or EDIT)
+//   MATERIAL  material-capable fields (registry need, or the editor override on the march)
+//   EDIT      RecipeMetaBuffer: the active R864 edit set reads bounds/grid rows (march only)
+inline constexpr ShaderFeature kFeatureRecipeTape{"VIXEN_UBER_RECIPE_TAPE"};
 inline constexpr ShaderFeature kFeatureRecipeMaterial{"VIXEN_UBER_RECIPE_MATERIAL"};
+inline constexpr ShaderFeature kFeatureRecipeEdit{"VIXEN_UBER_RECIPE_EDIT"};
 // Raster-proxy B2: same-frame graphics pre-pass emits a compact union interval
 // plus ordered 192-bit candidate mask consumed only by the primary march.
 inline constexpr ShaderFeature kFeatureB2ProxyPrepass{"VIXEN_B2_PROXY_PREPASS"};
@@ -100,7 +105,7 @@ inline constexpr ShaderFeature kFeatureWaveSlotSwizzle{"VIXEN_WAVE_SLOT_SWIZZLE"
  *  workgroup — one global atomic per distinct table slot per workgroup
  *  instead of one per thread. No device requirement (plain shared memory +
  *  barrier()). */
-inline constexpr ShaderFeature kFeatureHitAccumPremerge{"VIXEN_HIT_ACCUM_PREMERGE"};
+inline constexpr ShaderFeature kFeatureHitAccumPremerge{"HITACCUM_PREMERGE_VARIANT"};
 
 /** @brief W-LEAN L3: SpatialReuseShade's cell-resolve fold (the retired
  *  standalone HitAccumResolve stage as a tail of the shade — bindings 36/37/38

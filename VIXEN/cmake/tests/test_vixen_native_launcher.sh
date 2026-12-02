@@ -88,6 +88,16 @@ tip="$(git -C "$lane_repo" rev-parse HEAD)"
 check "sync fast-forwards the existing checkout to the committed tip" \
     bash -c '"$0" sync >/dev/null && test "$(git -C "$1/lane-a" rev-parse HEAD)" = "$2" && test "$(cat "$1/lane-a/VIXEN/file.txt")" = two' "$launcher" "$native" "$tip"
 
+# A checkout already at the tip is scanned once and left alone: no fetch, no checkout.
+fetch_head="$native/lane-a/.git/FETCH_HEAD"
+touch -d '2001-01-01' "$fetch_head"
+check "sync of a checkout already at the tip verifies it without fetching" \
+    bash -c '"$0" sync >/dev/null && test "$(date -r "$1" +%Y)" = 2001' "$launcher" "$fetch_head"
+printf 'dirty\n' > "$native/lane-a/VIXEN/file.txt"
+check "sync refuses a changed checkout even when it is already at the tip" \
+    bash -c '! "$0" sync >/dev/null 2>&1 && test "$(cat "$1/lane-a/VIXEN/file.txt")" = dirty' "$launcher" "$native"
+git -C "$native/lane-a" checkout -q -- VIXEN/file.txt
+
 printf 'dirty\n' > "$native/lane-a/VIXEN/file.txt"
 git -C "$lane_repo" commit -q --allow-empty -m third
 check "sync refuses a checkout with uncommitted tracked changes and leaves it alone" \
@@ -98,6 +108,18 @@ git -C "$native/lane-a" -c user.email=t@example.invalid -c user.name=t commit -q
 check "sync refuses a diverged checkout" \
     bash -c '! "$0" sync >/dev/null 2>&1' "$launcher"
 git -C "$native/lane-a" reset -q --hard HEAD~1
+
+# The checkout is a build input: one commit, however long the lane history is, and it follows the
+# lane branch wherever it goes (a lane that was rebased is not a fast-forward of the old tip).
+check "the native checkout holds only the tip commit" \
+    bash -c 'test "$(git -C "$1/lane-a" rev-list --count HEAD)" = 1 && test "$(git -C "$0" rev-list --count HEAD)" -ge 3' "$lane_repo" "$native"
+git -C "$lane_repo" checkout -q --orphan rewritten
+printf 'rewritten\n' > "$lane_repo/VIXEN/file.txt"
+git -C "$lane_repo" commit -q -am rewritten
+git -C "$lane_repo" branch -q -M rewritten lane-a
+tip="$(git -C "$lane_repo" rev-parse HEAD)"
+check "sync follows a rewritten lane branch (no fast-forward exists)" \
+    bash -c '"$0" sync >/dev/null && test "$(git -C "$1/lane-a" rev-parse HEAD)" = "$2" && test "$(cat "$1/lane-a/VIXEN/file.txt")" = rewritten && test "$(git -C "$1/lane-a" rev-list --count HEAD)" = 1' "$launcher" "$native" "$tip"
 
 check "build provisions when the pinned files are missing, then runs build.bat" \
     bash -c ': > "$FAKE_CALLS"; "$0" build all vixen-ninja VixenApp >/dev/null; mapfile -t c < "$FAKE_CALLS"; test "${#c[@]}" = 2 && [[ "${c[0]}" == "/c "*"build.bat provision" ]] && [[ "${c[1]}" == "/c "*"build.bat all vixen-ninja VixenApp" ]]' "$launcher"

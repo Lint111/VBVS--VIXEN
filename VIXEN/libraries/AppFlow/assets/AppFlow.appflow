@@ -1,6 +1,6 @@
 # appflow v1
 model appflow
-shape 0x72E73191
+shape 0xF0F7BC25
 state Editing 0
 state Simulating 1
 state Paused 2
@@ -69,6 +69,10 @@ action SetLayerMaterial 58
 action ClearLayerMaterial 59
 action SetLayerMaterialFromInput 60
 action SetDocumentDefaultMaterial 61
+action SelectLookdevState0 62
+action SelectLookdevState1 63
+action SelectLookdevState2 64
+action SelectLookdevState3 65
 paramtype String 0
 paramtype Int 1
 paramtype Float 2
@@ -203,6 +207,10 @@ decl 58 sizeof(LayerState) 1
 decl 59 sizeof(LayerState) 1
 decl 60 sizeof(LayerState) 1
 decl 61 sizeof(LayerState) 1
+decl 62 sizeof(LayerState) 1
+decl 63 sizeof(LayerState) 1
+decl 64 sizeof(LayerState) 1
+decl 65 sizeof(LayerState) 1
 param 0 layerIndex 1
 param 8 layerIndex 1
 param 9 layerIndex 1
@@ -371,10 +379,14 @@ keydefault UndoKey 1 26 1 0 0
 keydefault RedoKey 2 25 1 0 0
 keydefault SaveKey 3 19 1 0 0
 keydefault FrameAssetKey 33 6 0 0 0
-keydefault ViewAngle0Key 35 29 0 0 0
-keydefault ViewAngle1Key 36 30 0 0 0
-keydefault ViewAngle2Key 37 31 0 0 0
-keydefault ViewAngle3Key 38 32 0 0 0
+keydefault LookdevState0Key 62 29 0 0 0
+keydefault LookdevState1Key 63 30 0 0 0
+keydefault LookdevState2Key 64 31 0 0 0
+keydefault LookdevState3Key 65 32 0 0 0
+keydefault ViewAngle0Key 35 29 2 0 0
+keydefault ViewAngle1Key 36 30 2 0 0
+keydefault ViewAngle2Key 37 31 2 0 0
+keydefault ViewAngle3Key 38 32 2 0 0
 keydefault SettingsUndoOverride 4 26 1 1 3
 return SettingsReturn 3 27 0
 data 6 0 EditorNouns_layerMask

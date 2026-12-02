@@ -54,6 +54,7 @@ add_executable(test_rendergraph_core
     Nodes/test_tile_binning_mirror.cpp
     Nodes/test_lod_band_mirror.cpp
     Nodes/test_instance_bound_derivation.cpp
+    Nodes/test_render_system_provider_table.cpp
     Look/test_look_resolver.cpp
     Selection/test_pick_vote.cpp
 )
@@ -1086,6 +1087,16 @@ target_compile_definitions(test_node_self_registration PRIVATE
     RENDERGRAPH_EXPECTED_NODE_TYPE_COUNT=${RENDERGRAPH_EXPECTED_NODE_TYPE_COUNT})
 set_target_properties(test_node_self_registration PROPERTIES FOLDER "Tests/RenderGraph Tests")
 vixen_gtest_discover_tests(RenderGraph test_node_self_registration)
+
+# ===========================================================================
+# Render settings store (R859 / QC2): defaults, fixture records, strict refusal. No GPU.
+# ===========================================================================
+add_executable(test_render_settings test_render_settings.cpp)
+target_link_libraries(test_render_settings PRIVATE GTest::gtest_main RenderGraph)
+target_compile_definitions(test_render_settings PRIVATE
+    RENDER_SETTINGS_FIXTURE_DIR="${VIXEN_ROOT}/application/main/tests/render-settings")
+set_target_properties(test_render_settings PROPERTIES FOLDER "Tests/RenderGraph Tests")
+vixen_gtest_discover_tests(RenderGraph test_render_settings)
 
 # ===========================================================================
 # Photon cell node pluggability witness (C0/C1)

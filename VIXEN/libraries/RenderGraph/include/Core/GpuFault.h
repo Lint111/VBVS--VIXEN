@@ -1,5 +1,7 @@
 #pragma once
 
+#include "EnvironmentFlags.h"
+
 // R516 part 2 (gpuharden): typed GPU faults and watchdog-bounded host waits.
 //
 // Runtime code never throws (R213). A submit or wait that fails is classified here, reported to the
@@ -60,7 +62,7 @@ inline constexpr uint64_t kDefaultWaitBoundNs = 20'000'000'000ull;
 
 [[nodiscard]] inline uint64_t GpuWaitBoundNs() {
     static const uint64_t bound = []() -> uint64_t {
-        if (const char* env = std::getenv("VIXEN_GPU_WAIT_BOUND_MS")) {
+        if (const char* env = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPU_WAIT_BOUND_MS")) {
             char* end = nullptr;
             const unsigned long long ms = std::strtoull(env, &end, 10);
             if (end != env && *end == '\0' && ms > 0 && ms < 3'600'000ull) return ms * 1'000'000ull;
@@ -77,7 +79,7 @@ inline constexpr uint64_t kDefaultWaitBoundNs = 20'000'000'000ull;
 /// process is restarted by its supervisor. Injected losses never touch the driver, so they recover.
 [[nodiscard]] inline bool InProcessRecoveryIsSafe(bool genuineLoss, bool translatedDevice) {
     if (!(genuineLoss && translatedDevice)) return true;
-    const char* env = std::getenv("VIXEN_RECOVER_TRANSLATED_DEVICE");
+    const char* env = VIXEN_DIAGNOSTIC_ENV("VIXEN_RECOVER_TRANSLATED_DEVICE");
     return env && env[0] == '1';
 }
 

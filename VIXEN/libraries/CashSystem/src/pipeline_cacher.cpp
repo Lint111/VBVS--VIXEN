@@ -7,6 +7,7 @@
 #include "VixenHash.h"
 #include "CacheCodec.h"
 #include "SharedPipelineCacheStore.h"
+#include "PrepareCompileProbe.h"
 #include <cstring>
 #include <sstream>
 #include <stdexcept>
@@ -101,10 +102,14 @@ std::shared_ptr<PipelineWrapper> PipelineCacher::GetOrCreate(const PipelineCreat
     // Lock-free hit probe (logging only); the base handles the miss/pending path: one builder
     // per key, same-key callers wait on the key's slot holding nothing (P4).
     if (auto hit = Find(key)) {
+        ::Vixen::PrepareCompileProbe::RecordPipelineRequest(
+            ::Vixen::PrepareCompileProbe::PipelineKind::Graphics, true);
         LOG_DEBUG("CACHE HIT for pipeline " + pipelineName + " (key=" + std::to_string(key) + ")");
         return hit;
     }
 
+    ::Vixen::PrepareCompileProbe::RecordPipelineRequest(
+        ::Vixen::PrepareCompileProbe::PipelineKind::Graphics, false);
     LOG_DEBUG("CACHE MISS for pipeline " + pipelineName + " (key=" + std::to_string(key) + "), creating or joining the builder...");
 
     // Call parent implementation which will invoke Create()
@@ -135,6 +140,7 @@ std::shared_ptr<PipelineWrapper> PipelineCacher::GetOrCreatePipeline(
 }
 
 std::shared_ptr<PipelineWrapper> PipelineCacher::Create(const PipelineCreateParams& ci) {
+    ::Vixen::PrepareCompileProbe::RecordPipelineCreated(::Vixen::PrepareCompileProbe::PipelineKind::Graphics);
     LOG_DEBUG("Creating new pipeline: " + ci.vertexShaderKey + " + " + ci.fragmentShaderKey);
 
     auto wrapper = std::make_shared<PipelineWrapper>();

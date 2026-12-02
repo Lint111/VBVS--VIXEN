@@ -223,7 +223,8 @@ endif()
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
-set(_vixen_tracked_yeroket_kernel_sha "bb283bcd3d8c535bd7eaebc8bc43cf0c7abb9476")
+# The editor consumes plan-aware tape lowering and R892.28 analysis-shell rule constants from this snapshot.
+set(_vixen_tracked_yeroket_kernel_sha "f3820196c3459353e0617e4d15c0116dbc0c5b7e")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -257,12 +258,29 @@ set(_schema_gpu_generated "${_cg}/generated/gpu")
 set(_schema_gpu_staged "${CMAKE_CURRENT_BINARY_DIR}/gpu-schema-source")
 set(_schema_kernel_runtime "${_yk_root}/Packages/com.yeroket.utility.kernel-framework/Runtime")
 set(_schema_kernel_schema "${_schema_kernel_runtime}/Schema")
+# Native runtime headers of the pinned kernel (<yeroket/settings_record.h>), consumed by the
+# generated render settings store. Defined here because the snapshot path is resolved here;
+# libraries/ links it by name (resolved at generate time).
+add_library(vixen_kernel_native_headers INTERFACE)
+target_include_directories(vixen_kernel_native_headers SYSTEM INTERFACE "${_schema_kernel_runtime}/Native")
 set(_undertow_core_src "")
 if(_undertow_root_cmake)
     set(_undertow_core_src "${_undertow_root_cmake}/core/src")
 elseif(_schema_catalog_source)
     get_filename_component(_undertow_schema_dir "${_schema_catalog_source}" DIRECTORY)
     get_filename_component(_undertow_core_src "${_undertow_schema_dir}/../.." ABSOLUTE)
+endif()
+set(_schema_content_declarations "")
+set(_schema_content_generated "")
+if(_undertow_core_src)
+    set(_candidate_content_declarations "${_undertow_core_src}/Undertow.Content.Core.Declarations")
+    set(_candidate_content_generated "${_undertow_core_src}/Undertow.Content/Generated")
+    if(IS_DIRECTORY "${_candidate_content_declarations}")
+        set(_schema_content_declarations "${_candidate_content_declarations}")
+    endif()
+    if(IS_DIRECTORY "${_candidate_content_generated}")
+        set(_schema_content_generated "${_candidate_content_generated}")
+    endif()
 endif()
 set(_frame_targets_campaign_lineage "")
 set(_frame_targets_pending_migrations "")
@@ -284,11 +302,26 @@ set(_out_gpu_kind_cs "${_schema_gpu_generated}/FrameTargets.g.cs")
 set(_out_gpu_kind_manifest_cs "${_schema_gpu_generated}/SchemaTypeManifest.g.cs")
 # The vixen: kinds the GPU schema document carries: frame targets and the RL0 band rows (R860).
 set(_gpu_schema_closure_roots
-    "Vixen.Codegen.Gpu.FrameTargets,Vixen.Codegen.Gpu.InstanceRecipe,Vixen.Codegen.Gpu.RecipeLodBand,Vixen.Codegen.Gpu.InstanceBand")
+    "Vixen.Codegen.Gpu.FrameTargets"
+    "Vixen.Codegen.Gpu.InstanceRecipe"
+    "Vixen.Codegen.Gpu.RecipeLodBand"
+    "Vixen.Codegen.Gpu.InstanceBand")
+# R859 (QC2): the render-domain AppFlow settings. Declarations live beside their render modules
+# (R675.1); the closure over them feeds the kernel settings wizard module (--settings-config).
+set(_schema_settings_source "${VIXEN_ROOT}/application/main/modules")
+set(_schema_settings_staged "${CMAKE_CURRENT_BINARY_DIR}/settings-schema-source")
+set(_out_settings_schema_json "${_cg}/generated/settings/render-settings.schemas.json")
+set(_settings_codegen_config "${_cg}/settings.codegen.config.json")
+set(_out_settings_header "${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/RenderSettings.g.h")
+set(_out_settings_cpp "${VIXEN_ROOT}/libraries/RenderGraph/src/Generated/RenderSettings.g.cpp")
 # The frame-target GPU composition emits one runner manifest and one GLSL file per
 # declared system. The runner reads the manifest; no C++ schedule header is generated.
 set(_out_gpu_systems_manifest "${VIXEN_ROOT}/shaders/Generated/GpuSystems.manifest.json")
 set(_out_gpu_systems_glsl_dir "${VIXEN_ROOT}/shaders/Generated")
+set(_out_render_systems_header "${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/RenderSystems.g.h")
+set(_out_render_systems_glsl "${VIXEN_ROOT}/shaders/Generated/RenderSystems.glsl")
+set(_out_render_system_types_glsl "${VIXEN_ROOT}/shaders/Generated/RenderSystemTypes.glsl")
+set(_out_render_systems_json "${VIXEN_ROOT}/shaders/Generated/RenderSystems.g.json")
 
 # FrameTargets is a renderer-owned schema projection. Its source closure is
 # intentionally independent of Undertow's full core/src tree; keep the paired
@@ -444,6 +477,14 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_schema_gpu_generated}" _schema_gpu_generated_run)
         _codegen_to_wsl_path("${_schema_kernel_runtime}" _schema_kernel_runtime_run)
         _codegen_to_wsl_path("${_schema_kernel_schema}" _schema_kernel_schema_run)
+        set(_schema_content_declarations_run "")
+        if(_schema_content_declarations)
+            _codegen_to_wsl_path("${_schema_content_declarations}" _schema_content_declarations_run)
+        endif()
+        set(_schema_content_generated_run "")
+        if(_schema_content_generated)
+            _codegen_to_wsl_path("${_schema_content_generated}" _schema_content_generated_run)
+        endif()
         set(_schema_sim_framework_run "")
         if(_undertow_core_src)
             _codegen_to_wsl_path("${_schema_sim_framework}" _schema_sim_framework_run)
@@ -459,8 +500,17 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_out_gpu_schema_json}" _out_gpu_schema_json_run)
         _codegen_to_wsl_path("${_out_gpu_kind_cs}" _out_gpu_kind_cs_run)
         _codegen_to_wsl_path("${_out_gpu_kind_manifest_cs}" _out_gpu_kind_manifest_cs_run)
+        _codegen_to_wsl_path("${_schema_settings_staged}" _schema_settings_staged_run)
+        _codegen_to_wsl_path("${_out_settings_schema_json}" _out_settings_schema_json_run)
+        _codegen_to_wsl_path("${_settings_codegen_config}" _settings_codegen_config_run)
+        _codegen_to_wsl_path("${_out_settings_header}" _out_settings_header_run)
+        _codegen_to_wsl_path("${_out_settings_cpp}" _out_settings_cpp_run)
         _codegen_to_wsl_path("${_out_gpu_systems_manifest}" _out_gpu_systems_manifest_run)
         _codegen_to_wsl_path("${_out_gpu_systems_glsl_dir}" _out_gpu_systems_glsl_dir_run)
+        _codegen_to_wsl_path("${_out_render_systems_header}" _out_render_systems_header_run)
+        _codegen_to_wsl_path("${_out_render_systems_glsl}" _out_render_systems_glsl_run)
+        _codegen_to_wsl_path("${_out_render_system_types_glsl}" _out_render_system_types_glsl_run)
+        _codegen_to_wsl_path("${_out_render_systems_json}" _out_render_systems_json_run)
         # Undertow's schema catalogue exists only in the superproject layout. Engine-standalone
         # builds consume the committed AppFlow/ViewNounId headers when this tool is absent.
         set(_schema_catalog_run "")
@@ -575,12 +625,23 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_gpu_generated_run "${_schema_gpu_generated}")
         set(_schema_kernel_runtime_run "${_schema_kernel_runtime}")
         set(_schema_kernel_schema_run "${_schema_kernel_schema}")
+        set(_schema_content_declarations_run "${_schema_content_declarations}")
+        set(_schema_content_generated_run "${_schema_content_generated}")
         set(_schema_sim_framework_run "${_schema_sim_framework}")
         set(_out_gpu_schema_json_run "${_out_gpu_schema_json}")
         set(_out_gpu_kind_cs_run "${_out_gpu_kind_cs}")
         set(_out_gpu_kind_manifest_cs_run "${_out_gpu_kind_manifest_cs}")
+        set(_schema_settings_staged_run "${_schema_settings_staged}")
+        set(_out_settings_schema_json_run "${_out_settings_schema_json}")
+        set(_settings_codegen_config_run "${_settings_codegen_config}")
+        set(_out_settings_header_run "${_out_settings_header}")
+        set(_out_settings_cpp_run "${_out_settings_cpp}")
         set(_out_gpu_systems_manifest_run "${_out_gpu_systems_manifest}")
         set(_out_gpu_systems_glsl_dir_run "${_out_gpu_systems_glsl_dir}")
+        set(_out_render_systems_header_run "${_out_render_systems_header}")
+        set(_out_render_systems_glsl_run "${_out_render_systems_glsl}")
+        set(_out_render_system_types_glsl_run "${_out_render_system_types_glsl}")
+        set(_out_render_systems_json_run "${_out_render_systems_json}")
         # See the WSL-bridge block's engine-standalone caveat above.
         set(_schema_catalog_run "${_schema_catalog_source}")
         set(_out_octreeconfig_cpp_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/OctreeConfig.g.h")
@@ -929,7 +990,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         set(_yk_dll_run "${_yk_dll}")
     endif()
 
-    # R841: one pinned-kernel job emits the three native recipe services and their private
+    # R841: one pinned-kernel job emits the native recipe services and their private
     # support face. The public ABI is deliberately limited to these fixed headers; the
     # generated implementation stays in the build tree behind the provider targets below.
     set(_recipe_services_dir "${CMAKE_CURRENT_BINARY_DIR}/recipe-services")
@@ -951,12 +1012,20 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         "${_recipe_services_dir}/RecipeGpuServiceGlslDispatch.g.inc"
         "${_recipe_services_dir}/RecipeGpuServiceHlslDispatch.g.inc"
         "${_recipe_services_dir}/RecipeGpuServiceModules.g.hpp"
+        "${_recipe_services_dir}/RecipePlanService.g.cpp"
+        "${_recipe_services_dir}/RecipePlanService.impl.g.hpp"
+        "${_recipe_services_dir}/RecipePlanService.manifest.json"
+        "${_recipe_services_dir}/RecipeSetLayouts.g.glsl"
+        "${_recipe_services_dir}/RecipeSetLayouts.g.hlsl"
+        "${_recipe_services_dir}/RecipeSetLayouts.g.hpp"
+        "${_recipe_services_dir}/RecipeSetLayouts.manifest.json"
         "${_recipe_services_dir}/RecipeLowering.impl.g.hpp"
         "${_recipe_services_dir}/RecipeScalarDispatch.g.inc"
         "${_recipe_services_dir}/SdfCoreKernels.g.hpp"
         "${_recipe_services_dir}/SdfOpCodes.g.h"
         "${_recipe_services_dir}/YkRecipeAnalysis.h"
         "${_recipe_services_dir}/YkRecipeGpuLowering.h"
+        "${_recipe_services_dir}/YkRecipePlan.h"
         "${_recipe_services_dir}/YkRecipeRuntime.h")
     set(_recipe_services_args
         "${_yk_dll_run}" --recipe-services
@@ -997,7 +1066,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     add_library(recipe_cpu_service STATIC "${_recipe_services_dir}/RecipeCpuService.g.cpp")
     add_library(recipe_gpu_service STATIC "${_recipe_services_dir}/RecipeGpuService.g.cpp")
     add_library(recipe_analysis_service STATIC "${_recipe_services_dir}/RecipeAnalysisService.g.cpp")
-    foreach(_recipe_service IN ITEMS recipe_cpu_service recipe_gpu_service recipe_analysis_service)
+    add_library(recipe_plan_service STATIC "${_recipe_services_dir}/RecipePlanService.g.cpp")
+    foreach(_recipe_service IN ITEMS recipe_cpu_service recipe_gpu_service recipe_analysis_service recipe_plan_service)
         add_dependencies(${_recipe_service} recipe_services_codegen)
         target_compile_features(${_recipe_service} PRIVATE cxx_std_23)
         target_include_directories(${_recipe_service} PUBLIC "${_recipe_services_dir}")
@@ -1012,7 +1082,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     endforeach()
     if(TARGET SVO)
         target_include_directories(SVO PUBLIC "${_recipe_services_dir}")
-        target_link_libraries(SVO PUBLIC recipe_cpu_service recipe_gpu_service recipe_analysis_service)
+        target_link_libraries(SVO PUBLIC recipe_cpu_service recipe_gpu_service recipe_analysis_service recipe_plan_service)
         add_dependencies(SVO recipe_services_codegen)
     endif()
 
@@ -1100,6 +1170,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         "${_yk_dll_run}"
         --recipe-simd-cpp
         --carry-output MaterialId
+        --carry-output Emission
         --namespace Vixen::SVO::Recipe
         --include <glm/glm.hpp>
         --include Recipe/RecipeRegistry.h
@@ -1159,6 +1230,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         --recipe-kernels-extra "${_recipe_kernel_extra_source_run}"
         --recipe-kernels-extra "${_recipe_glyph_outline_source_run}"
         --recipe-kernels-extra "${_recipe_value_kernel_source_run}"
+        --recipe-kernels-extra "${_recipe_element_kinds_source_run}"
         --out-header "${_out_sdf_opcodes_run}")
     vixen_add_codegen_check(recipe_opcode_mirror_check ALL
         COMMAND ${_CODEGEN_RUNNER} ${_recipe_opcode_mirror_args} --check
@@ -1256,12 +1328,16 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             COMMENT "[codegen] stage VIXEN FrameTargets schema source from ${_schema_gpu_source}"
             VERBATIM)
 
+        # This list is the renderer-owned schema surface. Each declared root contributes its
+        # typed-reference closure, so future vixen:* kinds join the same canonical schema artifact.
         set(_frame_targets_schema_args
             "${_yk_dll_run}" --schema-json-source
             --schema-source "${_schema_gpu_staged_run}"
             --schema-kernel-source "${_schema_kernel_schema_run}"
-            --schema-closure-root "${_gpu_schema_closure_roots}"
             --out-json "${_out_gpu_schema_json_run}")
+        foreach(_schema_closure_root IN LISTS _gpu_schema_closure_roots)
+            list(APPEND _frame_targets_schema_args --schema-closure-root "${_schema_closure_root}")
+        endforeach()
         if(_frame_targets_campaign_lineage_run)
             list(APPEND _frame_targets_schema_args
                 --campaign-save-lineage "${_frame_targets_campaign_lineage_run}")
@@ -1342,7 +1418,6 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             add_dependencies(kind_${_kind_face_lc}_regen gpu_kind_manifest_regen frame_targets_ref_regen)
             list(APPEND _gpu_kind_face_regen kind_${_kind_face_lc}_regen)
         endforeach()
-
         set(_gpu_systems_args
             "${_yk_dll_run}"
             --schema "${_schema_gpu_systems_run}"
@@ -1350,6 +1425,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             --schema "${_schema_lod_callables_run}"
             --schema "${_schema_gpu_generated_run}"
             --schema "${_schema_kernel_runtime_run}"
+            --schema "${_schema_kernel_runtime_run}/Channels"
+            --schema "${_schema_kernel_runtime_run}/RenderChannels"
             --schema "${_schema_sim_framework_run}"
             --schema "${_schema_config_run}"
             --schema-json "${_out_gpu_schema_json_run}"
@@ -1367,11 +1444,46 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             JOB_POOL msbuild
             VERBATIM)
         add_dependencies(gpu_systems_regen frame_targets_ref_regen gpu_kind_manifest_regen)
+        set(_render_system_support_kind_args)
+        if(_schema_content_declarations_run)
+            list(APPEND _render_system_support_kind_args
+                --support-kinds "${_schema_content_declarations_run}")
+        endif()
+        if(_schema_content_generated_run)
+            list(APPEND _render_system_support_kind_args
+                --support-kinds "${_schema_content_generated_run}")
+        endif()
+        set(_render_systems_args
+            "${_yk_dll_run}"
+            --schema "${_schema_gpu_systems_run}"
+            --schema "${_schema_gpu_generated_run}"
+            --schema "${_schema_kernel_runtime_run}"
+            --schema "${_schema_sim_framework_run}"
+            --schema "${_schema_config_run}"
+            --channels "${_schema_kernel_runtime_run}/Channels"
+            --channels "${_schema_kernel_runtime_run}/RenderChannels"
+            ${_render_system_support_kind_args}
+            --out-header "${_out_render_systems_header_run}"
+            --out-glsl "${_out_render_systems_glsl_run}"
+            --out-support-glsl "${_out_render_system_types_glsl_run}"
+            --out-json "${_out_render_systems_json_run}"
+            --render-systems)
+        vixen_add_codegen_check(render_systems_check ALL
+            COMMAND ${_CODEGEN_RUNNER} ${_render_systems_args} --check
+            COMMENT "[codegen] golden check: render-system vocabulary and image binding plan match its systems"
+            VERBATIM)
+        add_dependencies(render_systems_check engine_codegen_tool)
+        add_custom_target(render_systems_regen
+            COMMAND ${_CODEGEN_RUNNER} ${_render_systems_args}
+            COMMENT "[codegen] regenerate render-system vocabulary and image binding plan"
+            JOB_POOL msbuild
+            VERBATIM)
+        add_dependencies(render_systems_regen engine_codegen_tool)
         # One supported refresh: schema, typed refs, composition outputs and UI SPIR-V.
         if(TARGET ui_shader_spirv_regen)
             add_custom_target(frame_targets_refresh)
-            add_dependencies(frame_targets_refresh gpu_systems_regen ui_shader_spirv_regen tile_binning_structs_regen
-                ${_gpu_kind_face_regen})
+            add_dependencies(frame_targets_refresh gpu_systems_regen render_systems_regen ui_shader_spirv_regen
+                tile_binning_structs_regen ${_gpu_kind_face_regen})
             # Merged SDI headers derive from the shaders just regenerated; without this step
             # runtime keeps stale layouts (T-5477, T-5585). A separate target, ordered after
             # the regens, so the standalone sdi_merged_regen keeps no codegen prerequisites.
@@ -1381,8 +1493,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
                     WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}/.."
                     COMMENT "[codegen] regenerate merged SDI headers after shader regeneration"
                     VERBATIM)
-                add_dependencies(frame_targets_sdi_regen sdi_tool gpu_systems_regen ui_shader_spirv_regen tile_binning_structs_regen
-                    ${_gpu_kind_face_regen})
+                add_dependencies(frame_targets_sdi_regen sdi_tool gpu_systems_regen render_systems_regen
+                    ui_shader_spirv_regen tile_binning_structs_regen ${_gpu_kind_face_regen})
                 add_dependencies(frame_targets_refresh frame_targets_sdi_regen)
             endif()
         endif()
@@ -1391,6 +1503,58 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             "[codegen] GPU-system drift guard DISABLED: "
             "the pinned kernel schema or Undertow.Sim.Framework/SystemDeclarations.cs is unavailable")
     endif()
+
+    # --- R859 (QC2): render settings store. Closure over the module declarations (the one root
+    # pulls the profile kind and, with attachers, every options kind), then the kernel settings
+    # module emits the native rows, descriptor table and record reader.
+    file(GLOB_RECURSE _settings_schema_sources CONFIGURE_DEPENDS "${_schema_settings_source}/*.cs")
+    set(_settings_stage_script "${_cg}/StageGpuSchemaSource.cmake")
+    add_custom_target(render_settings_schema_source_stage
+        COMMAND "${CMAKE_COMMAND}"
+            "-DSOURCE_ROOT=${_schema_settings_source}"
+            "-DOUTPUT_ROOT=${_schema_settings_staged}"
+            -P "${_settings_stage_script}"
+        DEPENDS ${_settings_schema_sources} "${_settings_stage_script}"
+        COMMENT "[codegen] stage render settings schema source from ${_schema_settings_source}"
+        VERBATIM)
+    set(_render_settings_schema_args
+        "${_yk_dll_run}" --schema-json-source
+        --schema-source "${_schema_settings_staged_run}"
+        --schema-kernel-source "${_schema_kernel_schema_run}"
+        --schema-closure-root RenderPathSettings --schema-closure-attachers
+        --out-json "${_out_settings_schema_json_run}")
+    vixen_add_checked_target(render_settings_schema_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_render_settings_schema_args} --check
+        DEPENDS "${_yk_dll}" "${_tool_stamp}" engine_codegen_tool ${_settings_schema_sources}
+        COMMENT "[render_settings_schema_check] render settings schema JSON matches ${_schema_settings_source} (on drift: --target render_settings_regen)"
+        JOB_POOL vixen_codegen
+        VERBATIM)
+    add_dependencies(render_settings_schema_check render_settings_schema_source_stage)
+    add_custom_target(render_settings_schema_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_render_settings_schema_args}
+        COMMENT "[codegen] regenerate render settings schema JSON"
+        JOB_POOL msbuild
+        VERBATIM)
+    add_dependencies(render_settings_schema_regen engine_codegen_tool render_settings_schema_source_stage)
+
+    set(_render_settings_args
+        "${_yk_dll_run}" --settings-config
+        --schema-json "${_out_settings_schema_json_run}"
+        --codegen-config "${_settings_codegen_config_run}"
+        --out-header "${_out_settings_header_run}"
+        --out-cpp "${_out_settings_cpp_run}"
+        --namespace Vixen::Settings)
+    vixen_add_codegen_check(render_settings_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_render_settings_args} --check
+        COMMENT "[codegen] golden check: render settings store matches its schema (on drift: --target render_settings_regen)"
+        VERBATIM)
+    add_dependencies(render_settings_check render_settings_schema_check)
+    add_custom_target(render_settings_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_render_settings_args}
+        COMMENT "[codegen] regenerate render settings store"
+        JOB_POOL msbuild
+        VERBATIM)
+    add_dependencies(render_settings_regen render_settings_schema_regen)
 
     # --- ShadowConfig via the same Yeroket tool (Sampled Lighting Inc1 M4: shadow-pass
     # compute budget as drift-guarded data). Generated header lives beside RenderGraph,

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "VoxelChannelFormat.h"
+#include "Recipe/SdfInstruction.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +39,12 @@ public:
     // remain global handles, while the GPU palette and stored coverage use pack declaration rows.
     std::uint32_t GlobalRefFor(std::string_view id) const noexcept;
     std::uint32_t RuntimeRefForGlobal(std::uint32_t globalRef) const noexcept;
+
+    // Serialized MaterialRef operands and document defaults use global content handles;
+    // recipe evaluation and the GPU palette use pack declaration rows.
+    bool ConvertMaterialHandlesToRuntimeRows(std::vector<Recipe::SdfInstruction>& instructions,
+                                              std::uint32_t& defaultMaterial,
+                                              std::string& error) const;
 
     // Returns the existing fixed-capacity material SSBO shape. Unloaded tables contain only
     // the neutral fallback; loaded rows occupy their declaration-order references.

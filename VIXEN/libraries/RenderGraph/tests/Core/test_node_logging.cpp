@@ -18,7 +18,12 @@ TEST_F(NodeLoggingTest, ErrorReachesTerminalThroughDisabledNodeLogger) {
     testing::internal::CaptureStdout();
     NODE_LOG_ERROR("device creation failed");
     std::string output = testing::internal::GetCapturedStdout();
+#if VIXEN_LOG_OUTPUT
     EXPECT_NE(output.find("device creation failed"), std::string::npos);
+#else
+    EXPECT_EQ(output.find("device creation failed"), std::string::npos)
+        << "Release builds without VIXEN_LOG_OUTPUT must compile out node diagnostics";
+#endif
 }
 
 TEST_F(NodeLoggingTest, CriticalReachesTerminalThroughDisabledNodeLogger) {
@@ -26,7 +31,12 @@ TEST_F(NodeLoggingTest, CriticalReachesTerminalThroughDisabledNodeLogger) {
     testing::internal::CaptureStdout();
     NODE_LOG_CRITICAL("no Vulkan-capable GPUs found");
     std::string output = testing::internal::GetCapturedStdout();
+#if VIXEN_LOG_OUTPUT
     EXPECT_NE(output.find("no Vulkan-capable GPUs found"), std::string::npos);
+#else
+    EXPECT_EQ(output.find("no Vulkan-capable GPUs found"), std::string::npos)
+        << "Release builds without VIXEN_LOG_OUTPUT must compile out node diagnostics";
+#endif
 }
 
 TEST_F(NodeLoggingTest, WarningStaysGatedThroughDisabledNodeLogger) {
@@ -44,7 +54,12 @@ TEST_F(NodeLoggingTest, ErrorObjVariantReachesTerminalThroughDisabledNodeLogger)
     testing::internal::CaptureStdout();
     NODE_LOG_ERROR_OBJ((&owner), "obj-variant error");
     std::string output = testing::internal::GetCapturedStdout();
+#if VIXEN_LOG_OUTPUT
     EXPECT_NE(output.find("obj-variant error"), std::string::npos);
+#else
+    EXPECT_EQ(output.find("obj-variant error"), std::string::npos)
+        << "Release builds without VIXEN_LOG_OUTPUT must compile out node diagnostics";
+#endif
 }
 
 TEST_F(NodeLoggingTest, GlobalMinLevelAboveErrorStillSilencesNodeLogger) {

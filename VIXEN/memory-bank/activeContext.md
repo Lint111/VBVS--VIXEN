@@ -74,7 +74,7 @@
 > `VulkanGraphApplication.cpp` retain composition-only instantiation/wiring and optional hooks.
 > The CPU/GLSL twin follows `docs/design/2026-09-02-photon-cells.md`: level-0 size 0.5wu, keyLo
 > witness `0xC3EFFC3E`, fixed-point scale 1024, clamp 256, EWMA α=0.25, 20-bit generations,
-> max age 1024, six zeroed SH reservation words, and default-off `VIXEN_PHOTON_CELLS`. Writer #1
+> max age 1024, six zeroed SH reservation words, and default-off `photon_gi_settings.enabled`. Writer #1
 > deposits post-shadow-wave exitant diffuse radiance from existing HitRecord/lighting/shadow data;
 > writer #2 (staged/proxy) remains the documented later seam. Dedicated node targets passed; the
 > witness build and full regression/codegen gates were queued for fresh verification at handoff.

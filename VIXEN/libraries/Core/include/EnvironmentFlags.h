@@ -3,6 +3,21 @@
 #include <cctype>
 #include <cstdlib>
 
+// R889 diagnostic controls are compile-time absent from Release.  Keep the
+// benchmark/debug build path source-compatible while ensuring a Release TU
+// has neither a getenv call nor the control's string literal.
+#ifndef UNDERSET_NATIVE_BENCHMARK
+#define UNDERSET_NATIVE_BENCHMARK 0
+#endif
+
+#if UNDERSET_NATIVE_BENCHMARK
+#define VIXEN_DIAGNOSTIC_ENV(name) std::getenv(name)
+#define VIXEN_DIAGNOSTIC_ENABLED(name) ::Vixen::Core::Env::Enabled(name)
+#else
+#define VIXEN_DIAGNOSTIC_ENV(name) nullptr
+#define VIXEN_DIAGNOSTIC_ENABLED(name) false
+#endif
+
 namespace Vixen::Core::Env {
 
 inline bool Present(const char* name) {

@@ -23,15 +23,16 @@ namespace Vixen::RenderGraph {
  * perfLogger->LogDispatch(8, 8, 1, 512, 512);
  * @endcode
  */
+#if VIXEN_LOG_OUTPUT
 class ComputePerformanceLogger : public Logger {
 public:
     explicit ComputePerformanceLogger(const std::string& name)
         : Logger(name + "_Performance", true)
     {
-        Info("=== Compute Performance Logger Initialized ===");
+        VIXEN_LOG_INFO(this, "=== Compute Performance Logger Initialized ===");
     }
 
-    ~ComputePerformanceLogger() override = default;
+    ~ComputePerformanceLogger() = default;
 
     /**
      * @brief Log compute pipeline creation
@@ -45,7 +46,7 @@ public:
             << "\n  Handle: 0x" << std::hex << pipelineHandle
             << "\n  Shader: " << shaderKey
             << "\n  Creation Time: " << std::fixed << std::setprecision(2) << creationTimeMs << " ms";
-        Info(oss.str());
+        VIXEN_LOG_INFO(this, oss.str());
     }
 
     /**
@@ -65,7 +66,7 @@ public:
             << "\n  Dispatch Groups: " << dispatchX << "x" << dispatchY << "x" << dispatchZ
             << "\n  Total Invocations: "
             << (workgroupX * workgroupY * workgroupZ * dispatchX * dispatchY * dispatchZ);
-        Debug(oss.str());
+        VIXEN_LOG_DEBUG(this, oss.str());
     }
 
     /**
@@ -78,7 +79,7 @@ public:
         oss << "Shader Module Created:"
             << "\n  SPIRV Size: " << moduleSizeBytes << " bytes"
             << "\n  Stages: " << stageCount;
-        Debug(oss.str());
+        VIXEN_LOG_DEBUG(this, oss.str());
     }
 
     /**
@@ -92,7 +93,7 @@ public:
             << "\n  Handle: 0x" << std::hex << commandBufferHandle
             << "\n  Recording Time: " << std::fixed << std::setprecision(3)
             << recordingTimeMs << " ms";
-        Debug(oss.str());
+        VIXEN_LOG_DEBUG(this, oss.str());
     }
 
     /**
@@ -106,7 +107,7 @@ public:
         if (dynamicOffsetCount > 0) {
             oss << " (Dynamic Offsets: " << dynamicOffsetCount << ")";
         }
-        Debug(oss.str());
+        VIXEN_LOG_DEBUG(this, oss.str());
     }
 
     /**
@@ -116,7 +117,7 @@ public:
     void LogPushConstants(uint32_t sizeBytes) {
         std::ostringstream oss;
         oss << "Push Constants Updated: " << sizeBytes << " bytes";
-        Debug(oss.str());
+        VIXEN_LOG_DEBUG(this, oss.str());
     }
 
     /**
@@ -124,8 +125,38 @@ public:
      * @param barrierType Type of barrier (e.g., "Image", "Buffer")
      */
     void LogMemoryBarrier(const std::string& barrierType) {
-        Debug("Memory Barrier: " + barrierType);
+        VIXEN_LOG_DEBUG(this, "Memory Barrier: " + barrierType);
     }
 };
+#else
+class ComputePerformanceLogger : public Logger {
+public:
+    explicit ComputePerformanceLogger(const std::string& name) : Logger(name + "_Performance", true) {}
+    ~ComputePerformanceLogger() = default;
+    void LogPipelineCreation(uint64_t, const std::string&, float) {}
+    void LogDispatch(uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t = 1) {}
+    void LogShaderModule(size_t, uint32_t) {}
+    void LogCommandBuffer(uint64_t, float) {}
+    void LogDescriptorSets(uint32_t, uint32_t = 0) {}
+    void LogPushConstants(uint32_t) {}
+    void LogMemoryBarrier(const std::string&) {}
+};
+#endif
+
+#if VIXEN_LOG_OUTPUT
+#define VIXEN_COMPUTE_PERF_LOGGER_CREATE(handle, name) \
+    do { (handle) = std::make_shared<Vixen::RenderGraph::ComputePerformanceLogger>((name)); } while (0)
+#define VIXEN_COMPUTE_PERF_LOGGER_CONFIGURE(handle, enabled, terminal) \
+    do { (handle)->SetEnabled((enabled)); (handle)->SetTerminalOutput((terminal)); } while (0)
+#define VIXEN_COMPUTE_PERF_LOG_SHADER_MODULE(handle, size, stages) \
+    do { (handle)->LogShaderModule((size), (stages)); } while (0)
+#define VIXEN_COMPUTE_PERF_LOG_PIPELINE(handle, pipeline, shader, time) \
+    do { (handle)->LogPipelineCreation((pipeline), (shader), (time)); } while (0)
+#else
+#define VIXEN_COMPUTE_PERF_LOGGER_CREATE(handle, name) do { } while (0)
+#define VIXEN_COMPUTE_PERF_LOGGER_CONFIGURE(handle, enabled, terminal) do { } while (0)
+#define VIXEN_COMPUTE_PERF_LOG_SHADER_MODULE(handle, size, stages) do { } while (0)
+#define VIXEN_COMPUTE_PERF_LOG_PIPELINE(handle, pipeline, shader, time) do { } while (0)
+#endif
 
 } // namespace Vixen::RenderGraph

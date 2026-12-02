@@ -28,7 +28,7 @@ public:
             char obuf[128];
             std::snprintf(obuf, sizeof(obuf), "[FrameTimer] OUTLIER frame %llu: %.3f ms",
                           static_cast<unsigned long long>(frameCounter), thisFrameMs);
-            logger->Info(obuf);
+            VIXEN_LOG_INFO(logger, obuf);
         }
         if (frameCounter % kFrameWindow == 0 && logger) {
             std::array<double, kFrameWindow> sorted = frameTimesMs_;
@@ -44,7 +44,7 @@ public:
                           static_cast<unsigned long long>(frameCounter - kFrameWindow),
                           static_cast<unsigned long long>(frameCounter),
                           avg, avg > 0.0 ? 1000.0 / avg : 0.0, p99);
-            logger->Info(buf);
+            VIXEN_LOG_INFO(logger, buf);
             lastWindowMedian_ = median;
         }
     }
@@ -62,8 +62,8 @@ VulkanApplicationBase::VulkanApplicationBase()
     instanceObj.layerExtension.GetInstanceLayerProperties();
 
     // Create main logger (disabled by default, enable in derived class as needed)
-    mainLogger = std::make_shared<Logger>("VulkanAppBase", false);
-    mainLogger->Info("Vulkan Application Base Starting");
+    VIXEN_LOGGER_CREATE(mainLogger, "VulkanAppBase", false);
+    VIXEN_LOG_INFO(mainLogger, "Vulkan Application Base Starting");
 }
 
 VulkanApplicationBase::~VulkanApplicationBase() {
@@ -142,7 +142,7 @@ void VulkanApplicationBase::InitializeVulkanCore() {
 
     // Create Vulkan instance
     if (auto result = CreateVulkanInstance(layerNames, instanceExtensionNames, title); !result) {
-        mainLogger->Error("Failed to create Vulkan instance: " + result.error().toString());
+        VIXEN_LOG_ERROR(mainLogger, "Failed to create Vulkan instance: " + result.error().toString());
         exit(1);
     }
 
@@ -150,7 +150,7 @@ void VulkanApplicationBase::InitializeVulkanCore() {
         instanceObj.layerExtension.CreateDebugReportCallBack(instanceObj.instance);
 
 
-    mainLogger->Info("Vulkan core initialized successfully");
+    VIXEN_LOG_INFO(mainLogger, "Vulkan core initialized successfully");
 }
 
 TickStatus VulkanApplicationBase::Tick() {
@@ -194,11 +194,11 @@ int VulkanApplicationBase::Run(const RunOptions& opts) {
         Initialize();
         Prepare();
         if (!IsPrepared()) {
-            if (mainLogger) mainLogger->Error("[Run] Prepare failed: " + GetLastError() + " - aborting before render loop");
+            if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[Run] Prepare failed: " + GetLastError() + " - aborting before render loop");
             DeInitialize();
             return -1;
         }
-        if (mainLogger) mainLogger->Info("[Run] Entering render loop...");
+        if (mainLogger) VIXEN_LOG_INFO(mainLogger, "[Run] Entering render loop...");
 
         // do/while (not while(Tick()==Running)): the frame-timer must record the tick that HITS
         // the limit too, matching the old main.cpp where the timer block ran unconditionally
@@ -221,15 +221,15 @@ int VulkanApplicationBase::Run(const RunOptions& opts) {
                 st == TickStatus::FrameLimitReached      ? "frame limit reached" :
                 st == TickStatus::DeviceLostUnrecoverable? "device lost (unrecoverable)" :
                                                            "render error";
-            mainLogger->Info(std::string("[Run] Render loop exited: ") + reason);
+            VIXEN_LOG_INFO(mainLogger, std::string("[Run] Render loop exited: ") + reason);
         }
         DeInitialize();
         return (st == TickStatus::RenderError || st == TickStatus::DeviceLostUnrecoverable) ? -1 : 0;
     } catch (const std::exception& e) {
-        if (mainLogger) mainLogger->Error(std::string("[Run] Uncaught exception: ") + e.what());
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, std::string("[Run] Uncaught exception: ") + e.what());
         return -1;
     } catch (...) {
-        if (mainLogger) mainLogger->Error("[Run] Uncaught unknown exception");
+        if (mainLogger) VIXEN_LOG_ERROR(mainLogger, "[Run] Uncaught unknown exception");
         return -1;
     }
 }
