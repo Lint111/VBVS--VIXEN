@@ -306,8 +306,16 @@ set(_vixen_log_output_default OFF)
 if(CMAKE_BUILD_TYPE STREQUAL "Debug" OR CMAKE_CONFIGURATION_TYPES)
     set(_vixen_log_output_default ON)
 endif()
+# A native-benchmark build needs the Prepare START / "prepared and ready to render" INFO pair (the
+# Prepare total is measured end to end from it), so it keeps logger output on in Release. The
+# compile-time floor is INFO there so the per-frame DEBUG call sites stay out of the measurement.
+set(_vixen_log_min_level_default "0")
+if(UNDERSET_NATIVE_BENCHMARK)
+    set(_vixen_log_output_default ON)
+    set(_vixen_log_min_level_default "1")
+endif()
 option(VIXEN_LOG_OUTPUT "Compile VIXEN logger output and sinks" ${_vixen_log_output_default})
-set(VIXEN_LOG_MIN_LEVEL "0" CACHE STRING "Compile-time minimum VIXEN log level (0=debug..4=critical)")
+set(VIXEN_LOG_MIN_LEVEL "${_vixen_log_min_level_default}" CACHE STRING "Compile-time minimum VIXEN log level (0=debug..4=critical)")
 set_property(CACHE VIXEN_LOG_MIN_LEVEL PROPERTY STRINGS 0 1 2 3 4)
 if(VIXEN_LOG_OUTPUT)
     add_compile_definitions(VIXEN_LOG_OUTPUT=1)
