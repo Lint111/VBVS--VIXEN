@@ -18,3 +18,10 @@ endif()
 set_target_properties(test_logger_basic PROPERTIES FOLDER "Tests/Logger Tests")
 
 vixen_gtest_discover_tests(logger test_logger_basic)
+
+# R889.1 consumer contract: VIXEN_LOG_OUTPUT is part of the ABI (ILoggable is empty when output is
+# compiled out). The test lives in its own directory, which drops the definitions inherited from
+# VIXEN's directory scope, so it compiles exactly like an external consumer of the Logger target.
+if(TARGET Logger AND DEFINED VIXEN_LOG_OUTPUT)
+    add_subdirectory(consumer_contract)
+endif()
