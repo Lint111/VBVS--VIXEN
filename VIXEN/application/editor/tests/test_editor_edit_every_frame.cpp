@@ -166,7 +166,7 @@ TEST(EditorEditEveryFrame, RunsSixtySecondEditEveryFrameSession) {
     ChannelClient client;
     bool open = false;
     for (int i = 0; i < 200 && !open; ++i) {
-        ASSERT_EQ(app->Tick(), Vixen::TickStatus::Running);
+        ASSERT_EQ(app->Tick(), TickStatus::Running);
         open = client.Open(std::getenv("VIXEN_APPFLOW_DESCRIPTOR"));
     }
     ASSERT_TRUE(open) << "editor AppFlow channel did not start";
@@ -220,7 +220,7 @@ TEST(EditorEditEveryFrame, RunsSixtySecondEditEveryFrameSession) {
         const auto t0 = Clock::now();
         const auto status = app->Tick();
         const double ms = std::chrono::duration<double, std::milli>(Clock::now() - t0).count();
-        ASSERT_EQ(status, Vixen::TickStatus::Running);
+        ASSERT_EQ(status, TickStatus::Running);
         for (size_t i = 0; i < pending.size(); ++i) {
             const Json r = client.Receive(pending[i]);
             const bool isEdit = i + 1 < pending.size();
