@@ -37,6 +37,7 @@ build_dir="${build_dir:-$worktree/build/wsl}"
 # Same pairing the VIXEN CMakeLists uses: .claude-worktrees/<lane> -> undertow/.claude-worktrees/<lane>.
 lane_name="$(basename "$repo")"
 projects_root="$(cd "$repo/../../.." && pwd)"
+# schemas.json only marks a usable Undertow root; VIXEN codegen no longer reads it (R918).
 schema_rel="core/src/Undertow.Authoring/Schema/schemas.json"
 if [ -z "${UNDERTOW_ROOT:-}" ]; then
     for candidate in "$projects_root/undertow/.claude-worktrees/$lane_name" "$projects_root/undertow"; do
@@ -44,7 +45,6 @@ if [ -z "${UNDERTOW_ROOT:-}" ]; then
     done
 fi
 [ -n "${UNDERTOW_ROOT:-}" ] && [ -e "$UNDERTOW_ROOT/$schema_rel" ] || die "no Undertow checkout with $schema_rel; set UNDERTOW_ROOT"
-schema_catalog="$UNDERTOW_ROOT/$schema_rel"
 
 codegen_rel="Packages/com.yeroket.utility.kernel-framework/CodegenTool~/CodegenTool.csproj"
 if [ -z "${YEROKET_ROOT:-}" ]; then
@@ -59,7 +59,6 @@ vulkan_cache="${VIXEN_VULKAN_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/vixen/vu
 
 cmake_args=(-S "$worktree/VIXEN" -B "$build_dir" -DCMAKE_BUILD_TYPE=Release
     "-DVIXEN_VULKAN_CACHE_DIR=$vulkan_cache"
-    "-DVIXEN_SCHEMA_CATALOG=$schema_catalog"
     "-DYEROKET_ROOT=$YEROKET_ROOT"
     "-DFETCHCONTENT_BASE_DIR=$fetch_cache")
 [ -z "$kernel_sha" ] || cmake_args+=("-DVIXEN_YEROKET_KERNEL_SHA_OVERRIDE=$kernel_sha")
@@ -68,7 +67,6 @@ echo "commit:          $full_sha"
 echo "worktree:        $worktree"
 echo "build dir:       $build_dir"
 echo "UNDERTOW_ROOT:   $UNDERTOW_ROOT"
-echo "schema catalog:  $schema_catalog"
 echo "YEROKET_ROOT:    $YEROKET_ROOT"
 echo "fetch cache:     $fetch_cache"
 echo "vulkan cache:    $vulkan_cache"

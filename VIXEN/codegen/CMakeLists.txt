@@ -112,53 +112,9 @@ if(NOT _undertow_root_cmake AND VIXEN_AUTO_DERIVE_UNDERTOW_ROOT)
     endforeach()
 endif()
 
-# Engine worktrees live below vixen/engine/.claude-worktrees/<lane>, so the
-# historical four-parent relative path resolves to engine/core instead of the
-# undertow superproject's core directory. Probe both repository layouts without
-# tying generator discovery to a particular user's checkout path.
-set(_schema_catalog_source "")
-option(VIXEN_RENDERER_PROVIDER_MODE
-    "Consume VIXEN as a generic renderer whose pack supplies catalogue contract data" OFF)
-if(VIXEN_RENDERER_PROVIDER_MODE)
-    message(STATUS "[codegen] renderer-provider mode: pack contract supplies catalogue-derived AppFlow data")
-else()
-    set(VIXEN_SCHEMA_CATALOG "" CACHE FILEPATH
-        "Undertow schema catalogue used by AppFlow/ViewNounId codegen checks")
-    if(VIXEN_SCHEMA_CATALOG)
-        if(EXISTS "${VIXEN_SCHEMA_CATALOG}")
-            set(_schema_catalog_source "${VIXEN_SCHEMA_CATALOG}")
-        else()
-            message(FATAL_ERROR
-                "VIXEN_SCHEMA_CATALOG does not exist: ${VIXEN_SCHEMA_CATALOG}")
-        endif()
-    else()
-        set(_schema_catalog_candidates "")
-        if(_undertow_root_cmake)
-            list(APPEND _schema_catalog_candidates
-                "${_undertow_root_cmake}/core/src/Undertow.Authoring/Schema/schemas.json")
-        endif()
-        list(APPEND _schema_catalog_candidates
-            "${_cg}/../../../../core/src/Undertow.Authoring/Schema/schemas.json"
-            "${_cg}/../../../../../../core/src/Undertow.Authoring/Schema/schemas.json")
-        foreach(_h IN LISTS _home_candidates)
-            if(_h)
-                list(APPEND _schema_catalog_candidates
-                    "${_h}/projects/undertow/core/src/Undertow.Authoring/Schema/schemas.json"
-                    "${_h}/Github/undertow/core/src/Undertow.Authoring/Schema/schemas.json"
-                    "${_h}/undertow/core/src/Undertow.Authoring/Schema/schemas.json")
-            endif()
-        endforeach()
-        list(REMOVE_DUPLICATES _schema_catalog_candidates)
-        foreach(_schema_catalog_candidate IN LISTS _schema_catalog_candidates)
-            if(EXISTS "${_schema_catalog_candidate}")
-                get_filename_component(_schema_catalog_source "${_schema_catalog_candidate}" REALPATH)
-                message(STATUS
-                    "[codegen] using discovered Undertow schema catalogue: ${_schema_catalog_source}")
-                break()
-            endif()
-        endforeach()
-    endif()
-endif()
+# R918: Underset catalogue data reaches VIXEN only as data (the pack contract / AppFlow.appflow
+# loader). AppFlow.g.h and ViewNounId.g.h derive from VIXEN-owned schemas only
+# (codegen/appflow-schemas, codegen/view-schemas); no Undertow schemas.json is discovered here.
 
 # --- OctreeConfig via the Yeroket kernel-codegen tool (D5: config outside Yeroket, tool in Yeroket) ---
 # Every drift guard consumes the reviewed, immutable kernel pin. Reuse a locked
@@ -266,9 +222,6 @@ target_include_directories(vixen_kernel_native_headers SYSTEM INTERFACE "${_sche
 set(_undertow_core_src "")
 if(_undertow_root_cmake)
     set(_undertow_core_src "${_undertow_root_cmake}/core/src")
-elseif(_schema_catalog_source)
-    get_filename_component(_undertow_schema_dir "${_schema_catalog_source}" DIRECTORY)
-    get_filename_component(_undertow_core_src "${_undertow_schema_dir}/../.." ABSOLUTE)
 endif()
 set(_schema_content_declarations "")
 set(_schema_content_generated "")
@@ -357,12 +310,6 @@ endif()
 string(SHA256 _gpu_systems_stack_hash "vixen:frame-targets")
 string(SUBSTRING "${_gpu_systems_stack_hash}" 0 16 _gpu_systems_stack_hash)
 if(EXISTS "${_yk_tool}/CodegenTool.csproj")
-    if(NOT _schema_catalog_source AND NOT VIXEN_RENDERER_PROVIDER_MODE)
-        message(FATAL_ERROR
-            "[codegen] AppFlow/ViewNounId checks require Undertow's schema catalogue; "
-            "set UNDERTOW_ROOT to an Undertow checkout or pass "
-            "-DVIXEN_SCHEMA_CATALOG=<path>/schemas.json for a standalone VIXEN configure")
-    endif()
     # All drift guards invoke the same CodegenTool project. Parallel `dotnet run`
     # processes race while MSBuild copies the shared output DLLs, so serialize
     # check targets without constraining the native compile/link pool.
@@ -511,12 +458,6 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_out_render_systems_glsl}" _out_render_systems_glsl_run)
         _codegen_to_wsl_path("${_out_render_system_types_glsl}" _out_render_system_types_glsl_run)
         _codegen_to_wsl_path("${_out_render_systems_json}" _out_render_systems_json_run)
-        # Undertow's schema catalogue exists only in the superproject layout. Engine-standalone
-        # builds consume the committed AppFlow/ViewNounId headers when this tool is absent.
-        set(_schema_catalog_run "")
-        if(_schema_catalog_source)
-            _codegen_to_wsl_path("${_schema_catalog_source}" _schema_catalog_run)
-        endif()
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/OctreeConfig.g.h" _out_octreeconfig_cpp_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/OctreeConfig.glsl" _out_octreeconfig_glsl_run)
         _codegen_to_wsl_path("${_out_channel_vocabulary_cpp}" _out_channel_vocabulary_cpp_run)
@@ -642,8 +583,6 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_out_render_systems_glsl_run "${_out_render_systems_glsl}")
         set(_out_render_system_types_glsl_run "${_out_render_system_types_glsl}")
         set(_out_render_systems_json_run "${_out_render_systems_json}")
-        # See the WSL-bridge block's engine-standalone caveat above.
-        set(_schema_catalog_run "${_schema_catalog_source}")
         set(_out_octreeconfig_cpp_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/OctreeConfig.g.h")
         set(_out_octreeconfig_glsl_run "${VIXEN_ROOT}/shaders/Generated/OctreeConfig.glsl")
         set(_out_channel_vocabulary_cpp_run "${_out_channel_vocabulary_cpp}")
@@ -1240,12 +1179,6 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         COMMAND ${_CODEGEN_RUNNER} ${_recipe_opcode_mirror_args}
         COMMENT "[codegen] regenerate SdfOpCodes.g.h from canonical recipe opcodes"
         VERBATIM)
-
-    set(_view_catalog_args)
-    if(_schema_catalog_source)
-        set(_view_catalog_args
-            --schema-json "${_schema_catalog_run}")
-    endif()
 
     # --- LightingConfig via the same Yeroket tool (Sampled Lighting Inc0 M1: lights
     # become generated, drift-guarded data types). Generated header lives beside
@@ -1889,68 +1822,63 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         JOB_POOL msbuild
         VERBATIM)
 
-    if(NOT VIXEN_RENDERER_PROVIDER_MODE)
-        # --- AppFlow schema (View Contract Inc-4, M1): --appflow generates AppFlow.g.h from
-        # AppFlowReference.cs's [Flow*]-attributed enums/classes — retires the Inc-1 hand-authored
-        # mirror (TODO(appflow-codegen)). Committed + drift-guarded like every other generated artifact.
-        # AppFlow resolves [FlowDataTarget] names against the same complete ordered noun model as
-        # ViewNounId: native [View] schemas, matching derived-query views, then runtime-state facets.
-        set(_appflow_args
-            "${_yk_dll_run}"
-            --schema "${_schema_appflow_run}" --appflow
-            --view-schema "${_schema_view_run}"
-            ${_view_catalog_args}
-            --exclude VectorProof
-            # HudSections.cs supplies VIXEN's native per-section decode faces. Their names mirror
-            # catalogue-derived sections, so exclude them from noun/AppFlow enumeration to avoid
-            # duplicate enumerators.
-            --exclude UndertowHud
-            --exclude UndertowHudFactions
-            --exclude UndertowHudEvents
-            --exclude UndertowHudInspect
-            --exclude UndertowBuildingFacets
-            --exclude UndertowBuildingPower
-            --exclude UndertowBuildingLabor
-            --out-header "${_out_appflow_hdr_run}"
-            --out-datafile "${_out_appflow_data_run}")
-        vixen_add_codegen_check(appflow_check ALL
-            COMMAND ${_CODEGEN_RUNNER} ${_appflow_args} --check
-            COMMENT "[codegen] golden check: AppFlow.g.h + AppFlow.appflow match canonical AppFlowReference schema"
-            VERBATIM)
-        add_custom_target(appflow_regen
-            COMMAND ${_CODEGEN_RUNNER} ${_appflow_args}
-            COMMENT "[codegen] regenerate AppFlow.g.h + AppFlow.appflow"
-            JOB_POOL msbuild
-            VERBATIM)
+    # --- AppFlow schema (View Contract Inc-4, M1): --appflow generates AppFlow.g.h from
+    # AppFlowReference.cs's [Flow*]-attributed enums/classes — retires the Inc-1 hand-authored
+    # mirror (TODO(appflow-codegen)). Committed + drift-guarded like every other generated artifact.
+    # AppFlow resolves [FlowDataTarget] names against the same complete ordered noun model as
+    # ViewNounId: VIXEN-native [View] schemas only; Underset catalogue nouns arrive as data.
+    set(_appflow_args
+        "${_yk_dll_run}"
+        --schema "${_schema_appflow_run}" --appflow
+        --view-schema "${_schema_view_run}"
+        --exclude VectorProof
+        # HudSections.cs supplies VIXEN's native per-section decode faces. Their names mirror
+        # pack-supplied sections, so exclude them from noun/AppFlow enumeration to avoid
+        # duplicate enumerators.
+        --exclude UndertowHud
+        --exclude UndertowHudFactions
+        --exclude UndertowHudEvents
+        --exclude UndertowHudInspect
+        --exclude UndertowBuildingFacets
+        --exclude UndertowBuildingPower
+        --exclude UndertowBuildingLabor
+        --out-header "${_out_appflow_hdr_run}"
+        --out-datafile "${_out_appflow_data_run}")
+    vixen_add_codegen_check(appflow_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_appflow_args} --check
+        COMMENT "[codegen] golden check: AppFlow.g.h + AppFlow.appflow match canonical AppFlowReference schema"
+        VERBATIM)
+    add_custom_target(appflow_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_appflow_args}
+        COMMENT "[codegen] regenerate AppFlow.g.h + AppFlow.appflow"
+        JOB_POOL msbuild
+        VERBATIM)
 
-        # --- ViewNounId enum: one ordered noun space. Native [View] fields retain the prefix in native
-        # schema order; selected derived queries and runtime-state view facets follow in catalogue order.
-        # AppFlow above consumes this identical model.
-        set(_view_noun_args
-            "${_yk_dll_run}"
-            --view-noun-enum --schema "${_schema_view_run}"
-            ${_view_catalog_args}
-            --exclude VectorProof
-            # Exclude HudSections.cs native decode faces (see appflow_check above); they are not nouns.
-            --exclude UndertowHud
-            --exclude UndertowHudFactions
-            --exclude UndertowHudEvents
-            --exclude UndertowHudInspect
-            --exclude UndertowBuildingFacets
-            --exclude UndertowBuildingPower
-            --exclude UndertowBuildingLabor
-            --out-header "${_out_view_noun_hdr_run}")
-        vixen_add_codegen_check(view_noun_enum_check ALL
-            COMMAND ${_CODEGEN_RUNNER} ${_view_noun_args} --check
-            COMMENT "[codegen] golden check: ViewNounId.g.h matches the [View] schema nouns"
-            VERBATIM)
-        add_custom_target(view_noun_enum_regen
-            COMMAND ${_CODEGEN_RUNNER} ${_view_noun_args}
-            COMMENT "[codegen] regenerate ViewNounId.g.h"
-            JOB_POOL msbuild
-            VERBATIM)
-    endif()
-
+    # --- ViewNounId enum: one ordered noun space. Native [View] fields retain the prefix in native
+    # schema order. No Undertow catalogue input.
+    # AppFlow above consumes this identical model.
+    set(_view_noun_args
+        "${_yk_dll_run}"
+        --view-noun-enum --schema "${_schema_view_run}"
+        --exclude VectorProof
+        # Exclude HudSections.cs native decode faces (see appflow_check above); they are not nouns.
+        --exclude UndertowHud
+        --exclude UndertowHudFactions
+        --exclude UndertowHudEvents
+        --exclude UndertowHudInspect
+        --exclude UndertowBuildingFacets
+        --exclude UndertowBuildingPower
+        --exclude UndertowBuildingLabor
+        --out-header "${_out_view_noun_hdr_run}")
+    vixen_add_codegen_check(view_noun_enum_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_view_noun_args} --check
+        COMMENT "[codegen] golden check: ViewNounId.g.h matches the [View] schema nouns"
+        VERBATIM)
+    add_custom_target(view_noun_enum_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_view_noun_args}
+        COMMENT "[codegen] regenerate ViewNounId.g.h"
+        JOB_POOL msbuild
+        VERBATIM)
     # --- Kernel callables (Inc-4 reframe R4, design D12/D13): --callable-cpp transplants each
     # C# namespace to its matching C++ namespace. The kernel contract is one native namespace per
     # invocation, so AppFlow.Reference and ViewSchemas are separate generated headers; the
