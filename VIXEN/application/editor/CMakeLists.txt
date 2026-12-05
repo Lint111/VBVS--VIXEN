@@ -60,6 +60,38 @@ endif()
 # application/main so VIXEN_UI_ASSET_SOURCE_DIR's compiled-in fallback and the staged copy agree.
 vixen_stage_assets(vixen_editor ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
 
+# P1-a (B8): in-process edit-every-frame benchmark. Same sources and link line as vixen_editor
+# (minus main.cpp) plus the gtest driver. Benchmark builds only (R889); never registered with CTest.
+if(UNDERSET_NATIVE_BENCHMARK AND BUILD_TESTS AND TARGET GTest::gtest_main)
+    add_executable(vixen_editor_edit_every_frame
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_editor_edit_every_frame.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/EditorApplication.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/AppFlowChannel.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/AppFlowReadback.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/source/EditorLayersViewBridge.cpp
+    )
+    target_include_directories(vixen_editor_edit_every_frame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    vixen_whole_archive_link_vixen_app(vixen_editor_edit_every_frame PRIVATE)
+    target_link_libraries(vixen_editor_edit_every_frame PRIVATE AppFlow GaiaVoxelWorld::GaiaVoxelWorld
+        VoxelDocument GTest::gtest_main)
+    if(WIN32)
+        target_link_libraries(vixen_editor_edit_every_frame PRIVATE ws2_32)
+    endif()
+    target_compile_definitions(vixen_editor_edit_every_frame PRIVATE
+        VIXEN_EDITOR_DEFAULT_DOCUMENT="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
+        VIXEN_EDITOR_APPFLOW_PATH="${VIXEN_ROOT}/libraries/AppFlow/assets/AppFlow.appflow")
+    foreach(_cfg "" _DEBUG _RELEASE _MINSIZEREL _RELWITHDEBINFO)
+        set_property(TARGET vixen_editor_edit_every_frame PROPERTY RUNTIME_OUTPUT_DIRECTORY${_cfg} ${VIXEN_BINARIES_DIR})
+    endforeach()
+    set_property(TARGET vixen_editor_edit_every_frame PROPERTY CXX_STANDARD 23)
+    set_property(TARGET vixen_editor_edit_every_frame PROPERTY CXX_STANDARD_REQUIRED ON)
+    set_target_properties(vixen_editor_edit_every_frame PROPERTIES FOLDER "Tests/Application")
+    if(MSVC)
+        target_compile_options(vixen_editor_edit_every_frame PRIVATE /FS /bigobj)
+    endif()
+    vixen_stage_assets(vixen_editor_edit_every_frame ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
+endif()
+
 # GPU fixtures share one Dozen device with up to four queued shards; a producer measured at 32 s idle
 # took 148-180 s under load (T-6127). Timeouts only bound hangs, so scale every producer's idle-tuned
 # limit by this factor instead of tuning each number: -DVIXEN_GPU_FIXTURE_TIMEOUT_FACTOR=1 restores them.

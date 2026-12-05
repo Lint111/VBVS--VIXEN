@@ -50,6 +50,8 @@ TEST_F(NodeLoggingTest, WarningStaysGatedThroughDisabledNodeLogger) {
 TEST_F(NodeLoggingTest, ErrorObjVariantReachesTerminalThroughDisabledNodeLogger) {
     struct Owner {
         std::shared_ptr<Logger> nodeLogger = std::make_shared<Logger>("Node");
+
+        Logger* GetLogger() const { return nodeLogger.get(); }
     } owner;
     testing::internal::CaptureStdout();
     NODE_LOG_ERROR_OBJ((&owner), "obj-variant error");
