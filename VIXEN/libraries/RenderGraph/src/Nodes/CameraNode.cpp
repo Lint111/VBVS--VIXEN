@@ -148,9 +148,10 @@ void CameraNode::TypedCompileImpl(TypedCompileContext& ctx) {
         forward = glm::normalize(forward);
     }
 
-    glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
-    glm::vec3 up = externalCameraActive_ ? glm::normalize(externalUp_)
-                                        : glm::normalize(glm::cross(right, forward));
+    // An external camera's up is a hint: the basis is re-orthogonalised so the ray generator and
+    // every projection of the camera record (GB1 tile binning) agree for a pitched view.
+    glm::vec3 right = glm::normalize(glm::cross(forward, externalCameraActive_ ? externalUp_ : glm::vec3(0.0f, 1.0f, 0.0f)));
+    glm::vec3 up = glm::normalize(glm::cross(right, forward));
 
     // Create projection and view matrices
     glm::mat4 projection = glm::perspective(
@@ -370,9 +371,9 @@ void CameraNode::UpdateCameraData(float aspectRatio) {
         }
     }
 
+    // External up is a hint (see TypedCompileImpl): the record's basis is always orthonormal.
     glm::vec3 right = glm::normalize(glm::cross(forward, externalCameraActive_ ? externalUp_ : glm::vec3(0.0f, 1.0f, 0.0f)));
-    glm::vec3 up = externalCameraActive_ ? glm::normalize(externalUp_)
-                                        : glm::normalize(glm::cross(right, forward));
+    glm::vec3 up = glm::normalize(glm::cross(right, forward));
 
     glm::mat4 view = glm::lookAt(cameraPosition, lookTarget, up);
 
