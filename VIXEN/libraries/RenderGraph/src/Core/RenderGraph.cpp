@@ -1,3 +1,4 @@
+#include <optional>
 #include "Core/ImageUsage.h"
 #include "EnvironmentFlags.h"
 #include "Core/VariadicTypedNode.h"
@@ -1463,10 +1464,39 @@ VkResult RenderGraph::IssueRecord(SubmitRecord& rec) {
         } else {
             const PFN_vkQueueSubmit2 submit2 = device->fpQueueSubmit2;
             const VkQueue queue = device->queue;
+            std::optional<SubmitRecord::Sibling> sibling;
+            const VkQueue other = device->ComputeSibling();
+            if (submit2 && rec.independentInterior && other && other != queue) {
+                auto& lane = queueTimelines_[other];
+                if (!lane.semaphore) {
+                    VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+                    type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+                    VkSemaphoreCreateInfo info{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+                    info.pNext = &type;
+                    const auto status = vkCreateSemaphore(device->device, &info, nullptr, &lane.semaphore);
+                    if (status != VK_SUCCESS) {
+                        lane.semaphore = VK_NULL_HANDLE;
+                        if (status == VK_ERROR_DEVICE_LOST) {
+                            ReportGpuFault("RenderGraph::IssueRecord sibling timeline", status);
+                            return status;
+                        }
+                    }
+                }
+                if (lane.semaphore) {
+                    lane.device = device->device;
+                    lane.frameIndex = timeline.frameIndex;
+                    lane.frameLedger = timeline.frameLedger;
+                    lane.idleWindowFiller = timeline.idleWindowFiller;
+                    sibling.emplace(SubmitRecord::Sibling{
+                        [submit2, other](const VkSubmitInfo2& info, VkFence fence) {
+                            return submit2(other, 1, &info, fence);
+                        }, lane});
+                }
+            }
             result = submit2
                 ? rec.Submit([submit2, queue](const VkSubmitInfo2& info, VkFence fence) {
                       return submit2(queue, 1, &info, fence);
-                  }, timeline)
+                  }, timeline, sibling ? &*sibling : nullptr)
                 : VK_ERROR_INITIALIZATION_FAILED;
         }
     }

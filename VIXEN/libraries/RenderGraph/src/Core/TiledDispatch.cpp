@@ -361,9 +361,17 @@ bool TiledDispatch::Plan(uint32_t flight, VkCommandBuffer first, Extent groups, 
     state.nominalGroups = std::min(edge, groups.x) * std::min(edge, groups.y) * groups.z;
     const uint32_t count = std::max(1u, ((groups.x + edge - 1) / edge) * ((groups.y + edge - 1) / edge));
 
+    // Entry/exit contain transitions, profiler boundaries, and any final blit.
+    // Only dispatch-base tiles from one splittable grid can be independent.
+    // Translated queues can time-slice the same physical engine. The flight
+    // benchmark regressed with balanced tiles on Dozen. Keep its calibrated
+    // single-queue shape, and never use an unmeasured cold split as a trial.
+    const bool parallel = native_ == 1 && cost_.Calibrated() && tileable_ &&
+                          count > 1 && device_->ComputeSibling();
+    const uint32_t commandCount = count + (parallel ? 2u : 0u);
     auto& extras = state.extraCommands;
-    if (extras.size() + 1 < count) {
-        const uint32_t needed = count - 1 - static_cast<uint32_t>(extras.size());
+    if (extras.size() + 1 < commandCount) {
+        const uint32_t needed = commandCount - 1 - static_cast<uint32_t>(extras.size());
         std::vector<VkCommandBuffer> allocated(needed);
         VkCommandBufferAllocateInfo allocation{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         allocation.commandPool = pool_;
@@ -375,7 +383,7 @@ bool TiledDispatch::Plan(uint32_t flight, VkCommandBuffer first, Extent groups, 
         }
         extras.insert(extras.end(), allocated.begin(), allocated.end());
     }
-    if (count > 1) commands_.insert(commands_.end(), extras.begin(), extras.begin() + (count - 1));
+    if (commandCount > 1) commands_.insert(commands_.end(), extras.begin(), extras.begin() + (commandCount - 1));
     if (state.queryCapacity < count) {
         if (state.query) {
             // Release recorded pool references before replacing their backing storage.
@@ -405,6 +413,7 @@ bool TiledDispatch::Plan(uint32_t flight, VkCommandBuffer first, Extent groups, 
 void TiledDispatch::OpenFirst(VkCommandBuffer first) {
     Flight& state = flights_[planFlight_];
     if (!state.tiles || !state.query) return;
+    if (commands_.size() != state.tiles) return;  // separate entry command
     state.query->ResetQueryRange(first, 0, 0, 4);
     state.query->WriteTimestamp(first, 0, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, 0);
 }
@@ -417,9 +426,29 @@ bool TiledDispatch::Dispatch(VkCommandBuffer& cmd, const std::function<void(VkCo
     const uint32_t edge = planEdge_;
     const uint32_t count = state.tiles;
     const VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    const bool parallel = commands_.size() == count + 2;
+    const auto advance = [&](VkCommandBuffer next) {
+        if (vkEndCommandBuffer(cmd) != VK_SUCCESS) {
+            failure = "failed to end tile commands";
+            return false;
+        }
+        cmd = next;
+        VIXEN_FRAME_COUNT(CommandRecordings, 1);
+        if (vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS) {
+            failure = "failed to begin tile commands";
+            return false;
+        }
+        return true;
+    };
     uint32_t tile = 0;
     for (uint32_t baseY = 0; baseY < groups.y; baseY += edge) {
         for (uint32_t baseX = 0; baseX < groups.x; baseX += edge) {
+            if (tile || parallel) {
+                if (!advance(commands_[tile + (parallel ? 1 : 0)])) return false;
+                query.ResetQueryRange(cmd, 0, tile * 4, 4);
+                query.WriteTimestamp(cmd, 0, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, tile * 4);
+                rebind(cmd);
+            }
             const uint32_t tileX = std::min(edge, groups.x - baseX);
             const uint32_t tileY = std::min(edge, groups.y - baseY);
             state.tileGroups.push_back(tileable_ ? tileX * tileY * groups.z : groups.x * groups.y * groups.z);
@@ -430,46 +459,45 @@ bool TiledDispatch::Dispatch(VkCommandBuffer& cmd, const std::function<void(VkCo
                 vkCmdDispatch(cmd, groups.x, groups.y, groups.z);
             }
             query.WriteTimestamp(cmd, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, tile * 4 + 2);
-            if (++tile != count) {
+            if (++tile != count || parallel)
                 query.WriteTimestamp(cmd, 0, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, tile * 4 - 1);
-                if (vkEndCommandBuffer(cmd) != VK_SUCCESS) {
-                    failure = "failed to end tile commands";
-                    return false;
-                }
-                cmd = commands_[tile];
-                VIXEN_FRAME_COUNT(CommandRecordings, 1);
-                if (vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS) {
-                    failure = "failed to begin tile commands";
-                    return false;
-                }
-                // Each retired command owns four queries. Resetting the entire
-                // capacity in chunk zero makes instrumentation grow with tile count.
-                query.ResetQueryRange(cmd, 0, tile * 4, 4);
-                query.WriteTimestamp(cmd, 0, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, tile * 4);
-                rebind(cmd);
-            }
         }
     }
-    return true;
+    return !parallel || advance(commands_.back());
 }
 
 void TiledDispatch::CloseLast(VkCommandBuffer last) {
     Flight& state = flights_[planFlight_];
     if (!state.tiles || !state.query) return;
-    state.query->WriteTimestamp(last, 0, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, state.tiles * 4 - 1);
+    if (commands_.size() == state.tiles)
+        state.query->WriteTimestamp(last, 0, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, state.tiles * 4 - 1);
 }
 
 void TiledDispatch::Describe(uint32_t flight, SubmitRecord& record) {
     if (flight >= kFlights) return;
     Flight& state = flights_[flight];
     record.submissionBudgetNs = state.budgetNs;
+    record.independentInterior = state.tiles > 1 && commands_.size() == state.tiles + 2 &&
+        record.commandBuffers.size() == commands_.size();
+    if (record.independentInterior) {
+        record.commandCostUpperBoundsNs.push_back(0);
+        record.commandCostMeanNs.push_back(0);
+    }
     for (std::size_t command = 0; command < state.tileGroups.size(); ++command) {
         const uint32_t groups = state.tileGroups[command];
         record.commandCostUpperBoundsNs.push_back(cost_.Estimate(groups));
         const uint64_t lastFrame = timings_.Last(flight, command, groups);
         record.commandCostMeanNs.push_back(lastFrame ? lastFrame : cost_.MeanEstimate(groups));
     }
-    if (state.tiles) state.batches = record.SubmissionBatches();
+    if (record.independentInterior) {
+        record.commandCostUpperBoundsNs.push_back(0);
+        record.commandCostMeanNs.push_back(0);
+        // Queries belong to tiles, not to the entry/exit commands.
+        state.batches.clear();
+        for (uint32_t i = 0; i < state.tiles; ++i) state.batches.push_back({i, 1});
+    } else if (state.tiles) {
+        state.batches = record.SubmissionBatches();
+    }
 }
 
 void TiledDispatch::Release(Vixen::Log::Logger* reporter) {

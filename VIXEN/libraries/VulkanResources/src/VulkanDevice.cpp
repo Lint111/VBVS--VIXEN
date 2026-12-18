@@ -1,5 +1,6 @@
 #include "VulkanDevice.h"
 #include "MessageBus.h"
+#include "EnvironmentFlags.h"
 
 // Upload infrastructure (Sprint 5 Phase 2.5.3)
 #include "Memory/BatchedUploader.h"
@@ -35,7 +36,7 @@ VulkanStatus VulkanDevice::CreateDevice(std::vector<const char*>& layers,
     layerExtension.appRequestedLayerNames = layers;
     layerExtension.appRequestedExtensionNames = extensions;
 
-    float queuePriorities[1] = { 0.0 };
+    float queuePriorities[2] = { 0.0f, 0.0f };
 
     uint32_t physicalDeviceApiVersion = 0;
     if (gpu && *gpu != VK_NULL_HANDLE) {
@@ -51,7 +52,15 @@ VulkanStatus VulkanDevice::CreateDevice(std::vector<const char*>& layers,
     VkDeviceQueueCreateInfo queueInfo = {};
     queueInfo.queueFamilyIndex = graphicsQueueIndex;
     queueInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-    queueInfo.queueCount = 1;
+    // Opt-in only (VIXEN_SECOND_COMPUTE_QUEUE): measured no gain on the laptop (two queues
+    // 51.92 ms vs 51.51 ms; balanced tiles 72.44 ms vs 51.79 ms), so every device keeps one queue.
+    // A sibling in this family accepts existing command pools and exclusive resources
+    // without queue-family ownership transfers. A different compute family does not.
+    const bool sibling = Vixen::Core::Env::EnabledOrDefault("VIXEN_SECOND_COMPUTE_QUEUE", false) &&
+        graphicsQueueIndex < queueFamilyProperties.size() &&
+        queueFamilyProperties[graphicsQueueIndex].queueCount > 1 &&
+        (queueFamilyProperties[graphicsQueueIndex].queueFlags & VK_QUEUE_COMPUTE_BIT);
+    queueInfo.queueCount = sibling ? 2u : 1u;
     queueInfo.pQueuePriorities = queuePriorities;
 
     // Centralise extension, feature, API and identity observations through CapabilityGraph so
@@ -271,7 +280,15 @@ VulkanStatus VulkanDevice::CreateDevice(std::vector<const char*>& layers,
     deviceInfo.ppEnabledExtensionNames = extensions.size() ? extensions.data() : nullptr;
     deviceInfo.pEnabledFeatures = nullptr;  // Must be NULL when using VkPhysicalDeviceFeatures2
 
-    VK_CHECK(vkCreateDevice(*gpu, &deviceInfo, nullptr, &device), "Failed to create logical device");
+    computeSibling_ = VK_NULL_HANDLE;
+    VkResult created = vkCreateDevice(*gpu, &deviceInfo, nullptr, &device);
+    if (created != VK_SUCCESS && sibling && created != VK_ERROR_DEVICE_LOST) {
+        queueInfo.queueCount = 1;
+        created = vkCreateDevice(*gpu, &deviceInfo, nullptr, &device);
+    }
+    VK_CHECK(created, "Failed to create logical device");
+    if (queueInfo.queueCount == 2)
+        vkGetDeviceQueue(device, graphicsQueueIndex, 1, &computeSibling_);
     capabilityGraph_.SetUpscalerEnabledFeatures(std::move(upscalerEnabledFeatures));
 
     // Resolve the promoted synchronization2 entry points for this device. On 1.2 the KHR extension
@@ -356,6 +373,7 @@ VulkanStatus VulkanDevice::CreateDevice(std::vector<const char*>& layers,
 
 void VulkanDevice::DestroyDevice()
 {
+    computeSibling_ = VK_NULL_HANDLE;
     if (device == VK_NULL_HANDLE) {
         fpCreateAccelerationStructure = nullptr;
         fpDestroyAccelerationStructure = nullptr;

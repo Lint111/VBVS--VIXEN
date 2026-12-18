@@ -377,6 +377,10 @@ struct SubmitRecord {
     [[nodiscard]] std::vector<Batch> SubmissionBatches() const;
     std::vector<VkSemaphoreSubmitInfo> signals;
     VkFence fence = VK_NULL_HANDLE;   ///< Binary in-flight fence for the designated fence-owning submit, else VK_NULL_HANDLE.
+    // The producer has recorded [entry, independent commands..., exit]. Entry owns
+    // transitions and waits. Exit joins every lane before signalling the outside world.
+    // Ordinary, opaque and off-graph records are ordered regardless of command count.
+    bool independentInterior = false;
     bool present = false;             ///< True for the present record (issued via presentFn, not vkQueueSubmit2).
     std::shared_ptr<Vixen::Vulkan::Resources::QueueSubmitCompletion> completion; ///< Off-graph completion published by the owner.
 
@@ -415,7 +419,12 @@ struct SubmitRecord {
     /// wait happens between calls, so a caller that guards `issue` never holds its guard while it
     /// waits. Owner-only (the graph's submission point).
     using IssueFn = std::function<VkResult(const VkSubmitInfo2&, VkFence)>;
-    VkResult Submit(const IssueFn& issue, QueueTimeline& timeline) const;
+    struct Sibling {
+        IssueFn issue;
+        QueueTimeline& timeline;
+    };
+    VkResult Submit(const IssueFn& issue, QueueTimeline& timeline,
+                    const Sibling* sibling = nullptr) const;
 
     /// Released once the record's final batch completes on the GPU (a one-shot command buffer,
     /// its staging). Run immediately when the submit fails (nothing was left pending).

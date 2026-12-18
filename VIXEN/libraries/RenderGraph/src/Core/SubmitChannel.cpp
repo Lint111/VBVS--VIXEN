@@ -61,6 +61,13 @@ void RecordRetireWait(QueueTimeline& timeline, const OpeningPrediction& opening,
 std::vector<SubmitRecord::Batch> SubmitRecord::SubmissionBatches() const {
     if (commandBuffers.empty()) return {{0, 0}};
     std::vector<Batch> batches;
+    if (independentInterior && commandBuffers.size() >= 4) {
+        // One calibrated tile per submission. Never combine an entry/exit with
+        // body work or enlarge the existing per-submission watchdog budget.
+        batches.reserve(commandBuffers.size());
+        for (size_t i = 0; i < commandBuffers.size(); ++i) batches.push_back({i, 1});
+        return batches;
+    }
     const uint64_t budget = std::max(uint64_t{1}, submissionBudgetNs);
     uint64_t used = 0;
     for (std::size_t i = 0; i < commandBuffers.size(); ++i) {
@@ -260,7 +267,8 @@ std::vector<std::function<void()>> QueueTimeline::TakeAll() {
     return all;
 }
 
-VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline) const {
+VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline,
+                              const Sibling* sibling) const {
 #if UNDERSET_NATIVE_BENCHMARK
     const bool trace = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE") != nullptr;
     using Clock = std::chrono::steady_clock;
@@ -289,16 +297,35 @@ VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline) con
     timelineSignal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
     std::vector<VkSemaphoreSubmitInfo> finalSignals(signals);
     finalSignals.push_back(timelineSignal);
+    const bool parallel = independentInterior && count >= 4 && !present && sibling &&
+        sibling->issue && timeline.semaphore && sibling->timeline.semaphore &&
+        timeline.semaphore != sibling->timeline.semaphore;
+    uint64_t ownerLoad = 0, siblingLoad = 0, entryValue = 0;
     for (std::size_t i = 0; i < count; ++i) {
-        if (const VkResult reserved = timeline.ReserveBatch(kOutstandingBatchCap); reserved != VK_SUCCESS)
-            return reserved;
-
         const bool last = i + 1 == count;
-        const uint64_t value = timeline.lastSignaled + 1;
+        const auto [upperCost, meanCost] = batchCosts(batches[i]);
+        const bool body = parallel && i && !last;
+        // Deterministic least-loaded assignment using the existing timing ledger.
+        const bool remote = body && siblingLoad <= ownerLoad;
+        auto& lane = remote ? sibling->timeline : timeline;
+        if (const VkResult reserved = lane.ReserveBatch(kOutstandingBatchCap); reserved != VK_SUCCESS)
+            return reserved;
+        const uint64_t value = lane.lastSignaled + 1;
+        timelineSignal.semaphore = lane.semaphore;
         VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};
         if (i == 0) {
             si.waitSemaphoreInfoCount = static_cast<uint32_t>(waits.size());
             si.pWaitSemaphoreInfos = waits.empty() ? nullptr : waits.data();
+        }
+        // Different queues have independent timelines. Only cross at the fork
+        // and join. The first remote wait covers later work on that queue too.
+        VkSemaphoreSubmitInfo cross{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+        if (parallel && (i == 1 || last)) {
+            cross.semaphore = last ? sibling->timeline.semaphore : timeline.semaphore;
+            cross.value = last ? sibling->timeline.lastSignaled : entryValue;
+            cross.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            si.waitSemaphoreInfoCount = 1;
+            si.pWaitSemaphoreInfos = &cross;
         }
         if (!commandBuffers.empty()) {
             si.commandBufferInfoCount = static_cast<uint32_t>(batches[i].count);
@@ -322,7 +349,7 @@ VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline) con
         {
             VIXEN_FRAME_TRACE_SCOPE("submit", "vkQueueSubmit2");
             VIXEN_FRAME_COUNT(QueueSubmits, 1);
-            result = issue(si, last ? fence : VK_NULL_HANDLE);
+            result = (remote ? sibling->issue : issue)(si, last ? fence : VK_NULL_HANDLE);
         }
 #if UNDERSET_NATIVE_BENCHMARK
         if (trace) {
@@ -331,11 +358,15 @@ VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline) con
         }
 #endif
         if (result != VK_SUCCESS) return result;
-        const auto [upperCost, meanCost] = batchCosts(batches[i]);
+        if (i == 0) entryValue = value;
+        if (body) {
+            auto& load = remote ? siblingLoad : ownerLoad;
+            load = SaturatingAdd(load, meanCost ? meanCost : 1);
+        }
         bool cold = false;
         for (std::size_t command = batches[i].first; command < batches[i].first + batches[i].count; ++command)
             cold = cold || command >= commandCostMeanNs.size() || !commandCostMeanNs[command];
-        timeline.Issued(timeline.NextValue(), upperCost, meanCost, QueueTimeline::Clock::now(), cold);
+        lane.Issued(lane.NextValue(), upperCost, meanCost, QueueTimeline::Clock::now(), cold);
     }
     return VK_SUCCESS;
 }

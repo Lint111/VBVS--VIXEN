@@ -102,6 +102,8 @@ public:
     void GetPhysicalDeviceQueuesAndProperties();
     VulkanResult<uint32_t> GetGraphicsQueueHandle();
     void GetDeviceQueue();
+    // Only CreateDevice can opt a device in. Foreign devices retain the single queue path.
+    [[nodiscard]] VkQueue ComputeSibling() const { return computeSibling_; }
 
     /**
      * @brief Negotiate presentation against a REAL surface, before device creation (0ep.3/0ej).
@@ -470,6 +472,7 @@ private:
     // with render-graph nodes, whose destruction order relative to the device is not guaranteed).
     std::function<void()> queryManagerRelease_;
 
+    VkQueue computeSibling_ = VK_NULL_HANDLE;
     Vixen::EventBus::MessageBus* messageBus_ = nullptr; // non-owning; graph/bus outlive the device
 
 };

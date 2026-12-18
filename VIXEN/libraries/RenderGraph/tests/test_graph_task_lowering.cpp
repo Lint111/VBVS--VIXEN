@@ -829,6 +829,81 @@ TEST(SubmitRecord, LegacySubmitInfoKeepsStagesAndTimelineValues) {
     EXPECT_EQ(record.signals[0].value, signalValue);
 }
 
+
+TEST(SubmitRecord, IndependentCommandsForkAfterEntryAndJoinBeforeSignalling) {
+    SubmitRecord record;
+    record.independentInterior = true;
+    record.fence = reinterpret_cast<VkFence>(uintptr_t{12});
+    record.waits.resize(1);
+    record.signals.resize(1);
+    record.commandBuffers.resize(6);
+    record.commandCostMeanNs = {0, 20, 6, 10, 7, 0};
+    for (size_t i = 0; i < 6; ++i)
+        record.commandBuffers[i].commandBuffer = reinterpret_cast<VkCommandBuffer>(i+1);
+    auto owner = FakeTimeline();
+    auto other = FakeTimeline();
+    other.semaphore = reinterpret_cast<VkSemaphore>(uintptr_t{43});
+    uint32_t calls = 0;
+    const auto capture = [&](bool sibling) {
+        return [&, sibling](const VkSubmitInfo2& info, VkFence fence) {
+            const auto i = calls++;
+            EXPECT_LT(i, 6u);
+            EXPECT_EQ(info.commandBufferInfoCount, 1u);
+            EXPECT_EQ(info.pCommandBufferInfos->commandBuffer, record.commandBuffers[i].commandBuffer);
+            EXPECT_EQ(sibling, i == 1);
+            EXPECT_EQ(info.waitSemaphoreInfoCount, (i <= 1 || i == 5) ? 1u : 0u);
+            if (i == 1 || i == 5) {
+                EXPECT_EQ(info.pWaitSemaphoreInfos->semaphore, sibling ? owner.semaphore : other.semaphore);
+                EXPECT_EQ(info.pWaitSemaphoreInfos->value, 1u);
+                EXPECT_EQ(info.pWaitSemaphoreInfos->stageMask, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT);
+            }
+            EXPECT_EQ(fence, i == 5 ? record.fence : VK_NULL_HANDLE);
+            EXPECT_EQ(info.signalSemaphoreInfoCount, i == 5 ? 2u : 1u);
+            const auto& signal = info.pSignalSemaphoreInfos[info.signalSemaphoreInfoCount-1];
+            EXPECT_EQ(signal.semaphore, sibling ? other.semaphore : owner.semaphore);
+            EXPECT_EQ(signal.value, (sibling ? other : owner).lastSignaled+1);
+            return VK_SUCCESS;
+        };
+    };
+    SubmitRecord::Sibling remote{capture(true), other};
+    ASSERT_EQ(record.Submit(capture(false), owner, &remote), VK_SUCCESS);
+    EXPECT_EQ(calls, 6u);
+    EXPECT_EQ(owner.lastSignaled, 5u);
+    EXPECT_EQ(other.lastSignaled, 1u);
+}
+
+TEST(SubmitRecord, FailedRemoteSubmitNeverPublishesCompletionOrReplaysWork) {
+    SubmitRecord record;
+    record.independentInterior = true;
+    record.commandBuffers.resize(4);
+    record.fence = reinterpret_cast<VkFence>(uintptr_t{7});
+    auto owner = FakeTimeline();
+    auto other = FakeTimeline();
+    other.semaphore = reinterpret_cast<VkSemaphore>(uintptr_t{43});
+    SubmitRecord::Sibling remote{CaptureIssue, other};
+    failNativeSubmit = 2;
+    EXPECT_EQ(record.Submit(CaptureIssue, owner, &remote), VK_ERROR_DEVICE_LOST);
+    ASSERT_EQ(nativeSubmitCalls.size(), 2u);
+    EXPECT_EQ(nativeSubmitCalls.back().fence, VK_NULL_HANDLE);
+    EXPECT_EQ(owner.lastSignaled, 1u);
+    EXPECT_EQ(other.lastSignaled, 0u);
+}
+
+TEST(SubmitRecord, OpaqueSingleQueueShortAndAliasedTimelinesRemainOrdered) {
+    for (int mode = 0; mode < 4; ++mode) {
+        auto owner = FakeTimeline();
+        auto other = FakeTimeline();
+        if (mode != 3) other.semaphore = reinterpret_cast<VkSemaphore>(uintptr_t{43});
+        SubmitRecord record;
+        record.independentInterior = mode != 0;
+        record.commandBuffers.resize(mode == 1 ? 3 : 6);
+        SubmitRecord::Sibling remote{CaptureIssue, other};
+        ASSERT_EQ(record.Submit(CaptureIssue, owner, mode == 2 ? nullptr : &remote), VK_SUCCESS);
+        EXPECT_EQ(owner.lastSignaled, record.commandBuffers.size());
+        EXPECT_EQ(other.lastSignaled, 0u);
+    }
+}
+
 } // namespace
 
 TEST(GpuChunkCost, ClippedLatencyDoesNotAmplifyThroughputCost) {
