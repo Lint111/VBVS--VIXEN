@@ -21,6 +21,9 @@ void ReconstructionHistoryStateNode::TypedExecuteImpl(TypedExecuteContext& ctx) 
     auto* output = ctx.In(ReconstructionHistoryStateNodeConfig::OUTPUT_TARGET);
     const auto frame = state_.BeginFrame(camera.invProjection, internal->GetExtent(), output->GetExtent(),
         ctx.In(ReconstructionHistoryStateNodeConfig::CAMERA_CUT_EPOCH));
+#if UNDERSET_NATIVE_BENCHMARK
+    lastJitter_ = ReconstructionJitter(frame.frameIndex, samplingPath_);
+#endif
     ctx.Out(ReconstructionHistoryStateNodeConfig::JITTER, ReconstructionJitter(frame.frameIndex, samplingPath_));
     ctx.Out(ReconstructionHistoryStateNodeConfig::RESET, frame.reset);
     ctx.Out(ReconstructionHistoryStateNodeConfig::VALID, frame.valid);

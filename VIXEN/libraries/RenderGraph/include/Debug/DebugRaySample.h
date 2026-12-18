@@ -346,11 +346,11 @@ constexpr uint32_t MAX_MIP_COUNTER_LEVELS = 16;
 constexpr uint32_t LEAF_INSTR_LOG2_BINS = 16;
 constexpr uint32_t LEAF_INSTR_PATH_CLASSES = 4;
 // sn-recipecount1: recipe march evaluation classes and steps-to-hit histogram width.
-constexpr uint32_t RECIPE_EVAL_CLASSES = 5;
+constexpr uint32_t RECIPE_EVAL_CLASSES = 6;
 constexpr uint32_t RECIPE_EVAL_LOG2_BINS = 16;
 // k in "near surface = d < k * pixelAngle * t": one pixel footprint at the sample (see SdfRecipes.glsl).
 constexpr float RECIPE_NEAR_SURFACE_K = 1.0f;
-enum class RecipeEvalClass : uint32_t { Traversal = 0, GradientTap = 1, Material = 2, ShadowAnyHit = 3, Refinement = 4 };
+enum class RecipeEvalClass : uint32_t { Traversal = 0, GradientTap = 1, Material = 2, ShadowAnyHit = 3, Refinement = 4, CellShadeGradient = 5 };
 
 // E6-T2: fixed-capacity per-serialized-body/per-mip read ledger.  Body identity
 // is the active serialized octree index (g_octreeIdx); repeated render
@@ -687,15 +687,17 @@ struct alignas(16) TraceBufferHeader {
     // RayTraceBuffer::Reset(); all-zero otherwise.  Appended after the recipe chunk ledger so every
     // earlier offset is unchanged.  Mirrors SceneBindings.glsl's RayTraceBuffer field order.
     //   recipeEvalCounts: field evaluations by class, see RecipeEvalClass.
-    //   recipeStepsToHitLog2: marches that certified a hit, by log2(stepsUsed) bucket
+    //   recipeStepsToHitLog2: marches that certified a hit, nearest-hit (primary) marches only, by log2(stepsUsed) bucket
     //     (bucket 0 = 0 steps; bucket b in 1..15 = stepsUsed in [2^(b-1), 2^b - 1]; 15 saturates).
-    //   recipeNearSurfaceSteps: march steps with d < RECIPE_NEAR_SURFACE_K * pixelAngle * t.
+    //   recipeEvalCounts classes: 0 traversal, 1 gradient tap, 2 material (only the evaluation at the hit; the
+    //     throwaway per-step material work, R892.11, is not counted), 3 shadow any-hit, 4 refinement,
+    //     5 cell-shade gradient tap (HitAccumCellShade.comp).
+    //   recipeNearSurfaceSteps: primary-ray march steps with d < RECIPE_NEAR_SURFACE_K * pixelAngle * t.
     //   recipeNearSurfaceNoGridSkip: the near-surface steps whose length the occupancy grid did not raise.
     uint32_t recipeEvalCounts[RECIPE_EVAL_CLASSES];
     uint32_t recipeStepsToHitLog2[RECIPE_EVAL_LOG2_BINS];
     uint32_t recipeNearSurfaceSteps;
     uint32_t recipeNearSurfaceNoGridSkip;
-    uint32_t _recipeEvalPadding[1];
 };
 
 static_assert(sizeof(TraceBufferHeader) == 25504, "TraceBufferHeader must include the leaf instrumentation census, the E6-T2 mip ledger, the recipe chunk metrics ledger and the recipe eval counters");

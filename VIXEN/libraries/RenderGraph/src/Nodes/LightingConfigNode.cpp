@@ -228,9 +228,13 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
 
     const RenderSystemProviderData providers = MakeRenderSystemProviderData(*this, look);
 #if UNDERSET_NATIVE_BENCHMARK
-    std::memcpy(lastLightRows_.data(), &providers.lights, sizeof(providers.lights));
-    std::memcpy(lastLightRows_.data() + sizeof(providers.lights), &providers.lightSpillPurpose,
-                sizeof(providers.lightSpillPurpose));
+    // Only when perf.csv is being written (the hash is its only reader): nothing is copied otherwise.
+    static const bool captureLightRows = std::getenv("VIXEN_PERF_CSV") != nullptr;
+    if (captureLightRows) {
+        std::memcpy(lastLightRows_.data(), &providers.lights, sizeof(providers.lights));
+        std::memcpy(lastLightRows_.data() + sizeof(providers.lights), &providers.lightSpillPurpose,
+                    sizeof(providers.lightSpillPurpose));
+    }
 #endif
 
     // Upload into this frame's ring buffer (host-coherent: no flush needed).

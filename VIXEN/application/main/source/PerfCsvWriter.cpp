@@ -132,7 +132,7 @@ void PerfCsvWriter::Flush() {
            "tick_pre_ms,tick_update_ms,tick_render_ms,tick_post_head_ms,post_tail_prev_ms,"
            "between_ticks_ms,frame_timer_ms,untraced_ms,"
            // Appended by sn-recipecount1 after untraced_ms; every column above keeps its position.
-           "frame_input_hash";
+           "frame_input_hash,jitter_x_px,jitter_y_px";
     out << "\n";
 
     for (const auto& row : rows_) {
@@ -169,7 +169,8 @@ void PerfCsvWriter::Flush() {
             << "," << row.tickGap.postHead << "," << row.tickGap.postTailPrev
             << "," << row.tickGap.betweenTicks << "," << row.tickGap.frameTimer
             << "," << row.untracedMs
-            << "," << row.counters.frameInputHash;
+            << "," << row.counters.frameInputHash
+            << "," << row.counters.jitterXPx << "," << row.counters.jitterYPx;
         out << "\n";
     }
 }

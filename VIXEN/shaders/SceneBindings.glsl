@@ -477,11 +477,10 @@ layout(std430, binding = VXB_RayTraceBuffer) buffer RayTraceBuffer {
     uint _recipeChunkMetricsPadding[3];
     // sn-recipecount1: recipe march eval census, appended; mirrors DebugRaySample.h (see the field comments
     // there). Written only under VIXEN_RECIPE_EVAL_COUNTERS.
-    uint recipeEvalCounts[5];
+    uint recipeEvalCounts[6];
     uint recipeStepsToHitLog2[16];
     uint recipeNearSurfaceSteps;
     uint recipeNearSurfaceNoGridSkip;
-    uint _recipeEvalPadding[1];
     uint traceData[];
 };
 
@@ -507,13 +506,16 @@ void recordRecipeSteps(uint steps) {
 
 // sn-recipecount1: recipe march evaluation census. Classes (index into recipeEvalCounts):
 // 0 traversal (nearest-hit march step), 1 gradient tap, 2 material, 3 shadow any-hit march step,
-// 4 refinement probe (cone bracket / scan / bisection evaluations).
+// 4 refinement probe (cone bracket / scan / bisection evaluations), 5 cell-shade gradient tap
+// (HitAccumCellShade.comp's own 6-tap normal). The steps-to-hit histogram and near-surface counts
+// are primary rays only (nearest-hit marches); shadow any-hit marches appear only in class 3.
 #ifdef VIXEN_RECIPE_EVAL_COUNTERS
 const uint RECIPE_EVAL_TRAVERSAL = 0u;
 const uint RECIPE_EVAL_GRADIENT_TAP = 1u;
 const uint RECIPE_EVAL_MATERIAL = 2u;
 const uint RECIPE_EVAL_SHADOW_ANYHIT = 3u;
 const uint RECIPE_EVAL_REFINEMENT = 4u;
+const uint RECIPE_EVAL_CELL_SHADE_GRADIENT = 5u;
 // near surface = d < RECIPE_NEAR_SURFACE_K * pixelAngle * t, K mirrors DebugRaySample.h.
 const float RECIPE_NEAR_SURFACE_K = 1.0;
 void recordRecipeEval(uint evalClass, uint n) {

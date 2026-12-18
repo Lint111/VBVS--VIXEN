@@ -136,6 +136,7 @@ void main() {
             if (inst.recipeId >= 2u) {
                 // R860.2: the cell's normal comes from the band the camera marched for this instance.
                 const uint fieldRecipe = instanceFieldRecipe(int(rep), inst.recipeId);
+                recordRecipeEval(RECIPE_EVAL_CELL_SHADE_GRADIENT, 6u);
                 g = vec3(
                     evalRecipeField(fieldRecipe, p + e.xyy, inst.recipeParams) - evalRecipeField(fieldRecipe, p - e.xyy, inst.recipeParams),
                     evalRecipeField(fieldRecipe, p + e.yxy, inst.recipeParams) - evalRecipeField(fieldRecipe, p - e.yxy, inst.recipeParams),

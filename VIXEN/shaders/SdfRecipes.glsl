@@ -360,7 +360,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
             const float censusBound = sampleRecipeOccupancy(gridOffset, gridDim, gridAabbMin, gridCellSize, p);
             const bool censusRaised = gridDim != 0u && (!occlusionOnly || censusBound < kNoGridSentinel) &&
                 d > 0.0 && min(censusBound, d * relaxation * 8.0) > d * relaxation;
-            recordRecipeNearSurface(d, t, pixelAngle, censusRaised);
+            if (!occlusionOnly) recordRecipeNearSurface(d, t, pixelAngle, censusRaised);  // primary rays only (retrace L1)
         }
 #endif
         if (d <= EPS_MIN) {
@@ -378,7 +378,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                                   gridDim, t, d, p, gradient, traceLastGridBound,
                                   tNear, tFar, traceLastStep);
 #endif
-            recordRecipeHitSteps(stepsUsed);
+            if (!occlusionOnly) recordRecipeHitSteps(stepsUsed);
             return true;
         }
         if (d <= hitEpsilon) {
@@ -476,7 +476,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                         recipeId, gridDim, t, traceLastD, p, gradient, traceLastGridBound,
                         tNear, tFar, traceLastStep);
 #endif
-                    recordRecipeHitSteps(stepsUsed);
+                    if (!occlusionOnly) recordRecipeHitSteps(stepsUsed);
                     return true;
                 }
             }

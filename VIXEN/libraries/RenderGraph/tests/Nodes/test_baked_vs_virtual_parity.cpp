@@ -207,6 +207,26 @@ std::string EnableSdfTraceProbe(std::string source) {
     return source;
 }
 
+// Test-only any-hit cast: the 8x8 invocations at the dispatch origin each march one occlusion ray at the
+// sphere through traceUberRecipeBodyAnyHit (what the shadow wave calls), so the counters see shadow rays
+// that certify hits. It only touches counters; the primary march is unchanged.
+std::string InjectShadowCast(std::string source) {
+    const std::string marker = "void main() {\n";
+    const size_t at = source.find(marker);
+    if (at == std::string::npos) return {};
+    source.insert(at + marker.size(),
+        "    if (gl_GlobalInvocationID.x < 8u && gl_GlobalInvocationID.y < 8u) {\n"
+        "        vec3 castRo = vec3(0.0, 1.2, 3.2);\n"
+        "        vec3 castRd = normalize(-castRo + vec3((float(gl_GlobalInvocationID.x) - 3.5) * 0.03,\n"
+        "                                                (float(gl_GlobalInvocationID.y) - 3.5) * 0.03, 0.0));\n"
+        "        float castParams[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
+        "        float castT; uint castSteps;\n"
+        "        traceUberRecipeBodyAnyHit(2u, vec3(0.0), 4.0, 0.9, castRo, castRd, 1.0, 0.002, castParams,\n"
+        "                                  0.0, 1e30, castT, castSteps);\n"
+        "    }\n");
+    return source;
+}
+
 std::string EnableRecipeEvalCounters(std::string source) {
     const size_t versionEnd = source.find('\n');
     if (versionEnd == std::string::npos) return {};
@@ -1363,6 +1383,10 @@ protected:
         if (recipeEvalCountersVariant_) {
             rawSource = EnableRecipeEvalCounters(std::move(rawSource));
             ASSERT_FALSE(rawSource.empty()) << "failed to enable the recipe eval counters";
+            if (injectShadowCast_) {
+                rawSource = InjectShadowCast(std::move(rawSource));
+                ASSERT_FALSE(rawSource.empty()) << "failed to inject the shadow cast";
+            }
         }
         if (outSdfTraces != nullptr) {
             rawSource = EnableSdfTraceProbe(std::move(rawSource));
@@ -1440,6 +1464,7 @@ protected:
     // RayTraceBuffer header of the last render (zero-filled before each dispatch).
     bool recipeEvalCountersVariant_ = false;
     bool captureRayTraceHeader_ = false;
+    bool injectShadowCast_ = false;
     Vixen::RenderGraph::Debug::TraceBufferHeader lastRayTraceHeader_{};
 
     void CompileBakedShader() {
@@ -2163,6 +2188,11 @@ TEST_F(BakedVsVirtualParityTest, RecipeEvalCountersMatchTheMarchOracle) {
 
     recipeEvalCountersVariant_ = true;
     captureRayTraceHeader_ = true;
+    // Baseline with no any-hit rays, then the same scene plus 64 any-hit rays that hit the sphere: the
+    // primary-only bins (histogram, near-surface, traversal) must come out identical.
+    ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, kW, kH, scene.pc, hits));
+    const Vixen::RenderGraph::Debug::TraceBufferHeader baseline = lastRayTraceHeader_;
+    injectShadowCast_ = true;
     ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, kW, kH, scene.pc, hits));
     const auto& header = lastRayTraceHeader_;
     namespace Dbg = Vixen::RenderGraph::Debug;
@@ -2175,12 +2205,17 @@ TEST_F(BakedVsVirtualParityTest, RecipeEvalCountersMatchTheMarchOracle) {
                 header.recipeNearSurfaceNoGridSkip);
 
     EXPECT_EQ(traversal, oracleSteps) << "traversal evaluations must equal the sum of stepsUsed";
-    EXPECT_EQ(shadow, 0u) << "the primary march issues no any-hit rays";
+    EXPECT_GE(shadow, 64u) << "the injected any-hit rays each take at least one step";
     EXPECT_GE(gradient, 6u * oracleHits) << "every certified hit takes at least one six-tap gradient";
     EXPECT_EQ(gradient % 6u, 0u) << "gradient taps come in sixes";
     uint64_t histogramTotal = 0;
     for (uint32_t bin = 0; bin < Dbg::RECIPE_EVAL_LOG2_BINS; ++bin) histogramTotal += header.recipeStepsToHitLog2[bin];
-    EXPECT_EQ(histogramTotal, oracleHits) << "one steps-to-hit sample per certified hit";
+    EXPECT_EQ(histogramTotal, oracleHits) << "one steps-to-hit sample per certified PRIMARY hit; shadow hits are not binned";
+    for (uint32_t bin = 0; bin < Dbg::RECIPE_EVAL_LOG2_BINS; ++bin)
+        EXPECT_EQ(header.recipeStepsToHitLog2[bin], baseline.recipeStepsToHitLog2[bin]) << "shadow rays leaked into bin " << bin;
+    EXPECT_EQ(header.recipeNearSurfaceSteps, baseline.recipeNearSurfaceSteps) << "shadow steps leaked into near-surface";
+    EXPECT_EQ(header.recipeNearSurfaceNoGridSkip, baseline.recipeNearSurfaceNoGridSkip);
+    EXPECT_EQ(baseline.recipeEvalCounts[static_cast<uint32_t>(Dbg::RecipeEvalClass::ShadowAnyHit)], 0u);
     EXPECT_GT(header.recipeNearSurfaceSteps, 0u);
     EXPECT_LE(header.recipeNearSurfaceSteps, traversal);
     EXPECT_LE(header.recipeNearSurfaceNoGridSkip, header.recipeNearSurfaceSteps);

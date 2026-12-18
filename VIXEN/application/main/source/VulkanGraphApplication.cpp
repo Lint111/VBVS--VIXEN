@@ -955,7 +955,7 @@ void VulkanGraphApplication::PostTick() {
         counted(Counter::DescriptorUpdates),    counted(Counter::CommandRecordings),
         counted(Counter::QueueSubmits),         waitLedger.gpuRetireWaitCount,
         waitLedger.framePaceWaitNs > 0 ? 1u : 0u,
-        FrameInputHashForPerfCsv()};
+        FrameInputHashForPerfCsv(), JitterForPerfCsv().x, JitterForPerfCsv().y};
     {
         VIXEN_FRAME_TRACE_SCOPE("post", "perf-csv-frame");
         perfCsvWriter_.RecordFrame(cpuFrameTimeMs, passes, bootBytes, steadyBytes, wholeFrameGpuSpanMs,
@@ -3028,6 +3028,12 @@ void VulkanGraphApplication::SetBodyInstances(std::vector<Vixen::SVO::BodyInstan
 }
 
 #if UNDERSET_NATIVE_BENCHMARK
+glm::vec2 VulkanGraphApplication::JitterForPerfCsv() const {
+    const auto* state = dynamic_cast<const Vixen::RenderGraph::ReconstructionHistoryStateNode*>(
+        renderGraph->GetInstanceByName("render_path/reconstruction_history/state"));
+    return state ? state->LastJitter() : glm::vec2(0.0f);
+}
+
 uint64_t VulkanGraphApplication::FrameInputHashForPerfCsv() const {
     using namespace Vixen::RenderGraph;
     const auto* camera = static_cast<const CameraNode*>(renderGraph->GetInstance(cameraNode_));

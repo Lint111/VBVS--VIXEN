@@ -489,6 +489,7 @@ void VoxelGridNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
                           << " material=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::Material)]
                           << " shadowAnyHit=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::ShadowAnyHit)]
                           << " refinement=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::Refinement)]
+                          << " cellShadeGradient=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::CellShadeGradient)]
                           << " nearSurface=" << s.nearSurfaceSteps
                           << " nearSurfaceNoGridSkip=" << s.nearSurfaceNoGridSkip << " stepsToHitLog2=";
                 for (uint32_t b = 0; b < Debug::RECIPE_EVAL_LOG2_BINS; ++b) std::cout << (b ? "," : "") << s.stepsToHitLog2[b];
