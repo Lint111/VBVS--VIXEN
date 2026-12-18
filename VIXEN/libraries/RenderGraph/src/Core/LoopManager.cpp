@@ -54,6 +54,8 @@ void LoopManager::UpdateLoops(double frameTime) {
 
     for (auto& [id, state] : loops) {
         state.reference.stateFrameIndex = currentFrameIndex;
+        state.reference.stepsDue = 0;
+        state.reference.droppedSeconds = 0.0;
         // Apply per-loop max catchup time
         // Defensive: ensure maxCatchupTime is sane; default to 0.25 if invalid/uninitialized
         double effectiveMaxCatchup = state.config.maxCatchupTime;
@@ -68,6 +70,7 @@ void LoopManager::UpdateLoops(double frameTime) {
         double clampedFrameTime = frameTime;
         if (clampedFrameTime > effectiveMaxCatchup) {
             clampedFrameTime = effectiveMaxCatchup;
+            state.reference.droppedSeconds = frameTime - clampedFrameTime;
 #if VIXEN_DEBUG_BUILD
             // Log warning if frame time exceeded budget
             // Note: nodeLogger not available here (not a node), use conditional compilation
@@ -79,6 +82,7 @@ void LoopManager::UpdateLoops(double frameTime) {
             // Variable rate loop - always execute
             state.reference.shouldExecuteThisFrame = true;
             state.reference.deltaTime = clampedFrameTime;
+            state.reference.stepsDue = 1;
             state.reference.lastExecutedFrame = currentFrameIndex;
         } else {
             // Fixed timestep accumulator
@@ -91,6 +95,7 @@ void LoopManager::UpdateLoops(double frameTime) {
                         state.reference.shouldExecuteThisFrame = true;
                         state.reference.deltaTime = state.accumulator;
                         state.reference.stepCount++;
+                        state.reference.stepsDue = 1;
                         state.reference.lastExecutedFrame = currentFrameIndex;
                         state.accumulator = 0.0;
                     } else {
@@ -105,6 +110,7 @@ void LoopManager::UpdateLoops(double frameTime) {
                         state.reference.shouldExecuteThisFrame = true;
                         state.reference.deltaTime = state.config.fixedTimestep;
                         state.reference.stepCount++;
+                        state.reference.stepsDue = 1;
                         state.reference.lastExecutedFrame = currentFrameIndex;
                         state.accumulator -= state.config.fixedTimestep;
 
@@ -122,17 +128,30 @@ void LoopManager::UpdateLoops(double frameTime) {
 
                 case LoopCatchupMode::MultipleSteps:
                 default: {
-                    // Execute multiple times if needed
-                    // Note: RenderGraph will call Execute() multiple times if shouldExecuteThisFrame remains true
-                    // For now, just trigger once per UpdateLoops() call
-                    if (state.accumulator >= state.config.fixedTimestep) {
-                        state.reference.shouldExecuteThisFrame = true;
-                        state.reference.deltaTime = state.config.fixedTimestep;
-                        state.reference.stepCount++;
+                    // Whole fixed steps owed by the accumulator, all of them this call (stepsDue),
+                    // capped at maxStepsPerFrame. The sub-step remainder stays in the accumulator
+                    // (carried to the next frame); whole steps beyond the cap are dropped and
+                    // reported in droppedSeconds. No allocation, no throw (R213, R768).
+                    const double dt = state.config.fixedTimestep;
+                    const uint32_t cap = state.config.maxStepsPerFrame > 0 ? state.config.maxStepsPerFrame : 1u;
+                    // Epsilon keeps an exact multiple (e.g. 30 x 1/30 s) from losing a step to rounding.
+                    const double owed = std::floor(state.accumulator / dt + 1e-9);
+                    const uint32_t steps = owed > static_cast<double>(cap) ? cap : static_cast<uint32_t>(owed);
+                    state.accumulator -= static_cast<double>(steps) * dt;
+                    if (owed > static_cast<double>(cap)) {
+                        const double excess = (owed - static_cast<double>(cap)) * dt;
+                        state.accumulator -= excess;
+                        state.reference.droppedSeconds += excess;
+                    }
+                    if (state.accumulator < 0.0) {
+                        state.accumulator = 0.0;
+                    }
+                    state.reference.stepsDue = steps;
+                    state.reference.shouldExecuteThisFrame = steps > 0;
+                    if (steps > 0) {
+                        state.reference.deltaTime = dt;
+                        state.reference.stepCount += steps;
                         state.reference.lastExecutedFrame = currentFrameIndex;
-                        state.accumulator -= state.config.fixedTimestep;
-                    } else {
-                        state.reference.shouldExecuteThisFrame = false;
                     }
                     break;
                 }

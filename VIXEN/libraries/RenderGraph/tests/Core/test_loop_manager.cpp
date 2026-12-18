@@ -348,24 +348,16 @@ TEST_F(LoopManagerTest, MultipleStepsDecreasesAccumulator) {
     uint32_t id = manager->RegisterLoop(config);
     const LoopReference* ref = manager->GetLoopReference(id);
 
-    // Frame 1: 50ms (accumulator = 50ms)
+    // Frame 1: 50ms = 3 whole 60 Hz steps, all owed in this one call (was: one step per call).
     manager->UpdateLoops(0.050);
     EXPECT_TRUE(ref->shouldExecuteThisFrame);
-    EXPECT_EQ(ref->stepCount, 1);
-
-    // Frame 2: 0ms (accumulator = 50 - 16.6 = 33.4ms, still > 16.6)
-    manager->UpdateLoops(0.0);
-    EXPECT_TRUE(ref->shouldExecuteThisFrame) << "Should execute again due to remaining debt";
-    EXPECT_EQ(ref->stepCount, 2);
-
-    // Frame 3: 0ms (accumulator = 33.4 - 16.6 = 16.8ms, still > 16.6)
-    manager->UpdateLoops(0.0);
-    EXPECT_TRUE(ref->shouldExecuteThisFrame);
+    EXPECT_EQ(ref->stepsDue, 3u);
     EXPECT_EQ(ref->stepCount, 3);
 
-    // Frame 4: 0ms (accumulator = 16.8 - 16.6 = 0.2ms, < 16.6)
+    // Frame 2: the debt is already paid; a tiny frame owes nothing.
     manager->UpdateLoops(0.0);
     EXPECT_FALSE(ref->shouldExecuteThisFrame) << "Accumulator depleted";
+    EXPECT_EQ(ref->stepsDue, 0u);
     EXPECT_EQ(ref->stepCount, 3);
 }
 
@@ -664,15 +656,16 @@ TEST_F(LoopManagerTest, TypicalGameLoopSimulation) {
     manager->UpdateLoops(HzToSeconds(30.0));
     EXPECT_TRUE(physics->shouldExecuteThisFrame);
     EXPECT_TRUE(render->shouldExecuteThisFrame);
-    EXPECT_EQ(physics->stepCount, 2);
+    EXPECT_EQ(physics->stepsDue, 2u) << "a 33.3 ms frame at 60 Hz owes two steps";
+    EXPECT_EQ(physics->stepCount, 3);
 
     // Frame 3: 120 FPS (8.3ms) - accumulated time may cause execution
     manager->SetCurrentFrame(2);
     manager->UpdateLoops(HzToSeconds(120.0));
     // Physics may or may not execute depending on accumulated error
     EXPECT_TRUE(render->shouldExecuteThisFrame) << "Render always executes";
-    EXPECT_GE(physics->stepCount, 2) << "Step count should be at least 2";
-    EXPECT_LE(physics->stepCount, 3) << "Step count should be at most 3";
+    EXPECT_GE(physics->stepCount, 3) << "Step count should be at least 3";
+    EXPECT_LE(physics->stepCount, 4) << "Step count should be at most 4";
 }
 
 TEST_F(LoopManagerTest, LagSpikeRecovery) {
@@ -687,27 +680,107 @@ TEST_F(LoopManagerTest, LagSpikeRecovery) {
     manager->UpdateLoops(HzToSeconds(60.0));
     EXPECT_EQ(ref->stepCount, 2);
 
-    // Lag spike: 100ms
+    // Lag spike: 100ms = 6 steps, caught up inside this one call.
     manager->UpdateLoops(0.100);
-    EXPECT_EQ(ref->stepCount, 3);
+    EXPECT_EQ(ref->stepsDue, 6u);
+    EXPECT_EQ(ref->stepCount, 8);
 
-    // Recovery: Small frames deplete accumulator
-    manager->UpdateLoops(0.005);
-    EXPECT_EQ(ref->stepCount, 4);
+    // Recovery: total elapsed 133.3 + 6*5 = 163.3 ms -> floor(163.3/16.67) = 9 steps.
+    for (int i = 0; i < 6; ++i) manager->UpdateLoops(0.005);
+    EXPECT_EQ(ref->stepCount, 9);
+}
 
-    manager->UpdateLoops(0.005);
-    EXPECT_EQ(ref->stepCount, 5);
+// ============================================================================
+// MultipleSteps: wall-clock catch-up (stepsDue / droppedSeconds / maxStepsPerFrame)
+// Injected frame times only; no sleeps.
+// ============================================================================
 
-    manager->UpdateLoops(0.005);
-    EXPECT_EQ(ref->stepCount, 6);
+TEST_F(LoopManagerTest, SimClockSixtyMsFramesGiveTwoStepsWithRemainderCarried) {
+    LoopConfig config = {HzToSeconds(30.0), "SimLoop"};
+    const uint32_t id = manager->RegisterLoop(config);
+    const LoopReference* ref = manager->GetLoopReference(id);
 
-    manager->UpdateLoops(0.005);
-    EXPECT_EQ(ref->stepCount, 7);
+    // 60 ms = 1.8 steps at 30 tps: 1 step now, 0.8 step (26.7 ms) carried.
+    manager->UpdateLoops(0.060);
+    EXPECT_EQ(ref->stepsDue, 1u);
+    // 26.7 + 60 = 86.7 ms = 2.6 steps -> 2 steps, 20 ms carried.
+    manager->UpdateLoops(0.060);
+    EXPECT_EQ(ref->stepsDue, 2u) << "a 60 ms frame must run 2 steps once the carried remainder is added";
+    EXPECT_EQ(ref->stepCount, 3u);
+    EXPECT_DOUBLE_EQ(ref->droppedSeconds, 0.0);
+    EXPECT_TRUE(ref->shouldExecuteThisFrame);
+    EXPECT_NEAR(ref->deltaTime, HzToSeconds(30.0), 1e-12);
+}
 
-    // Eventually accumulator depletes (may take one more step due to accumulated error)
-    manager->UpdateLoops(0.005);
-    EXPECT_GE(ref->stepCount, 7) << "Should stabilize at 7 or 8";
-    EXPECT_LE(ref->stepCount, 8) << "Should stabilize at 7 or 8";
+TEST_F(LoopManagerTest, SimClockOneSecondFrameCapsAtMaxStepsAndCountsDrop) {
+    LoopConfig config = {HzToSeconds(30.0), "SimLoop"};
+    const uint32_t id = manager->RegisterLoop(config);
+    const LoopReference* ref = manager->GetLoopReference(id);
+
+    manager->UpdateLoops(1.0);
+    EXPECT_EQ(ref->stepsDue, config.maxStepsPerFrame);
+    EXPECT_EQ(ref->stepsDue, 7u);
+    EXPECT_GT(ref->droppedSeconds, 0.0);
+    EXPECT_NEAR(ref->droppedSeconds, 1.0 - 7.0 * HzToSeconds(30.0) - (HzToSeconds(30.0) / 2.0), 0.02);
+    EXPECT_EQ(ref->stepCount, 7u);
+
+    // The debt must not survive the drop: the next small frame owes nothing.
+    manager->UpdateLoops(0.001);
+    EXPECT_EQ(ref->stepsDue, 0u);
+    EXPECT_DOUBLE_EQ(ref->droppedSeconds, 0.0) << "droppedSeconds is per frame, not cumulative";
+}
+
+TEST_F(LoopManagerTest, SimClockCapBelowClampDropsWholeStepsFromAccumulator) {
+    LoopConfig config = {HzToSeconds(30.0), "SimLoop"};
+    config.maxStepsPerFrame = 3;
+    const uint32_t id = manager->RegisterLoop(config);
+    const LoopReference* ref = manager->GetLoopReference(id);
+
+    manager->UpdateLoops(0.200);  // 6 steps of time, cap 3
+    EXPECT_EQ(ref->stepsDue, 3u);
+    EXPECT_NEAR(ref->droppedSeconds, 3.0 * HzToSeconds(30.0), 1e-9);
+}
+
+TEST_F(LoopManagerTest, SimClockIrregularFramesGiveStepsImpliedByElapsedTime) {
+    LoopConfig config = {HzToSeconds(30.0), "SimLoop"};
+    const uint32_t id = manager->RegisterLoop(config);
+    const LoopReference* ref = manager->GetLoopReference(id);
+
+    const double frames[] = {0.016, 0.060, 0.007, 0.120, 0.033, 0.011, 0.090, 0.002,
+                             0.045, 0.016, 0.016, 0.100, 0.005, 0.070, 0.019, 0.033};
+    double elapsed = 0.0;
+    uint64_t sumStepsDue = 0;
+    for (const double dt : frames) {
+        manager->UpdateLoops(dt);
+        elapsed += dt;
+        sumStepsDue += ref->stepsDue;
+        EXPECT_DOUBLE_EQ(ref->droppedSeconds, 0.0) << "no frame exceeds the cap";
+    }
+    const uint64_t expected = static_cast<uint64_t>(elapsed / HzToSeconds(30.0) + 1e-9);
+    EXPECT_EQ(sumStepsDue, expected) << "elapsed=" << elapsed;
+    EXPECT_EQ(ref->stepCount, expected);
+
+    // The same total elapsed time in 1 ms frames yields the same step count.
+    LoopManager other;
+    const uint32_t otherId = other.RegisterLoop(config);
+    const LoopReference* otherRef = other.GetLoopReference(otherId);
+    uint64_t otherSum = 0;
+    for (int i = 0; i < 1000; ++i) {
+        other.UpdateLoops(0.001);
+        otherSum += otherRef->stepsDue;
+    }
+    EXPECT_EQ(otherSum, 30u);
+}
+
+TEST_F(LoopManagerTest, SimClockExactMultipleIsNotLostToRounding) {
+    LoopConfig config = {HzToSeconds(30.0), "SimLoop"};
+    const uint32_t id = manager->RegisterLoop(config);
+    const LoopReference* ref = manager->GetLoopReference(id);
+    for (int i = 1; i <= 30; ++i) {
+        manager->UpdateLoops(HzToSeconds(30.0));
+        EXPECT_EQ(ref->stepsDue, 1u) << "frame " << i;
+    }
+    EXPECT_EQ(ref->stepCount, 30u);
 }
 
 // ============================================================================

@@ -39,6 +39,8 @@ struct LoopReference {
     LoopCatchupMode catchupMode = LoopCatchupMode::MultipleSteps;
     LoopDomainMetadata domain{};             ///< Scheduler-facing cadence/ownership contract.
     uint64_t stateFrameIndex = 0;            ///< Frame that produced this reference state.
+    uint32_t stepsDue = 0;                   ///< Fixed steps owed this frame (MultipleSteps; 0 or 1 otherwise).
+    double droppedSeconds = 0.0;             ///< Time dropped this frame by the catch-up cap (seconds).
 };
 
 /**
@@ -50,6 +52,7 @@ struct LoopConfig {
     LoopCatchupMode catchupMode = LoopCatchupMode::MultipleSteps;
     double maxCatchupTime = 0.25;  ///< Spiral of death protection (250ms)
     LoopDomainMetadata domain{};   ///< Stable scheduler metadata; period 1 is per-frame.
+    uint32_t maxStepsPerFrame = 7; ///< MultipleSteps cap per UpdateLoops (7 at 30 tps = the 0.25 s clamp). Last, so positional initialisers stay valid.
 };
 
 /**
