@@ -75,6 +75,11 @@ const char* const kNewColumns[] = {"tick_pre_ms",        "tick_update_ms",   "ti
                                    "post_tail_prev_ms",  "between_ticks_ms", "frame_timer_ms", "untraced_ms"};
 constexpr size_t kNewColumnCount = sizeof(kNewColumns) / sizeof(kNewColumns[0]);
 
+// Appended by sn-recipecount1 after untraced_ms: the scene input hash, then the sub-pixel jitter that tells a
+// scene-static frame from a fully static one. Pinned in their final positions.
+const char* const kRecipeCountColumns[] = {"frame_input_hash", "jitter_x_px", "jitter_y_px"};
+constexpr size_t kRecipeCountColumnCount = sizeof(kRecipeCountColumns) / sizeof(kRecipeCountColumns[0]);
+
 TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
     const auto path = UniqueTempCsv();
     TempCsvCleanup cleanup{path};  // declared first: runs after every stream below is closed
@@ -92,7 +97,11 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
         gap.postTailPrev = 4.0;
         gap.betweenTicks = 30.0;
         gap.frameTimer = 6.0;  // part of betweenTicks
-        writer.RecordFrame(61.5, {}, 0, 0, 0.0, window, {}, {}, gap);
+        PerfCsvWriter::FrameCounters counters;
+        counters.frameInputHash = 0x0123456789abcdefull;
+        counters.jitterXPx = -0.25f;
+        counters.jitterYPx = 0.5f;
+        writer.RecordFrame(61.5, {}, 0, 0, 0.0, window, {}, counters, gap);
         writer.Flush();
     }
 
@@ -100,13 +109,22 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
     ASSERT_EQ(lines.size(), 2u);
     const auto header = Split(lines[0]);
     const auto row = Split(lines[1]);
-    ASSERT_EQ(header.size(), kOldColumnCount + kNewColumnCount);
+    ASSERT_EQ(header.size(), kOldColumnCount + kNewColumnCount + kRecipeCountColumnCount);
     ASSERT_EQ(row.size(), header.size());
 
     for (size_t i = 0; i < kOldColumnCount; ++i) EXPECT_EQ(header[i], kOldColumns[i]) << "column " << (i + 1);
     for (size_t i = 0; i < kNewColumnCount; ++i) {
         EXPECT_EQ(header[kOldColumnCount + i], kNewColumns[i]) << "appended column " << (kOldColumnCount + i + 1);
     }
+    for (size_t i = 0; i < kRecipeCountColumnCount; ++i) {
+        const size_t position = kOldColumnCount + kNewColumnCount + i;
+        EXPECT_EQ(header[position], kRecipeCountColumns[i]) << "appended column " << (position + 1);
+    }
+    // The last three cells carry the values in the pinned order (hash exact, jitter exact in binary).
+    const size_t hashAt = kOldColumnCount + kNewColumnCount;
+    EXPECT_EQ(std::stoull(row[hashAt]), 0x0123456789abcdefull);
+    EXPECT_EQ(std::stod(row[hashAt + 1]), -0.25);
+    EXPECT_EQ(std::stod(row[hashAt + 2]), 0.5);
 
     const auto cell = [&](const char* name) {
         for (size_t i = 0; i < header.size(); ++i) {
