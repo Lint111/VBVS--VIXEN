@@ -12,12 +12,40 @@
 #include <fstream>
 #include <sstream>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
 #if UNDERSET_NATIVE_BENCHMARK
 
 namespace {
+
+// Reads the first two lines and closes the stream before returning, so the file can be removed on Windows.
+std::vector<std::string> ReadFirstTwoLines(const std::filesystem::path& path) {
+    std::vector<std::string> lines;
+    std::ifstream in(path);
+    std::string line;
+    while (lines.size() < 2 && std::getline(in, line)) lines.push_back(line);
+    return lines;
+}
+
+// A temp file name unique to this process and call, so a file left by an earlier run cannot interfere.
+std::filesystem::path UniqueTempCsv() {
+    static unsigned counter = 0;
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    return std::filesystem::temp_directory_path() /
+           ("vixen_perf_csv_tick_gap_" + std::to_string(stamp) + "_" + std::to_string(counter++) + ".csv");
+}
+
+// Removes the CSV and the writer's ".windows.csv" sibling when the test ends; never throws.
+struct TempCsvCleanup {
+    std::filesystem::path path;
+    ~TempCsvCleanup() {
+        std::error_code ignored;
+        std::filesystem::remove(path, ignored);
+        std::filesystem::remove(path.string() + ".windows.csv", ignored);
+    }
+};
 
 std::vector<std::string> Split(const std::string& line) {
     std::vector<std::string> out;
@@ -48,8 +76,8 @@ const char* const kNewColumns[] = {"tick_pre_ms",        "tick_update_ms",   "ti
 constexpr size_t kNewColumnCount = sizeof(kNewColumns) / sizeof(kNewColumns[0]);
 
 TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
-    const auto path = std::filesystem::temp_directory_path() / "vixen_perf_csv_tick_gap_test.csv";
-    std::filesystem::remove(path);
+    const auto path = UniqueTempCsv();
+    TempCsvCleanup cleanup{path};  // declared first: runs after every stream below is closed
     {
         Vixen::Core::Env::ScopedEnvironment perfCsv("VIXEN_PERF_CSV", path.string().c_str());
         PerfCsvWriter writer;
@@ -68,13 +96,10 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
         writer.Flush();
     }
 
-    std::ifstream in(path);
-    ASSERT_TRUE(in.is_open());
-    std::string headerLine, rowLine;
-    ASSERT_TRUE(std::getline(in, headerLine));
-    ASSERT_TRUE(std::getline(in, rowLine));
-    const auto header = Split(headerLine);
-    const auto row = Split(rowLine);
+    const auto lines = ReadFirstTwoLines(path);
+    ASSERT_EQ(lines.size(), 2u);
+    const auto header = Split(lines[0]);
+    const auto row = Split(lines[1]);
     ASSERT_EQ(header.size(), kOldColumnCount + kNewColumnCount);
     ASSERT_EQ(row.size(), header.size());
 
@@ -97,7 +122,6 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
     EXPECT_NEAR(period - timed, cell("untraced_ms"), 1e-6);
     EXPECT_NEAR(cell("untraced_ms"), 61.5 - 50.0, 1e-6);
     EXPECT_NEAR(cell("frame_timer_ms"), 6.0, 1e-9);  // reported, but not summed a second time
-    std::filesystem::remove(path);
 }
 
 // The loop itself must time the gap between two ticks, not just the ticks.
