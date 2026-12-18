@@ -1,7 +1,7 @@
 // test_ui_alloc_steady.cpp — qa-perf-20261218-007: a steady HUD frame makes no device allocations.
 //
 // Runs ~64 frames of a small RmlUi document whose bound value changes every frame (so RmlUi
-// recompiles geometry every frame, as the {{tick}} HUD does) plus one MSDF text batch per frame,
+// recompiles geometry every frame, as the {{tick}} HUD does) plus three MSDF text batches (real glyphs) per frame,
 // and asserts that after an 8-frame warm-up no vkAllocateMemory / vkFreeMemory is issued.
 //
 // The count is taken by defining vkAllocateMemory / vkFreeMemory in this executable: the static
@@ -28,6 +28,7 @@
 #include <vulkan/vulkan.h>
 
 #include <array>
+#include <string_view>
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
@@ -225,10 +226,26 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     ASSERT_NE(doc, nullptr);
     doc->Show();
 
-    Vixen::Text::GlyphAtlas atlas;
-    std::array<Vixen::Text::GlyphInstance, 4> glyphs{};
-    std::array<Vixen::Text::SpanStyle, 1> styles{};
-    std::array<Vixen::Text::SpanAnim, 1> animations{};
+    // Real glyphs from the real font atlas: three text batches per frame, so batches 2 and 3 sit at
+    // non-zero arena offsets (descriptors {arena buffer, offset, size} instead of {buffer, 0, WHOLE}).
+    const Rml::FontFaceHandle font = fontEngine.GetFontFaceHandle(
+        "LatoLatin", Rml::Style::FontStyle::Normal, Rml::Style::FontWeight::Normal, 26);
+    ASSERT_NE(font, 0);
+    Vixen::Text::GlyphAtlas* atlas = fontEngine.GetGlyphAtlas(font);
+    ASSERT_NE(atlas, nullptr);
+    auto rgba = [](std::uint32_t r, std::uint32_t g, std::uint32_t b) { return r | (g << 8u) | (b << 16u) | 0xff000000u; };
+    const std::array<Vixen::Text::SpanStyle, 2> styles{{{rgba(235, 242, 255), 0.0f, 0.0f, 0u}, {rgba(255, 206, 92), 0.12f, 0.0f, 0u}}};
+    const std::array<Vixen::Text::SpanAnim, 2> animations{{{Vixen::Text::TextAnimationKind::None, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f},
+                                                          {Vixen::Text::TextAnimationKind::None, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f}}};
+    std::array<std::vector<Vixen::Text::GlyphInstance>, 3> batches;
+    const char* const texts[3] = {"HUD: READY 0123", "Second batch: tick", "Third BATCH {} offsets"};
+    for (int i = 0; i < 3; ++i) {
+        const std::string_view text = texts[i];
+        fontEngine.BuildGlyphInstances(font, Rml::StringView(text.data(), text.data() + text.size()),
+                                       Rml::Vector2f(28.0f, 150.0f + 40.0f * static_cast<float>(i)),
+                                       static_cast<std::uint32_t>(i & 1), 0.0f, batches[i]);
+        ASSERT_FALSE(batches[i].empty());
+    }
 
     VkCommandBufferAllocateInfo cbai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
     cbai.commandPool = pool;
@@ -258,7 +275,8 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
         vkCmdBeginRenderPass(cmd, &rpbi, VK_SUBPASS_CONTENTS_INLINE);
         renderInterface.BeginFrame(cmd, {kWidth, kHeight});
         context->Render();
-        renderInterface.DrawTextInstances(atlas, glyphs, styles, animations, 0.016f * static_cast<float>(frame));
+        for (const auto& batch : batches)
+            renderInterface.DrawTextInstances(*atlas, batch, styles, animations, 0.016f * static_cast<float>(frame));
         vkCmdEndRenderPass(cmd);
         if (frame == kFrames - 1) {
             VkBufferImageCopy copy{};
@@ -312,3 +330,20 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     GTEST_SKIP() << "Linux-only: counts vkAllocateMemory by interposing it in the test executable.";
 }
 #endif
+
+// R881: a refused arena block is reported once with its location and size, never silently.
+TEST(UiHostArenaRefusal, RefusedBlockLogsOnce) {
+    Vixen::Ui::UiHostArena arena;
+    arena.Init(nullptr, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 4096);  // no allocator: every block is refused
+    testing::internal::CaptureStderr();
+    EXPECT_FALSE(arena.Allocate(128));
+    EXPECT_FALSE(arena.Allocate(128));
+    EXPECT_FALSE(arena.Allocate(128));
+    const std::string logged = testing::internal::GetCapturedStderr();
+    EXPECT_EQ(arena.RefusedBlocks(), 3u);
+    const std::string needle = "allocator refused a block of 4096 bytes";
+    size_t count = 0;
+    for (size_t at = logged.find(needle); at != std::string::npos; at = logged.find(needle, at + 1)) ++count;
+    EXPECT_EQ(count, 1u) << logged;
+    EXPECT_NE(logged.find("UiHostArena::AddBlock"), std::string::npos) << logged;
+}

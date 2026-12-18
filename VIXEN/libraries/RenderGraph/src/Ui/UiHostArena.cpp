@@ -1,6 +1,8 @@
 #include "Ui/UiHostArena.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <string>
 
 namespace Vixen::Ui {
 
@@ -24,21 +26,35 @@ void UiHostArena::Shutdown() {
     blocks_.clear();
 }
 
+void UiHostArena::NoteRefusal(VkDeviceSize bytes) {
+    // R881: the first refusal is logged with its location; repeats are counted and re-reported only
+    // every kRefusalLogInterval refusals so a full allocator cannot flood the log per frame.
+    ++refusedBlocks_;
+    if (refusedBlocks_ != 1 && refusedBlocks_ % kRefusalLogInterval != 0) return;
+    const std::string message = "UiHostArena::AddBlock: allocator refused a block of " + std::to_string(bytes) +
+                                " bytes; HUD draws that need it are dropped (refusals so far: " +
+                                std::to_string(refusedBlocks_) + ")";
+    log_->Warning(message);
+    // The logger is compiled out of Release (VIXEN_LOG_OUTPUT=OFF); the refusal must still be visible.
+    std::fprintf(stderr, "[UiHostArena] %s\n", message.c_str());
+}
+
 bool UiHostArena::AddBlock(VkDeviceSize minBytes) {
-    if (!allocator_) return false;
     const VkDeviceSize bytes = std::max(nextBlockBytes_, AlignUp(minBytes));
+    if (!allocator_) { NoteRefusal(bytes); return false; }
     ResourceManagement::BufferAllocationRequest request;
     request.size = bytes;
     request.usage = usage_;
     request.location = ResourceManagement::MemoryLocation::HostVisible;
     request.debugName = "UiHostArena";
     auto result = allocator_->AllocateBuffer(request);
-    if (!result) return false;
+    if (!result) { NoteRefusal(bytes); return false; }
     Block block;
     block.allocation = *result;
     block.mapped = block.allocation.mappedData ? block.allocation.mappedData : allocator_->MapBuffer(block.allocation);
     if (!block.mapped) {
         allocator_->FreeBuffer(block.allocation);
+        NoteRefusal(bytes);
         return false;
     }
     block.freeList.emplace_back(0, bytes);

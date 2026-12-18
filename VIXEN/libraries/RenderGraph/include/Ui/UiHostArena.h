@@ -9,10 +9,12 @@
 // Allocation failure returns an invalid Range (R213: never throws on the frame path).
 
 #include "Memory/IMemoryAllocator.h"
+#include "Logger.h"
 
 #include <vulkan/vulkan.h>
 
 #include <cstdint>
+#include <memory>
 #include <utility>
 #include <vector>
 
@@ -42,6 +44,9 @@ public:
     void Flush(const Range& range);
 
     [[nodiscard]] uint32_t BlockCount() const noexcept { return static_cast<uint32_t>(blocks_.size()); }
+    [[nodiscard]] uint32_t RefusedBlocks() const noexcept { return refusedBlocks_; }
+    // The arena's own logger; the first refusal also goes to stderr because Release compiles the logger out (R881).
+    [[nodiscard]] const Vixen::Log::Logger& Log() const noexcept { return *log_; }
 
 private:
     struct Block {
@@ -50,11 +55,15 @@ private:
         std::vector<std::pair<VkDeviceSize, VkDeviceSize>> freeList;  // {offset, size}, offset-sorted
     };
     bool AddBlock(VkDeviceSize minBytes);
+    void NoteRefusal(VkDeviceSize bytes);
+    static constexpr uint32_t kRefusalLogInterval = 600;  // about 10 s of refused frames at 60 Hz
 
     ResourceManagement::IMemoryAllocator* allocator_ = nullptr;
     VkBufferUsageFlags usage_ = 0;
     VkDeviceSize nextBlockBytes_ = 0;
     std::vector<Block> blocks_;
+    uint32_t refusedBlocks_ = 0;
+    std::shared_ptr<Vixen::Log::Logger> log_ = std::make_shared<Vixen::Log::Logger>("UiHostArena", true);
 };
 
 } // namespace Vixen::Ui
