@@ -293,6 +293,7 @@ vixen_stage_assets(VIXEN ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
 # ----------------------------------------------------------------------------
 include(${VIXEN_ROOT}/libraries/RenderGraph/tests/FailScenarios/test_fail_scenario_sweep.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/tests/test_app_run_tick.cmake)
+include(${CMAKE_CURRENT_LIST_DIR}/tests/test_perf_csv_tick_gap.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/tests/test_hud_view.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/tests/test_view_blob_equiv.cmake)
 include(${CMAKE_CURRENT_LIST_DIR}/tests/test_headless_ui_graph.cmake)

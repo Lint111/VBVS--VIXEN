@@ -1,0 +1,135 @@
+// Offline test (no GPU) for the between-tick columns of perf.csv (sn-tickgap1): the new columns are appended
+// after every existing one, and the period equals the timed phases plus the reported untraced_ms.
+#include <gtest/gtest.h>
+
+#include "PerfCsvWriter.h"
+#include "VulkanApplicationBase.h"
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <thread>
+#include <vector>
+
+#if UNDERSET_NATIVE_BENCHMARK
+
+namespace {
+
+std::vector<std::string> Split(const std::string& line) {
+    std::vector<std::string> out;
+    std::stringstream stream(line);
+    std::string cell;
+    while (std::getline(stream, cell, ',')) out.push_back(cell);
+    return out;
+}
+
+// The header as it stood before sn-tickgap1, with no per-pass columns: positions 1..43 must never move.
+const char* const kOldColumns[] = {
+    "scene_leg", "frame", "cpu_frame_time_ms", "steady_state_fps", "boot_bytes_uploaded",
+    "steady_state_bytes_uploaded", "whole_frame_gpu_span_ms", "wholesale_desired_mask",
+    "wholesale_ready_mask", "wholesale_generation", "allocated_capacity_bytes",
+    "populated_shader_readable_bytes", "reusable_populated_bytes", "boot_bytes_uploaded_ledger",
+    "steady_state_bytes_uploaded_ledger", "whole_buffer_upload_bytes", "channel_pool_populated_bytes",
+    "brick_lookup_populated_bytes", "mip_pool_populated_bytes", "tier_ref_populated_bytes",
+    "occupancy_grid_populated_bytes", "resident_signature_fnv64", "gpu_wait_ms", "pace_wait_ms",
+    "gpu_bound_share", "window_count", "window_predicted_ms", "window_actual_ms", "window_error_p95_ms",
+    "window_error_p50_relative", "window_error_p95_relative", "window_error_p50_ms",
+    "window_violation_count", "window_violation_ms", "window_unused_ms", "window_utilisation",
+    "mapped_buffer_accesses", "mapped_buffer_bytes", "descriptor_updates", "command_recordings",
+    "queue_submits", "gpu_retire_waits", "frame_pace_waits"};
+constexpr size_t kOldColumnCount = sizeof(kOldColumns) / sizeof(kOldColumns[0]);
+
+const char* const kNewColumns[] = {"tick_pre_ms",        "tick_update_ms",   "tick_render_ms", "tick_post_head_ms",
+                                   "post_tail_prev_ms",  "between_ticks_ms", "frame_timer_ms", "untraced_ms"};
+constexpr size_t kNewColumnCount = sizeof(kNewColumns) / sizeof(kNewColumns[0]);
+
+TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
+    const auto path = std::filesystem::temp_directory_path() / "vixen_perf_csv_tick_gap_test.csv";
+    std::filesystem::remove(path);
+    ASSERT_EQ(0, setenv("VIXEN_PERF_CSV", path.string().c_str(), 1));
+    {
+        PerfCsvWriter writer;
+        ASSERT_TRUE(writer.IsEnabled());
+        PerfCsvWriter::WindowMetrics window;
+        window.paceWaitMs = 3.5;
+        PerfCsvWriter::TickGapMs gap;
+        gap.preTick = 0.5;
+        gap.update = 2.0;
+        gap.render = 12.0;  // holds the 3.5 ms pace wait
+        gap.postHead = 1.5;
+        gap.postTailPrev = 4.0;
+        gap.betweenTicks = 30.0;
+        gap.frameTimer = 6.0;  // part of betweenTicks
+        writer.RecordFrame(61.5, {}, 0, 0, 0.0, window, {}, {}, gap);
+        writer.Flush();
+    }
+    unsetenv("VIXEN_PERF_CSV");
+
+    std::ifstream in(path);
+    ASSERT_TRUE(in.is_open());
+    std::string headerLine, rowLine;
+    ASSERT_TRUE(std::getline(in, headerLine));
+    ASSERT_TRUE(std::getline(in, rowLine));
+    const auto header = Split(headerLine);
+    const auto row = Split(rowLine);
+    ASSERT_EQ(header.size(), kOldColumnCount + kNewColumnCount);
+    ASSERT_EQ(row.size(), header.size());
+
+    for (size_t i = 0; i < kOldColumnCount; ++i) EXPECT_EQ(header[i], kOldColumns[i]) << "column " << (i + 1);
+    for (size_t i = 0; i < kNewColumnCount; ++i) {
+        EXPECT_EQ(header[kOldColumnCount + i], kNewColumns[i]) << "appended column " << (kOldColumnCount + i + 1);
+    }
+
+    const auto cell = [&](const char* name) {
+        for (size_t i = 0; i < header.size(); ++i) {
+            if (header[i] == name) return std::stod(row[i]);
+        }
+        ADD_FAILURE() << "missing column " << name;
+        return 0.0;
+    };
+    const double period = cell("cpu_frame_time_ms");
+    const double pace = cell("pace_wait_ms");
+    const double timed = cell("tick_pre_ms") + cell("tick_update_ms") + (cell("tick_render_ms") - pace) + pace +
+                         cell("tick_post_head_ms") + cell("post_tail_prev_ms") + cell("between_ticks_ms");
+    EXPECT_NEAR(period - timed, cell("untraced_ms"), 1e-6);
+    EXPECT_NEAR(cell("untraced_ms"), 61.5 - 50.0, 1e-6);
+    EXPECT_NEAR(cell("frame_timer_ms"), 6.0, 1e-9);  // reported, but not summed a second time
+    std::filesystem::remove(path);
+}
+
+// The loop itself must time the gap between two ticks, not just the ticks.
+class SleepingApp : public VulkanApplicationBase {
+public:
+    void Prepare() override {}
+    void Update() override {}
+    bool Render() override {
+        std::this_thread::sleep_for(std::chrono::milliseconds(15));
+        return true;
+    }
+    using VulkanApplicationBase::Tick;
+};
+
+TEST(PerfCsvTickGap, TickLoopMeasuresTheGapBetweenTicks) {
+    SleepingApp app;
+    app.Tick();
+    EXPECT_EQ(app.TickPhases().betweenTicks, 0u) << "no previous tick to measure a gap from";
+    std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    app.Tick();
+    const TickPhaseNs& phases = app.TickPhases();
+    EXPECT_GE(phases.betweenTicks, 25'000'000u);
+    EXPECT_LT(phases.betweenTicks, 250'000'000u);
+    EXPECT_GE(phases.render, 15'000'000u);
+    EXPECT_LT(phases.preTick + phases.update, 15'000'000u);
+}
+
+}  // namespace
+
+#else
+
+TEST(PerfCsvTickGap, RequiresNativeBenchmarkBuild) { GTEST_SKIP() << "perf CSV is a benchmark-build feature"; }
+
+#endif
