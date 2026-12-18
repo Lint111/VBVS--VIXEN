@@ -1082,7 +1082,8 @@ void RenderGraph::Compile() {
             break;
         }
     }
-    frameSyncScheduler_.Build(executionOrder, resourceAccessTracker_, swapchainResource);
+    if (!frameSyncScheduler_.Build(executionOrder, resourceAccessTracker_, swapchainResource))
+        throw std::runtime_error("RenderGraph: invalid resource timeline or incompatible image layouts");
 
     // Lock-free phase 1 (design §2.5): assign each node its stable submit-channel ordinal (its
     // executionOrder position) and size the channel to the node count. A frame-path submit then

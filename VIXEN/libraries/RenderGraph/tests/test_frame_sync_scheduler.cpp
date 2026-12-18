@@ -518,3 +518,54 @@ TEST(FrameSyncArrayHazard, ConstituentExpansion_BakesTwoIndependentEdges_NotASpu
     EXPECT_TRUE(sawFromA) << "missing the bufA: aStage->cStage edge";
     EXPECT_TRUE(sawFromB) << "missing the bufB: bStage->cStage edge";
 }
+
+TEST(FrameDispatch, WriterFeedsAllReadersAndOverwriteJoinsThem) {
+    using enum AccessKind;
+    const auto s = BuildScheduleFromTimelines({{R(0), false, {
+        {0, ComputeStorageWrite}, {1, ComputeStorageRead}, {2, VertexStorageRead},
+        {3, ComputeStorageWrite}}}}, 4);
+    ASSERT_TRUE(s.valid);
+    EXPECT_EQ(s.groups[0].signalEdges.size(), 2u);
+    ASSERT_EQ(s.groups[2].waitEdges.size(), 1u);
+    EXPECT_EQ(s.edges[s.groups[2].waitEdges[0]].fromGroup, 0u);
+    EXPECT_EQ(s.groups[3].waitEdges.size(), 2u);
+    ASSERT_EQ(s.groups[3].entryBarriers.size(), 1u);
+    EXPECT_EQ(s.groups[3].entryBarriers[0].src.stage,
+              VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_2_VERTEX_SHADER_BIT);
+}
+
+TEST(FrameDispatch, MergesSameGroupBindingsWithoutLosingWrite) {
+    using enum AccessKind;
+    for (bool reverse : {false, true}) {
+        ResourceTimeline tl{R(0), false, {{0, ComputeStorageWrite}, {1, ComputeStorageWrite},
+            {1, ComputeStorageRead}, {2, ComputeStorageRead}}};
+        if (reverse) std::swap(tl.accesses[1], tl.accesses[2]);
+        const auto s = BuildScheduleFromTimelines({tl}, 3);
+        ASSERT_EQ(s.edges.size(), 2u);
+        EXPECT_EQ(s.edges[1].fromGroup, 1u);
+        EXPECT_EQ(s.groups[1].entryBarriers[0].dst.access,
+                  ResolveAccess(ComputeStorageReadWrite).access);
+    }
+}
+
+TEST(FrameDispatch, SharedImageLayoutTransitionHappensOnce) {
+    using enum AccessKind;
+    const auto s = BuildScheduleFromTimelines({{R(0), true, {{0, ComputeStorageWrite},
+        {1, FragmentSampledRead}, {2, ComputeSampledRead}, {3, ComputeStorageWrite}}}}, 4);
+    ASSERT_TRUE(s.valid);
+    ASSERT_EQ(s.groups[2].waitEdges.size(), 1u);
+    EXPECT_EQ(s.edges[s.groups[2].waitEdges[0]].fromGroup, 1u);
+    ASSERT_EQ(s.groups[2].entryBarriers.size(), 1u);
+    EXPECT_EQ(s.groups[2].entryBarriers[0].src.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    EXPECT_EQ(s.groups[2].entryBarriers[0].dst.layout, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    EXPECT_EQ(s.groups[3].entryBarriers.size(), 1u);
+}
+
+TEST(FrameDispatch, RejectsInvalidTimelineBeforeIndexing) {
+    using enum AccessKind;
+    EXPECT_FALSE(BuildScheduleFromTimelines({{R(0), false, {{1, ComputeStorageRead}}}}, 1).valid);
+    EXPECT_FALSE(BuildScheduleFromTimelines({{R(0), false, {{1, ComputeStorageRead},
+        {0, ComputeStorageWrite}}}}, 2).valid);
+    EXPECT_FALSE(BuildScheduleFromTimelines({{R(0), true, {{0, ComputeStorageWrite},
+        {0, TransferRead}}}}, 1).valid);
+}

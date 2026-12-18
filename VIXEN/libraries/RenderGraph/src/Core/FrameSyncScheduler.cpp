@@ -5,15 +5,20 @@
 #include <unordered_map>
 #include <algorithm>
 #include <cassert>
+#include <optional>
 
 namespace Vixen::RenderGraph {
 
 namespace {
-bool NeedsSync(AccessKind prev, AccessKind cur, bool isImage) {
-    const bool hazard = AccessWrites(prev) || AccessWrites(cur);
-    if (hazard) return true;
-    if (isImage) return ResolveAccess(prev).layout != ResolveAccess(cur).layout;
-    return false;
+struct Access {
+    uint32_t group;
+    AccessInfo scope;
+    bool writes;
+};
+
+void MergeScope(AccessInfo& into, const AccessInfo& extra) {
+    into.stage |= extra.stage;
+    into.access |= extra.access;
 }
 } // namespace
 
@@ -23,36 +28,66 @@ FrameSyncSchedule BuildScheduleFromTimelines(
     s.groups.resize(groupCount);
     for (uint32_t g = 0; g < groupCount; ++g) s.groups[g].groupId = g;
 
-    for (const ResourceTimeline& tl : timelines) {
-        for (size_t i = 1; i < tl.accesses.size(); ++i) {
-            const ResourceAccessPoint& prev = tl.accesses[i - 1];
-            const ResourceAccessPoint& cur  = tl.accesses[i];
-            if (prev.groupId == cur.groupId) continue;
-            if (!NeedsSync(prev.kind, cur.kind, tl.isImage)) continue;
+    // Keep the last exclusive access and every reader since it. Readers fan out
+    // from the producer, the next write or layout transition joins them all.
+    // One barrier per resource at the join changes an image layout only once.
+    std::vector<Access> readers;
+    for (const auto& tl : timelines) {
+        readers.clear();
+        std::optional<Access> exclusive;
+        for (size_t i = 0; i < tl.accesses.size();) {
+            const auto group = tl.accesses[i].groupId;
+            if (group >= groupCount || (i && tl.accesses[i - 1].groupId > group)) return {};
+            Access current{group, {}, false};
+            // A stage can bind the same storage through several slots (including
+            // separate reads and writes). Slot iteration order has no semantics.
+            while (i < tl.accesses.size() && tl.accesses[i].groupId == group) {
+                const auto kind = tl.accesses[i++].kind;
+                if (kind == AccessKind::None) continue;
+                const auto scope = ResolveAccess(kind);
+                if (tl.isImage && current.scope.stage && current.scope.layout != scope.layout)
+                    return {};
+                current.scope.layout = scope.layout;
+                MergeScope(current.scope, scope);
+                current.writes |= AccessWrites(kind);
+            }
+            if (!current.scope.stage) continue;
 
-            SyncEdge edge;
-            edge.fromGroup = prev.groupId;
-            edge.toGroup   = cur.groupId;
-            edge.resource  = tl.resource;
-            edge.timelineOffset = prev.groupId;
-            const uint32_t edgeIdx = static_cast<uint32_t>(s.edges.size());
-            s.edges.push_back(edge);
-            s.groups[prev.groupId].signalEdges.push_back(edgeIdx);
-            s.groups[cur.groupId].waitEdges.push_back(edgeIdx);
-
-            GroupBarrier b;
-            b.resource = tl.resource;
-            b.src = ResolveAccess(prev.kind);
-            b.dst = ResolveAccess(cur.kind);
-            b.isImage = tl.isImage;
-            s.groups[cur.groupId].entryBarriers.push_back(b);
+            const Access* prev = !readers.empty() ? &readers.back() :
+                                 exclusive ? &*exclusive : nullptr;
+            const bool transition = tl.isImage && prev &&
+                                    prev->scope.layout != current.scope.layout;
+            const bool join = current.writes || transition;
+            AccessInfo source{};
+            auto depend = [&](const Access& from) {
+                const auto edge = static_cast<uint32_t>(s.edges.size());
+                s.edges.push_back({from.group, group, tl.resource, from.group});
+                s.groups[from.group].signalEdges.push_back(edge);
+                s.groups[group].waitEdges.push_back(edge);
+                source.layout = from.scope.layout;
+                MergeScope(source, from.scope);
+            };
+            if (join && !readers.empty()) {
+                for (const auto& reader : readers) depend(reader);
+            } else if (exclusive) {
+                depend(*exclusive);
+            }
+            if (source.stage) {
+                s.groups[group].entryBarriers.push_back(
+                    {tl.resource, source, current.scope, tl.isImage});
+            }
+            if (join) {
+                readers.clear();
+                exclusive = current;
+            } else {
+                readers.push_back(current);
+            }
         }
     }
     s.timelineValuesPerFrame = groupCount;
     s.valid = true;
     return s;
 }
-
 
 bool FrameSyncScheduler::Build(const std::vector<NodeInstance*>& executionOrder,
                                const ResourceAccessTracker& tracker,
@@ -113,6 +148,7 @@ bool FrameSyncScheduler::Build(const std::vector<NodeInstance*>& executionOrder,
     }
 
     schedule_ = BuildScheduleFromTimelines(timelines, groupCount);
+    if (!schedule_.valid) return false;
     for (uint32_t g = 0; g < groupCount; ++g) schedule_.groups[g].node = executionOrder[g];
 
     if (swapchainResource) {
