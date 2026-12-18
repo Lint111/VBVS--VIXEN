@@ -155,6 +155,15 @@ void FrameSyncNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     const uint64_t stride = GetOwningGraph()->GetFrameSyncSchedule().timelineValuesPerFrame;
     frameBase_ = NextFrameBase(frameBase_, stride);
 
+    // Drop this flight's collected GPU timestamp results BEFORE any wait can fault: BeginFrame does not
+    // clear them, so a wait/fence fault below (early return) would otherwise leave the previous
+    // cycle's data served to this frame's timed nodes. Only the collect after the waits revalidates.
+    if (GetDevice() != nullptr) {
+        if (auto* queryManager = static_cast<GPUQueryManager*>(GetDevice()->GetQueryManager())) {
+            queryManager->InvalidateFrameResults(currentFrameIndex);
+        }
+    }
+
     // Wait for every queue submit from the previous use of this flight before reusing any
     // frame-indexed command buffer or descriptor set. The binary fence may belong to an
     // intermediate submit (for example, UI before later compute stages), so it is not a

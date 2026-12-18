@@ -257,6 +257,13 @@ bool GPUQueryManager::CollectFrameResults(uint32_t frameIndex) {
     return frame.resultsRead;
 }
 
+void GPUQueryManager::InvalidateFrameResults(uint32_t frameIndex) noexcept {
+    if (frameIndex >= framesInFlight_) {
+        return;
+    }
+    frameData_[frameIndex].resultsRead = false;
+}
+
 bool GPUQueryManager::TryReadTimestamps(uint32_t frameIndex, QuerySlotHandle slot) {
     if (frameIndex >= framesInFlight_) {
         return false;

@@ -192,6 +192,16 @@ public:
     bool CollectFrameResults(uint32_t frameIndex);
 
     /**
+     * @brief Drop a frame-in-flight's collected results (call at the retire point BEFORE the wait)
+     *
+     * BeginFrame does not clear the collected results, so a retire point that faults before
+     * CollectFrameResults would otherwise leave the previous cycle's data served as this frame's.
+     * After this, TryReadTimestamps/GetElapsed* report nothing until the next successful collect.
+     * No allocation, never throws (R213, R768).
+     */
+    void InvalidateFrameResults(uint32_t frameIndex) noexcept;
+
+    /**
      * @brief Try to read timestamps for a specific slot
      *
      * Checks if timestamps were written and results are available.

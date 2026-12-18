@@ -548,6 +548,38 @@ TEST_F(GPUQueryManagerTest, NodeReadsAreServedFromTheFrameCollect) {
     EXPECT_EQ(manager.GetPoolReadCount(), 1u);
 }
 
+TEST_F(GPUQueryManagerTest, SkippedCollectDoesNotServePreviousCycleData) {
+    GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    const auto slot = manager.AllocateQuerySlot("Node");
+    const uint32_t frameIndex = 0;
+    RunTimedNodeFrame(manager, frameIndex, {slot});  // warm-up
+
+    // Cycle 1: the retire point collects, the node is served.
+    manager.InvalidateFrameResults(frameIndex);
+    ASSERT_TRUE(manager.CollectFrameResults(frameIndex));
+    EXPECT_TRUE(manager.TryReadTimestamps(frameIndex, slot));
+    RunTimedNodeFrame(manager, frameIndex, {slot});
+
+    // Cycle 2: FrameSyncNode faults after the retire point starts but before it collects. The
+    // previous cycle's collect must not be served as this frame's data.
+    manager.InvalidateFrameResults(frameIndex);
+    const uint64_t readsBefore = manager.GetPoolReadCount();
+    EXPECT_FALSE(manager.TryReadTimestamps(frameIndex, slot))
+        << "a skipped collect must not serve the previous cycle's results";
+    EXPECT_EQ(manager.GetPoolReadCount(), readsBefore);
+
+    // Cycle 3: collect resumes and serving resumes.
+    manager.InvalidateFrameResults(frameIndex);
+    ASSERT_TRUE(manager.CollectFrameResults(frameIndex));
+    EXPECT_TRUE(manager.TryReadTimestamps(frameIndex, slot));
+}
+
+TEST_F(GPUQueryManagerTest, InvalidateFrameResultsToleratesBadIndex) {
+    GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
+    EXPECT_NO_THROW(manager.InvalidateFrameResults(kDefaultFramesInFlight));
+}
+
 TEST_F(GPUQueryManagerTest, CollectFrameResultsNeverThrowsOnBadIndex) {
     GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
     EXPECT_NO_THROW({ EXPECT_FALSE(manager.CollectFrameResults(kDefaultFramesInFlight)); });
