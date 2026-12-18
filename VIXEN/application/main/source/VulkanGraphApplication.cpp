@@ -772,6 +772,28 @@ void VulkanGraphApplication::PostTick() {
     const double cpuFrameTimeMs = std::chrono::duration<double, std::milli>(now - lastPostTickTime_).count();
     lastPostTickTime_ = now;
 
+    // sn-tickgap1: what the period holds outside the GPU passes. The period is anchored here, mid-PostTick, so
+    // it takes this frame's phases up to this point plus the previous frame's tail and the gap between ticks.
+    const uint64_t anchorNs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count());
+    const auto nsToMs = [](uint64_t ns) { return static_cast<double>(ns) / 1'000'000.0; };
+    const TickPhaseNs& phases = TickPhases();
+    PerfCsvWriter::TickGapMs tickGap;
+    tickGap.preTick = nsToMs(phases.preTick);
+    tickGap.update = nsToMs(phases.update);
+    tickGap.render = nsToMs(phases.render);
+    tickGap.postHead = nsToMs(anchorNs - phases.postTickStart);
+    // phases.prevTickEnd still holds the previous tick's end until this Tick() finishes.
+    if (lastPostTickAnchorNs_ != 0 && phases.prevTickEnd > lastPostTickAnchorNs_) {
+        tickGap.postTailPrev = nsToMs(phases.prevTickEnd - lastPostTickAnchorNs_);
+    }
+    tickGap.betweenTicks = nsToMs(phases.betweenTicks);
+    tickGap.frameTimer = nsToMs(phases.frameTimer);
+    ::Vixen::FrameTrace::Add("post", "post-tick-head", phases.postTickStart, anchorNs);
+    lastPostTickAnchorNs_ = anchorNs;
+    // Everything below the anchor belongs to the next frame's period: scope it so the trace names it.
+    VIXEN_FRAME_TRACE_BEGIN(recordTailTrace, "post", "record-tail");
+
     // Task 0.1 (Baked-Content Perf Audit, top action #9): the ESVO-traverse+shade march plus
     // every other GPU-timed pass in the graph, so a frame's whole GPU cost is attributable
     // instead of only 1 of 7 submits being visible. Node names are BuildRenderGraph.cpp's own
@@ -934,7 +956,7 @@ void VulkanGraphApplication::PostTick() {
     {
         VIXEN_FRAME_TRACE_SCOPE("post", "perf-csv-frame");
         perfCsvWriter_.RecordFrame(cpuFrameTimeMs, passes, bootBytes, steadyBytes, wholeFrameGpuSpanMs,
-                                   windowMetrics, wholesale, frameCounters);
+                                   windowMetrics, wholesale, frameCounters, tickGap);
     }
     std::vector<PerfCsvWriter::WindowSample> windowSamples;
     windowSamples.reserve(waitLedger.waitSampleCount);
@@ -947,6 +969,7 @@ void VulkanGraphApplication::PostTick() {
             static_cast<double>(w.actualNs) / 1'000'000.0, w.violation});
     }
     perfCsvWriter_.RecordWindowSamples(windowSamples);
+    VIXEN_FRAME_TRACE_END(recordTailTrace);
 #endif  // UNDERSET_NATIVE_BENCHMARK
 }
 

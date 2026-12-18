@@ -18,7 +18,8 @@ void PerfCsvWriter::RecordFrame(double cpuFrameTimeMs, const std::vector<PassSou
                                 double wholeFrameGpuSpanMs,
                                 WindowMetrics windowMetrics,
                                 WholesaleMetrics wholesale,
-                                const FrameCounters& counters) {
+                                const FrameCounters& counters,
+                                const TickGapMs& tickGap) {
     if (!IsEnabled()) return;
 
     recentFrameTimesMs_[frameCounter_ % kFpsWindow] = cpuFrameTimeMs;
@@ -33,6 +34,8 @@ void PerfCsvWriter::RecordFrame(double cpuFrameTimeMs, const std::vector<PassSou
     row.windowMetrics = windowMetrics;
     row.wholesale = wholesale;
     row.counters = counters;
+    row.tickGap = tickGap;
+    row.untracedMs = cpuFrameTimeMs - tickGap.Traced();
     ++runSummary_.frames;
     runSummary_.windows += windowMetrics.windowCount;
     runSummary_.violations += windowMetrics.windowViolationCount;
@@ -124,7 +127,10 @@ void PerfCsvWriter::Flush() {
     // Frame-pipeline counters sit after the variable pass columns so positional readers of the
     // fixed columns above keep working.
     out << ",mapped_buffer_accesses,mapped_buffer_bytes,descriptor_updates,command_recordings,"
-           "queue_submits,gpu_retire_waits,frame_pace_waits";
+           "queue_submits,gpu_retire_waits,frame_pace_waits,"
+           // Appended by sn-tickgap1; keep every column above at its old position.
+           "tick_pre_ms,tick_update_ms,tick_render_ms,tick_post_head_ms,post_tail_prev_ms,"
+           "between_ticks_ms,frame_timer_ms,untraced_ms";
     out << "\n";
 
     for (const auto& row : rows_) {
@@ -156,7 +162,11 @@ void PerfCsvWriter::Flush() {
         out << "," << row.counters.mappedBufferAccesses << "," << row.counters.mappedBufferBytes
             << "," << row.counters.descriptorUpdates << "," << row.counters.commandRecordings
             << "," << row.counters.queueSubmits << "," << row.counters.gpuRetireWaits
-            << "," << row.counters.framePaceWaits;
+            << "," << row.counters.framePaceWaits
+            << "," << row.tickGap.preTick << "," << row.tickGap.update << "," << row.tickGap.render
+            << "," << row.tickGap.postHead << "," << row.tickGap.postTailPrev
+            << "," << row.tickGap.betweenTicks << "," << row.tickGap.frameTimer
+            << "," << row.untracedMs;
         out << "\n";
     }
 }

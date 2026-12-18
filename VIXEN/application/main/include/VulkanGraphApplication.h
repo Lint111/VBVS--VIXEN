@@ -740,6 +740,7 @@ private:
     Vixen::RenderGraph::GeneratedSystemStages generatedSystems_;
 #if UNDERSET_NATIVE_BENCHMARK
     std::chrono::steady_clock::time_point lastPostTickTime_ = std::chrono::steady_clock::now();
+    uint64_t lastPostTickAnchorNs_ = 0;  // sn-tickgap1: lastPostTickTime_ as steady-clock ns (0 before the first row)
 #endif
 
     // Task 5: scripted HUD-inject + byte-exact capture harness (modelled on the capture harness the editor used before its

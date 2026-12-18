@@ -154,26 +154,61 @@ void VulkanApplicationBase::InitializeVulkanCore() {
 }
 
 TickStatus VulkanApplicationBase::Tick() {
+#if UNDERSET_NATIVE_BENCHMARK
+    // Phase clock for the perf CSV (sn-tickgap1), on the same steady clock as FrameTrace::NowNs().
+    const uint64_t tickStartNs = ::Vixen::FrameTrace::NowNs();
+    tickPhases_.tickStart = tickStartNs;
+    tickPhases_.betweenTicks = tickPhases_.prevTickEnd != 0 ? tickStartNs - tickPhases_.prevTickEnd : 0;
+#endif
     ::Vixen::FrameTrace::SetFrame(frameCounter_);
+#if UNDERSET_NATIVE_BENCHMARK
+    // The interval from the previous tick scope ending to this one starting (frame-count bump, the Run loop,
+    // its FrameTimer) has no scope of its own because no block spans it, so record it as an interval.
+    if (tickPhases_.prevTickEnd != 0) {
+        ::Vixen::FrameTrace::Add("app", "between-ticks", tickPhases_.prevTickEnd, tickStartNs);
+    }
+#endif
     VIXEN_FRAME_TRACE_BEGIN(tickTrace, "app", "tick");
+#if UNDERSET_NATIVE_BENCHMARK
+    uint64_t phaseT0 = ::Vixen::FrameTrace::NowNs();
+    const auto closePhase = [&phaseT0]() {
+        const uint64_t t1 = ::Vixen::FrameTrace::NowNs();
+        const uint64_t spent = t1 - phaseT0;
+        phaseT0 = t1;
+        return spent;
+    };
+#endif
     {
         VIXEN_FRAME_TRACE_SCOPE("app", "pre-tick");
         PreTick();             // host prologue (default no-op)
     }
+#if UNDERSET_NATIVE_BENCHMARK
+    tickPhases_.preTick = closePhase();
+#endif
     {
         VIXEN_FRAME_TRACE_SCOPE("app", "update");
         Update();              // existing per-frame update (derived)
     }
+#if UNDERSET_NATIVE_BENCHMARK
+    tickPhases_.update = closePhase();
+#endif
     bool ok;
     {
         VIXEN_FRAME_TRACE_SCOPE("app", "render");
         ok = Render();         // existing per-frame render + device-loss policy (derived)
     }
+#if UNDERSET_NATIVE_BENCHMARK
+    tickPhases_.render = closePhase();
+    tickPhases_.postTickStart = phaseT0;
+#endif
     {
         VIXEN_FRAME_TRACE_SCOPE("app", "post-tick");
         PostTick();            // host epilogue (default no-op)
     }
     VIXEN_FRAME_TRACE_END(tickTrace);
+#if UNDERSET_NATIVE_BENCHMARK
+    tickPhases_.prevTickEnd = ::Vixen::FrameTrace::NowNs();
+#endif
     ++frameCounter_;
 
     if (ok) {
@@ -211,7 +246,14 @@ int VulkanApplicationBase::Run(const RunOptions& opts) {
         do {
             st = Tick();
 #if UNDERSET_NATIVE_BENCHMARK
-            if (opts.enableFrameTimer) frameTimer.Record(frameCounter_, mainLogger.get());
+            tickPhases_.frameTimer = 0;
+            if (opts.enableFrameTimer) {
+                const uint64_t timerT0 = ::Vixen::FrameTrace::NowNs();
+                frameTimer.Record(frameCounter_, mainLogger.get());
+                const uint64_t timerT1 = ::Vixen::FrameTrace::NowNs();
+                tickPhases_.frameTimer = timerT1 - timerT0;
+                ::Vixen::FrameTrace::Add("app", "frame-timer", timerT0, timerT1);
+            }
 #endif
         } while (st == TickStatus::Running);
 

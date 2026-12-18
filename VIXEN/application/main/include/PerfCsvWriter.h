@@ -102,6 +102,23 @@ public:
         uint64_t framePaceWaits = 0;        ///< pace sleeps (0 or 1)
     };
 
+    // Where the frame period went outside the GPU passes (sn-tickgap1). All in ms, measured by the main loop on
+    // the steady clock. The period (cpu_frame_time_ms) runs from one RecordFrame to the next, which sits inside
+    // PostTick, so one period is: this frame's pre-tick + update + render (render holds pace_wait_ms) + the
+    // head of PostTick, plus the previous frame's tail (RecordFrame to the end of its tick) and the gap between
+    // the two ticks. RecordFrame derives untraced_ms = period - the sum of those; frame_timer_ms is part of
+    // between_ticks_ms and is not summed again.
+    struct TickGapMs {
+        double preTick = 0.0;
+        double update = 0.0;
+        double render = 0.0;
+        double postHead = 0.0;
+        double postTailPrev = 0.0;
+        double betweenTicks = 0.0;
+        double frameTimer = 0.0;
+        [[nodiscard]] double Traced() const { return preTick + update + render + postHead + postTailPrev + betweenTicks; }
+    };
+
     // One idle window, exported to "<VIXEN_PERF_CSV>.windows.csv" so misses can be attributed.
     struct WindowSample {
         uint64_t frame = 0;
@@ -130,7 +147,8 @@ public:
                      double wholeFrameGpuSpanMs,
                      WindowMetrics windowMetrics,
                      WholesaleMetrics wholesale,
-                     const FrameCounters& counters);
+                     const FrameCounters& counters,
+                     const TickGapMs& tickGap);
 
     // Writes the accumulated rows to VIXEN_PERF_CSV. Safe to call once at shutdown; no-op if
     // disabled or already flushed (idempotent — DeInitialize() may run more than once-guarded,
@@ -151,6 +169,8 @@ private:
         WindowMetrics windowMetrics;
         WholesaleMetrics wholesale;
         FrameCounters counters;
+        TickGapMs tickGap;
+        double untracedMs = 0.0;  // period minus everything tickGap accounts for
         std::vector<std::pair<std::string, double>> passMs;  // (columnName, ms) — same set every row
     };
 
