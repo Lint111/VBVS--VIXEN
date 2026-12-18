@@ -8,9 +8,16 @@
 #include <glm/glm.hpp>
 #include "Generated/RenderSystems.g.h"
 #include "Look/LookResolver.h"
+#include <array>
+#include <cstddef>
+#include <span>
 #include <iterator>
 #include <memory>
 #include <vector>
+
+#ifndef UNDERSET_NATIVE_BENCHMARK
+#define UNDERSET_NATIVE_BENCHMARK 0
+#endif
 
 namespace Vixen::RenderGraph {
 
@@ -94,6 +101,11 @@ public:
     VkBuffer GetRenderSystemProviderBuffer(uint32_t frameIndex) const {
         return perFrame_.GetUniformBuffer(frameIndex % kRingSize);
     }
+#if UNDERSET_NATIVE_BENCHMARK
+    // sn-recipecount1: the light rows (generated Light GPU facets + spill purposes) exactly as last
+    // uploaded, for the per-frame input hash. Diagnostic builds only.
+    [[nodiscard]] std::span<const std::byte> LastUploadedLightRows() const { return lastLightRows_; }
+#endif
 
 protected:
     void TypedSetupImpl(TypedSetupContext&    ctx) override;
@@ -108,6 +120,9 @@ private:
 
     PerFrameResources perFrame_;
     LookResolver look_;
+#if UNDERSET_NATIVE_BENCHMARK
+    std::array<std::byte, sizeof(LightingConfigSupportRows::lights) + sizeof(LightingConfigSupportRows::lightSpillPurpose)> lastLightRows_{};
+#endif
 };
 
 } // namespace Vixen::RenderGraph

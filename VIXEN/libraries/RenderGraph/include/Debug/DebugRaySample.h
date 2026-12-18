@@ -345,6 +345,12 @@ constexpr uint32_t MAX_MIP_COUNTER_LEVELS = 16;
 // Bin 0 is zero; bins 1..15 are saturated log2 buckets.
 constexpr uint32_t LEAF_INSTR_LOG2_BINS = 16;
 constexpr uint32_t LEAF_INSTR_PATH_CLASSES = 4;
+// sn-recipecount1: recipe march evaluation classes and steps-to-hit histogram width.
+constexpr uint32_t RECIPE_EVAL_CLASSES = 5;
+constexpr uint32_t RECIPE_EVAL_LOG2_BINS = 16;
+// k in "near surface = d < k * pixelAngle * t": one pixel footprint at the sample (see SdfRecipes.glsl).
+constexpr float RECIPE_NEAR_SURFACE_K = 1.0f;
+enum class RecipeEvalClass : uint32_t { Traversal = 0, GradientTap = 1, Material = 2, ShadowAnyHit = 3, Refinement = 4 };
 
 // E6-T2: fixed-capacity per-serialized-body/per-mip read ledger.  Body identity
 // is the active serialized octree index (g_octreeIdx); repeated render
@@ -676,9 +682,25 @@ struct alignas(16) TraceBufferHeader {
     uint32_t recipeChunkMarchCount;
     uint32_t recipeStepCount;
     uint32_t _recipeChunkMetricsPadding[3];
+    // sn-recipecount1: per-frame recipe march census, written only when the shader is compiled with
+    // VIXEN_RECIPE_EVAL_COUNTERS (diagnostic build, env VIXEN_RECIPE_EVAL_COUNTERS) and zeroed by
+    // RayTraceBuffer::Reset(); all-zero otherwise.  Appended after the recipe chunk ledger so every
+    // earlier offset is unchanged.  Mirrors SceneBindings.glsl's RayTraceBuffer field order.
+    //   recipeEvalCounts: field evaluations by class, see RecipeEvalClass.
+    //   recipeStepsToHitLog2: marches that certified a hit, by log2(stepsUsed) bucket
+    //     (bucket 0 = 0 steps; bucket b in 1..15 = stepsUsed in [2^(b-1), 2^b - 1]; 15 saturates).
+    //   recipeNearSurfaceSteps: march steps with d < RECIPE_NEAR_SURFACE_K * pixelAngle * t.
+    //   recipeNearSurfaceNoGridSkip: the near-surface steps whose length the occupancy grid did not raise.
+    uint32_t recipeEvalCounts[RECIPE_EVAL_CLASSES];
+    uint32_t recipeStepsToHitLog2[RECIPE_EVAL_LOG2_BINS];
+    uint32_t recipeNearSurfaceSteps;
+    uint32_t recipeNearSurfaceNoGridSkip;
+    uint32_t _recipeEvalPadding[1];
 };
 
-static_assert(sizeof(TraceBufferHeader) == 25408, "TraceBufferHeader must include the leaf instrumentation census, the E6-T2 mip ledger and the recipe chunk metrics ledger");
+static_assert(sizeof(TraceBufferHeader) == 25504, "TraceBufferHeader must include the leaf instrumentation census, the E6-T2 mip ledger, the recipe chunk metrics ledger and the recipe eval counters");
+static_assert(offsetof(TraceBufferHeader, recipeEvalCounts) == 25408,
+              "recipe eval counters are appended after the recipe chunk metrics ledger");
 static_assert(offsetof(TraceBufferHeader, mipReadByteCounters) == 788,
               "TraceBufferHeader mip ledger offset must match SceneBindings.glsl");
 

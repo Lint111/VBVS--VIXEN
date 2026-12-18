@@ -373,9 +373,12 @@ void VoxelGridNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     // capture off nothing reads the sample region or the shader counters, so the two buffer
     // writes (about 0.2 ms per frame) are skipped.
     const bool debugCaptureActive = debugCaptureResource_ && debugCaptureResource_->IsCaptureEnabled();
+    // sn-recipecount1: the recipe eval counters are per-frame, so they ride the same per-frame Reset
+    // (which snapshots then zeroes them). Compiles to false outside UNDERSET_NATIVE_BENCHMARK.
+    const bool recipeEvalCountersActive = VIXEN_DIAGNOSTIC_ENABLED("VIXEN_RECIPE_EVAL_COUNTERS");
     if (debugCaptureResource_ && debugCaptureResource_->IsValid()) {
         // Reset buffer before each frame to allow fresh capture
-        if (debugCaptureActive) {
+        if (debugCaptureActive || recipeEvalCountersActive) {
             VIXEN_FRAME_TRACE_SCOPE("debug", "debug-capture-reset");
             debugCaptureResource_->Reset(vulkanDevice->device);
         }
@@ -476,6 +479,25 @@ void VoxelGridNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
         std::cout << "[FarFieldCount] n=" << farFieldCount
                    << " (" << perFrame(farFieldCount) << "/frame over " << exitAfterFrames << " frames)" << std::endl;
 #if UNDERSET_NATIVE_BENCHMARK
+        if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_RECIPE_EVAL_COUNTERS")) {
+            // One line per frame (each Reset snapshots then zeroes), then the tail: whatever accumulated
+            // since the last Reset (the whole boot when no per-frame Reset ran).
+            auto printRecipeEval = [](const char* tag, uint64_t frame, const Debug::RecipeEvalCounterStats& s) {
+                std::cout << "[RecipeEval" << tag << "] frame=" << frame
+                          << " traversal=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::Traversal)]
+                          << " gradientTap=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::GradientTap)]
+                          << " material=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::Material)]
+                          << " shadowAnyHit=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::ShadowAnyHit)]
+                          << " refinement=" << s.evals[static_cast<uint32_t>(Debug::RecipeEvalClass::Refinement)]
+                          << " nearSurface=" << s.nearSurfaceSteps
+                          << " nearSurfaceNoGridSkip=" << s.nearSurfaceNoGridSkip << " stepsToHitLog2=";
+                for (uint32_t b = 0; b < Debug::RECIPE_EVAL_LOG2_BINS; ++b) std::cout << (b ? "," : "") << s.stepsToHitLog2[b];
+                std::cout << std::endl;
+            };
+            const auto& recipeEvalFrames = debugCaptureResource_->GetRecipeEvalSnapshots();
+            for (size_t frame = 0; frame < recipeEvalFrames.size(); ++frame) printRecipeEval("", frame, recipeEvalFrames[frame]);
+            printRecipeEval("Tail", recipeEvalFrames.size(), debugCaptureResource_->ReadRecipeEvalCounterStats(vulkanDevice->device));
+        }
         {
             const auto recipeMetrics = debugCaptureResource_->ReadRecipeChunkMetrics(vulkanDevice->device);
             std::cout << "[RecipeChunkMetrics] rays=" << recipeMetrics.rays

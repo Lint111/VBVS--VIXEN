@@ -198,6 +198,7 @@ const float kNoGridSentinel = 1.0e30;
 void recipeChannelsAt(uint recipeId, vec3 p, float params[6], out uint materialId, out float emission) {
     materialId = 0u;
     emission = 0.0;
+    recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
     float unusedDistance = evalRecipeField(recipeId, p, params, materialId, emission);
 }
 #endif
@@ -216,6 +217,7 @@ float sampleRecipeOccupancy(uint gridOffset, uint gridDim, vec3 gridAabbMin, flo
 }
 
 vec3 recipeFieldGradient(uint recipeId, vec3 p, float params[6]) {
+    recordRecipeEval(RECIPE_EVAL_GRADIENT_TAP, 6u);
     const float h = 1e-3;
     vec2 e = vec2(h, 0.0);
     return vec3(
@@ -327,6 +329,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
         stepsUsed = uint(i + 1);
         vec3  p = ro + rd * t;
         float d = evalRecipeField(recipeId, p, params);
+        recordRecipeEval(occlusionOnly ? RECIPE_EVAL_SHADOW_ANYHIT : RECIPE_EVAL_TRAVERSAL, 1u);
 #ifdef VIXEN_SDF_TRACE_PROBE
         traceLastD = d;
         traceLastT = t;
@@ -349,6 +352,17 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                 continue;
             }
         }
+#ifdef VIXEN_RECIPE_EVAL_COUNTERS
+        {
+            // Near-surface census: the step this iteration would take, and whether the occupancy grid
+            // lengthened it beyond d * relaxation (counters variant only; the extra grid read is not in
+            // the default shader).
+            const float censusBound = sampleRecipeOccupancy(gridOffset, gridDim, gridAabbMin, gridCellSize, p);
+            const bool censusRaised = gridDim != 0u && (!occlusionOnly || censusBound < kNoGridSentinel) &&
+                d > 0.0 && min(censusBound, d * relaxation * 8.0) > d * relaxation;
+            recordRecipeNearSurface(d, t, pixelAngle, censusRaised);
+        }
+#endif
         if (d <= EPS_MIN) {
             vec3 gradient = vec3(0.0);
             if (!occlusionOnly) {
@@ -364,6 +378,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                                   gridDim, t, d, p, gradient, traceLastGridBound,
                                   tNear, tFar, traceLastStep);
 #endif
+            recordRecipeHitSteps(stepsUsed);
             return true;
         }
         if (d <= hitEpsilon) {
@@ -382,6 +397,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                 float beforeT = t - probeSpan;
                 float afterT = t + probeSpan;
                 if (beforeT >= tNear && afterT <= tEnd) {
+                    recordRecipeEval(RECIPE_EVAL_REFINEMENT, 2u);
                     float beforeD = evalRecipeField(recipeId, ro + rd * beforeT, params);
                     float afterD = evalRecipeField(recipeId, ro + rd * afterT, params);
                     float raySlope = (afterD - beforeD) / (2.0 * probeSpan);
@@ -394,6 +410,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                             float rootOffset = (-raySlope - sqrt(discriminant)) /
                                                rayCurvature;
                             if (rootOffset > 0.0 && rootOffset <= 2.0 * probeSpan) {
+                                recordRecipeEval(RECIPE_EVAL_REFINEMENT, 1u);
                                 hiT = t + rootOffset;
                                 hiD = evalRecipeField(recipeId, ro + rd * hiT, params);
                                 if (hiD <= 0.0) {
@@ -411,6 +428,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                     for (int scan = 1; scan <= 4; ++scan) {
                         float sampleT = t + probeSpan * (0.5 * float(scan));
                         if (sampleT > tEnd) break;
+                        recordRecipeEval(RECIPE_EVAL_REFINEMENT, 1u);
                         float sampleD = evalRecipeField(recipeId, ro + rd * sampleT, params);
                         if (sampleD <= 0.0) {
                             hiT = sampleT;
@@ -428,6 +446,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                     // would make guarded and unguarded paths report different normals.
                     for (int refine = 0; refine < 1; ++refine) {
                         float midT = 0.5 * (loT + hiT);
+                        recordRecipeEval(RECIPE_EVAL_REFINEMENT, 1u);
                         float midD = evalRecipeField(recipeId, ro + rd * midT, params);
                         if (midD > 0.0) {
                             loT = midT;
@@ -457,6 +476,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                         recipeId, gridDim, t, traceLastD, p, gradient, traceLastGridBound,
                         tNear, tFar, traceLastStep);
 #endif
+                    recordRecipeHitSteps(stepsUsed);
                     return true;
                 }
             }

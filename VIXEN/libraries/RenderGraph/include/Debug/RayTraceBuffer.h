@@ -14,6 +14,10 @@
 #include <string>
 #include <utility>
 
+#ifndef UNDERSET_NATIVE_BENCHMARK
+#define UNDERSET_NATIVE_BENCHMARK 0
+#endif
+
 namespace Vixen::RenderGraph::Debug {
 
 /**
@@ -85,6 +89,16 @@ struct RecipeChunkMetrics {
     uint32_t chunks = 0;
     uint32_t steps = 0;
 };
+
+#if UNDERSET_NATIVE_BENCHMARK
+/// sn-recipecount1 per-frame recipe march census (TraceBufferHeader::recipeEvalCounts and friends).
+struct RecipeEvalCounterStats {
+    std::array<uint32_t, RECIPE_EVAL_CLASSES> evals{};          // indexed by RecipeEvalClass
+    std::array<uint32_t, RECIPE_EVAL_LOG2_BINS> stepsToHitLog2{};
+    uint32_t nearSurfaceSteps = 0;
+    uint32_t nearSurfaceNoGridSkip = 0;
+};
+#endif
 
 /**
  * @brief Batch-24 FARGEN readback (see rectRays/rectCellEntries/rectGateCross
@@ -540,6 +554,15 @@ public:
     /** Read the env-gated slice-0 histogram stored in the terminal-pixel ring. */
     CompositionCounterStats ReadCompositionCounterStats(VkDevice device) const;
 
+#if UNDERSET_NATIVE_BENCHMARK
+    /** sn-recipecount1: read the current frame's recipe eval counters (diagnostic builds only). */
+    RecipeEvalCounterStats ReadRecipeEvalCounterStats(VkDevice device) const;
+    /** One snapshot per Reset(), i.e. per frame, taken before the counters are zeroed. */
+    [[nodiscard]] const std::vector<RecipeEvalCounterStats>& GetRecipeEvalSnapshots() const {
+        return recipeEvalSnapshots_;
+    }
+#endif
+
     /** Read the env-gated E7-T1 policy-stencil parity summary. */
     PolicyStencilStats ReadPolicyStencilStats(VkDevice device) const;
 
@@ -628,6 +651,9 @@ private:
     uint32_t capturedCount_ = 0;
     uint32_t totalWrites_ = 0;
     std::vector<MipReadByteCounters> mipReadSnapshots_;
+#if UNDERSET_NATIVE_BENCHMARK
+    std::vector<RecipeEvalCounterStats> recipeEvalSnapshots_;
+#endif
 
     // IDebugCapture identity/state (see SetDebugName/SetBindingIndex above)
     std::string debugName_ = "RayTraceBuffer";

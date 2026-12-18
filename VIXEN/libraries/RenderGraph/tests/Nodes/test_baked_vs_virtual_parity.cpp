@@ -100,6 +100,7 @@
 #include "Core/TimelineCapacityTracker.h"
 #include "SpirvReflector.h"
 #include "ShaderCompiler.h"
+#include "Debug/DebugRaySample.h"
 #include "Data/Nodes/BodyOctreeSceneNodeConfig.h"
 #include "Core/NodeContext.h"
 #include "VulkanDevice.h"
@@ -203,6 +204,13 @@ std::string EnableSdfTraceProbe(std::string source) {
     const size_t versionEnd = source.find('\n');
     if (versionEnd == std::string::npos) return {};
     source.insert(versionEnd + 1, "#define VIXEN_SDF_TRACE_PROBE 1\n");
+    return source;
+}
+
+std::string EnableRecipeEvalCounters(std::string source) {
+    const size_t versionEnd = source.find('\n');
+    if (versionEnd == std::string::npos) return {};
+    source.insert(versionEnd + 1, "#define VIXEN_RECIPE_EVAL_COUNTERS 1\n");
     return source;
 }
 
@@ -863,7 +871,10 @@ protected:
         ASSERT_TRUE(deviceConfirmed_);
         VkBuffer traceBuf=VK_NULL_HANDLE;
         VkDeviceMemory traceMem=VK_NULL_HANDLE;
-        CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, traceBuf, traceMem, true);
+        // sn-recipecount1: the real RayTraceBuffer header size when a test reads the recipe eval counters.
+        const VkDeviceSize rayTraceBufferBytes = captureRayTraceHeader_
+            ? sizeof(Vixen::RenderGraph::Debug::TraceBufferHeader) : 256;
+        CreateHostBuffer(rayTraceBufferBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, traceBuf, traceMem, true);
         VkBuffer rimleakTraceBuf=VK_NULL_HANDLE;
         VkDeviceMemory rimleakTraceMem=VK_NULL_HANDLE;
         const VkDeviceSize rimleakTraceSize = outSdfTraces != nullptr
@@ -1177,6 +1188,12 @@ protected:
             std::memcpy(outHitRecords->data(), hrMapped, size_t(hitRecordBufSize));
             vkUnmapMemory(logicalDevice_, dHitRecordMem);
         }
+        if (captureRayTraceHeader_) {
+            void* headerMapped = nullptr;
+            ASSERT_EQ(vkMapMemory(logicalDevice_, traceMem, 0, rayTraceBufferBytes, 0, &headerMapped), VK_SUCCESS);
+            std::memcpy(&lastRayTraceHeader_, headerMapped, sizeof(lastRayTraceHeader_));
+            vkUnmapMemory(logicalDevice_, traceMem);
+        }
         if (outSdfTraces != nullptr) {
             void* traceMapped = nullptr;
             ASSERT_EQ(vkMapMemory(logicalDevice_, rimleakTraceMem, 0, rimleakTraceSize, 0, &traceMapped), VK_SUCCESS);
@@ -1343,6 +1360,10 @@ protected:
         std::string rawSource = DisablePrimaryTileCandidatesForFixture(
             ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH));
         ASSERT_FALSE(rawSource.empty());
+        if (recipeEvalCountersVariant_) {
+            rawSource = EnableRecipeEvalCounters(std::move(rawSource));
+            ASSERT_FALSE(rawSource.empty()) << "failed to enable the recipe eval counters";
+        }
         if (outSdfTraces != nullptr) {
             rawSource = EnableSdfTraceProbe(std::move(rawSource));
             ASSERT_FALSE(rawSource.empty()) << "failed to enable the SDF trace probe";
@@ -1414,6 +1435,12 @@ protected:
     // splice needed since it never references evalRecipeField for recipeId<2/ESVO paths).
     // Compiled once in SetUp-adjacent fixture state to avoid recompiling per-recipe.
     std::vector<uint32_t> bakedSpirv_;
+
+    // sn-recipecount1: compile the virtual shader with VIXEN_RECIPE_EVAL_COUNTERS and keep the
+    // RayTraceBuffer header of the last render (zero-filled before each dispatch).
+    bool recipeEvalCountersVariant_ = false;
+    bool captureRayTraceHeader_ = false;
+    Vixen::RenderGraph::Debug::TraceBufferHeader lastRayTraceHeader_{};
 
     void CompileBakedShader() {
         const std::string rawSource = DisablePrimaryTileCandidatesForFixture(
@@ -2087,6 +2114,90 @@ TEST_F(BakedVsVirtualParityTest, RimleakEditorCaptureRecipeMatchesAnalyticAndOcc
             heavyPc, heavyHits, true, &heavyTraces, &heavyGpuMs));
         PrintRimleakCost("heavy-twist-sphere", "run2-cone", heavyTraces, heavyGpuMs);
     }
+}
+
+// ---------------------------------------------------------------------------
+// sn-recipecount1: recipe march evaluation census (VIXEN_RECIPE_EVAL_COUNTERS).
+// The SDF trace probe is the oracle for steps: its per-pixel `steps` is the march's own
+// stepsUsed, rendered in a SEPARATE dispatch so the probe's extra gradient taps never mix into
+// the counters variant.
+// ---------------------------------------------------------------------------
+namespace {
+struct RecipeEvalScene {
+    ParityRecipe recipe;
+    PushConstants pc{};
+    static constexpr uint32_t kW = 96, kH = 96;
+};
+
+RecipeEvalScene MakeRecipeEvalScene() {
+    RecipeEvalScene scene;
+    const glm::vec3 target(0.0f);
+    scene.recipe.name = "recipe_eval_sphere_box";
+    scene.recipe.worldTarget = target;
+    scene.recipe.worldSpaceProgram = {
+        sphereAt(target, 0.8f),
+        boxAt(glm::vec3(0.6f, 0.6f, 0.6f)),
+        combine(SdfOpCode::SmoothUnion, 0.2f),
+    };
+    scene.recipe.expectOccupancyGrid = true;
+    scene.pc = MakeCamera(glm::vec3(0.0f, 1.2f, 3.2f), target, RecipeEvalScene::kW, RecipeEvalScene::kH, 1);
+    scene.pc.raySizeCoef = 2.0f * std::tan(glm::radians(scene.pc.fov * 0.5f) / float(RecipeEvalScene::kH));
+    return scene;
+}
+}  // namespace
+
+TEST_F(BakedVsVirtualParityTest, RecipeEvalCountersMatchTheMarchOracle) {
+    const RecipeEvalScene scene = MakeRecipeEvalScene();
+    constexpr uint32_t kW = RecipeEvalScene::kW, kH = RecipeEvalScene::kH;
+    std::vector<uint8_t> rgba;
+    std::vector<HitRecordCpu> hits;
+    std::vector<SdfTraceCpu> traces;
+    ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, kW, kH, scene.pc, hits, true, &traces));
+    uint64_t oracleSteps = 0, oracleHits = 0;
+    for (const auto& trace : traces) {
+        oracleSteps += trace.steps;
+        if (trace.Hit()) ++oracleHits;
+    }
+    ASSERT_GT(oracleHits, 100u) << "non-vacuity: the scene must produce hits";
+    ASSERT_GT(oracleSteps, oracleHits);
+
+    recipeEvalCountersVariant_ = true;
+    captureRayTraceHeader_ = true;
+    ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, kW, kH, scene.pc, hits));
+    const auto& header = lastRayTraceHeader_;
+    namespace Dbg = Vixen::RenderGraph::Debug;
+    const uint32_t traversal = header.recipeEvalCounts[static_cast<uint32_t>(Dbg::RecipeEvalClass::Traversal)];
+    const uint32_t gradient = header.recipeEvalCounts[static_cast<uint32_t>(Dbg::RecipeEvalClass::GradientTap)];
+    const uint32_t shadow = header.recipeEvalCounts[static_cast<uint32_t>(Dbg::RecipeEvalClass::ShadowAnyHit)];
+    std::printf("[RECIPE_EVAL_TEST] traversal=%u oracleSteps=%llu gradient=%u hits=%llu nearSurface=%u noGridSkip=%u\n",
+                traversal, static_cast<unsigned long long>(oracleSteps), gradient,
+                static_cast<unsigned long long>(oracleHits), header.recipeNearSurfaceSteps,
+                header.recipeNearSurfaceNoGridSkip);
+
+    EXPECT_EQ(traversal, oracleSteps) << "traversal evaluations must equal the sum of stepsUsed";
+    EXPECT_EQ(shadow, 0u) << "the primary march issues no any-hit rays";
+    EXPECT_GE(gradient, 6u * oracleHits) << "every certified hit takes at least one six-tap gradient";
+    EXPECT_EQ(gradient % 6u, 0u) << "gradient taps come in sixes";
+    uint64_t histogramTotal = 0;
+    for (uint32_t bin = 0; bin < Dbg::RECIPE_EVAL_LOG2_BINS; ++bin) histogramTotal += header.recipeStepsToHitLog2[bin];
+    EXPECT_EQ(histogramTotal, oracleHits) << "one steps-to-hit sample per certified hit";
+    EXPECT_GT(header.recipeNearSurfaceSteps, 0u);
+    EXPECT_LE(header.recipeNearSurfaceSteps, traversal);
+    EXPECT_LE(header.recipeNearSurfaceNoGridSkip, header.recipeNearSurfaceSteps);
+}
+
+TEST_F(BakedVsVirtualParityTest, RecipeEvalCountersAreZeroWithoutTheVariant) {
+    const RecipeEvalScene scene = MakeRecipeEvalScene();
+    std::vector<uint8_t> rgba;
+    std::vector<HitRecordCpu> hits;
+    recipeEvalCountersVariant_ = false;
+    captureRayTraceHeader_ = true;
+    ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, RecipeEvalScene::kW, RecipeEvalScene::kH, scene.pc, hits));
+    const auto& header = lastRayTraceHeader_;
+    for (uint32_t i = 0; i < Vixen::RenderGraph::Debug::RECIPE_EVAL_CLASSES; ++i) EXPECT_EQ(header.recipeEvalCounts[i], 0u);
+    for (uint32_t i = 0; i < Vixen::RenderGraph::Debug::RECIPE_EVAL_LOG2_BINS; ++i) EXPECT_EQ(header.recipeStepsToHitLog2[i], 0u);
+    EXPECT_EQ(header.recipeNearSurfaceSteps, 0u);
+    EXPECT_EQ(header.recipeNearSurfaceNoGridSkip, 0u);
 }
 
 TEST(DispatchBaseEligibility, PreservesGlobalIdsAndRejectsWorkgroupCountDependence) {

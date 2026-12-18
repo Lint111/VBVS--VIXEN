@@ -100,6 +100,9 @@ public:
         uint64_t queueSubmits = 0;          ///< vkQueueSubmit2 calls
         uint64_t gpuRetireWaits = 0;        ///< blocking GPU-retire waits on the frame thread
         uint64_t framePaceWaits = 0;        ///< pace sleeps (0 or 1)
+        /// sn-recipecount1: FNV-1a of the exact frame inputs (camera, instance epoch, light rows, recipe-table
+        /// generation), see Debug/FrameInputHash.h; equal values on consecutive rows are repeated frames.
+        uint64_t frameInputHash = 0;
     };
 
     // Where the frame period went outside the GPU passes (sn-tickgap1). All in ms, measured by the main loop on

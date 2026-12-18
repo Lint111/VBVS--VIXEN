@@ -48,6 +48,10 @@ inline constexpr ShaderFeature kFeatureLeafVariantMarch{"VIXEN_LEAF_VARIANT_MARC
 // cx-leafinstr2: capture-only per-ray leaf traversal histograms. This axis is
 // intentionally separate from the non-pixel-valid search/march timing modes.
 inline constexpr ShaderFeature kFeatureLeafInstrCounters{"VIXEN_LEAF_INSTR_COUNTERS"};
+// sn-recipecount1: per-frame recipe march evaluation census (evaluations by class, steps-to-hit
+// histogram, near-surface steps) appended to the existing RayTraceBuffer; no binding change.
+// Diagnostic builds only (VIXEN_DIAGNOSTIC_ENABLED), image-inert.
+inline constexpr ShaderFeature kFeatureRecipeEvalCounters{"VIXEN_RECIPE_EVAL_COUNTERS"};
 // cx-leafinstr2 item 4: opt-in shader realtime-clock probes for the shadow wave
 // and shade pass, stored in the existing binding-4 diagnostic ring.
 inline constexpr ShaderFeature kFeatureLeafShaderClock{"VIXEN_LEAF_SHADER_CLOCK"};

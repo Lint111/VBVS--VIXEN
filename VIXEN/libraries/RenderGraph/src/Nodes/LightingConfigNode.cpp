@@ -227,6 +227,11 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         look.skyGradientSlope, LightingConfigNodeConfig::DEFAULT_SKY_GRADIENT_SLOPE, 0.0f, 1.0f);
 
     const RenderSystemProviderData providers = MakeRenderSystemProviderData(*this, look);
+#if UNDERSET_NATIVE_BENCHMARK
+    std::memcpy(lastLightRows_.data(), &providers.lights, sizeof(providers.lights));
+    std::memcpy(lastLightRows_.data() + sizeof(providers.lights), &providers.lightSpillPurpose,
+                sizeof(providers.lightSpillPurpose));
+#endif
 
     // Upload into this frame's ring buffer (host-coherent: no flush needed).
     void* mapped = perFrame_.GetUniformBufferMapped(frameIndex);

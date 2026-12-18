@@ -2181,6 +2181,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_LEAF_COUNTERS")) {
         marchShaderFeatures.push_back(kFeatureLeafInstrCounters.define);
     }
+    if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_RECIPE_EVAL_COUNTERS")) {
+        marchShaderFeatures.push_back(kFeatureRecipeEvalCounters.define);
+    }
     if (const char* leafInstr = VIXEN_DIAGNOSTIC_ENV("VIXEN_LEAF_INSTR"); leafInstr && *leafInstr) {
         const std::string mode = leafInstr;
         if (mode == "search") {
@@ -2499,6 +2502,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     }
     if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_COMPOSITION_COUNTERS")) {
         lightingShaderFeatures.push_back(kFeatureCompositionCounters.define);
+    }
+    if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_RECIPE_EVAL_COUNTERS")) {
+        lightingShaderFeatures.push_back(kFeatureRecipeEvalCounters.define);
     }
     if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_SHADER_CLOCK")) {
         lightingShaderFeatures.push_back(kFeatureLeafShaderClock.define);

@@ -35,6 +35,8 @@
 #include "Nodes/ComputeStageNode.h"            // Task 0.1: GetGPUPerformanceLogger() for direct_lighting/spatial_reuse/probe_update columns
 #include "Nodes/BlitNode.h"                    // Task 0.1: GetGPUPerformanceLogger() for the render_target_blit column
 #include "Nodes/CameraNode.h"                 // Sparse-Mip ESVO LOD Inc1 M4c: GetCurrentCameraData() downcast target
+#include "Debug/FrameInputHash.h"          // sn-recipecount1: perf.csv frame_input_hash
+#include "Nodes/LightingConfigNode.h"
 #include "Nodes/UIRenderNode.h"               // GetUiRenderNode() downcast target (RmlUi — after BodyOctreeSceneNode.h)
 #include "Nodes/UISelectionProviderNode.h"    // GetUiSelectionProviderNode() downcast target
 #include "Nodes/DeviceNode.h"                 // View Contract Inc-2 Task 5: VulkanDevice* for CaptureHudFrameToPng
@@ -952,7 +954,8 @@ void VulkanGraphApplication::PostTick() {
         counted(Counter::MappedBufferAccesses), counted(Counter::MappedBufferBytes),
         counted(Counter::DescriptorUpdates),    counted(Counter::CommandRecordings),
         counted(Counter::QueueSubmits),         waitLedger.gpuRetireWaitCount,
-        waitLedger.framePaceWaitNs > 0 ? 1u : 0u};
+        waitLedger.framePaceWaitNs > 0 ? 1u : 0u,
+        FrameInputHashForPerfCsv()};
     {
         VIXEN_FRAME_TRACE_SCOPE("post", "perf-csv-frame");
         perfCsvWriter_.RecordFrame(cpuFrameTimeMs, passes, bootBytes, steadyBytes, wholeFrameGpuSpanMs,
@@ -3023,6 +3026,17 @@ void VulkanGraphApplication::SetBodyInstances(std::vector<Vixen::SVO::BodyInstan
         VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::SetBodyInstances] bodyOctreeSceneNode_ not found — bodies not updated");
     }
 }
+
+#if UNDERSET_NATIVE_BENCHMARK
+uint64_t VulkanGraphApplication::FrameInputHashForPerfCsv() const {
+    using namespace Vixen::RenderGraph;
+    const auto* camera = static_cast<const CameraNode*>(renderGraph->GetInstance(cameraNode_));
+    const auto* lighting = static_cast<const LightingConfigNode*>(renderGraph->GetNodeByName("lighting_config"));
+    return Debug::HashFrameInputs(camera ? camera->GetCurrentCameraData() : CameraData{}, BodyInstanceEpoch(),
+                                  lighting ? lighting->LastUploadedLightRows() : std::span<const std::byte>{},
+                                  proceduralRecipes_.GetGeneration());
+}
+#endif
 
 uint64_t VulkanGraphApplication::BodyInstanceEpoch() const {
     const auto* node = static_cast<const Vixen::RenderGraph::BodyOctreeSceneNode*>(

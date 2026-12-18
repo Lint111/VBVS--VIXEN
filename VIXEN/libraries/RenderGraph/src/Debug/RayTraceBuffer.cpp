@@ -283,6 +283,12 @@ bool RayTraceBuffer::Create(VkDevice device, VkPhysicalDevice physicalDevice) {
         header->_recipeChunkMetricsPadding[0] = 0u;
         header->_recipeChunkMetricsPadding[1] = 0u;
         header->_recipeChunkMetricsPadding[2] = 0u;
+#if UNDERSET_NATIVE_BENCHMARK
+        std::memset(header->recipeEvalCounts, 0, sizeof(header->recipeEvalCounts));
+        std::memset(header->recipeStepsToHitLog2, 0, sizeof(header->recipeStepsToHitLog2));
+        header->recipeNearSurfaceSteps = 0u;
+        header->recipeNearSurfaceNoGridSkip = 0u;
+#endif
         vkUnmapMemory(device, memory_);
     }
 
@@ -311,6 +317,19 @@ void RayTraceBuffer::Destroy(VkDevice device) {
 // IDebugBuffer interface implementation
 // ============================================================================
 
+#if UNDERSET_NATIVE_BENCHMARK
+namespace {
+RecipeEvalCounterStats ExtractRecipeEvalCounters(const TraceBufferHeader& header) {
+    RecipeEvalCounterStats stats{};
+    for (uint32_t i = 0; i < RECIPE_EVAL_CLASSES; ++i) stats.evals[i] = header.recipeEvalCounts[i];
+    for (uint32_t i = 0; i < RECIPE_EVAL_LOG2_BINS; ++i) stats.stepsToHitLog2[i] = header.recipeStepsToHitLog2[i];
+    stats.nearSurfaceSteps = header.recipeNearSurfaceSteps;
+    stats.nearSurfaceNoGridSkip = header.recipeNearSurfaceNoGridSkip;
+    return stats;
+}
+}  // namespace
+#endif
+
 bool RayTraceBuffer::Reset(VkDevice device) {
     if (!IsValid() || !isHostVisible_) {
         return false;
@@ -324,7 +343,7 @@ bool RayTraceBuffer::Reset(VkDevice device) {
     // Normal rendering never enables capture, so this synchronization is
     // confined to the diagnostic path whose correctness is more important
     // than its added per-frame wait.
-    if (captureEnabled_) {
+    if (captureEnabled_ || VIXEN_DIAGNOSTIC_ENABLED("VIXEN_RECIPE_EVAL_COUNTERS")) {
         vkDeviceWaitIdle(device);
     }
 
@@ -340,6 +359,13 @@ bool RayTraceBuffer::Reset(VkDevice device) {
     header->recipeMarchCount = 0u;
     header->recipeChunkMarchCount = 0u;
     header->recipeStepCount = 0u;
+#if UNDERSET_NATIVE_BENCHMARK
+    recipeEvalSnapshots_.push_back(ExtractRecipeEvalCounters(*header));
+    std::memset(header->recipeEvalCounts, 0, sizeof(header->recipeEvalCounts));
+    std::memset(header->recipeStepsToHitLog2, 0, sizeof(header->recipeStepsToHitLog2));
+    header->recipeNearSurfaceSteps = 0u;
+    header->recipeNearSurfaceNoGridSkip = 0u;
+#endif
     mipReadSnapshots_.push_back(header->mipReadByteCounters);
     std::memset(&header->mipReadByteCounters, 0, sizeof(header->mipReadByteCounters));
 
@@ -367,6 +393,18 @@ MipReadByteCounters RayTraceBuffer::ReadMipReadByteCounters(VkDevice device) con
     vkUnmapMemory(device, memory_);
     return result;
 }
+
+#if UNDERSET_NATIVE_BENCHMARK
+RecipeEvalCounterStats RayTraceBuffer::ReadRecipeEvalCounterStats(VkDevice device) const {
+    RecipeEvalCounterStats stats{};
+    if (!IsValid() || !isHostVisible_) return stats;
+    void* data = nullptr;
+    if (vkMapMemory(device, memory_, 0, sizeof(TraceBufferHeader), 0, &data) != VK_SUCCESS) return stats;
+    stats = ExtractRecipeEvalCounters(*static_cast<const TraceBufferHeader*>(data));
+    vkUnmapMemory(device, memory_);
+    return stats;
+}
+#endif  // UNDERSET_NATIVE_BENCHMARK
 
 RecipeChunkMetrics RayTraceBuffer::ReadRecipeChunkMetrics(VkDevice device) const {
     RecipeChunkMetrics result{};
