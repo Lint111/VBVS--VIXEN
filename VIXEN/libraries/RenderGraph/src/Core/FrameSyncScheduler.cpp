@@ -6,6 +6,8 @@
 #include <algorithm>
 #include <cassert>
 #include <optional>
+#include <cstdio>
+#include <string>
 
 namespace Vixen::RenderGraph {
 
@@ -19,6 +21,12 @@ struct Access {
 void MergeScope(AccessInfo& into, const AccessInfo& extra) {
     into.stage |= extra.stage;
     into.access |= extra.access;
+}
+
+FrameSyncSchedule Invalid(const ScheduleFault& fault) {
+    FrameSyncSchedule s;
+    s.fault = fault;
+    return s;
 }
 } // namespace
 
@@ -37,7 +45,11 @@ FrameSyncSchedule BuildScheduleFromTimelines(
         std::optional<Access> exclusive;
         for (size_t i = 0; i < tl.accesses.size();) {
             const auto group = tl.accesses[i].groupId;
-            if (group >= groupCount || (i && tl.accesses[i - 1].groupId > group)) return {};
+            if (group >= groupCount)
+                return Invalid({ScheduleFaultKind::GroupOutOfRange, tl.resource, group, group});
+            if (i && tl.accesses[i - 1].groupId > group)
+                return Invalid({ScheduleFaultKind::OutOfOrderTimeline, tl.resource,
+                                tl.accesses[i - 1].groupId, group});
             Access current{group, {}, false};
             // A stage can bind the same storage through several slots (including
             // separate reads and writes). Slot iteration order has no semantics.
@@ -46,7 +58,7 @@ FrameSyncSchedule BuildScheduleFromTimelines(
                 if (kind == AccessKind::None) continue;
                 const auto scope = ResolveAccess(kind);
                 if (tl.isImage && current.scope.stage && current.scope.layout != scope.layout)
-                    return {};
+                    return Invalid({ScheduleFaultKind::ImageLayoutConflict, tl.resource, group, group});
                 current.scope.layout = scope.layout;
                 MergeScope(current.scope, scope);
                 current.writes |= AccessWrites(kind);
@@ -89,10 +101,32 @@ FrameSyncSchedule BuildScheduleFromTimelines(
     return s;
 }
 
+std::string DescribeScheduleFault(const ScheduleFault& fault,
+                                 const std::function<std::string(uint32_t)>& groupName,
+                                 const std::function<std::string(const Resource*)>& resourceName) {
+    if (fault.kind == ScheduleFaultKind::None) return {};
+    const std::string res = resourceName(fault.resource);
+    switch (fault.kind) {
+    case ScheduleFaultKind::GroupOutOfRange:
+        return "access to " + res + " by " + groupName(fault.groupA) +
+               " is out of range: the group is not part of this schedule";
+    case ScheduleFaultKind::OutOfOrderTimeline:
+        return "out-of-order timeline for " + res + ": " + groupName(fault.groupA) +
+               " is recorded before " + groupName(fault.groupB) +
+               " but executes after it";
+    case ScheduleFaultKind::ImageLayoutConflict:
+        return "image layout conflict on " + res + ": " + groupName(fault.groupA) +
+               " declares accesses that need different image layouts in the same group";
+    case ScheduleFaultKind::None: break;
+    }
+    return {};
+}
+
 bool FrameSyncScheduler::Build(const std::vector<NodeInstance*>& executionOrder,
                                const ResourceAccessTracker& tracker,
                                const Resource* swapchainResource) {
     schedule_.Clear();
+    failure_.clear();
     const uint32_t groupCount = static_cast<uint32_t>(executionOrder.size());
 
     std::unordered_map<Resource*, ResourceTimeline> byResource;
@@ -148,7 +182,27 @@ bool FrameSyncScheduler::Build(const std::vector<NodeInstance*>& executionOrder,
     }
 
     schedule_ = BuildScheduleFromTimelines(timelines, groupCount);
-    if (!schedule_.valid) return false;
+    if (!schedule_.valid) {
+        const auto groupName = [&](uint32_t g) {
+            return g < groupCount ? "node '" + executionOrder[g]->GetInstanceName() + "' (group " + std::to_string(g) + ")"
+                                  : "group " + std::to_string(g);
+        };
+        const auto resourceName = [&](const Resource* res) {
+            std::string who;
+            if (const auto* info = tracker.GetAccessInfo(const_cast<Resource*>(res))) {
+                for (const auto& a : info->accesses) {
+                    if (!a.node) continue;
+                    const auto& n = a.node->GetInstanceName();
+                    if (who.find("'" + n + "'") == std::string::npos) who += (who.empty() ? "" : ", ") + ("'" + n + "'");
+                }
+            }
+            char addr[32];
+            std::snprintf(addr, sizeof addr, "%p", static_cast<const void*>(res));
+            return "resource " + std::string(addr) + (who.empty() ? "" : " (accessed by " + who + ")");
+        };
+        failure_ = DescribeScheduleFault(schedule_.fault, groupName, resourceName);
+        return false;
+    }
     for (uint32_t g = 0; g < groupCount; ++g) schedule_.groups[g].node = executionOrder[g];
 
     if (swapchainResource) {

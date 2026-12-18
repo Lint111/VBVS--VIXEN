@@ -47,13 +47,29 @@ struct SubmitGroup {
     bool swapchainPresentSignal = false;
 };
 
+/// Why BuildScheduleFromTimelines refused a timeline. Carried to the caller so Compile can fail loud.
+enum class ScheduleFaultKind : uint8_t {
+    None,
+    GroupOutOfRange,      // an access names a group >= groupCount
+    OutOfOrderTimeline,   // accesses not sorted ascending by group
+    ImageLayoutConflict,  // one group needs two different layouts of one image
+};
+
+struct ScheduleFault {
+    ScheduleFaultKind kind = ScheduleFaultKind::None;
+    const Resource* resource = nullptr;
+    uint32_t groupA = 0;  // offending group (or the earlier group of an ordering fault)
+    uint32_t groupB = 0;  // the other group involved (same as groupA when only one is involved)
+};
+
 struct FrameSyncSchedule {
     std::vector<SubmitGroup> groups;
     std::vector<SyncEdge> edges;
     uint64_t timelineValuesPerFrame = 0;
     bool valid = false;
+    ScheduleFault fault;  // set iff !valid
 
-    void Clear() { groups.clear(); edges.clear(); timelineValuesPerFrame = 0; valid = false; }
+    void Clear() { groups.clear(); edges.clear(); timelineValuesPerFrame = 0; valid = false; fault = {}; }
 };
 
 /// Find the SubmitGroup for a given node in a FrameSyncSchedule.

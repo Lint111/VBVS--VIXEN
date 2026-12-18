@@ -1080,7 +1080,8 @@ void RenderGraph::Compile() {
         }
     }
     if (!frameSyncScheduler_.Build(executionOrder, resourceAccessTracker_, swapchainResource))
-        throw std::runtime_error("RenderGraph: invalid resource timeline or incompatible image layouts");
+        throw std::runtime_error("RenderGraph::Compile: frame sync schedule refused: " +
+                                 frameSyncScheduler_.GetFailure());
 
     // The CPU task projection must consume this compile's GPU dependencies.
     BuildExecutionTaskPlan();

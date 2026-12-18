@@ -569,3 +569,84 @@ TEST(FrameDispatch, RejectsInvalidTimelineBeforeIndexing) {
     EXPECT_FALSE(BuildScheduleFromTimelines({{R(0), true, {{0, ComputeStorageWrite},
         {0, TransferRead}}}}, 1).valid);
 }
+
+// ----------------------------------------------------------------------------
+// R3: a refused timeline carries its reason (resource, groups, rule) to the caller.
+// ----------------------------------------------------------------------------
+TEST(FrameSyncFault, OutOfRangeGroupIsReported) {
+    const auto s = BuildScheduleFromTimelines({{R(7), false, {{5, AccessKind::ComputeStorageRead}}}}, 2);
+    ASSERT_FALSE(s.valid);
+    EXPECT_EQ(s.fault.kind, ScheduleFaultKind::GroupOutOfRange);
+    EXPECT_EQ(s.fault.resource, R(7));
+    EXPECT_EQ(s.fault.groupA, 5u);
+}
+
+TEST(FrameSyncFault, OutOfOrderTimelineIsReported) {
+    const auto s = BuildScheduleFromTimelines({{R(7), false, {{1, AccessKind::ComputeStorageRead},
+        {0, AccessKind::ComputeStorageWrite}}}}, 2);
+    ASSERT_FALSE(s.valid);
+    EXPECT_EQ(s.fault.kind, ScheduleFaultKind::OutOfOrderTimeline);
+    EXPECT_EQ(s.fault.resource, R(7));
+    EXPECT_EQ(s.fault.groupA, 1u);
+    EXPECT_EQ(s.fault.groupB, 0u);
+}
+
+TEST(FrameSyncFault, LayoutConflictIsReported) {
+    const auto s = BuildScheduleFromTimelines({{R(7), true, {{1, AccessKind::ComputeStorageWrite},
+        {1, AccessKind::FragmentSampledRead}}}}, 2);
+    ASSERT_FALSE(s.valid);
+    EXPECT_EQ(s.fault.kind, ScheduleFaultKind::ImageLayoutConflict);
+    EXPECT_EQ(s.fault.resource, R(7));
+    EXPECT_EQ(s.fault.groupA, 1u);
+}
+
+TEST(FrameSyncFault, ValidScheduleHasNoFault) {
+    const auto s = BuildScheduleFromTimelines({{R(7), false, {{0, AccessKind::ComputeStorageWrite}}}}, 1);
+    ASSERT_TRUE(s.valid);
+    EXPECT_EQ(s.fault.kind, ScheduleFaultKind::None);
+}
+
+TEST(FrameSyncFault, DescriptionNamesResourceGroupsAndReason) {
+    const auto groupName = [](uint32_t g) { return "node" + std::to_string(g); };
+    const auto resName = [](const Resource*) { return std::string("resource<hdr>"); };
+    const auto text = [&](ScheduleFaultKind k) {
+        return DescribeScheduleFault({k, R(7), 3, 1}, groupName, resName);
+    };
+    const auto range = text(ScheduleFaultKind::GroupOutOfRange);
+    EXPECT_NE(range.find("resource<hdr>"), std::string::npos) << range;
+    EXPECT_NE(range.find("node3"), std::string::npos) << range;
+    EXPECT_NE(range.find("out of range"), std::string::npos) << range;
+    const auto order = text(ScheduleFaultKind::OutOfOrderTimeline);
+    EXPECT_NE(order.find("resource<hdr>"), std::string::npos) << order;
+    EXPECT_NE(order.find("node3"), std::string::npos) << order;
+    EXPECT_NE(order.find("node1"), std::string::npos) << order;
+    EXPECT_NE(order.find("out-of-order"), std::string::npos) << order;
+    const auto layout = text(ScheduleFaultKind::ImageLayoutConflict);
+    EXPECT_NE(layout.find("resource<hdr>"), std::string::npos) << layout;
+    EXPECT_NE(layout.find("node3"), std::string::npos) << layout;
+    EXPECT_NE(layout.find("layout conflict"), std::string::npos) << layout;
+    EXPECT_TRUE(text(ScheduleFaultKind::None).empty());
+}
+
+TEST(FrameSyncFault, BuildFailureNamesNodeAndResource) {
+    MockNodeType2 type("mock");
+    Schema out(1);
+    out[0].accessKind = AccessKind::ComputeStorageWrite;
+    type.SetOutputSchema(out);
+    Schema in(1);
+    in[0].accessKind = AccessKind::FragmentSampledRead;
+    type.SetInputSchema(in);
+    auto node = type.CreateInstance("conflicted_pass");
+    MockResource2 image; image.debugName = "shared_image";
+    AddOutput2(node.get(), &image);
+    AddInput2(node.get(), &image);
+
+    ResourceAccessTracker tracker;
+    tracker.AddNode(node.get());
+    FrameSyncScheduler scheduler;
+    ASSERT_FALSE(scheduler.Build({node.get()}, tracker, &image));
+    const auto& why = scheduler.GetFailure();
+    EXPECT_NE(why.find("conflicted_pass"), std::string::npos) << why;
+    EXPECT_NE(why.find("layout conflict"), std::string::npos) << why;
+    EXPECT_NE(why.find("resource"), std::string::npos) << why;
+}
