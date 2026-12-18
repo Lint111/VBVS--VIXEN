@@ -1,4 +1,5 @@
 #pragma once
+#include "EnvironmentFlags.h"
 #include <array>
 #include <chrono>
 #include <functional>
@@ -1021,6 +1022,8 @@ private:
     std::array<FrameWaitLedger, FrameWaitLedger::kFlightCount> frameWaitLedgers_{};
     std::size_t activeWaitLedgerIndex_ = 0;
     std::size_t lastWaitLedgerIndex_ = 0;
+    // VIXEN_FRAME_PACING (default on): read once at construction. Off skips the frame-pace wait.
+    bool framePacingEnabled_ = Vixen::Core::Env::EnabledOrDefault("VIXEN_FRAME_PACING", true);
     /// The owner's issue of one record (submit or present) on the graph thread.
     VkResult IssueRecord(SubmitRecord& record);
     /// Run the releases whose timeline value is reached. Never blocks.

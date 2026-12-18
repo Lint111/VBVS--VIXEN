@@ -1994,7 +1994,7 @@ VkResult RenderGraph::RenderFrame() {
     // Offscreen, capture, and test graphs share the same existing frame budget as
     // interactive graphs. Anchor each deadline to this frame, so an overrun never
     // creates a burst of catch-up submissions. Error/aborted frames remain prompt.
-    if (frameResult == VK_SUCCESS && !frameAborted_) {
+    if (framePacingEnabled_ && frameResult == VK_SUCCESS && !frameAborted_) {
         const auto frameBudget = std::chrono::nanoseconds(
             capacityTracker_.GetConfig().gpuTimeBudgetNs);
 #if UNDERSET_NATIVE_BENCHMARK

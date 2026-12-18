@@ -387,6 +387,29 @@ TEST_F(GraphTaskLoweringTest, CompletedFramesHonorConfiguredBudgetAndKeepTheirCo
     }
 }
 
+// VIXEN_FRAME_PACING: default on keeps the deadline wait; 0 skips it (no wait recorded).
+TEST_F(GraphTaskLoweringTest, FramePacingWaitIsRecordedByDefaultAndSkippedWhenOff) {
+    struct Case { const char* value; bool expectWait; };
+    for (const Case c : {Case{nullptr, true}, Case{"1", true}, Case{"0", false}}) {
+        std::optional<ScopedEnvironment> pacing;
+        if (c.value) pacing.emplace("VIXEN_FRAME_PACING", c.value);
+        NodeTypeRegistry registry;
+        ASSERT_TRUE(registry.RegisterNodeType(
+            std::make_unique<LoweringNodeType>("Cpu", GraphExecutionKind::Cpu)));
+        RenderGraph graph(&registry);
+        const auto handle = graph.AddNode("Cpu", "PacedWork");
+        ASSERT_NE(dynamic_cast<LoweringNode*>(graph.GetInstance(handle)), nullptr);
+        TimelineCapacityTracker::Config config;
+        config.gpuTimeBudgetNs = 8'000'000;
+        graph.ConfigureCapacityTracking(config);
+        ASSERT_NO_THROW(graph.Compile());
+        ASSERT_EQ(graph.RenderFrame(), VK_SUCCESS);
+        const uint64_t waitNs = graph.GetLastFrameWaitLedger().framePaceWaitNs;
+        if (c.expectWait) EXPECT_GT(waitNs, 0u) << "pacing value " << (c.value ? c.value : "unset");
+        else EXPECT_EQ(waitNs, 0u) << "pacing value " << c.value;
+    }
+}
+
 struct NativeSubmitCall {
     uint32_t waits, commands, signals;
     VkFence fence;
