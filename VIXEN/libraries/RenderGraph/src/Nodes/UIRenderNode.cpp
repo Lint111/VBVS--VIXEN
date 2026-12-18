@@ -264,7 +264,8 @@ void UIRenderNode::TypedCompileImpl(TypedCompileContext& ctx) {
                               [this](VkCommandPool pool, VkCommandBuffer cmd, std::function<void()> release) {
                                   return GetOwningGraph()->SubmitOneShot(this, pool, cmd, std::move(release)) == VK_SUCCESS;
                               },
-                              ::RenderGraph::NodeHelpers::SharedGraphicsPipelineCache(GetOwningGraph(), device));
+                              ::RenderGraph::NodeHelpers::SharedGraphicsPipelineCache(GetOwningGraph(), device),
+                              device->GetAllocator());
         Rml::SetSystemInterface(&systemInterface_);
         Rml::SetRenderInterface(&renderInterface_);
         Rml::SetFontEngineInterface(fontEngine_.get());

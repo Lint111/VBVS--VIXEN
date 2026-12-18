@@ -8,6 +8,8 @@
 #include "Text/TextShaderSpirv.g.h"
 #include "SharedPipelineCacheStore.h"
 
+#include "Memory/IMemoryAllocator.h"
+
 #include <RmlUi/Core/Vertex.h>
 
 #include <chrono>
@@ -42,6 +44,8 @@ bool UiCacheEnabled() {
 }
 
 constexpr std::string_view kUiPipelineCacheKind = "ui-pipelines";
+// First arena block: room for a few hundred glyph instances plus the HUD geometry; it doubles on demand.
+constexpr VkDeviceSize kArenaFirstBlockBytes = 256 * 1024;
 
 } // namespace
 
@@ -74,7 +78,8 @@ void VixenRmlRenderInterface::Init(VkDevice device, VkPhysicalDevice physicalDev
                                    uint32_t queueFamilyIndex, const VkPhysicalDeviceMemoryProperties& memProps,
                                    VkCommandPool commandPool, VkRenderPass renderPass,
                                    OneShotSubmit submitOneShot,
-                                   VkPipelineCache pipelineCache) {
+                                   VkPipelineCache pipelineCache,
+                                   ResourceManagement::IMemoryAllocator* allocator) {
     device_ = device;
     physicalDevice_ = physicalDevice;
     queue_ = queue;
@@ -83,6 +88,16 @@ void VixenRmlRenderInterface::Init(VkDevice device, VkPhysicalDevice physicalDev
     memProps_ = memProps;
     commandPool_ = commandPool;
     renderPass_ = renderPass;
+
+    // R754: the UI draws sub-allocate from the engine allocator; a standalone witness without one
+    // gets the existing direct allocator, which still makes a single allocation per arena block.
+    if (!allocator) {
+        ownedAllocator_ = ResourceManagement::MemoryAllocatorFactory::CreateDirectAllocator(physicalDevice, device);
+        allocator = ownedAllocator_.get();
+    }
+    arena_.Init(allocator,
+                VK_BUFFER_USAGE_VERTEX_BUFFER_BIT | VK_BUFFER_USAGE_INDEX_BUFFER_BIT | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                kArenaFirstBlockBytes);
 
     // Seed the pipeline cache from the shared store when this device and driver have a valid blob;
     // otherwise start empty and publish what the driver compiles below.
@@ -446,10 +461,8 @@ VixenRmlRenderInterface::Texture* VixenRmlRenderInterface::CreateTextureRGBA(con
 
 void VixenRmlRenderInterface::DestroyGeometry(Geometry* g) {
     if (!g) return;
-    if (g->vbuf) vkDestroyBuffer(device_, g->vbuf, nullptr);
-    if (g->vmem) vkFreeMemory(device_, g->vmem, nullptr);
-    if (g->ibuf) vkDestroyBuffer(device_, g->ibuf, nullptr);
-    if (g->imem) vkFreeMemory(device_, g->imem, nullptr);
+    arena_.Free(g->vertices);
+    arena_.Free(g->indices);
     delete g;
 }
 
@@ -467,12 +480,9 @@ void VixenRmlRenderInterface::DestroyTextDrawResources(TextDrawResources* resour
     if (!resources) return;
     if (resources->descriptorSet)
         vkFreeDescriptorSets(device_, descriptorPool_, 1, &resources->descriptorSet);
-    if (resources->glyphBuffer) vkDestroyBuffer(device_, resources->glyphBuffer, nullptr);
-    if (resources->glyphMemory) vkFreeMemory(device_, resources->glyphMemory, nullptr);
-    if (resources->styleBuffer) vkDestroyBuffer(device_, resources->styleBuffer, nullptr);
-    if (resources->styleMemory) vkFreeMemory(device_, resources->styleMemory, nullptr);
-    if (resources->animationBuffer) vkDestroyBuffer(device_, resources->animationBuffer, nullptr);
-    if (resources->animationMemory) vkFreeMemory(device_, resources->animationMemory, nullptr);
+    arena_.Free(resources->glyphs);
+    arena_.Free(resources->styles);
+    arena_.Free(resources->animations);
     delete resources;
 }
 
@@ -531,18 +541,19 @@ void VixenRmlRenderInterface::DrawTextInstances(const Vixen::Text::GlyphAtlas& a
     }
 
     auto* resources = new TextDrawResources();
-    auto upload = [&](std::span<const std::byte> bytes, VkBuffer& buffer, VkDeviceMemory& memory) {
-        CreateBuffer(bytes.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                     VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                     buffer, memory);
-        void* mapped = nullptr;
-        Check(vkMapMemory(device_, memory, 0, bytes.size(), 0, &mapped), "map text storage buffer");
-        std::memcpy(mapped, bytes.data(), bytes.size());
-        vkUnmapMemory(device_, memory);
+    auto upload = [&](std::span<const std::byte> bytes, UiHostArena::Range& range) {
+        range = arena_.Allocate(bytes.size());
+        if (!range) return false;
+        std::memcpy(range.mapped, bytes.data(), bytes.size());
+        arena_.Flush(range);
+        return true;
     };
-    upload(std::as_bytes(glyphs), resources->glyphBuffer, resources->glyphMemory);
-    upload(std::as_bytes(styles), resources->styleBuffer, resources->styleMemory);
-    upload(std::as_bytes(animations), resources->animationBuffer, resources->animationMemory);
+    if (!upload(std::as_bytes(glyphs), resources->glyphs) || !upload(std::as_bytes(styles), resources->styles) ||
+        !upload(std::as_bytes(animations), resources->animations)) {
+        // R213: arena exhausted (allocator refused a new block) - drop this batch, never throw per frame.
+        DestroyTextDrawResources(resources);
+        return;
+    }
 
     VkDescriptorSetAllocateInfo allocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
     allocate.descriptorPool = descriptorPool_;
@@ -555,9 +566,9 @@ void VixenRmlRenderInterface::DrawTextInstances(const Vixen::Text::GlyphAtlas& a
     image.imageView = cached.texture->view;
     image.imageLayout = VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL;
     VkDescriptorBufferInfo buffers[3] = {
-        {resources->glyphBuffer, 0, VK_WHOLE_SIZE},
-        {resources->styleBuffer, 0, VK_WHOLE_SIZE},
-        {resources->animationBuffer, 0, VK_WHOLE_SIZE},
+        {resources->glyphs.buffer, resources->glyphs.offset, resources->glyphs.size},
+        {resources->styles.buffer, resources->styles.offset, resources->styles.size},
+        {resources->animations.buffer, resources->animations.offset, resources->animations.size},
     };
     VkWriteDescriptorSet writes[4]{};
     writes[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
@@ -598,20 +609,18 @@ Rml::CompiledGeometryHandle VixenRmlRenderInterface::CompileGeometry(Rml::Span<c
     g->indexCount = static_cast<uint32_t>(indices.size());
 
     const VkDeviceSize vbytes = vertices.size() * sizeof(Rml::Vertex);
-    CreateBuffer(vbytes, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, g->vbuf, g->vmem);
-    void* vmap = nullptr;
-    vkMapMemory(device_, g->vmem, 0, vbytes, 0, &vmap);
-    std::memcpy(vmap, vertices.data(), static_cast<size_t>(vbytes));
-    vkUnmapMemory(device_, g->vmem);
-
     const VkDeviceSize ibytes = indices.size() * sizeof(int);
-    CreateBuffer(ibytes, VK_BUFFER_USAGE_INDEX_BUFFER_BIT,
-                 VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, g->ibuf, g->imem);
-    void* imap = nullptr;
-    vkMapMemory(device_, g->imem, 0, ibytes, 0, &imap);
-    std::memcpy(imap, indices.data(), static_cast<size_t>(ibytes));
-    vkUnmapMemory(device_, g->imem);
+    g->vertices = arena_.Allocate(vbytes);
+    g->indices = arena_.Allocate(ibytes);
+    if (!g->vertices || !g->indices) {
+        // R213: arena exhausted - RmlUi treats handle 0 as a failed compile and skips the draw.
+        DestroyGeometry(g);
+        return 0;
+    }
+    std::memcpy(g->vertices.mapped, vertices.data(), static_cast<size_t>(vbytes));
+    std::memcpy(g->indices.mapped, indices.data(), static_cast<size_t>(ibytes));
+    arena_.Flush(g->vertices);
+    arena_.Flush(g->indices);
 
     geometries_.push_back(g);
     stats_.compileGeometryMs +=
@@ -646,9 +655,8 @@ void VixenRmlRenderInterface::RenderGeometry(Rml::CompiledGeometryHandle geometr
 
     vkCmdBindDescriptorSets(cmd_, VK_PIPELINE_BIND_POINT_GRAPHICS, pipelineLayout_, 0, 1, &tex->set, 0, nullptr);
 
-    VkDeviceSize offset = 0;
-    vkCmdBindVertexBuffers(cmd_, 0, 1, &g->vbuf, &offset);
-    vkCmdBindIndexBuffer(cmd_, g->ibuf, 0, VK_INDEX_TYPE_UINT32);
+    vkCmdBindVertexBuffers(cmd_, 0, 1, &g->vertices.buffer, &g->vertices.offset);
+    vkCmdBindIndexBuffer(cmd_, g->indices.buffer, g->indices.offset, VK_INDEX_TYPE_UINT32);
     vkCmdDrawIndexed(cmd_, g->indexCount, 1, 0, 0, 0);
 }
 
@@ -724,6 +732,8 @@ void VixenRmlRenderInterface::Shutdown() {
     }
     pendingTextDrawDeletes_.clear();
     atlasTextures_.clear();
+    arena_.Shutdown();
+    ownedAllocator_.reset();
 
     if (ownsPipelineCache_ && pipelineCache_) vkDestroyPipelineCache(device_, pipelineCache_, nullptr);
     pipelineCache_ = VK_NULL_HANDLE;

@@ -1,16 +1,20 @@
 #pragma once
-// VixenRmlRenderInterface — RmlUi's Rml::RenderInterface implemented over raw Vulkan (no VMA, so it
-// stays decoupled from VIXEN's allocator). It owns a small 2D UI pipeline (embedded SPIR-V), a 1x1
-// white default texture (so untextured geometry reuses the textured path), and per-CompiledGeometry
-// host-visible vertex/index buffers. RmlUi compiles geometry on layout change (not per frame), so the
-// buffers are cheap. The owning UIRenderNode calls Init() once (Compile) and BeginFrame()+context
-// Render() each frame; draws are recorded into the BeginFrame() command buffer.
+// VixenRmlRenderInterface — RmlUi's Rml::RenderInterface implemented over raw Vulkan. It owns a small
+// 2D UI pipeline (embedded SPIR-V), a 1x1 white default texture (so untextured geometry reuses the
+// textured path), and sub-allocates every CompiledGeometry's vertex/index data and every text batch's
+// instance data from one persistently mapped host-visible UiHostArena (blocks come from the engine's
+// IMemoryAllocator), so RmlUi's per-relayout recompiles and the per-frame text batches issue no
+// vkAllocateMemory/vkFreeMemory. The owning UIRenderNode calls Init() once (Compile) and
+// BeginFrame()+context Render() each frame; draws are recorded into the BeginFrame() command buffer.
+
+#include "Ui/UiHostArena.h"
 
 #include <vulkan/vulkan.h>
 #include <RmlUi/Core/RenderInterface.h>
 
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <span>
 #include <unordered_map>
 #include <utility>
@@ -36,7 +40,8 @@ public:
     // pipelineCache (not owned) is the device's shared persistent graphics cache.
     void Init(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue, uint32_t queueFamilyIndex,
               const VkPhysicalDeviceMemoryProperties& memProps, VkCommandPool commandPool, VkRenderPass renderPass,
-              OneShotSubmit submitOneShot, VkPipelineCache pipelineCache = VK_NULL_HANDLE);
+              OneShotSubmit submitOneShot, VkPipelineCache pipelineCache = VK_NULL_HANDLE,
+              ResourceManagement::IMemoryAllocator* allocator = nullptr);
     // Destroy all owned Vulkan objects. Caller must vkDeviceWaitIdle first.
     void Shutdown();
 
@@ -73,8 +78,8 @@ public:
 
 private:
     struct Geometry {
-        VkBuffer vbuf = VK_NULL_HANDLE; VkDeviceMemory vmem = VK_NULL_HANDLE;
-        VkBuffer ibuf = VK_NULL_HANDLE; VkDeviceMemory imem = VK_NULL_HANDLE;
+        UiHostArena::Range vertices;
+        UiHostArena::Range indices;
         uint32_t indexCount = 0;
     };
     struct Texture {
@@ -84,9 +89,9 @@ private:
         bool isMsdf = false;
     };
     struct TextDrawResources {
-        VkBuffer glyphBuffer = VK_NULL_HANDLE; VkDeviceMemory glyphMemory = VK_NULL_HANDLE;
-        VkBuffer styleBuffer = VK_NULL_HANDLE; VkDeviceMemory styleMemory = VK_NULL_HANDLE;
-        VkBuffer animationBuffer = VK_NULL_HANDLE; VkDeviceMemory animationMemory = VK_NULL_HANDLE;
+        UiHostArena::Range glyphs;
+        UiHostArena::Range styles;
+        UiHostArena::Range animations;
         VkDescriptorSet descriptorSet = VK_NULL_HANDLE;
     };
     struct AtlasTexture {
@@ -121,6 +126,10 @@ private:
     std::vector<std::pair<uint64_t, Geometry*>> pendingGeometryDeletes_;  // {releaseFrame, ptr}
     std::vector<std::pair<uint64_t, Texture*>> pendingTextureDeletes_;    // {releaseFrame, ptr}
     std::vector<std::pair<uint64_t, TextDrawResources*>> pendingTextDrawDeletes_;
+
+    // Vertex/index/text-instance data lives in one persistently mapped arena (no per-draw device memory).
+    std::unique_ptr<ResourceManagement::IMemoryAllocator> ownedAllocator_;  // only when Init got none
+    UiHostArena arena_;
 
     VkDevice device_ = VK_NULL_HANDLE;
     VkPipelineCache pipelineCache_ = VK_NULL_HANDLE;  // borrowed shared cache or owned standalone fallback

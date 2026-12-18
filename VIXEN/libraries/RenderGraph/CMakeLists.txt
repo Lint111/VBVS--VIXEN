@@ -437,6 +437,7 @@ file(GLOB RENDERGRAPH_GENERATED_HEADERS CONFIGURE_DEPENDS
     "${CMAKE_CURRENT_SOURCE_DIR}/include/Ui/*.g.h")
 
 set(RENDERGRAPH_UI_HEADERS
+    include/Ui/UiHostArena.h
     include/Ui/VixenRmlRenderInterface.h
     include/Ui/VixenRmlSystemInterface.h
     include/Ui/UiHitMask.h
@@ -459,6 +460,7 @@ set(RENDERGRAPH_UI_HEADERS
 )
 
 set(RENDERGRAPH_UI_SOURCES
+    src/Ui/UiHostArena.cpp
     src/Ui/VixenRmlRenderInterface.cpp
     src/Ui/UiHitMask.cpp
     src/Ui/ViewStore.cpp
