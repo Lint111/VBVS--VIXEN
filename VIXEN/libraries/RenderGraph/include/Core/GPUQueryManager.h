@@ -262,6 +262,12 @@ public:
     using PoolReader = std::function<bool(uint32_t frameIndex)>;
     void SetPoolReaderForTesting(PoolReader reader) { poolReader_ = std::move(reader); }
 
+    /// Test seam: supplies a slot's start/end ticks and elapsed ns at collect time in place of the
+    /// GPUTimestampQuery readback, so snapshot lifetime can be observed without a GPU.
+    using SlotReader = std::function<void(uint32_t frameIndex, QuerySlotHandle slot, uint64_t& startTicks,
+                                          uint64_t& endTicks, uint64_t& elapsedNs)>;
+    void SetSlotReaderForTesting(SlotReader reader) { slotReader_ = std::move(reader); }
+
 private:
     struct SlotAllocation {
         std::string consumerName;
@@ -281,6 +287,12 @@ private:
         // Set in BeginFrame (which happens AFTER the frame's CollectResults read), so it gates the
         // first read to the slot's SECOND encounter — by which point the first reset has executed.
         bool resetRecorded = false;
+        // Snapshot taken by CollectFrameResults from the one pool read. Served by GetElapsed*/GetRaw*
+        // so it survives GPUTimestampQuery::ResetQueryRange, which clears that object's own readback
+        // validity when any timed node's BeginFrame records its reset (no allocation: fixed fields).
+        uint64_t startTicks = 0;
+        uint64_t endTicks = 0;
+        uint64_t elapsedNs = 0;
     };
 
     struct PerFrameData {
@@ -297,6 +309,7 @@ private:
 
     std::unique_ptr<GPUTimestampQuery> query_;
     PoolReader poolReader_;       // empty in production
+    SlotReader slotReader_;       // empty in production
     uint64_t poolReadCount_ = 0;
     [[nodiscard]] bool HasPoolSource() const { return query_ || poolReader_; }
 

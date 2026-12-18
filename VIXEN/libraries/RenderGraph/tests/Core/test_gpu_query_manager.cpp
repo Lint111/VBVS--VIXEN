@@ -584,3 +584,52 @@ TEST_F(GPUQueryManagerTest, CollectFrameResultsNeverThrowsOnBadIndex) {
     GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
     EXPECT_NO_THROW({ EXPECT_FALSE(manager.CollectFrameResults(kDefaultFramesInFlight)); });
 }
+
+// ============================================================================
+// COLLECTED RESULTS SURVIVE THE FRAME (sn-framets1c)
+// ============================================================================
+
+// Real per-frame order for one flight: retire (invalidate, collect), then each timed node in turn
+// reads its previous-cycle elapsed time, BeginFrame, and records its timestamps. A node that runs
+// after another nodes BeginFrame must still read the collected data.
+
+// ============================================================================
+// COLLECTED RESULTS SURVIVE THE FRAME (sn-framets1c)
+// ============================================================================
+
+// Real per-frame order for one flight: retire (invalidate, collect), then each timed node in turn
+// reads its previous-cycle elapsed time, BeginFrame, and records its timestamps. A node that runs
+// after another node's BeginFrame must still read the collected data.
+TEST_F(GPUQueryManagerTest, CollectedElapsedTimesSurviveEarlierNodesBeginFrame) {
+    GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    manager.SetSlotReaderForTesting([](uint32_t, GPUQueryManager::QuerySlotHandle slot,
+                                       uint64_t& start, uint64_t& end, uint64_t& elapsed) {
+        start = 1000 + slot * 100;
+        elapsed = 5000 + slot;
+        end = start + elapsed;
+    });
+
+    constexpr uint32_t kNodes = 4;
+    std::vector<GPUQueryManager::QuerySlotHandle> slots;
+    for (uint32_t i = 0; i < kNodes; ++i) {
+        slots.push_back(manager.AllocateQuerySlot("Node" + std::to_string(i)));
+    }
+
+    const uint32_t frameIndex = 1;
+    RunTimedNodeFrame(manager, frameIndex, slots);  // cycle 0: write every slot
+
+    // Cycle 1: retire point, then the nodes in graph order.
+    manager.InvalidateFrameResults(frameIndex);
+    ASSERT_TRUE(manager.CollectFrameResults(frameIndex));
+    for (auto slot : slots) {
+        EXPECT_TRUE(manager.TryReadTimestamps(frameIndex, slot)) << "slot " << slot;
+        EXPECT_EQ(manager.GetElapsedNs(frameIndex, slot), 5000u + slot)
+            << "slot " << slot << " lost its collected elapsed time after an earlier node's BeginFrame";
+        EXPECT_EQ(manager.GetRawStartTicks(frameIndex, slot), 1000u + slot * 100u) << "slot " << slot;
+        manager.BeginFrame(VK_NULL_HANDLE, frameIndex, slot);
+        manager.WriteTimestamp(VK_NULL_HANDLE, frameIndex, slot, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+        manager.WriteTimestamp(VK_NULL_HANDLE, frameIndex, slot, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    }
+    EXPECT_EQ(manager.GetPoolReadCount(), 1u);
+}

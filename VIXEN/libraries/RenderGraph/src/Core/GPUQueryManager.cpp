@@ -254,6 +254,25 @@ bool GPUQueryManager::CollectFrameResults(uint32_t frameIndex) {
 
     ++poolReadCount_;
     frame.resultsRead = poolReader_ ? poolReader_(frameIndex) : query_->ReadResults(frameIndex);
+
+    // Snapshot every slot written last cycle NOW. The pool object's own readback validity is cleared
+    // by any timed node's BeginFrame (ResetQueryRange), so reading through it after the retire point
+    // returned 0 for every node but the first of the frame; the snapshot is immune to that.
+    for (uint32_t s = 0; s < slots_.size(); ++s) {
+        auto& slotData = frame.slots[s];
+        slotData.startTicks = slotData.endTicks = slotData.elapsedNs = 0;
+        if (!frame.resultsRead || !slots_[s].allocated || !slotData.startWritten || !slotData.endWritten) {
+            continue;
+        }
+        if (slotReader_) {
+            slotReader_(frameIndex, s, slotData.startTicks, slotData.endTicks, slotData.elapsedNs);
+        } else if (query_) {
+            slotData.startTicks = query_->GetRawTimestampTicks(frameIndex, slots_[s].startQueryIndex);
+            slotData.endTicks = query_->GetRawTimestampTicks(frameIndex, slots_[s].endQueryIndex);
+            slotData.elapsedNs = query_->GetElapsedNs(frameIndex, slots_[s].startQueryIndex,
+                                                      slots_[s].endQueryIndex);
+        }
+    }
     return frame.resultsRead;
 }
 
@@ -313,10 +332,6 @@ uint64_t GPUQueryManager::GetElapsedNs(uint32_t frameIndex, QuerySlotHandle slot
         return 0;
     }
 
-    if (!query_) {
-        return 0;
-    }
-
     const auto& frame = frameData_[frameIndex];
     if (!frame.resultsRead) {
         return 0;  // Results not available yet
@@ -327,10 +342,7 @@ uint64_t GPUQueryManager::GetElapsedNs(uint32_t frameIndex, QuerySlotHandle slot
         return 0;  // Timestamps not written
     }
 
-    // Get elapsed time from underlying query
-    uint32_t startIndex = slots_[slot].startQueryIndex;
-    uint32_t endIndex = slots_[slot].endQueryIndex;
-    return query_->GetElapsedNs(frameIndex, startIndex, endIndex);
+    return slotData.elapsedNs;  // snapshot from the frame's one pool read
 }
 
 float GPUQueryManager::GetElapsedMs(uint32_t frameIndex, QuerySlotHandle slot) const {
@@ -339,17 +351,17 @@ float GPUQueryManager::GetElapsedMs(uint32_t frameIndex, QuerySlotHandle slot) c
 }
 
 uint64_t GPUQueryManager::GetRawStartTicks(uint32_t frameIndex, QuerySlotHandle slot) const {
-    if (frameIndex >= framesInFlight_ || !IsSlotAllocated(slot) || !query_) {
+    if (frameIndex >= framesInFlight_ || !IsSlotAllocated(slot) || !frameData_[frameIndex].resultsRead) {
         return 0;
     }
-    return query_->GetRawTimestampTicks(frameIndex, slots_[slot].startQueryIndex);
+    return frameData_[frameIndex].slots[slot].startTicks;
 }
 
 uint64_t GPUQueryManager::GetRawEndTicks(uint32_t frameIndex, QuerySlotHandle slot) const {
-    if (frameIndex >= framesInFlight_ || !IsSlotAllocated(slot) || !query_) {
+    if (frameIndex >= framesInFlight_ || !IsSlotAllocated(slot) || !frameData_[frameIndex].resultsRead) {
         return 0;
     }
-    return query_->GetRawTimestampTicks(frameIndex, slots_[slot].endQueryIndex);
+    return frameData_[frameIndex].slots[slot].endTicks;
 }
 
 void GPUQueryManager::ReleaseGPUResources() {
