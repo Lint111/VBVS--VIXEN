@@ -627,6 +627,14 @@ if(TARGET GTest::gtest_main)
     set_target_properties(test_ui_startup_cache PROPERTIES FOLDER "Tests/RenderGraph Tests")
 endif()
 
+# qa-perf-20261218-007: steady HUD frames make zero device allocations (needs a Vulkan device: queued GPU job)
+if(TARGET GTest::gtest_main)
+    add_executable(test_ui_alloc_steady test_ui_alloc_steady.cpp)
+    target_link_libraries(test_ui_alloc_steady PRIVATE GTest::gtest_main RenderGraph)
+    vixen_stage_assets(test_ui_alloc_steady ${CMAKE_CURRENT_SOURCE_DIR}/../assets DEST assets)
+    set_target_properties(test_ui_alloc_steady PROPERTIES FOLDER "Tests/RenderGraph Tests")
+endif()
+
 # ===========================================================================
 # Step-6 M-ui: UI multi-document composition host (headless — no Vulkan required)
 # ===========================================================================
