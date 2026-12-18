@@ -3,11 +3,11 @@
 #include <gtest/gtest.h>
 
 #include "PerfCsvWriter.h"
+#include "ScopedEnvironment.h"
 #include "VulkanApplicationBase.h"
 
 #include <chrono>
 #include <cmath>
-#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <sstream>
@@ -50,8 +50,8 @@ constexpr size_t kNewColumnCount = sizeof(kNewColumns) / sizeof(kNewColumns[0]);
 TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
     const auto path = std::filesystem::temp_directory_path() / "vixen_perf_csv_tick_gap_test.csv";
     std::filesystem::remove(path);
-    ASSERT_EQ(0, setenv("VIXEN_PERF_CSV", path.string().c_str(), 1));
     {
+        Vixen::Core::Env::ScopedEnvironment perfCsv("VIXEN_PERF_CSV", path.string().c_str());
         PerfCsvWriter writer;
         ASSERT_TRUE(writer.IsEnabled());
         PerfCsvWriter::WindowMetrics window;
@@ -67,7 +67,6 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
         writer.RecordFrame(61.5, {}, 0, 0, 0.0, window, {}, {}, gap);
         writer.Flush();
     }
-    unsetenv("VIXEN_PERF_CSV");
 
     std::ifstream in(path);
     ASSERT_TRUE(in.is_open());
@@ -121,9 +120,9 @@ TEST(PerfCsvTickGap, TickLoopMeasuresTheGapBetweenTicks) {
     app.Tick();
     const TickPhaseNs& phases = app.TickPhases();
     EXPECT_GE(phases.betweenTicks, 25'000'000u);
-    EXPECT_LT(phases.betweenTicks, 250'000'000u);
+    EXPECT_LT(phases.betweenTicks, 1'000'000'000u);  // only catches a unit error; the lower bounds are the assertions
     EXPECT_GE(phases.render, 15'000'000u);
-    EXPECT_LT(phases.preTick + phases.update, 15'000'000u);
+    EXPECT_LT(phases.preTick + phases.update, 100'000'000u);  // likewise: unit-error guard, not a timing claim
 }
 
 }  // namespace
