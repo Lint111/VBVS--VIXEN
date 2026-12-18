@@ -486,3 +486,69 @@ TEST_F(GPUQueryManagerTest, RepeatedRecompilesKeepPerPassTimingAlive) {
         EXPECT_EQ(manager->GetAllocatedSlotCount(), kPasses);
     }
 }
+
+// ============================================================================
+// READ CADENCE (framepipe-readback): one batched pool read per frame
+// ============================================================================
+
+namespace {
+
+// Simulates one graph frame the way the nodes drive the manager today: every timed node, inside its
+// own Execute, reads the previous results for its slot and then records its own BeginFrame +
+// start/end timestamps.
+void RunTimedNodeFrame(GPUQueryManager& manager, uint32_t frameIndex,
+                       const std::vector<GPUQueryManager::QuerySlotHandle>& slots) {
+    for (auto slot : slots) {
+        (void)manager.TryReadTimestamps(frameIndex, slot);
+        manager.BeginFrame(VK_NULL_HANDLE, frameIndex, slot);
+        manager.WriteTimestamp(VK_NULL_HANDLE, frameIndex, slot, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+        manager.WriteTimestamp(VK_NULL_HANDLE, frameIndex, slot, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    }
+}
+
+} // namespace
+
+TEST_F(GPUQueryManagerTest, SteadyFrameIssuesExactlyOnePoolRead) {
+    GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+
+    constexpr uint32_t kNodes = 4;
+    std::vector<GPUQueryManager::QuerySlotHandle> slots;
+    for (uint32_t i = 0; i < kNodes; ++i) {
+        slots.push_back(manager.AllocateQuerySlot("Node" + std::to_string(i)));
+    }
+
+    const uint32_t frameIndex = 1;
+    // Warm-up cycle: every slot is reset once, so the whole-pool read is legal afterwards.
+    RunTimedNodeFrame(manager, frameIndex, slots);
+
+    // Steady cycle for the same frame-in-flight.
+    const uint64_t before = manager.GetPoolReadCount();
+    manager.CollectFrameResults(frameIndex);  // the one batched read, at the retire point
+    RunTimedNodeFrame(manager, frameIndex, slots);
+    EXPECT_EQ(manager.GetPoolReadCount() - before, 1u)
+        << "a frame must issue one batched timestamp pool read, not one per timed node";
+}
+
+TEST_F(GPUQueryManagerTest, NodeReadsAreServedFromTheFrameCollect) {
+    GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    const auto slot = manager.AllocateQuerySlot("Node");
+    const uint32_t frameIndex = 0;
+    RunTimedNodeFrame(manager, frameIndex, {slot});  // warm-up: reset + both timestamps written
+
+    // Without a collect, a node's read must not touch the pool and reports nothing.
+    EXPECT_FALSE(manager.TryReadTimestamps(frameIndex, slot));
+    EXPECT_EQ(manager.GetPoolReadCount(), 0u);
+
+    // After the one collect the slot's flags (written last cycle) are served with no further read.
+    ASSERT_TRUE(manager.CollectFrameResults(frameIndex));
+    EXPECT_TRUE(manager.TryReadTimestamps(frameIndex, slot));
+    EXPECT_TRUE(manager.TryReadTimestamps(frameIndex, slot));
+    EXPECT_EQ(manager.GetPoolReadCount(), 1u);
+}
+
+TEST_F(GPUQueryManagerTest, CollectFrameResultsNeverThrowsOnBadIndex) {
+    GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
+    EXPECT_NO_THROW({ EXPECT_FALSE(manager.CollectFrameResults(kDefaultFramesInFlight)); });
+}

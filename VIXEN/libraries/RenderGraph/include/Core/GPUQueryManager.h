@@ -5,6 +5,7 @@
 #include <memory>
 #include <string>
 #include <cstdint>
+#include <functional>
 
 namespace Vixen::Vulkan::Resources {
 class VulkanDevice;
@@ -181,10 +182,20 @@ public:
     bool ReadAllResults(uint32_t frameIndex);
 
     /**
+     * @brief Batched per-frame read of the whole timestamp pool for one frame-in-flight
+     *
+     * Call exactly once per frame, at the retire point (after the frame-in-flight's completion wait
+     * and before any timed node records into it). Reads the LAST RETIRED frame's results; every
+     * TryReadTimestamps/GetElapsed* call afterwards is served from that one read (R613).
+     * Never throws. @return true if results are valid
+     */
+    bool CollectFrameResults(uint32_t frameIndex);
+
+    /**
      * @brief Try to read timestamps for a specific slot
      *
      * Checks if timestamps were written and results are available.
-     * Automatically calls ReadAllResults if not already called this frame.
+     * Serves results from the frame's batched read (CollectFrameResults); never reads the pool itself.
      *
      * @param frameIndex Frame-in-flight index
      * @param slot Query slot handle
@@ -233,6 +244,14 @@ public:
      */
     void ReleaseGPUResources();
 
+    /// Number of whole-pool result reads (vkGetQueryPoolResults batches) issued so far.
+    [[nodiscard]] uint64_t GetPoolReadCount() const { return poolReadCount_; }
+
+    /// Test seam: replaces the whole-pool read with a CPU-side reader so the read cadence can be
+    /// observed without a GPU. Not used on the frame path in production.
+    using PoolReader = std::function<bool(uint32_t frameIndex)>;
+    void SetPoolReaderForTesting(PoolReader reader) { poolReader_ = std::move(reader); }
+
 private:
     struct SlotAllocation {
         std::string consumerName;
@@ -267,6 +286,9 @@ private:
     std::vector<PerFrameData> frameData_;  // One per frame-in-flight
 
     std::unique_ptr<GPUTimestampQuery> query_;
+    PoolReader poolReader_;       // empty in production
+    uint64_t poolReadCount_ = 0;
+    [[nodiscard]] bool HasPoolSource() const { return query_ || poolReader_; }
 
     [[nodiscard]] bool IsSlotValid(QuerySlotHandle slot) const;
     [[nodiscard]] bool IsSlotAllocated(QuerySlotHandle slot) const;

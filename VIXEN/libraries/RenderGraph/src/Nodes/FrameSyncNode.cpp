@@ -6,6 +6,8 @@
 #include "Core/RenderGraph.h"
 #include "Core/FailScenario.h"
 #include "Core/PhaseTiming.h"
+#include "Core/GPUQueryManager.h"
+#include "FrameTrace.h"
 #include "VulkanDevice.h"
 #include "Core/NodeLogging.h"
 #include "Message.h"
@@ -205,6 +207,16 @@ void FrameSyncNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
                        + std::to_string(currentFrameIndex) + ")");
         GetOwningGraph()->ReportGpuFault("FrameSyncNode::vkWaitForFences", waitResult, true);
         return;
+    }
+
+    // Frame retire point: this flight's previous work has completed, so collect its GPU timestamp
+    // results in ONE batched pool read here instead of one read per timed node inside Execute. Timed
+    // nodes later in this frame consume that read (last retired frame's data, R613).
+    if (GetDevice() != nullptr) {
+        if (auto* queryManager = static_cast<GPUQueryManager*>(GetDevice()->GetQueryManager())) {
+            VIXEN_FRAME_TRACE_SCOPE("perf", "gpu-timestamp-collect");
+            queryManager->CollectFrameResults(currentFrameIndex);
+        }
     }
 
     // Note: Fence will be reset by GeometryRenderNode before submission

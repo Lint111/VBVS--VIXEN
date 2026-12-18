@@ -162,11 +162,15 @@ void GPUQueryManager::BeginFrame(VkCommandBuffer cmdBuffer, uint32_t frameIndex,
         throw std::invalid_argument("GPUQueryManager::BeginFrame: invalid or unallocated slot");
     }
 
-    // Clear this slot's tracking so a fresh TryReadTimestamps triggers a re-read
+    // Clear this slot's written-flags. The collected pool results (resultsRead) are NOT touched
+    // here: they are the last retired frame's data, read once per frame by CollectFrameResults.
     auto& frame = frameData_[frameIndex];
-    frame.resultsRead = false;
     frame.slots[slot].startWritten = false;
     frame.slots[slot].endWritten = false;
+
+    // Mark that this slot's queries are reset in a (to-be-submitted) command buffer. TryReadTimestamps
+    // gates on this so the pool is never read before its first GPU reset (VUID-...-None-09401).
+    frame.slots[slot].resetRecorded = true;
 
     if (!query_) {
         return;  // Queries not supported or released
@@ -176,10 +180,6 @@ void GPUQueryManager::BeginFrame(VkCommandBuffer cmdBuffer, uint32_t frameIndex,
     // timestamps earlier in this frame's command buffer must survive.
     query_->ResetQueryRange(cmdBuffer, frameIndex, slots_[slot].startQueryIndex, 2);
 
-    // Mark that this slot's queries have now been reset in a (to-be-submitted) command buffer.
-    // TryReadTimestamps gates on this so the pool is never read before its first GPU reset — the
-    // fix for the VUID-vkGetQueryPoolResults-None-09401 startup burst.
-    frame.slots[slot].resetRecorded = true;
 }
 
 void GPUQueryManager::WriteTimestamp(VkCommandBuffer cmdBuffer, uint32_t frameIndex,
@@ -228,25 +228,32 @@ bool GPUQueryManager::ReadAllResults(uint32_t frameIndex) {
         throw std::out_of_range("GPUQueryManager::ReadAllResults: frameIndex out of range");
     }
 
-    if (!query_) {
-        return false;  // Queries not supported or released
+    if (frameData_[frameIndex].resultsRead) {
+        return true;  // Already collected for this frame cycle
+    }
+    return CollectFrameResults(frameIndex);
+}
+
+bool GPUQueryManager::CollectFrameResults(uint32_t frameIndex) {
+    // Frame path: never throws (R213); a bad index or missing pool simply collects nothing.
+    if (frameIndex >= framesInFlight_ || !HasPoolSource()) {
+        return false;
     }
 
     auto& frame = frameData_[frameIndex];
-    if (frame.resultsRead) {
-        return true;  // Already read this frame
-    }
+    frame.resultsRead = false;
 
     // Do not issue vkGetQueryPoolResults until every allocated slot's queries have been reset on the
     // GPU at least once. ReadResults reads the whole pool, so a single not-yet-reset allocated slot
     // would trip VUID-vkGetQueryPoolResults-None-09401. This is the startup window (each per-flight
-    // slot's first encounter, before it has completed a reset→submit cycle); once past it, all slots
+    // slot's first encounter, before it has completed a reset->submit cycle); once past it, all slots
     // stay reset every frame and this is always true.
     if (!AllAllocatedSlotsReset(frameIndex)) {
         return false;
     }
 
-    frame.resultsRead = query_->ReadResults(frameIndex);
+    ++poolReadCount_;
+    frame.resultsRead = poolReader_ ? poolReader_(frameIndex) : query_->ReadResults(frameIndex);
     return frame.resultsRead;
 }
 
@@ -259,15 +266,14 @@ bool GPUQueryManager::TryReadTimestamps(uint32_t frameIndex, QuerySlotHandle slo
         return false;
     }
 
-    if (!query_) {
+    if (!HasPoolSource()) {
         return false;
     }
 
-    // Ensure results have been read for this frame
+    // Results are collected once per frame by CollectFrameResults (at the frame retire point); a
+    // timed node only consumes them and never issues a pool read of its own.
     if (!frameData_[frameIndex].resultsRead) {
-        if (!ReadAllResults(frameIndex)) {
-            return false;
-        }
+        return false;
     }
 
     // Check if both timestamps were written
