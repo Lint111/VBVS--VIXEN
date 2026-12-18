@@ -1,5 +1,7 @@
 // Copyright (C) 2025 Lior Yanai (eLiorg). Licensed under the MIT License.
 #include <gtest/gtest.h>
+#include <cstdlib>
+#include <string>
 #include "Core/PassGroupSchedule.h"
 #include "Data/PassStep.h"
 
@@ -131,4 +133,58 @@ TEST(PassGroupSchedule, NeverCrossAnOpaqueRenderOrImageBoundary) {
 TEST(PassGroupSchedule, RejectsMixedResourceClasses) {
     EXPECT_THROW((void)BuildPassWaves({Comp({{kBufA, AccessKind::ComputeStorageRead, true}}),
         Comp({{kBufA, AccessKind::ComputeStorageRead, false}})}), std::invalid_argument);
+}
+
+// ---------------------------------------------------------------------------
+// R2: waves are opt-in (VIXEN_PASS_WAVES). The default path records as base did.
+// ---------------------------------------------------------------------------
+namespace {
+struct ScopedPassWavesEnv {
+    explicit ScopedPassWavesEnv(const char* value) {
+        const char* old = std::getenv("VIXEN_PASS_WAVES");
+        if (old) { had = true; saved = old; }
+        if (value) setenv("VIXEN_PASS_WAVES", value, 1); else unsetenv("VIXEN_PASS_WAVES");
+    }
+    ~ScopedPassWavesEnv() {
+        if (had) setenv("VIXEN_PASS_WAVES", saved.c_str(), 1); else unsetenv("VIXEN_PASS_WAVES");
+    }
+    bool had = false;
+    std::string saved;
+};
+
+std::vector<PassStep> IndependentBranches() {
+    using enum AccessKind;
+    return {Comp({{kBufA, ComputeStorageWrite}}), Comp({{kBufA, ComputeStorageRead}}),
+            Comp({{kBufB, ComputeStorageWrite}}), Comp({{kBufB, ComputeStorageRead}})};
+}
+} // namespace
+
+TEST(PassRecordingPlan, DefaultKeepsBasePassOrderAndBarriers) {
+    for (const char* value : {static_cast<const char*>(nullptr), "0", ""}) {
+        ScopedPassWavesEnv env(value);
+        const auto passes = IndependentBranches();
+        const auto plan = BuildPassRecordingPlan(passes);
+        EXPECT_FALSE(plan.useWaves) << (value ? value : "<unset>");
+        EXPECT_TRUE(plan.waves.empty());
+        const auto base = BuildPassGroupSchedule(passes);
+        ASSERT_EQ(plan.schedule.groups.size(), base.groups.size());
+        // Base order: group i is pass i, barrier at the consumer of each hazard.
+        for (uint32_t i = 0; i < passes.size(); ++i) {
+            EXPECT_EQ(plan.schedule.groups[i].groupId, i);
+            EXPECT_EQ(plan.schedule.groups[i].entryBarriers.size(), base.groups[i].entryBarriers.size());
+        }
+        EXPECT_EQ(plan.schedule.groups[1].entryBarriers.size(), 1u);
+        EXPECT_EQ(plan.schedule.groups[2].entryBarriers.size(), 0u);
+        EXPECT_EQ(plan.schedule.groups[3].entryBarriers.size(), 1u);
+    }
+}
+
+TEST(PassRecordingPlan, FlagOnUsesWaves) {
+    ScopedPassWavesEnv env("1");
+    const auto plan = BuildPassRecordingPlan(IndependentBranches());
+    EXPECT_TRUE(plan.useWaves);
+    ASSERT_EQ(plan.waves.size(), 2u);
+    EXPECT_EQ(plan.waves[0].passes, (std::vector<uint32_t>{0, 2}));
+    EXPECT_EQ(plan.waves[1].passes, (std::vector<uint32_t>{1, 3}));
+    EXPECT_TRUE(plan.schedule.groups.empty());
 }

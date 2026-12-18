@@ -76,7 +76,7 @@ protected:
 private:
     std::vector<PassStep>  passes_;
     std::function<void(PassGroupNode&)> passAssembler_;
-    std::vector<PassWave>  waves_;   // baked in CompileImpl
+    PassRecordingPlan      plan_;    // baked in CompileImpl (waves only with VIXEN_PASS_WAVES=1)
 
     // Device and command pool references (follow ComputeDispatchNode pattern)
     VulkanDevice*  vulkanDevice = nullptr;

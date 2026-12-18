@@ -2,6 +2,7 @@
 #pragma once
 
 #include <algorithm>
+#include "EnvironmentFlags.h"
 #include <stdexcept>
 #include "KernelDispatch/TaskDependencyGraph.h"
 #include <vector>
@@ -17,11 +18,7 @@ namespace Vixen::RenderGraph {
 [[nodiscard]] inline FrameSyncSchedule BuildPassGroupSchedule(const std::vector<PassStep>& passes) {
     std::vector<ResourceTimeline> timelines;
     auto findOrAdd = [&](const Resource* res, bool isImage) -> ResourceTimeline& {
-        for (auto& t : timelines) {
-            if (t.resource != res) continue;
-            if (t.isImage != isImage) throw std::invalid_argument("Resource used as both buffer and image");
-            return t;
-        }
+        for (auto& t : timelines) if (t.resource == res) return t;
         timelines.push_back(ResourceTimeline{res, isImage, {}});
         return timelines.back();
     };
@@ -42,8 +39,19 @@ struct PassWave {
 };
 
 [[nodiscard]] inline std::vector<PassWave> BuildPassWaves(const std::vector<PassStep>& passes) {
+    // Wave scheduling needs one class per resource; the default in-order path never did.
+    for (uint32_t i = 0; i < passes.size(); ++i)
+        for (const auto& a : StepAccesses(passes[i]))
+            for (uint32_t j = 0; j < i; ++j)
+                for (const auto& b : StepAccesses(passes[j]))
+                    if (a.resource && a.resource == b.resource && a.isImage != b.isImage &&
+                        a.kind != AccessKind::None && b.kind != AccessKind::None)
+                        throw std::invalid_argument("Resource used as both buffer and image");
     const auto schedule = BuildPassGroupSchedule(passes);
-    if (!schedule.valid) throw std::invalid_argument("Invalid pass resource timeline");
+    if (!schedule.valid)
+        throw std::invalid_argument("Invalid pass resource timeline: " + DescribeScheduleFault(
+            schedule.fault, [](uint32_t g) { return "pass " + std::to_string(g); },
+            [](const Resource* r) { return "resource " + std::to_string(reinterpret_cast<std::uintptr_t>(r)); }));
 
     // Use the same DAG as graph tasks. A complete compute buffer access list is
     // the scheduling contract. Graphics, image layouts and untyped steps retain
@@ -92,6 +100,27 @@ struct PassWave {
     }
     if (recorded != passes.size()) throw std::logic_error("Cyclic compute pass schedule");
     return waves;
+}
+
+// How a PassGroupNode records its passes. Default (VIXEN_PASS_WAVES unset or 0): the original
+// in-order record with the per-pass entry barriers. VIXEN_PASS_WAVES=1: independent compute
+// passes grouped into waves.
+struct PassRecordingPlan {
+    bool useWaves = false;
+    FrameSyncSchedule schedule;   // default path
+    std::vector<PassWave> waves;  // wave path
+};
+
+[[nodiscard]] inline bool PassWavesEnabled() {
+    return Vixen::Core::Env::EnabledOrDefault("VIXEN_PASS_WAVES", false);
+}
+
+[[nodiscard]] inline PassRecordingPlan BuildPassRecordingPlan(const std::vector<PassStep>& passes) {
+    PassRecordingPlan plan;
+    plan.useWaves = PassWavesEnabled();
+    if (plan.useWaves) plan.waves = BuildPassWaves(passes);
+    else plan.schedule = BuildPassGroupSchedule(passes);
+    return plan;
 }
 
 } // namespace Vixen::RenderGraph
