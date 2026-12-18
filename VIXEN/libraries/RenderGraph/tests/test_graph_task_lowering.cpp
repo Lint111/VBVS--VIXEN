@@ -396,7 +396,8 @@ TEST_F(GraphTaskLoweringTest, FramePacingWaitIsRecordedByDefaultAndSkippedWhenOf
         NodeTypeRegistry registry;
         ASSERT_TRUE(registry.RegisterNodeType(
             std::make_unique<LoweringNodeType>("Cpu", GraphExecutionKind::Cpu)));
-        RenderGraph graph(&registry);
+        Logger logger("pacing-test", true);
+        RenderGraph graph(&registry, nullptr, &logger, nullptr);
         const auto handle = graph.AddNode("Cpu", "PacedWork");
         ASSERT_NE(dynamic_cast<LoweringNode*>(graph.GetInstance(handle)), nullptr);
         TimelineCapacityTracker::Config config;
@@ -407,6 +408,12 @@ TEST_F(GraphTaskLoweringTest, FramePacingWaitIsRecordedByDefaultAndSkippedWhenOf
         const uint64_t waitNs = graph.GetLastFrameWaitLedger().framePaceWaitNs;
         if (c.expectWait) EXPECT_GT(waitNs, 0u) << "pacing value " << (c.value ? c.value : "unset");
         else EXPECT_EQ(waitNs, 0u) << "pacing value " << c.value;
+#if VIXEN_LOG_OUTPUT
+        // Measurement-mode notice: logged once at construction, only when pacing is off.
+        const bool noticed = logger.ExtractLogs().find("frame pacing OFF (VIXEN_FRAME_PACING=0): measurement mode")
+                             != std::string::npos;
+        EXPECT_EQ(noticed, !c.expectWait) << "pacing value " << (c.value ? c.value : "unset");
+#endif
     }
 }
 

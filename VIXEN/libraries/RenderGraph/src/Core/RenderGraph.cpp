@@ -105,6 +105,11 @@ RenderGraph::RenderGraph(
         this->mainLogger = mainLogger;
     }
 
+    // Measurement mode must be visible in the run log (R761): pacing off is never a product default.
+    if (!framePacingEnabled_) {
+        GRAPH_LOG_WARNING("[RenderGraph::RenderGraph] frame pacing OFF (VIXEN_FRAME_PACING=0): measurement mode");
+    }
+
     if (mainCacher) {
         // The frame pipeline is an adapter over the injected MainCacher executor. It deliberately
         // does not create a RenderGraph-owned worker pool, so frame compute and recurring domains

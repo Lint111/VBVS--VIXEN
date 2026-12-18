@@ -1022,7 +1022,8 @@ private:
     std::array<FrameWaitLedger, FrameWaitLedger::kFlightCount> frameWaitLedgers_{};
     std::size_t activeWaitLedgerIndex_ = 0;
     std::size_t lastWaitLedgerIndex_ = 0;
-    // VIXEN_FRAME_PACING (default on): read once at construction. Off skips the frame-pace wait.
+    // VIXEN_FRAME_PACING (default on): a MEASUREMENT knob for unpaced timing witnesses (R761), not a
+    // product setting. Read once at construction; 0 skips the frame-pace wait and logs a notice.
     bool framePacingEnabled_ = Vixen::Core::Env::EnabledOrDefault("VIXEN_FRAME_PACING", true);
     /// The owner's issue of one record (submit or present) on the graph thread.
     VkResult IssueRecord(SubmitRecord& record);
