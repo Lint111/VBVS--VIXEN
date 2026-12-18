@@ -152,6 +152,25 @@ TEST_F(GraphTaskLoweringTest, AccessHazardAddsConservativeOrderWhenConnectionIsA
     ASSERT_EQ(plan.waves.size(), 2u);
 }
 
+TEST_F(GraphTaskLoweringTest, ProjectsGpuEdgesIntoTheSameTaskPlanAndRejectsStaleOrder) {
+    LoweringNodeType type("Cpu", GraphExecutionKind::Cpu);
+    const std::vector<NodeInstance*> nodes{AddNode(type, "A"), AddNode(type, "B"), AddNode(type, "C")};
+    GraphTopology topology;
+    for (auto* node : nodes) topology.AddNode(node);
+    ResourceAccessTracker tracker;
+    tracker.BuildFromTopology(topology);
+    using enum AccessKind;
+    auto sync = BuildScheduleFromTimelines({{AddResource(), false,
+        {{0, ComputeStorageWrite}, {2, ComputeStorageRead}}}}, 3);
+    for (size_t i = 0; i < nodes.size(); ++i) sync.groups[i].node = nodes[i];
+    const auto plan = GraphTaskLowering::Build(topology, nodes, tracker, &sync);
+    ASSERT_EQ(plan.waves.size(), 2u);
+    EXPECT_EQ(plan.waves[0].size(), 2u);
+    EXPECT_EQ(plan.waves[1].front(), plan.FindTaskId(nodes[2]));
+    std::swap(sync.groups[0].node, sync.groups[1].node);
+    EXPECT_THROW((void)GraphTaskLowering::Build(topology, nodes, tracker, &sync), std::invalid_argument);
+}
+
 TEST_F(GraphTaskLoweringTest, NonCpuNodesRemainOnOneOrderedLane) {
     LoweringNodeType cpuType("Cpu", GraphExecutionKind::Cpu);
     LoweringNodeType serialType("Serial", GraphExecutionKind::Serial);

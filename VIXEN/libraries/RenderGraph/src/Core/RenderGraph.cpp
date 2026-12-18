@@ -1066,10 +1066,6 @@ void RenderGraph::Compile() {
         std::to_string(resourceAccessTracker_.GetResourceCount()) + " resources, " +
         std::to_string(resourceAccessTracker_.GetNodeCount()) + " nodes tracked");
 
-    // Tier-B lowering is compiled even when runtime use is disabled. This keeps the plan
-    // inspectable and ensures both modes consume the same topology and access model.
-    BuildExecutionTaskPlan();
-
     // Auto-sync: bake the frame sync schedule from the access model (P2/P5a M2).
     // Locate the swapchain node's SWAPCHAIN_PUBLIC Resource* so the scheduler can
     // flag it as an image resource (enables baked image-barrier replay).
@@ -1084,6 +1080,9 @@ void RenderGraph::Compile() {
     }
     if (!frameSyncScheduler_.Build(executionOrder, resourceAccessTracker_, swapchainResource))
         throw std::runtime_error("RenderGraph: invalid resource timeline or incompatible image layouts");
+
+    // The CPU task projection must consume this compile's GPU dependencies.
+    BuildExecutionTaskPlan();
 
     // Lock-free phase 1 (design §2.5): assign each node its stable submit-channel ordinal (its
     // executionOrder position) and size the channel to the node count. A frame-path submit then
@@ -2367,7 +2366,8 @@ void RenderGraph::BuildExecutionTaskPlan() {
     executionTaskPlan_ = GraphTaskLowering::Build(
         topology,
         executionOrder,
-        resourceAccessTracker_);
+        resourceAccessTracker_,
+        &GetFrameSyncSchedule());
 
     GRAPH_LOG_INFO("[RenderGraph::BuildExecutionTaskPlan] Lowered " +
         std::to_string(executionTaskPlan_.tasks.size()) + " node tasks into " +

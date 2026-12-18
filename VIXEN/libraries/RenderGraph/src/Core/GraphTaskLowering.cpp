@@ -1,5 +1,6 @@
 #include "Core/GraphTaskLowering.h"
 
+#include <stdexcept>
 #include <utility>
 
 namespace Vixen::RenderGraph {
@@ -38,7 +39,8 @@ bool GraphTaskLowering::IsCpuEligible(const NodeInstance* node) {
 GraphTaskPlan GraphTaskLowering::Build(
     const GraphTopology& topology,
     const std::vector<NodeInstance*>& executionOrder,
-    const ResourceAccessTracker& accessTracker) {
+    const ResourceAccessTracker& accessTracker,
+    const FrameSyncSchedule* sync) {
     GraphTaskPlan plan;
     plan.tasks.reserve(executionOrder.size());
 
@@ -74,6 +76,23 @@ GraphTaskPlan GraphTaskLowering::Build(
     // Authored connection edges are the primary Tier-B dependency model.
     for (const GraphEdge& edge : topology.GetEdges()) {
         addEdge(edge.source, edge.target);
+    }
+
+    // A GPU storage write can arrive through an input slot. Host slot mutability
+    // alone would miss this dependency. Project the same compiled edges used by
+    // the queue owner into the executor, preserving all authored control edges.
+    if (sync) {
+        if (!sync->valid || sync->groups.size() != executionOrder.size())
+            throw std::invalid_argument("GraphTaskLowering: mismatched frame schedule");
+        for (size_t i = 0; i < executionOrder.size(); ++i) {
+            if (sync->groups[i].node != executionOrder[i])
+                throw std::invalid_argument("GraphTaskLowering: stale frame schedule");
+        }
+        for (const auto& e : sync->edges) {
+            if (e.fromGroup >= e.toGroup || e.toGroup >= executionOrder.size())
+                throw std::invalid_argument("GraphTaskLowering: invalid frame edge");
+            addEdge(executionOrder[e.fromGroup], executionOrder[e.toGroup]);
+        }
     }
 
     // ResourceAccessTracker expands array constituents and declared ReadWrite accesses. Add a

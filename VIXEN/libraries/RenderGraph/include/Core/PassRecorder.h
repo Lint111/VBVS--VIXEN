@@ -17,6 +17,11 @@ namespace Vixen::RenderGraph {
 void ReplayGroupBarriers(VkCommandBuffer cmd, const std::vector<GroupBarrier>& barriers,
                          PFN_vkCmdPipelineBarrier2KHR cmdPipelineBarrier2);
 
+struct PassWave;
+void RecordPassWaves(VkCommandBuffer cmd, const std::vector<PassStep>& passes,
+                     const std::vector<PassWave>& waves, uint32_t imageIndex,
+                     PFN_vkCmdPipelineBarrier2KHR cmdPipelineBarrier2);
+
 /// Record an ordered pass list into `cmd`, replaying schedule.groups[i].entryBarriers before pass i.
 /// Baggage-free: depends only on Vulkan handles, the pass list, the baked schedule, imageIndex, and
 /// the recording device's injected barrier2 entry point (see ReplayGroupBarriers).

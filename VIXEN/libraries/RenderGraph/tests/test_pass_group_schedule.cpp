@@ -99,3 +99,36 @@ TEST(PassGroupSchedule, ShellDoubleBufferRenderAndRevalidateNoBarrier) {
     ASSERT_EQ(s2.groups.size(), 2u);
     EXPECT_TRUE(s2.groups[1].entryBarriers.empty());
 }
+
+TEST(PassGroupSchedule, IndependentBranchesShareWavesAndMergeEntryBarriers) {
+    using enum AccessKind;
+    const auto waves = BuildPassWaves({
+        Comp({{kBufA, ComputeStorageWrite}}), Comp({{kBufA, ComputeStorageRead}}),
+        Comp({{kBufB, ComputeStorageWrite}}), Comp({{kBufB, ComputeStorageRead}}),
+        Comp({{kBufA, ComputeStorageWrite}, {kBufB, ComputeStorageReadWrite}})});
+    ASSERT_EQ(waves.size(), 3u);
+    EXPECT_EQ(waves[0].passes, (std::vector<uint32_t>{0, 2}));
+    EXPECT_EQ(waves[1].passes, (std::vector<uint32_t>{1, 3}));
+    EXPECT_EQ(waves[2].passes, (std::vector<uint32_t>{4}));
+    EXPECT_TRUE(waves[0].barriers.empty());
+    EXPECT_EQ(waves[1].barriers.size(), 2u);
+    EXPECT_EQ(waves[2].barriers.size(), 2u);
+}
+
+TEST(PassGroupSchedule, NeverCrossAnOpaqueRenderOrImageBoundary) {
+    using enum AccessKind;
+    const std::vector<PassStep> boundaries{Comp({}), Comp({{nullptr, ComputeStorageRead}}),
+        Comp({{kBufA, None}}), Comp({{kBufA, ComputeStorageRead, true}}), RenderPassStep{}};
+    for (const auto& barrier : boundaries) {
+        const auto waves = BuildPassWaves({Comp({{kBufB, ComputeStorageRead}}), barrier,
+                                           Comp({{kBufB, ComputeStorageRead}})});
+        ASSERT_EQ(waves.size(), 3u);
+        for (uint32_t i = 0; i < 3; ++i)
+            EXPECT_EQ(waves[i].passes, std::vector<uint32_t>{i});
+    }
+}
+
+TEST(PassGroupSchedule, RejectsMixedResourceClasses) {
+    EXPECT_THROW((void)BuildPassWaves({Comp({{kBufA, AccessKind::ComputeStorageRead, true}}),
+        Comp({{kBufA, AccessKind::ComputeStorageRead, false}})}), std::invalid_argument);
+}

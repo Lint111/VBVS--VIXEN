@@ -1,6 +1,7 @@
 // Copyright (C) 2025 Lior Yanai (eLiorg). Licensed under the MIT License.
 
 #include "Core/PassRecorder.h"
+#include "Core/PassGroupSchedule.h"
 
 #include <stdexcept>
 #include <variant>
@@ -171,6 +172,21 @@ static void RecordOneStep(VkCommandBuffer cmd, const RenderPassStep& step, uint3
 // ============================================================================
 // RecordPassGroup
 // ============================================================================
+
+void RecordPassWaves(VkCommandBuffer cmd, const std::vector<PassStep>& passes,
+                     const std::vector<PassWave>& waves, uint32_t imageIndex,
+                     PFN_vkCmdPipelineBarrier2KHR cmdPipelineBarrier2) {
+    for (const auto& wave : waves) {
+        if (!wave.barriers.empty()) {
+            VkDependencyInfo dep{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            dep.memoryBarrierCount = static_cast<uint32_t>(wave.barriers.size());
+            dep.pMemoryBarriers = wave.barriers.data();
+            cmdPipelineBarrier2(cmd, &dep);
+        }
+        for (const auto i : wave.passes)
+            std::visit([&](const auto& step) { RecordOneStep(cmd, step, imageIndex); }, passes[i]);
+    }
+}
 
 void RecordPassGroup(VkCommandBuffer cmd, const std::vector<PassStep>& passes,
                      const FrameSyncSchedule& schedule, uint32_t imageIndex,

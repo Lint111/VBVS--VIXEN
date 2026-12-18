@@ -1,6 +1,9 @@
 // Copyright (C) 2025 Lior Yanai (eLiorg). Licensed under the MIT License.
 #pragma once
 
+#include <algorithm>
+#include <stdexcept>
+#include "KernelDispatch/TaskDependencyGraph.h"
 #include <vector>
 #include "Core/FrameSyncSchedule.h"
 #include "Core/FrameSyncScheduler.h"   // BuildScheduleFromTimelines
@@ -14,7 +17,11 @@ namespace Vixen::RenderGraph {
 [[nodiscard]] inline FrameSyncSchedule BuildPassGroupSchedule(const std::vector<PassStep>& passes) {
     std::vector<ResourceTimeline> timelines;
     auto findOrAdd = [&](const Resource* res, bool isImage) -> ResourceTimeline& {
-        for (auto& t : timelines) if (t.resource == res) return t;
+        for (auto& t : timelines) {
+            if (t.resource != res) continue;
+            if (t.isImage != isImage) throw std::invalid_argument("Resource used as both buffer and image");
+            return t;
+        }
         timelines.push_back(ResourceTimeline{res, isImage, {}});
         return timelines.back();
     };
@@ -25,6 +32,66 @@ namespace Vixen::RenderGraph {
         }
     }
     return BuildScheduleFromTimelines(timelines, static_cast<uint32_t>(passes.size()));
+}
+
+// Compiled once per group. Each wave enters through one barrier dependency,
+// then records all its independent commands with no intervening barriers.
+struct PassWave {
+    std::vector<uint32_t> passes;
+    std::vector<VkMemoryBarrier2> barriers;
+};
+
+[[nodiscard]] inline std::vector<PassWave> BuildPassWaves(const std::vector<PassStep>& passes) {
+    const auto schedule = BuildPassGroupSchedule(passes);
+    if (!schedule.valid) throw std::invalid_argument("Invalid pass resource timeline");
+
+    // Use the same DAG as graph tasks. A complete compute buffer access list is
+    // the scheduling contract. Graphics, image layouts and untyped steps retain
+    // their exact places and cannot be crossed in either direction.
+    KernelDispatch::TaskDependencyGraph graph;
+    const auto id = [](uint32_t i) { return KernelDispatch::TaskId{uint64_t{i} + 1, 0}; };
+    uint32_t begin = 0;
+    for (uint32_t i = 0; i < passes.size(); ++i) {
+        graph.AddTask(id(i));
+        if (begin) graph.AddEdge(id(begin - 1), id(i));
+        const auto& accesses = StepAccesses(passes[i]);
+        const bool known = std::holds_alternative<ComputePassStep>(passes[i]) &&
+            !accesses.empty() && std::all_of(accesses.begin(), accesses.end(), [](const auto& a) {
+                return a.resource && !a.isImage &&
+                    (a.kind == AccessKind::ComputeStorageRead ||
+                     a.kind == AccessKind::ComputeStorageWrite ||
+                     a.kind == AccessKind::ComputeStorageReadWrite);
+            });
+        if (!known) {
+            for (uint32_t j = begin; j < i; ++j) graph.AddEdge(id(j), id(i));
+            begin = i + 1;
+        }
+    }
+    for (const auto& edge : schedule.edges)
+        graph.AddEdge(id(edge.fromGroup), id(edge.toGroup));
+
+    std::vector<PassWave> waves;
+    size_t recorded = 0;
+    for (const auto& level : graph.GetParallelLevels()) {
+        auto& wave = waves.emplace_back();
+        for (const auto& task : level) {
+            const auto i = static_cast<uint32_t>(task.owner - 1);
+            const auto& barriers = schedule.groups[i].entryBarriers;
+            wave.passes.push_back(i);
+            for (const auto& barrier : barriers) {
+                if (barrier.isImage) continue; // Layouts belong to the render target owner.
+                VkMemoryBarrier2 memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+                memory.srcStageMask = barrier.src.stage;
+                memory.srcAccessMask = barrier.src.access;
+                memory.dstStageMask = barrier.dst.stage;
+                memory.dstAccessMask = barrier.dst.access;
+                wave.barriers.push_back(memory);
+            }
+            ++recorded;
+        }
+    }
+    if (recorded != passes.size()) throw std::logic_error("Cyclic compute pass schedule");
+    return waves;
 }
 
 } // namespace Vixen::RenderGraph

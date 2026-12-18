@@ -82,10 +82,10 @@ void PassGroupNode::VariadicCompileImpl(VariadicCompileContext& ctx) {
     }
 
     // ---- 2. Bake node-local barrier schedule ----
-    intraSchedule_ = BuildPassGroupSchedule(passes_);
+    waves_ = BuildPassWaves(passes_);
     NODE_LOG_INFO("[PassGroupNode::CompileImpl] Baked schedule for " +
                   std::to_string(passes_.size()) + " passes, " +
-                  std::to_string(intraSchedule_.groups.size()) + " groups");
+                  std::to_string(waves_.size()) + " waves");
 
     // ---- 3. Allocate one command buffer per swapchain image (mirrors ComputeDispatchNode) ----
     Vixen::Vulkan::Resources::IRenderTarget* swapchainInfo =
@@ -165,7 +165,7 @@ void PassGroupNode::VariadicExecuteImpl(VariadicExecuteContext& ctx) {
                                  std::to_string(result));
 
     // ---- Record all passes (barriers + compute dispatches + graphics draws) ----
-    RecordPassGroup(cmd, passes_, intraSchedule_, imageIndex,
+    RecordPassWaves(cmd, passes_, waves_, imageIndex,
                     GetDevice()->fpCmdPipelineBarrier2);  // per-device barrier2 entry point (injected)
 
     for (const auto& step : passes_) {

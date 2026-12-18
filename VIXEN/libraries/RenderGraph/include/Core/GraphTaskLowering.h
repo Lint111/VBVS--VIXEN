@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/FrameSyncSchedule.h"
 #include "Core/GraphTopology.h"
 #include "Core/ResourceAccessTracker.h"
 #include "KernelDispatch/TaskDependencyGraph.h"
@@ -37,7 +38,8 @@ public:
     [[nodiscard]] static GraphTaskPlan Build(
         const GraphTopology& topology,
         const std::vector<NodeInstance*>& executionOrder,
-        const ResourceAccessTracker& accessTracker);
+        const ResourceAccessTracker& accessTracker,
+        const FrameSyncSchedule* sync = nullptr);
 
 private:
     [[nodiscard]] static bool IsCpuEligible(const NodeInstance* node);

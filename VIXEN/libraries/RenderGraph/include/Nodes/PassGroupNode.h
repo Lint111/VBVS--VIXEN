@@ -8,7 +8,7 @@
 #include "Core/NodeLogging.h"
 #include "State/StatefulContainer.h"
 #include "Data/Nodes/PassGroupNodeConfig.h"
-#include "Core/FrameSyncSchedule.h"
+#include "Core/PassGroupSchedule.h"
 #include "Data/PassStep.h"
 #include <vector>
 
@@ -76,7 +76,7 @@ protected:
 private:
     std::vector<PassStep>  passes_;
     std::function<void(PassGroupNode&)> passAssembler_;
-    FrameSyncSchedule      intraSchedule_;   // baked in CompileImpl
+    std::vector<PassWave>  waves_;   // baked in CompileImpl
 
     // Device and command pool references (follow ComputeDispatchNode pattern)
     VulkanDevice*  vulkanDevice = nullptr;
