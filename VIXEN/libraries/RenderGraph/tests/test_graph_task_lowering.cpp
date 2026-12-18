@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <algorithm>
+#include <cstdio>
 #include <cstdlib>
 #include <functional>
 #include <memory>
@@ -410,8 +411,9 @@ TEST_F(GraphTaskLoweringTest, FramePacingWaitIsRecordedByDefaultAndSkippedWhenOf
         else EXPECT_EQ(waitNs, 0u) << "pacing value " << c.value;
 #if VIXEN_LOG_OUTPUT
         // Measurement-mode notice: logged once at construction, only when pacing is off.
-        const bool noticed = logger.ExtractLogs().find("frame pacing OFF (VIXEN_FRAME_PACING=0): measurement mode")
+        const bool noticed = logger.ExtractLogs().find("frame pacing OFF (VIXEN_FRAME_PACING off): measurement mode")
                              != std::string::npos;
+        std::fprintf(stderr, "[pacing-test] notice assertion ran: pacing value %s, notice %s\n", c.value ? c.value : "unset", noticed ? "logged" : "absent");
         EXPECT_EQ(noticed, !c.expectWait) << "pacing value " << (c.value ? c.value : "unset");
 #endif
     }

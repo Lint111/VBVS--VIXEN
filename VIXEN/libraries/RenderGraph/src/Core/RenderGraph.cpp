@@ -107,7 +107,7 @@ RenderGraph::RenderGraph(
 
     // Measurement mode must be visible in the run log (R761): pacing off is never a product default.
     if (!framePacingEnabled_) {
-        GRAPH_LOG_WARNING("[RenderGraph::RenderGraph] frame pacing OFF (VIXEN_FRAME_PACING=0): measurement mode");
+        GRAPH_LOG_WARNING("[RenderGraph::RenderGraph] frame pacing OFF (VIXEN_FRAME_PACING off): measurement mode");
     }
 
     if (mainCacher) {
