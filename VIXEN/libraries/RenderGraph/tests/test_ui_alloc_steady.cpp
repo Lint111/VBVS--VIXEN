@@ -29,6 +29,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <string>
@@ -122,7 +123,7 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     imci.arrayLayers = 1;
     imci.samples = VK_SAMPLE_COUNT_1_BIT;
     imci.tiling = VK_IMAGE_TILING_OPTIMAL;
-    imci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT;
+    imci.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT;
     VkImage target = VK_NULL_HANDLE;
     VK_OK(vkCreateImage(device, &imci, nullptr, &target));
     VkMemoryRequirements req{};
@@ -150,7 +151,7 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     color.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
     color.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
     color.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
-    color.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+    color.finalLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
     const VkAttachmentReference ref{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
     VkSubpassDescription sub{};
     sub.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS;
@@ -172,6 +173,21 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     fci.layers = 1;
     VkFramebuffer framebuffer = VK_NULL_HANDLE;
     VK_OK(vkCreateFramebuffer(device, &fci, nullptr, &framebuffer));
+
+    // Readback of the last frame: its FNV hash is the pixel witness compared between base and tip.
+    const VkDeviceSize frameBytes = VkDeviceSize{kWidth} * kHeight * 4;
+    VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bci.size = frameBytes;
+    bci.usage = VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    VkBuffer readback = VK_NULL_HANDLE;
+    VK_OK(vkCreateBuffer(device, &bci, nullptr, &readback));
+    vkGetBufferMemoryRequirements(device, readback, &req);
+    mai.allocationSize = req.size;
+    mai.memoryTypeIndex = findMemory(req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
+    ASSERT_NE(mai.memoryTypeIndex, UINT32_MAX);
+    VkDeviceMemory readbackMemory = VK_NULL_HANDLE;
+    VK_OK(vkAllocateMemory(device, &mai, nullptr, &readbackMemory));
+    VK_OK(vkBindBufferMemory(device, readback, readbackMemory, 0));
 
     Vixen::Ui::VixenRmlSystemInterface systemInterface;
     Vixen::Ui::VixenRmlRenderInterface renderInterface;
@@ -244,6 +260,12 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
         context->Render();
         renderInterface.DrawTextInstances(atlas, glyphs, styles, animations, 0.016f * static_cast<float>(frame));
         vkCmdEndRenderPass(cmd);
+        if (frame == kFrames - 1) {
+            VkBufferImageCopy copy{};
+            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            copy.imageExtent = {kWidth, kHeight, 1};
+            vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &copy);
+        }
         VK_OK(vkEndCommandBuffer(cmd));
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
         si.commandBufferCount = 1;
@@ -257,6 +279,15 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     std::printf("UIALLOC frames=%u warmup=%u steady_allocations=%u steady_frees=%u total_allocations=%u\n",
                 kFrames, kWarmup, steadyAllocations, steadyFrees, totalAllocations);
 
+    {
+        void* mapped = nullptr;
+        VK_OK(vkMapMemory(device, readbackMemory, 0, frameBytes, 0, &mapped));
+        std::uint64_t hash = 1469598103934665603ULL;
+        const auto* bytes = static_cast<const unsigned char*>(mapped);
+        for (VkDeviceSize i = 0; i < frameBytes; ++i) hash = (hash ^ bytes[i]) * 1099511628211ULL;
+        std::printf("UIALLOC-PIXELS %016llx %llu\n", static_cast<unsigned long long>(hash), static_cast<unsigned long long>(frameBytes));
+        vkUnmapMemory(device, readbackMemory);
+    }
     vkDeviceWaitIdle(device);
     Rml::RemoveContext("ui_alloc_steady");
     Rml::Shutdown();
@@ -266,6 +297,8 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     vkDestroyImageView(device, targetView, nullptr);
     vkDestroyImage(device, target, nullptr);
     vkFreeMemory(device, targetMemory, nullptr);
+    vkDestroyBuffer(device, readback, nullptr);
+    vkFreeMemory(device, readbackMemory, nullptr);
     vkDestroyCommandPool(device, pool, nullptr);
     vkDestroyDevice(device, nullptr);
     vkDestroyInstance(instance, nullptr);
