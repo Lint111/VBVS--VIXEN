@@ -1755,7 +1755,7 @@ VkResult RenderGraph::RenderFrame() {
     }
 
     // Drive the fixed-timestep loop accumulators (SimLoop 30Hz / PhysicsLoop 60Hz) every frame.
-    // This is the sole driver of LoopManager::UpdateLoops — without it ShouldStepLogic never fires
+    // This is the sole driver of LoopManager::UpdateLoops — without it LogicStepsDue never owes a step
     // and the embedded sim never ticks (NowTicks frozen at 0). It lived in the since-deleted
     // RenderGraph::Execute(VkCommandBuffer) (removed as a stale duplicate in 864b0aa6, which missed
     // that this call was load-bearing) and was never re-homed into the real RenderFrame() path.

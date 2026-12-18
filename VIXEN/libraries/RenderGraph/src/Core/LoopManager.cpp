@@ -46,6 +46,16 @@ const LoopReference* LoopManager::GetLoopReference(uint32_t loopID) {
     return nullptr;
 }
 
+uint32_t LoopManager::StepsDue(uint32_t loopID, double& outDt) const {
+    const auto it = loops.find(loopID);
+    if (it == loops.end()) {
+        outDt = 0.0;
+        return 0;
+    }
+    outDt = it->second.config.fixedTimestep;
+    return it->second.reference.stepsDue;
+}
+
 void LoopManager::UpdateLoops(double frameTime) {
     // Clamp frame time (spiral of death protection + minimum delta)
     if (frameTime <= 0.0) {

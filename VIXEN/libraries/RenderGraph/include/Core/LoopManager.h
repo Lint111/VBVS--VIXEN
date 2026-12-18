@@ -105,6 +105,18 @@ public:
     const LoopReference* GetLoopReference(uint32_t loopID);
 
     /**
+     * @brief Fixed steps a loop-gated consumer must run this frame (LoopReference::stepsDue).
+     *
+     * Consumers that gate on shouldExecuteThisFrame alone run once per frame and lose catch-up
+     * steps; they run their fixed step this many times instead, each with outDt.
+     *
+     * @param loopID Loop ID returned by RegisterLoop()
+     * @param outDt  Fixed timestep in seconds (0.0 for an unknown loop)
+     * @return stepsDue for the latest UpdateLoops(); 0 for an unknown loop
+     */
+    uint32_t StepsDue(uint32_t loopID, double& outDt) const;
+
+    /**
      * @brief Update all loop states based on frame time
      *
      * Called once per frame by RenderGraph::RenderFrame().

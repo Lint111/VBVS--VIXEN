@@ -768,8 +768,9 @@ private:
 
 public:
     // --- Embedded-sim driver seams (host-driven; VIXEN-agnostic) -----------------------------------
-    // True when the SimLoop's fixed timestep is due this frame; outDt = that fixed timestep (seconds).
-    bool ShouldStepLogic(double& outDt);
+    // Fixed SimLoop steps owed this frame (0 = none); run the sim step that many times, each with
+    // outDt = the fixed timestep (seconds). A bool would run once and lose catch-up steps.
+    uint32_t LogicStepsDue(double& outDt);
     // Mark the dense voxel scene for regeneration (kept for legacy/demo callers; not called by the
     // body render path post M-wire — bodies are pushed via SetBodyInstances instead).
     void MarkVoxelSceneDirty();

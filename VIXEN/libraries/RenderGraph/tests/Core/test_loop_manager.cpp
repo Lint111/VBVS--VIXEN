@@ -784,6 +784,58 @@ TEST_F(LoopManagerTest, SimClockExactMultipleIsNotLostToRounding) {
 }
 
 // ============================================================================
+// Consumer seam: a loop-gated consumer runs its step StepsDue() times per frame
+// (shouldExecuteThisFrame alone would lose catch-up steps).
+// ============================================================================
+
+namespace {
+// Stand-in for any loop-gated consumer: one fixed step of work per owed step.
+uint32_t RunGatedConsumer(LoopManager& manager, uint32_t loopID, double& lastDt) {
+    uint32_t executed = 0;
+    double dt = 0.0;
+    const uint32_t due = manager.StepsDue(loopID, dt);
+    for (uint32_t i = 0; i < due; ++i) {
+        lastDt = dt;
+        ++executed;
+    }
+    return executed;
+}
+}  // namespace
+
+TEST_F(LoopManagerTest, ConsumerRunsMinOfOwedAndCapStepsOnOneSecondFrame) {
+    LoopConfig config = {HzToSeconds(30.0), "SimLoop"};
+    const uint32_t id = manager->RegisterLoop(config);
+    double dt = 0.0;
+
+    manager->UpdateLoops(1.0);
+    EXPECT_EQ(RunGatedConsumer(*manager, id, dt), config.maxStepsPerFrame)
+        << "a loop-gated consumer must run the capped step count, not one";
+    EXPECT_NEAR(dt, HzToSeconds(30.0), 1e-12) << "each step uses the fixed timestep";
+}
+
+TEST_F(LoopManagerTest, ConsumerStepTotalMatchesElapsedTimeOverIrregularFrames) {
+    LoopConfig config = {HzToSeconds(30.0), "SimLoop"};
+    const uint32_t id = manager->RegisterLoop(config);
+    double dt = 0.0;
+
+    const double frames[] = {0.060, 0.060, 0.016, 0.100, 0.033, 0.060};
+    double elapsed = 0.0;
+    uint32_t total = 0;
+    for (const double f : frames) {
+        manager->UpdateLoops(f);
+        elapsed += f;
+        total += RunGatedConsumer(*manager, id, dt);
+    }
+    EXPECT_EQ(total, static_cast<uint32_t>(elapsed / HzToSeconds(30.0) + 1e-9));
+}
+
+TEST_F(LoopManagerTest, StepsDueForUnknownLoopIsZero) {
+    double dt = 1.0;
+    EXPECT_EQ(manager->StepsDue(12345u, dt), 0u);
+    EXPECT_DOUBLE_EQ(dt, 0.0);
+}
+
+// ============================================================================
 // Shared-executor domain metadata
 // ============================================================================
 

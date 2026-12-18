@@ -2930,14 +2930,8 @@ void VulkanGraphApplication::EnableNodeLogger(const std::string& nodeName, bool 
 
 // --- Embedded-sim driver seams -------------------------------------------------------------------
 
-bool VulkanGraphApplication::ShouldStepLogic(double& outDt) {
-    const auto* ref = renderGraph->GetLoopManager().GetLoopReference(simLoopID);
-    if (ref != nullptr && ref->shouldExecuteThisFrame) {
-        outDt = 1.0 / 30.0;                         // the SimLoop's fixed timestep
-        return true;
-    }
-    outDt = 0.0;
-    return false;
+uint32_t VulkanGraphApplication::LogicStepsDue(double& outDt) {
+    return renderGraph->GetLoopManager().StepsDue(simLoopID, outDt);
 }
 
 void VulkanGraphApplication::MarkVoxelSceneDirty() {

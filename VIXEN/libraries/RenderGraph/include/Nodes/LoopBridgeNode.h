@@ -36,7 +36,9 @@ public:
  *
  * Outputs:
  * - LOOP_OUT (const LoopReference*): Stable pointer to loop state
- * - SHOULD_EXECUTE (bool): Whether loop should execute this frame
+ * - SHOULD_EXECUTE (bool): True when at least one step is owed (stepsDue > 0). A consumer that
+ *   runs its step once per frame loses catch-up steps; read LOOP_OUT->stepsDue (or
+ *   LoopManager::StepsDue) and run the step that many times.
  */
 class LoopBridgeNode : public TypedNode<LoopBridgeNodeConfig> {
 public:
