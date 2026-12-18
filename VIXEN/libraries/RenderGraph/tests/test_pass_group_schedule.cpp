@@ -3,6 +3,7 @@
 #include <cstdlib>
 #include <string>
 #include "Core/PassGroupSchedule.h"
+#include "ScopedEnvironment.h"
 #include "Data/PassStep.h"
 
 using namespace Vixen::RenderGraph;
@@ -139,19 +140,6 @@ TEST(PassGroupSchedule, RejectsMixedResourceClasses) {
 // R2: waves are opt-in (VIXEN_PASS_WAVES). The default path records as base did.
 // ---------------------------------------------------------------------------
 namespace {
-struct ScopedPassWavesEnv {
-    explicit ScopedPassWavesEnv(const char* value) {
-        const char* old = std::getenv("VIXEN_PASS_WAVES");
-        if (old) { had = true; saved = old; }
-        if (value) setenv("VIXEN_PASS_WAVES", value, 1); else unsetenv("VIXEN_PASS_WAVES");
-    }
-    ~ScopedPassWavesEnv() {
-        if (had) setenv("VIXEN_PASS_WAVES", saved.c_str(), 1); else unsetenv("VIXEN_PASS_WAVES");
-    }
-    bool had = false;
-    std::string saved;
-};
-
 std::vector<PassStep> IndependentBranches() {
     using enum AccessKind;
     return {Comp({{kBufA, ComputeStorageWrite}}), Comp({{kBufA, ComputeStorageRead}}),
@@ -161,7 +149,7 @@ std::vector<PassStep> IndependentBranches() {
 
 TEST(PassRecordingPlan, DefaultKeepsBasePassOrderAndBarriers) {
     for (const char* value : {static_cast<const char*>(nullptr), "0", ""}) {
-        ScopedPassWavesEnv env(value);
+        Vixen::Core::Env::ScopedEnvironment env("VIXEN_PASS_WAVES", value);
         const auto passes = IndependentBranches();
         const auto plan = BuildPassRecordingPlan(passes);
         EXPECT_FALSE(plan.useWaves) << (value ? value : "<unset>");
@@ -180,7 +168,7 @@ TEST(PassRecordingPlan, DefaultKeepsBasePassOrderAndBarriers) {
 }
 
 TEST(PassRecordingPlan, FlagOnUsesWaves) {
-    ScopedPassWavesEnv env("1");
+    Vixen::Core::Env::ScopedEnvironment env("VIXEN_PASS_WAVES", "1");
     const auto plan = BuildPassRecordingPlan(IndependentBranches());
     EXPECT_TRUE(plan.useWaves);
     ASSERT_EQ(plan.waves.size(), 2u);
