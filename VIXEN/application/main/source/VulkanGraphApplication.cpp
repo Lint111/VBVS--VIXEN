@@ -3389,8 +3389,8 @@ GLFWwindow* VulkanGraphApplication::GetWindowHandle() const {
 
 Vixen::RenderGraph::UIRenderNode* VulkanGraphApplication::GetUiRenderNode() const {
     // Live lookup of the composite HUD node (set in BuildRenderGraph). Mirrors GetWindowHandle: never
-    // cache the pointer (it persists across recompiles). nullptr when unset — e.g. the VIXEN_UI_DEMO
-    // path builds BuildUIGraph (no composite node) and never assigns uiRenderNode_.
+    // cache the pointer (it persists across recompiles). nullptr when unset: only a graph that builds
+    // no UI node at all leaves uiRenderNode_ unassigned (BuildUIGraph and BuildRenderGraph both assign it).
     if (!renderGraph) return nullptr;
     return static_cast<Vixen::RenderGraph::UIRenderNode*>(renderGraph->GetInstance(uiRenderNode_));
 }
