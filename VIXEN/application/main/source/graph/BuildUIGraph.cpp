@@ -57,6 +57,7 @@ void VulkanGraphApplication::BuildUIGraph() {
     NodeHandle renderPassNode  = renderGraph->AddNode<RenderPassNodeType>("ui_render_pass");
     NodeHandle framebufferNode = renderGraph->AddNode<FramebufferNodeType>("ui_framebuffer");
     NodeHandle uiRenderNode    = renderGraph->AddNode<UIRenderNodeType>("ui_render");
+    uiRenderNode_ = uiRenderNode;   // GetUiRenderNode() and the between-frame mount pump (Render()) need it on the UI-only graph too
     ConnectionBatch batch(renderGraph);
     const NodeHandle presentationNode = offscreen ? renderTargetNode : swapChainNode;
     const auto targetContract = batch.GetPresentationTargetContract(presentationNode);

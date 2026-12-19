@@ -72,6 +72,10 @@ public:
     /// RmlUi document loading performs layout and must stay outside render-node execution/recording.
     bool RealizePendingMountBetweenFrames();
 
+    /// Panel documents queued by Mount() before the UI context existed and not yet realized (one is realized per
+    /// completed frame). A host that must capture a settled frame renders until this reaches zero.
+    [[nodiscard]] std::size_t PendingMountCount() const { return pendingMounts_.size(); }
+
     /// One document reload (watched edit or forced): which mount, the files involved, and the outcome. A failed
     /// reload keeps the old document; its `files` hold the located error.
     struct DocumentReloadReport {
