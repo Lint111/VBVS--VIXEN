@@ -26,5 +26,6 @@ namespace Vixen.Codegen.Gpu.Generated
         public const int RelationshipContainerCount = 0;
         public static readonly string[] RelationshipTypes = {  };
         public static readonly string[] RelationshipPayloadTypes = {  };
+        public const int RelationHolderCount = 0;
     }
 }
