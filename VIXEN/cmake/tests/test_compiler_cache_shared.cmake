@@ -44,7 +44,7 @@ expect_eq("base_dir env wins" "${base}" "D:/roots")
 # the pair with the real compiler; this pins the pair itself.
 set(shared "--unset=CCACHE_NODEPEND;--unset=CCACHE_NODIRECT;CCACHE_DIR=C:/ccache;CCACHE_BASEDIR=C:/vixen-native;CCACHE_DEPEND=1;CCACHE_DIRECT=1;CCACHE_NAMESPACE=${VIXEN_COMPILER_CACHE_NAMESPACE};CCACHE_NOHASHDIR=1")
 vixen_compiler_cache_launcher_env(env ccache "C:/ccache" "C:/vixen-native" "" "")
-expect_eq("ccache env" "${env}" "${shared};CCACHE_MAXSIZE=20G")
+expect_eq("ccache env" "${env}" "${shared};CCACHE_MAXSIZE=60G")
 vixen_compiler_cache_launcher_env(env ccache "C:/ccache" "C:/vixen-native" "50G" "pch_defines,time_macros")
 expect_eq("caller size wins, sloppiness" "${env}" "${shared};CCACHE_SLOPPINESS=pch_defines,time_macros")
 if(env MATCHES "CCACHE_BASEDIR=[^;]" AND NOT env MATCHES "CCACHE_DEPEND=1")
@@ -52,9 +52,13 @@ if(env MATCHES "CCACHE_BASEDIR=[^;]" AND NOT env MATCHES "CCACHE_DEPEND=1")
 endif()
 # No base_dir: per-tree keys, and nothing that depends on a base_dir.
 vixen_compiler_cache_launcher_env(env ccache "C:/ccache" "" "" "")
-expect_eq("ccache env without base_dir" "${env}" "CCACHE_DIR=C:/ccache;CCACHE_BASEDIR=;CCACHE_NOHASHDIR=1;CCACHE_MAXSIZE=20G")
+expect_eq("ccache env without base_dir" "${env}" "CCACHE_DIR=C:/ccache;CCACHE_BASEDIR=;CCACHE_NOHASHDIR=1;CCACHE_MAXSIZE=60G")
 vixen_compiler_cache_launcher_env(env sccache "C:/sccache" "C:/vixen-native" "" "")
 expect_eq("sccache env" "${env}" "SCCACHE_DIR=C:/sccache")
+
+# build.bat exports the size, which wins over this default and over ccache.conf: keep the two equal.
+file(STRINGS "${vixen_root}/../build.bat" size_line REGEX "^if not defined CCACHE_MAXSIZE ")
+expect_eq("build.bat cache size" "${size_line}" "if not defined CCACHE_MAXSIZE set \"CCACHE_MAXSIZE=60G\"")
 
 # A cache inside WSL is refused (what/where/why/fix in the message).
 execute_process(COMMAND "${CMAKE_COMMAND}"

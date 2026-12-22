@@ -101,6 +101,15 @@ add_test(NAME Native.CompilerCacheShared
     COMMAND "${CMAKE_COMMAND}" -P "${VIXEN_ROOT}/cmake/tests/test_compiler_cache_shared.cmake")
 set_tests_properties(Native.CompilerCacheShared PROPERTIES LABELS "cpu")
 
+if(WIN32)
+    add_test(NAME Native.BuildBatRefusesUnc
+        COMMAND "${CMAKE_COMMAND}" -P "${VIXEN_ROOT}/cmake/tests/test_build_bat_refuses_unc.cmake")
+    add_test(NAME Native.NinjaTimingSummary
+        COMMAND powershell -NoProfile -ExecutionPolicy Bypass
+                -File "${VIXEN_ROOT}/scripts/build/tests/test_ninja_timing_summary.ps1")
+    set_tests_properties(Native.BuildBatRefusesUnc Native.NinjaTimingSummary PROPERTIES LABELS "cpu")
+endif()
+
 # The same launcher environment with the real cl.exe and ccache: a tree never receives an object
 # compiled from another tree's different header, and an identical tree does (base-reds 141).
 if(WIN32 AND MSVC AND _vixen_compiler_cache_kind STREQUAL "ccache")
