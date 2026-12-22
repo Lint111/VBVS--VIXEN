@@ -105,7 +105,9 @@ set(VIXEN_COMPILER_CACHE_NAMESPACE "vixen-msvc-depend-1")
 
 # vixen_compiler_cache_launcher_env(<out> <kind> <cache_dir> <base_dir> <max_size_env> <sloppiness>)
 # -> the NAME=value list for `cmake -E env`. A size the caller already set in the environment is
-# left alone (build.bat exports CCACHE_MAXSIZE); otherwise the cap is the measured working set.
+# left alone (build.bat exports CCACHE_MAXSIZE); otherwise the cap is 60G. The environment wins over
+# ccache.conf, and the earlier 20G kept the shared cache full (20.0 GB, 984 cleanups, 44% misses, ws
+# 2026-12-21) although ccache.conf there already said 60G.
 function(vixen_compiler_cache_launcher_env out kind cache_dir base_dir max_size_env sloppiness)
     if(kind STREQUAL "sccache")
         set(${out} "SCCACHE_DIR=${cache_dir}" PARENT_SCOPE)
@@ -123,7 +125,7 @@ function(vixen_compiler_cache_launcher_env out kind cache_dir base_dir max_size_
                  "CCACHE_NAMESPACE=${VIXEN_COMPILER_CACHE_NAMESPACE}" "CCACHE_NOHASHDIR=1")
     endif()
     if(max_size_env STREQUAL "")
-        list(APPEND _env "CCACHE_MAXSIZE=20G")
+        list(APPEND _env "CCACHE_MAXSIZE=60G")
     endif()
     if(NOT sloppiness STREQUAL "")
         list(APPEND _env "CCACHE_SLOPPINESS=${sloppiness}")

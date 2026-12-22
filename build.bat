@@ -195,7 +195,7 @@ if "%CMAKE_EXE%"=="" (
 
 REM --- shared compiler-cache defaults (user-set values win) ---
 if not defined CCACHE_DIR set "CCACHE_DIR=%SystemDrive%\ccache"
-if not defined CCACHE_MAXSIZE set "CCACHE_MAXSIZE=20G"
+if not defined CCACHE_MAXSIZE set "CCACHE_MAXSIZE=60G"
 if not defined SCCACHE_DIR set "SCCACHE_DIR=%SystemDrive%\sccache"
 if not defined SCCACHE_CACHE_SIZE set "SCCACHE_CACHE_SIZE=20G"
 
