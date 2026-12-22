@@ -68,6 +68,7 @@ param(
 . "$PSScriptRoot\SetWindowsChildErrorMode.ps1"
 . "$PSScriptRoot\NamedMutex.ps1"
 . "$PSScriptRoot\Register-NativeRunRoot.ps1"
+. "$PSScriptRoot\NinjaTimingSummary.ps1"
 
 # Artifact root for the status file and the per-build log: -LogDir, else $env:VIXEN_BUILD_LOG_DIR
 # (tools/vixen-native.sh sets it to the lane's own native checkout), else Windows TEMP as before.
@@ -79,6 +80,9 @@ if (-not (Test-Path -LiteralPath $LogDir)) {
     catch { Write-Host "[build] ERROR: cannot create the build log directory '$LogDir' ($($_.Exception.Message)); pass a writable -LogDir or unset VIXEN_BUILD_LOG_DIR"; exit 2 }
 }
 if (-not $StatusFile) { $StatusFile = Join-Path $LogDir "vixen_build_status.txt" }
+
+# build.bat passes the directory with literal quotes around it, which Join-Path reads as a drive named '"C'.
+$BuildDir = $BuildDir.Trim('"')
 
 # Auto-generate if the caller didn't supply one. Sanitize a caller-supplied ID to safe
 # filename/log characters so it can't break the log path or the status-file format.
@@ -329,6 +333,10 @@ if ($topLevelFailure) {
     Write-Host "[build] Everything else in this build succeeded (kept going past the"
     Write-Host "[build] failures above via ninja -k 0) - see `"$buildLog`" for full output,"
     Write-Host "[build] including each failure's compiler error just under its FAILED: line."
+}
+if ($BuildDir) {
+    try { Get-NinjaTimingSummary (Join-Path $BuildDir '.ninja_log') $lastDone | ForEach-Object { Write-Host "[build] $_" } }
+    catch { Write-Host "[build] timing: unavailable ($($_.Exception.Message))" }
 }
 Write-Host "[build] =============================================================================="
 Write-Host "[build] Log file (this build's own, unambiguous by BuildId): $buildLog"
