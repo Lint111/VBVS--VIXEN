@@ -75,10 +75,22 @@ REM --- repo root = this script's directory (VIXEN/ is the CMake source dir) ---
 set "REPO_ROOT=%~dp0"
 if "%REPO_ROOT:~-1%"=="\" set "REPO_ROOT=%REPO_ROOT:~0,-1%"
 
-REM A worktree reached by a WSL UNC path (\\wsl.localhost\...) cannot be a working directory: cmd.exe
-REM falls back to the Windows directory ("UNC paths are not supported"), which breaks CMake's
-REM compiler probe link step. Re-run this script from a pushd-mapped drive letter instead; the guard
-REM variable stops the re-run from mapping again.
+REM A worktree reached by a WSL UNC path (\\wsl.localhost\...) is refused for everything but provision:
+REM there the compiler reads every source and header over 9P. Measured on ws (2026-12-21): the same 264
+REM units took 262125 unit-seconds on such a tree and 2791 on C: (median 88x per unit), and six
+REM framegate0b-w3 builds ran into the queue's 3 h limit.
+if "%REPO_ROOT:~0,2%"=="\\" if /i not "%ACTION%"=="provision" (
+    echo [build] ERROR: refusing to %ACTION% from a WSL or network path: %REPO_ROOT%
+    echo [build] Every compile would read its headers over the network share, about 88 times slower than on C:.
+    echo [build] Build the committed tip in the native checkout instead ^(run in WSL, from this worktree^):
+    echo [build]   tools/vixen-native.sh --lane NAME build %ACTION% %PRESET% %TARGET%
+    echo [build] On a detached HEAD, name the commit first and pass it:
+    echo [build]   git branch native/NAME HEAD
+    echo [build]   tools/vixen-native.sh --lane NAME --branch native/NAME build %ACTION% %PRESET% %TARGET%
+    exit /b 3
+)
+REM cmd.exe cannot use a UNC path as its working directory, so provision re-runs from a pushd-mapped
+REM drive letter; the guard variable stops the re-run from mapping again.
 if "%REPO_ROOT:~0,2%"=="\\" if not defined VIXEN_BUILD_MAPPED (
     pushd "%REPO_ROOT%"
     if errorlevel 1 (echo [build] ERROR: could not map "%REPO_ROOT%" to a drive letter. & exit /b 1)
