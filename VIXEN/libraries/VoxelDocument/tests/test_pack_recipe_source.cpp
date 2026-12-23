@@ -174,4 +174,24 @@ TEST(PackRecipeSource, ATextRecipeIsListedAndSaysWhyItCannotBeOpened) {
     EXPECT_FALSE(std::filesystem::exists(crate->document));
 }
 
+// A checkout or a restored copy can put an older file in the place of the text.
+TEST(PackRecipeSource, ADocumentIsOnlyCurrentForTheTextItWasCompiledFrom) {
+    ScopedPack pack;
+    const auto text = pack.root / "recipes" / "crate.vxdt";
+    WriteText(text, "compiled\n");
+    PackRecipeSource source;
+    std::string error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), "", error)) << error;
+    const auto* crate = source.Find("probe:crate");
+    ASSERT_NE(crate, nullptr);
+    std::filesystem::copy_file(VXD_GOLDEN_PATH, crate->document);
+    const auto written = std::filesystem::last_write_time(text);
+    std::filesystem::last_write_time(crate->document, written);
+    EXPECT_TRUE(source.Ready(*crate, error)) << error;
+    for (const auto replaced : {written - std::chrono::hours(1), written + std::chrono::hours(1)}) {
+        std::filesystem::last_write_time(text, replaced);
+        EXPECT_FALSE(source.Ready(*crate, error));
+    }
+}
+
 }  // namespace
