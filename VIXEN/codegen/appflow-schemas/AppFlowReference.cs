@@ -51,6 +51,8 @@ namespace Vixen.AppFlow.Reference
         SetLayerMaterial, ClearLayerMaterial, SetLayerMaterialFromInput, SetDocumentDefaultMaterial,
         // R872.4.1: look-dev state selectors follow document edits; their ordinals are declaration-derived.
         SelectLookdevState0, SelectLookdevState1, SelectLookdevState2, SelectLookdevState3,
+        // A copy of one layer directly above it. DuplicateSelectedLayer is the same edit for the key.
+        DuplicateLayer, DuplicateSelectedLayer,
     }
 
     // Typed key vocabulary (design §3.1/§5.2) — KeyChord{KeyId,KeyMod} is the ONLY boundary;
@@ -86,6 +88,13 @@ namespace Vixen.AppFlow.Reference
 
     [FlowActionParams(nameof(FlowAction.DeleteLayer))]
     public static class DeleteLayerParams
+    {
+        public const string Param0Name = "layerIndex";
+        public const int Param0Type = (int)FlowParamType.Int;
+    }
+
+    [FlowActionParams(nameof(FlowAction.DuplicateLayer))]
+    public static class DuplicateLayerParams
     {
         public const string Param0Name = "layerIndex";
         public const int Param0Type = (int)FlowParamType.Int;
@@ -589,6 +598,14 @@ namespace Vixen.AppFlow.Reference
         public const string On = "click";
     }
 
+    [FlowElementTrigger(nameof(FlowAction.DuplicateLayer))]
+    public static class DuplicateLayerTrigger
+    {
+        public const string Element = "layer-{index}-duplicate";
+        public const string ParamName = "layerIndex";
+        public const string On = "click";
+    }
+
     [FlowElementTrigger(nameof(FlowAction.MoveLayerDown))]
     public static class MoveLayerDownTrigger
     {
@@ -1061,6 +1078,9 @@ namespace Vixen.AppFlow.Reference
 
     [FlowKeyDefault(nameof(FlowAction.Save), FlowScope.Global)]
     public static class SaveKey { public const KeyId Key = KeyId.S; public const KeyMod Mods = KeyMod.Ctrl; }
+
+    [FlowKeyDefault(nameof(FlowAction.DuplicateSelectedLayer), FlowScope.Global)]
+    public static class DuplicateSelectedLayerKey { public const KeyId Key = KeyId.D; public const KeyMod Mods = KeyMod.Ctrl; }
 
     // sn-editorinput1 block: camera key defaults (plain keys; the host skips them while a text field has focus).
     [FlowKeyDefault(nameof(FlowAction.FrameAsset), FlowScope.Global)]

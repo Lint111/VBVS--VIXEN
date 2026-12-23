@@ -1747,6 +1747,7 @@ bool EditorDocumentModel::Rebuild(
                           "layer ids must be nonzero and unique"};
             return false;
         }
+        candidateNextLayerId = std::max(candidateNextLayerId, layer.id + 1u);
     }
     for (auto& layer : layers) {
         if (layer.instructionComments.empty() || layer.instructionComments.size() == layer.program.size()) continue;
@@ -2000,6 +2001,63 @@ bool EditorDocumentModel::InsertLayer(const LayerSnapshot& snapshot, DocumentDia
     wires_ = savedWires;
     bindings_ = savedBindings;
     return false;
+}
+
+// "Tank" and "Tank 2" both give "Tank 3" when those two are taken.
+std::string EditorDocumentModel::NameForCopy(const std::string& name) const {
+    std::string base = name;
+    const size_t space = base.rfind(' ');
+    if (space != std::string::npos && space != 0u && space + 1u < base.size() &&
+        base.find_first_not_of("0123456789", space + 1u) == std::string::npos) {
+        base.resize(space);
+    }
+    std::unordered_set<std::string> taken;
+    for (uint32_t i = 0; i < LayerCount(); ++i) taken.insert(LayerName(i));
+    for (uint32_t number = 2u;; ++number) {
+        const std::string suffix = " " + std::to_string(number);
+        std::string candidate = base;
+        while (candidate.size() + suffix.size() > kMaximumLayerNameBytes) {
+            // Cut whole characters: a UTF-8 continuation byte never starts one.
+            do candidate.pop_back(); while ((static_cast<unsigned char>(base[candidate.size()]) & 0xC0u) == 0x80u);
+        }
+        candidate += suffix;
+        if (!taken.contains(candidate)) return candidate;
+    }
+}
+
+bool EditorDocumentModel::MakeDuplicate(uint32_t index, LayerSnapshot& out,
+                                        DocumentDiagnostic& diagnostic) const {
+    LayerSnapshot copy;
+    if (!GetLayerSnapshot(index, copy, diagnostic) || !CanInsertLayer(index + 1u, diagnostic)) return false;
+    const uint32_t originalId = copy.layer.id;
+    copy.index = index + 1u;
+    copy.layer.id = nextLayerId_;
+    copy.layer.name = NameForCopy(copy.layer.name);
+
+    std::unordered_map<size_t, size_t> copiedWire;
+    for (size_t i = 0; i < wires_.size(); ++i) {
+        if (wires_[i].readerLayerId != originalId) continue;
+        copiedWire.emplace(i, copy.wires.size());
+        copy.wires.push_back(wires_[i]);
+        copy.wires.back().readerLayerId = copy.layer.id;
+    }
+    for (const LayerBinding& binding : bindings_) {
+        if (binding.layerId != originalId) continue;
+        copy.bindings.push_back(binding);
+        copy.bindings.back().layerId = copy.layer.id;
+    }
+    std::vector<EditableDocumentLayer> copied{std::move(copy.layer)};
+    MapWireIndices(copied, [&copiedWire](size_t position) {
+        const auto found = copiedWire.find(position);
+        return found == copiedWire.end() ? position : found->second;
+    });
+    copy.layer = std::move(copied.front());
+
+    auto layers = CopyLayers();
+    layers.insert(layers.begin() + copy.index, copy.layer);
+    if (!ValidateWireSet(copy.wires, layers, diagnostic)) return false;
+    out = std::move(copy);
+    return true;
 }
 
 bool EditorDocumentModel::MoveLayer(uint32_t from, uint32_t to,

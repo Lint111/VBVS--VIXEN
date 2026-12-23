@@ -57,6 +57,7 @@
                     <ut-button class="layer-icon-button layer-solo" data-attr-id="row.soloId" icon="solo" data-class-selected="row.isSolo" data-attr-title="'show only ' + row.name"> </ut-button>
                     <ut-button class="layer-icon-button" data-attr-id="row.moveUpId" icon="up" data-attr-title="'move ' + row.name + ' up'"> </ut-button>
                     <ut-button class="layer-icon-button" data-attr-id="row.moveDownId" icon="down" data-attr-title="'move ' + row.name + ' down'"> </ut-button>
+                    <ut-button class="layer-icon-button" data-attr-id="row.duplicateId" icon="duplicate" data-attr-title="'duplicate ' + row.name"> </ut-button>
                     <ut-button class="layer-icon-button" data-attr-id="row.deleteId" icon="remove" data-attr-title="'remove ' + row.name"> </ut-button>
                 </div>
                 <div class="layer-row-meta" data-attr-title="row.dependencyTitle + (row.warningTitle == '' ? '' : ' - ' + row.warningTitle)">

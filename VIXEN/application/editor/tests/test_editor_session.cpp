@@ -362,6 +362,20 @@ TEST_F(EditorSession, AddingALayerLeavesNothingForTheFrameThreadToCompile) {
     EXPECT_TRUE(blockers.empty()) << blockers;
 }
 
+TEST_F(EditorSession, DuplicatingALayerSelectsTheCopyAndUndoTakesItOut) {
+    const uint32_t before = app_->DocumentModel().LayerCount();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SelectLayer", {{"layerIndex", 0}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("DuplicateSelectedLayer", Json::object()));
+    ASSERT_EQ(app_->DocumentModel().LayerCount(), before + 1u) << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("RenameLayer", {{"layerIndex", 1}, {"name", "copy"}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("DuplicateLayer", {{"layerIndex", 1}}));
+    ASSERT_EQ(app_->DocumentModel().LayerCount(), before + 2u) << app_->LastEditorError();
+    EXPECT_EQ(app_->DocumentModel().LayerName(2u), "copy 2");
+    for (int step = 0; step < 3; ++step) ASSERT_NO_FATAL_FAILURE(Dispatch("Undo", Json::object()));
+    EXPECT_EQ(app_->DocumentModel().LayerCount(), before);
+    EXPECT_TRUE(app_->MayCloseWindow()) << "nothing is left to save";
+}
+
 // Closing the window with unsaved changes used to discard them without a word.
 TEST_F(EditorSession, ClosingWithUnsavedChangesAsksFirst) {
     EXPECT_TRUE(app_->MayCloseWindow());

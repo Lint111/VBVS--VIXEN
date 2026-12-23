@@ -1512,6 +1512,34 @@ void EditorApplication::RegisterAppFlowHandlers() {
         });
     });
 
+    const auto duplicateLayer = [this](FlowActionId actionId, uint32_t index) {
+        Vixen::Editor::LayerSnapshot copy;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (!doc_.MakeDuplicate(index, copy, diagnostic)) {
+            ReportEditorDiagnostic(diagnostic);
+            return;
+        }
+        rt_.Stack().Dispatch(actionId, [this, copy, previousSelection = selectedLayer_](bool forward) {
+            Vixen::Editor::DocumentDiagnostic opDiagnostic;
+            const bool ok = forward
+                ? doc_.InsertLayer(copy, opDiagnostic)
+                : doc_.DeleteLayer(copy.index, nullptr, opDiagnostic);
+            if (!ok) {
+                ReportEditorDiagnostic(opDiagnostic);
+                VIXEN_LOG_ERROR(logger_, "[EditorApplication] DuplicateLayer operation failed: " + opDiagnostic.message);
+                return;
+            }
+            selectedLayer_ = forward ? copy.index : previousSelection;
+            SyncAfterDocumentMutation();
+        });
+    };
+    rt_.RegisterHandler(FlowActionId::DuplicateLayer, [duplicateLayer](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
+        duplicateLayer(FlowActionId::DuplicateLayer, ParseParam(p, "layerIndex"));
+    });
+    rt_.RegisterHandler(FlowActionId::DuplicateSelectedLayer, [this, duplicateLayer](const Vixen::AppFlow::AppFlowRuntime::Params&) {
+        duplicateLayer(FlowActionId::DuplicateSelectedLayer, selectedLayer_);
+    });
+
     auto registerMove = [this](FlowActionId actionId, bool up) {
         rt_.RegisterHandler(actionId, [this, actionId, up](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
             const uint32_t from = ParseParam(p, "layerIndex");

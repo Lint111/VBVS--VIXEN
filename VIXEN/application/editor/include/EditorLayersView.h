@@ -92,6 +92,7 @@ public:
             row.elementId = "layer-" + std::to_string(i) + "-toggle";
             row.moveUpId = "layer-" + std::to_string(i) + "-up";
             row.moveDownId = "layer-" + std::to_string(i) + "-down";
+            row.duplicateId = "layer-" + std::to_string(i) + "-duplicate";
             row.deleteId = "layer-" + std::to_string(i) + "-delete";
             row.blendRadius = layerData[i].blendRadius;
             row.blendUpId = "layer-" + std::to_string(i) + "-nudge-blend-up";

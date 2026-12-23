@@ -278,6 +278,8 @@ public:
     // DeleteLayer and InsertLayer(snapshot) are exact inverses.
     bool GetLayerSnapshot(uint32_t index, LayerSnapshot& out, DocumentDiagnostic& diagnostic) const;
     bool InsertLayer(const LayerSnapshot& snapshot, DocumentDiagnostic& diagnostic);
+    // A copy of the layer for the place directly above it: its own id and name, reading the same layers.
+    bool MakeDuplicate(uint32_t index, LayerSnapshot& out, DocumentDiagnostic& diagnostic) const;
     bool MoveLayer(uint32_t from, uint32_t to, DocumentDiagnostic& diagnostic);
     bool SetLayerProvide(uint32_t layerId, bool provide, DocumentDiagnostic& diagnostic);
     // R872.11: a material is authored as a typed MaterialRef/Attach suffix on the layer's
@@ -495,6 +497,7 @@ private:
     static LayerPortKind InferPortKind(std::string_view name);
     static bool ValidatePortName(std::string_view name, DocumentDiagnostic& diagnostic);
     bool CanInsertLayer(uint32_t index, DocumentDiagnostic& diagnostic) const;
+    std::string NameForCopy(const std::string& name) const;
     // Rebuild with the enabled state that each layer carries.
     bool RebuildKeepingEnabled(std::vector<EditableDocumentLayer> layers, DocumentDiagnostic& diagnostic);
     bool Rebuild(std::vector<EditableDocumentLayer> layers,

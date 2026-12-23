@@ -2387,6 +2387,40 @@ TEST(EditorDocumentModelUnsaved, ALayerThatIsAddedAndTakenOutAgainDoesNotCount) 
     EXPECT_FALSE(model.HasUnsavedChanges());
 }
 
+TEST(EditorDocumentModelOperations, ADuplicateIsItsOwnLayerDirectlyAboveTheOriginal) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeTwoReaders(model, diagnostic));
+    ASSERT_TRUE(model.SetLayerBlendRadius(1u, 2.0f, diagnostic)) << diagnostic.message;
+    std::vector<std::uint8_t> before, after;
+    ASSERT_TRUE(model.Serialize(before, diagnostic)) << diagnostic.message;
+
+    for (const char* name : {"first 2", "first 3"}) {
+        Vixen::Editor::LayerSnapshot copy;
+        ASSERT_TRUE(model.MakeDuplicate(1u, copy, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.InsertLayer(copy, diagnostic)) << diagnostic.message;
+        EXPECT_EQ(model.LayerName(2u), name);
+    }
+    ASSERT_EQ(model.LayerCount(), 5u);
+    ASSERT_EQ(model.Wires().size(), 4u);
+    EXPECT_EQ(model.LayerName(1u), "first");
+    EXPECT_EQ(model.LayerName(4u), "second");
+    Vixen::Editor::EditableDocumentLayer copied;
+    ASSERT_TRUE(model.GetLayer(2u, copied, diagnostic)) << diagnostic.message;
+    EXPECT_FLOAT_EQ(copied.blendRadius, 2.0f);
+    ASSERT_FALSE(copied.program.empty());
+    const auto wire = static_cast<size_t>(copied.program.front().data[0]);
+    ASSERT_LT(wire, model.Wires().size());
+    EXPECT_EQ(model.Wires()[wire].readerLayerId, copied.id);
+    Vixen::SVO::RecipeRegistry::RecipeEntry flattened;
+    EXPECT_TRUE(model.FlattenToRecipeEntry(flattened, diagnostic)) << diagnostic.message;
+
+    ASSERT_TRUE(model.DeleteLayer(2u, nullptr, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.DeleteLayer(2u, nullptr, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.Serialize(after, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(after, before);
+}
+
 TEST(EditorDocumentModelLayerPorts, ALayerThatOthersReadIsNotDeleted) {
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;

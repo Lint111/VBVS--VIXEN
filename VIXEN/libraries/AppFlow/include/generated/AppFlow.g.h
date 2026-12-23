@@ -7,7 +7,7 @@
 
 namespace Vixen::AppFlow::Generated {
 
-inline constexpr uint32_t kAppFlowShapeHash = 0xF0F7BC25u;
+inline constexpr uint32_t kAppFlowShapeHash = 0xF25697F0u;
 
 enum class FlowStateId : uint16_t { Editing=0, Simulating=1, Paused=2, Settings=3 };
 inline constexpr std::array<FlowStateId, 4> kStateIds = { FlowStateId::Editing, FlowStateId::Simulating, FlowStateId::Paused, FlowStateId::Settings };
@@ -16,7 +16,7 @@ inline constexpr std::array<FlowStateId, 0> kTerminalStateIds = {  };
 
 enum class FlowGuardId : uint16_t { DocumentValid=0 };
 
-enum class FlowActionId : uint16_t { ToggleLayer=0, Undo=1, Redo=2, Save=3, UndoSettingChange=4, Return=5, Data=6, CreateLayer=7, DeleteLayer=8, MoveLayerUp=9, MoveLayerDown=10, EditProgramFieldUp=11, EditProgramFieldDown=12, AdjustParameterUp=13, AdjustParameterDown=14, OpenRecipe=15, OpenPanel=16, ClosePanel=17, FocusPanel=18, MovePanel=19, SplitPanel=20, FloatPanel=21, ResizeRegion=22, ResetLayout=23, SetLayerBlend=24, RenameLayer=25, SetLayerTransform=26, ReopenSaved=27, SelectLayer=28, NudgeLayerField=29, OrbitCamera=30, PanCamera=31, ZoomCamera=32, FrameAsset=33, SetViewAngle=34, SelectViewAngle0=35, SelectViewAngle1=36, SelectViewAngle2=37, SelectViewAngle3=38, SetParameter=39, ResetParameter=40, ScrubParameter=41, CreatePrimitiveLayer=42, SetLayerOp=43, SetLayerPrimitiveField=44, ChoosePrimitive=45, InsertRecipeReference=46, SetDocumentMaterials=47, SetNodeArgument=48, InsertNodeAfter=49, RemoveNode=50, WrapNodes=51, ExpandNode=52, SetLayerProvide=53, AddWire=54, RemoveWire=55, InsertPortRead=56, SoloLayer=57, SetLayerMaterial=58, ClearLayerMaterial=59, SetLayerMaterialFromInput=60, SetDocumentDefaultMaterial=61, SelectLookdevState0=62, SelectLookdevState1=63, SelectLookdevState2=64, SelectLookdevState3=65 };
+enum class FlowActionId : uint16_t { ToggleLayer=0, Undo=1, Redo=2, Save=3, UndoSettingChange=4, Return=5, Data=6, CreateLayer=7, DeleteLayer=8, MoveLayerUp=9, MoveLayerDown=10, EditProgramFieldUp=11, EditProgramFieldDown=12, AdjustParameterUp=13, AdjustParameterDown=14, OpenRecipe=15, OpenPanel=16, ClosePanel=17, FocusPanel=18, MovePanel=19, SplitPanel=20, FloatPanel=21, ResizeRegion=22, ResetLayout=23, SetLayerBlend=24, RenameLayer=25, SetLayerTransform=26, ReopenSaved=27, SelectLayer=28, NudgeLayerField=29, OrbitCamera=30, PanCamera=31, ZoomCamera=32, FrameAsset=33, SetViewAngle=34, SelectViewAngle0=35, SelectViewAngle1=36, SelectViewAngle2=37, SelectViewAngle3=38, SetParameter=39, ResetParameter=40, ScrubParameter=41, CreatePrimitiveLayer=42, SetLayerOp=43, SetLayerPrimitiveField=44, ChoosePrimitive=45, InsertRecipeReference=46, SetDocumentMaterials=47, SetNodeArgument=48, InsertNodeAfter=49, RemoveNode=50, WrapNodes=51, ExpandNode=52, SetLayerProvide=53, AddWire=54, RemoveWire=55, InsertPortRead=56, SoloLayer=57, SetLayerMaterial=58, ClearLayerMaterial=59, SetLayerMaterialFromInput=60, SetDocumentDefaultMaterial=61, SelectLookdevState0=62, SelectLookdevState1=63, SelectLookdevState2=64, SelectLookdevState3=65, DuplicateLayer=66, DuplicateSelectedLayer=67 };
 
 // Mirrors undertow's UiParamType (String/Int/Float/EntityRef) — design §7c.
 enum class FlowParamType : uint8_t { String=0, Int=1, Float=2, EntityRef=3 };
@@ -55,6 +55,7 @@ namespace FlowElementTriggerId {
     inline constexpr const char* CreateLayerTrigger = "CreateLayerTrigger";
     inline constexpr const char* DeleteLayerTrigger = "DeleteLayerTrigger";
     inline constexpr const char* MoveLayerUpTrigger = "MoveLayerUpTrigger";
+    inline constexpr const char* DuplicateLayerTrigger = "DuplicateLayerTrigger";
     inline constexpr const char* MoveLayerDownTrigger = "MoveLayerDownTrigger";
     inline constexpr const char* EditProgramFieldUpTrigger = "EditProgramFieldUpTrigger";
     inline constexpr const char* EditProgramFieldDownTrigger = "EditProgramFieldDownTrigger";
@@ -117,6 +118,7 @@ namespace FlowKeyDefaultId {
     inline constexpr const char* UndoKey = "UndoKey";
     inline constexpr const char* RedoKey = "RedoKey";
     inline constexpr const char* SaveKey = "SaveKey";
+    inline constexpr const char* DuplicateSelectedLayerKey = "DuplicateSelectedLayerKey";
     inline constexpr const char* FrameAssetKey = "FrameAssetKey";
     inline constexpr const char* LookdevState0Key = "LookdevState0Key";
     inline constexpr const char* LookdevState1Key = "LookdevState1Key";
@@ -145,6 +147,7 @@ struct AppFlowDataTarget { FlowActionId action; ViewNounId viewNoun; };
 
 inline constexpr FlowParamSchema kToggleLayerParams[] = { {"layerIndex", FlowParamType::Int} };
 inline constexpr FlowParamSchema kDeleteLayerParams[] = { {"layerIndex", FlowParamType::Int} };
+inline constexpr FlowParamSchema kDuplicateLayerParams[] = { {"layerIndex", FlowParamType::Int} };
 inline constexpr FlowParamSchema kMoveLayerUpParams[] = { {"layerIndex", FlowParamType::Int} };
 inline constexpr FlowParamSchema kMoveLayerDownParams[] = { {"layerIndex", FlowParamType::Int} };
 inline constexpr FlowParamSchema kEditProgramFieldUpParams[] = { {"layerIndex", FlowParamType::Int} };
@@ -258,7 +261,9 @@ inline constexpr AppFlowActionDecl kActionDecls[] = {
     { FlowActionId::SelectLookdevState0, sizeof(LayerState), true, nullptr, 0 },
     { FlowActionId::SelectLookdevState1, sizeof(LayerState), true, nullptr, 0 },
     { FlowActionId::SelectLookdevState2, sizeof(LayerState), true, nullptr, 0 },
-    { FlowActionId::SelectLookdevState3, sizeof(LayerState), true, nullptr, 0 }
+    { FlowActionId::SelectLookdevState3, sizeof(LayerState), true, nullptr, 0 },
+    { FlowActionId::DuplicateLayer, sizeof(LayerState), true, kDuplicateLayerParams, 1 },
+    { FlowActionId::DuplicateSelectedLayer, sizeof(LayerState), true, nullptr, 0 }
 };
 
 inline constexpr AppFlowTransition kTransitions[] = {
@@ -272,6 +277,7 @@ inline constexpr AppFlowElementTrigger kElementTriggers[] = {
     { FlowElementTriggerId::CreateLayerTrigger, "add-layer", FlowActionId::CreateLayer, "", "click" },
     { FlowElementTriggerId::DeleteLayerTrigger, "layer-{index}-delete", FlowActionId::DeleteLayer, "layerIndex", "click" },
     { FlowElementTriggerId::MoveLayerUpTrigger, "layer-{index}-up", FlowActionId::MoveLayerUp, "layerIndex", "click" },
+    { FlowElementTriggerId::DuplicateLayerTrigger, "layer-{index}-duplicate", FlowActionId::DuplicateLayer, "layerIndex", "click" },
     { FlowElementTriggerId::MoveLayerDownTrigger, "layer-{index}-down", FlowActionId::MoveLayerDown, "layerIndex", "click" },
     { FlowElementTriggerId::EditProgramFieldUpTrigger, "layer-{index}-program-up", FlowActionId::EditProgramFieldUp, "layerIndex", "click" },
     { FlowElementTriggerId::EditProgramFieldDownTrigger, "layer-{index}-program-down", FlowActionId::EditProgramFieldDown, "layerIndex", "click" },
@@ -335,6 +341,7 @@ inline constexpr AppFlowKeyDefault kKeyDefaults[] = {
     { FlowKeyDefaultId::UndoKey, FlowActionId::Undo, { KeyId::Z, KeyMod::Ctrl }, FlowScope::Global, FlowStateId{} },
     { FlowKeyDefaultId::RedoKey, FlowActionId::Redo, { KeyId::Y, KeyMod::Ctrl }, FlowScope::Global, FlowStateId{} },
     { FlowKeyDefaultId::SaveKey, FlowActionId::Save, { KeyId::S, KeyMod::Ctrl }, FlowScope::Global, FlowStateId{} },
+    { FlowKeyDefaultId::DuplicateSelectedLayerKey, FlowActionId::DuplicateSelectedLayer, { KeyId::D, KeyMod::Ctrl }, FlowScope::Global, FlowStateId{} },
     { FlowKeyDefaultId::FrameAssetKey, FlowActionId::FrameAsset, { KeyId::F, KeyMod::None }, FlowScope::Global, FlowStateId{} },
     { FlowKeyDefaultId::LookdevState0Key, FlowActionId::SelectLookdevState0, { KeyId::Digit1, KeyMod::None }, FlowScope::Global, FlowStateId{} },
     { FlowKeyDefaultId::LookdevState1Key, FlowActionId::SelectLookdevState1, { KeyId::Digit2, KeyMod::None }, FlowScope::Global, FlowStateId{} },

@@ -1,6 +1,6 @@
 # appflow v1
 model appflow
-shape 0xF0F7BC25
+shape 0xF25697F0
 state Editing 0
 state Simulating 1
 state Paused 2
@@ -73,6 +73,8 @@ action SelectLookdevState0 62
 action SelectLookdevState1 63
 action SelectLookdevState2 64
 action SelectLookdevState3 65
+action DuplicateLayer 66
+action DuplicateSelectedLayer 67
 paramtype String 0
 paramtype Int 1
 paramtype Float 2
@@ -211,8 +213,11 @@ decl 62 sizeof(LayerState) 1
 decl 63 sizeof(LayerState) 1
 decl 64 sizeof(LayerState) 1
 decl 65 sizeof(LayerState) 1
+decl 66 sizeof(LayerState) 1
+decl 67 sizeof(LayerState) 1
 param 0 layerIndex 1
 param 8 layerIndex 1
+param 66 layerIndex 1
 param 9 layerIndex 1
 param 10 layerIndex 1
 param 11 layerIndex 1
@@ -318,6 +323,7 @@ trigger ToggleLayerTrigger layer-{index}-toggle 0 layerIndex click
 trigger CreateLayerTrigger add-layer 7 - click
 trigger DeleteLayerTrigger layer-{index}-delete 8 layerIndex click
 trigger MoveLayerUpTrigger layer-{index}-up 9 layerIndex click
+trigger DuplicateLayerTrigger layer-{index}-duplicate 66 layerIndex click
 trigger MoveLayerDownTrigger layer-{index}-down 10 layerIndex click
 trigger EditProgramFieldUpTrigger layer-{index}-program-up 11 layerIndex click
 trigger EditProgramFieldDownTrigger layer-{index}-program-down 12 layerIndex click
@@ -378,6 +384,7 @@ keydefault ResetLayoutKey 23 18 1 0 0
 keydefault UndoKey 1 26 1 0 0
 keydefault RedoKey 2 25 1 0 0
 keydefault SaveKey 3 19 1 0 0
+keydefault DuplicateSelectedLayerKey 67 4 1 0 0
 keydefault FrameAssetKey 33 6 0 0 0
 keydefault LookdevState0Key 62 29 0 0 0
 keydefault LookdevState1Key 63 30 0 0 0

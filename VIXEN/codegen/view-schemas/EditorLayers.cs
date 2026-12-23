@@ -20,6 +20,7 @@ namespace Vixen.ViewSchemas
         public string elementId;
         public string moveUpId;
         public string moveDownId;
+        public string duplicateId;
         public string deleteId;
         // E3: blend radius with its stepper ids, and the row's selection click target.
         public float blendRadius;
