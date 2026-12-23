@@ -815,6 +815,9 @@ void VulkanGraphApplication::StageProceduralRecipeOperands() {
 
 void VulkanGraphApplication::ExpireProceduralRecipeEdits() {
     if (proceduralEditMode_.empty()) return;
+    // The settled compile replaces a compile in flight. Expiring now would drop the edit's own shader before it was
+    // ever shown, and a recipe whose pipeline takes longer than the idle time would never reach the screen.
+    if (proceduralSwapPending_) return;
     const auto now = std::chrono::steady_clock::now();
     const auto idle = std::chrono::duration<double>(proceduralEditIdleSeconds_);
     bool leftEditMode = false;
