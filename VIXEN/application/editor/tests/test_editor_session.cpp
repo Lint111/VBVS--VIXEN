@@ -117,6 +117,19 @@ TEST_F(EditorSession, OpeningAPanelKeepsTheCameraWhereTheUserPutIt) {
     EXPECT_LT(glm::length(CameraPosition() - placed), 1e-3f);
 }
 
+// An edit compiles its pipelines on workers. Closing the editor must stop them before the device they use is gone.
+TEST_F(EditorSession, ClosingWhileAnEditCompilesTearsDownCleanly) {
+    const Json reply = Request("appflow.dispatch",
+                               {{"actionId", "CreatePrimitiveLayer"}, {"params", {{"primitive", "Sphere"}}}});
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    for (int i = 0; i < 500 && !app_->IsProceduralShaderSwapPending(); ++i) ASSERT_EQ(Ticks(1), TickStatus::Running);
+    ASSERT_TRUE(app_->IsProceduralShaderSwapPending()) << "the edit started no compile";
+    Request("appflow.quit", nullptr);
+    EXPECT_EQ(Ticks(10), TickStatus::WindowClosed);
+    app_->DeInitialize();
+    app_.reset();
+}
+
 // A recipe leaves edit mode once it has been idle for a while, and is then compiled again as a settled recipe. That
 // second compile used to replace the edit's own compile when the driver needed longer than the idle time, so the
 // window kept the old object. With no idle time at all, the edit's own shader still has to go live once.
