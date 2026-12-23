@@ -2946,3 +2946,54 @@ TEST(EditorDocumentModelMaterialDiagnosis, HullMaterialDistanceAndDisplayedBakeS
 #endif
 
 }  // namespace
+
+namespace {
+using Vixen::SVO::Recipe::SdfInstruction;
+using Vixen::SVO::Recipe::SdfOpCode;
+
+// Transform( Box, Box, Intersect ), then the material pair a layer ends with when it has one.
+Vixen::Editor::EditableDocumentLayer TwoBoxesInATransform(bool withMaterial) {
+    Vixen::Editor::EditableDocumentLayer layer;
+    layer.name = "boxes";
+    const auto add = [&layer](SdfOpCode op) {
+        SdfInstruction instruction{};
+        Vixen::SVO::Recipe::SdfGraphDefaultInstruction(static_cast<uint8_t>(op), instruction);
+        layer.program.push_back(instruction);
+    };
+    for (SdfOpCode op : {SdfOpCode::Transform, SdfOpCode::Box, SdfOpCode::Box, SdfOpCode::Intersect, SdfOpCode::RestorePos})
+        add(op);
+    if (withMaterial) { add(SdfOpCode::MaterialRef); add(SdfOpCode::Attach); }
+    return layer;
+}
+}  // namespace
+
+TEST(EditorDocumentModelGraph, NodesInsideADomainOperationAreOneLevelDeeper) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    const uint32_t index = model.LayerCount();
+    ASSERT_TRUE(model.InsertLayer(index, TwoBoxesInATransform(false), diagnostic)) << diagnostic.message;
+    const auto* graph = model.GetLayerGraph(index, diagnostic);
+    ASSERT_NE(graph, nullptr);
+    EXPECT_EQ(EditorDocumentModel::NodeDepths(*graph), (std::vector<int>{0, 1, 1, 1, 0}));
+
+    ASSERT_TRUE(model.WrapNodes(index, 0u, 4u, "MirrorX", diagnostic)) << diagnostic.message;
+    graph = model.GetLayerGraph(index, diagnostic);
+    EXPECT_EQ(EditorDocumentModel::NodeDepths(*graph), (std::vector<int>{0, 1, 2, 2, 2, 1, 0}));
+}
+
+TEST(EditorDocumentModelGraph, WrappingALayerKeepsEveryShapeInItsPlacement) {
+    for (const bool withMaterial : {false, true}) {
+        EditorDocumentModel model;
+        DocumentDiagnostic diagnostic;
+        ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+        const uint32_t index = model.LayerCount();
+        ASSERT_TRUE(model.InsertLayer(index, TwoBoxesInATransform(withMaterial), diagnostic)) << diagnostic.message;
+        const auto choices = model.WrapChoices(index);
+        ASSERT_FALSE(choices.empty());
+        for (const auto& choice : choices) {
+            EXPECT_EQ(choice.firstNode, 0u) << choice.op;
+            EXPECT_EQ(choice.lastNode, 4u) << choice.op << " must close after the layer's own Transform, before its material";
+        }
+    }
+}
