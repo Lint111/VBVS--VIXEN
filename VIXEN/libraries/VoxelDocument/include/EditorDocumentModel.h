@@ -70,6 +70,16 @@ struct DocumentDiagnostic {
     }
 };
 
+// An author's comment, as the text source spells it. It belongs to the element that holds it and moves,
+// goes away and comes back (undo) with it. `field` names one field of that element, empty = the element.
+struct DocumentComment {
+    Yeroket::Sdf::Generated::VoxelDocCommentPlace place = Yeroket::Sdf::Generated::VoxelDocCommentPlace::Above;
+    std::string field;
+    std::string text;
+    bool operator==(const DocumentComment&) const = default;
+};
+using DocumentComments = std::vector<DocumentComment>;
+
 struct EditableDocumentLayer {
     // Stable in-document identity. Legacy files receive ids in memory at load; ids are emitted
     // only after the first v5 feature makes the document a v5 document.
@@ -80,6 +90,9 @@ struct EditableDocumentLayer {
     float blendRadius = 0.0f;
     std::string name;
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> program;
+    DocumentComments comments;
+    // One entry per instruction of `program`, or empty when no instruction has a comment.
+    std::vector<DocumentComments> instructionComments;
 };
 
 enum class LayerPortKind : uint8_t {
@@ -98,12 +111,14 @@ struct LayerWire {
     LayerPortKind type = LayerPortKind::Field;
     std::string input;
     std::string output;
+    DocumentComments comments{};
 };
 
 struct LayerBinding {
     uint32_t layerId = 0;
     std::string input;
     std::string query;
+    DocumentComments comments{};
 };
 
 // A layer's placement as the editor shows it: position, Euler rotation (degrees, R = Rz * Ry * Rx)
@@ -297,11 +312,20 @@ public:
                            DocumentDiagnostic& diagnostic) const;
     bool SetLayerTransform(uint32_t index, const LayerTransform& transform,
                            DocumentDiagnostic& diagnostic);
-    // Replaces one layer's whole program (finite fields, masks whole bytes). It is the exact
-    // inverse of any program edit: undo of a placement edit restores the snapshot taken before it.
+    // Replaces one layer's whole program (finite fields, masks whole bytes). Instructions the new
+    // program keeps also keep their comments.
     bool SetLayerProgram(uint32_t index,
                          const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& program,
                          DocumentDiagnostic& diagnostic);
+
+    // After a save as text: takes over the hash of the written text from the document the author tool
+    // brought up to date, so that the next save is checked against that text.
+    void AdoptSourceHash(const EditorDocumentModel& saved);
+
+    // The exact inverse of any program edit: puts back the program and its comments from a layer
+    // snapshot (GetLayer) taken before the edit.
+    bool RestoreLayerProgram(uint32_t index, const EditableDocumentLayer& before,
+                             DocumentDiagnostic& diagnostic);
 
     // R876 LM-V1: node-level graph editing. Structural edits are delegated to the generated
     // graph rewrites; argument edits use the generated catalogue and are re-derived before commit.
@@ -448,6 +472,9 @@ private:
     bool Rebuild(std::vector<EditableDocumentLayer> layers,
                  std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader> parameters,
                  uint32_t enabledMask, DocumentDiagnostic& diagnostic);
+    // The edit section (source hash and comments) of the document made of these layers, or nothing when
+    // this document was not compiled for editing.
+    std::vector<uint8_t> EditSection(const std::vector<EditableDocumentLayer>& layers) const;
     void RefreshLayerGraphs();
 
     std::vector<uint8_t> rawBytes_;

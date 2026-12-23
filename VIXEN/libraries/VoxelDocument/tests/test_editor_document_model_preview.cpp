@@ -545,6 +545,108 @@ TEST(EditorDocumentModelOperations, ToggleUndoSaveAndReopenUseTheAcceptedDocumen
     EXPECT_EQ(ReadFile(savedPath.path), ReadFile(VXD_GOLDEN_PATH));
 }
 
+// Compiles the golden document "for editing": its bytes, a source hash, and one comment on the document,
+// on every layer and on every instruction, each naming its element.
+ScopedDocumentFile CommentedGolden() {
+    using namespace Yeroket::Sdf::Generated;
+    std::vector<std::uint8_t> bytes = ReadFile(VXD_GOLDEN_PATH);
+    VoxelDocumentView view{};
+    EXPECT_TRUE(ReadVoxelDocument(bytes.data(), bytes.size(), view));
+    std::vector<std::string> texts;
+    std::vector<VoxelDocComment> comments;
+    const auto add = [&](VoxelDocElement element, uint32_t index, uint32_t instruction, std::string text) {
+        texts.push_back(std::move(text));
+        comments.push_back({element, VoxelDocCommentPlace::Above, index, instruction, nullptr, 0u, nullptr, 0u});
+    };
+    add(VoxelDocElement::Document, 0u, 0u, " document");
+    for (uint32_t l = 0; l < view.header.layerCount; ++l) {
+        add(VoxelDocElement::Layer, l, 0u, " layer " + std::to_string(l));
+        for (uint32_t i = 0; i < view.layers[l].header->instructionCount; ++i)
+            add(VoxelDocElement::Instruction, l, i, " op " + std::to_string(l) + "." + std::to_string(i));
+    }
+    for (size_t i = 0; i < comments.size(); ++i) {
+        comments[i].text = texts[i].data();
+        comments[i].textBytes = static_cast<uint32_t>(texts[i].size());
+    }
+    std::array<uint8_t, 32> hash{};
+    hash[31] = 7u;
+    size_t required = 0;
+    WriteVoxelDocEditSection(hash.data(), comments.data(), static_cast<uint32_t>(comments.size()), nullptr, 0, required);
+    const size_t document = bytes.size();
+    bytes.resize(document + required);
+    EXPECT_TRUE(WriteVoxelDocEditSection(hash.data(), comments.data(), static_cast<uint32_t>(comments.size()),
+                                         bytes.data() + document, required, required));
+    auto file = MakeTempDocumentPath("commented");
+    std::ofstream(file.path, std::ios::binary)
+        .write(reinterpret_cast<const char*>(bytes.data()), static_cast<std::streamsize>(bytes.size()));
+    return file;
+}
+
+std::vector<std::string> InstructionComments(const EditorDocumentModel& model, uint32_t index) {
+    Vixen::Editor::EditableDocumentLayer layer;
+    DocumentDiagnostic diagnostic;
+    EXPECT_TRUE(model.GetLayer(index, layer, diagnostic)) << diagnostic.message;
+    std::vector<std::string> texts;
+    for (size_t i = 0; i < layer.program.size(); ++i)
+        texts.push_back(layer.instructionComments.empty() || layer.instructionComments[i].empty()
+                            ? "" : layer.instructionComments[i].front().text);
+    return texts;
+}
+
+TEST(EditorDocumentModelComments, CommentsFollowTheirElementThroughEditsUndoAndSave) {
+    using Strings = std::vector<std::string>;
+    const auto source = CommentedGolden();
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(source.path, diagnostic)) << diagnostic.message;
+    auto saved = MakeTempDocumentPath("commented-saved");
+    ASSERT_TRUE(model.Save(saved.path, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(ReadFile(saved.path), ReadFile(source.path));
+
+    Vixen::Editor::EditableDocumentLayer before;
+    ASSERT_TRUE(model.GetLayer(0u, before, diagnostic)) << diagnostic.message;
+    const Strings original = InstructionComments(model, 0u);
+    ASSERT_EQ(before.comments.size(), 1u);
+    EXPECT_EQ(before.comments.front().text, " layer 0");
+    const uint32_t count = static_cast<uint32_t>(original.size());
+
+    // Insert: the new node has no comment, the others keep theirs.
+    ASSERT_TRUE(model.InsertNodeAfter(0u, count - 1u, "Round", diagnostic)) << diagnostic.message;
+    Strings inserted = original;
+    inserted.push_back("");
+    EXPECT_EQ(InstructionComments(model, 0u), inserted);
+    ASSERT_TRUE(model.RemoveNode(0u, count, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(InstructionComments(model, 0u), original);
+
+    // Wrap: comments move with the nodes between the new pair.
+    ASSERT_TRUE(model.WrapNodes(0u, 0u, count - 1u, "Transform", diagnostic)) << diagnostic.message;
+    Strings wrapped = original;
+    wrapped.insert(wrapped.begin(), "");
+    wrapped.push_back("");
+    EXPECT_EQ(InstructionComments(model, 0u), wrapped);
+
+    // Undo puts the program and its comments back, also when the edit dropped a commented node.
+    ASSERT_TRUE(model.SetLayerProgram(0u, {}, diagnostic)) << diagnostic.message;
+    EXPECT_TRUE(InstructionComments(model, 0u).empty());
+    ASSERT_TRUE(model.RestoreLayerProgram(0u, before, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(InstructionComments(model, 0u), original);
+
+    // Delete and undo, then move: a layer takes its comments along.
+    Vixen::Editor::EditableDocumentLayer removed;
+    ASSERT_TRUE(model.DeleteLayer(0u, &removed, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(InstructionComments(model, 0u).front(), " op 1.0");
+    ASSERT_TRUE(model.InsertLayer(0u, removed, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.MoveLayer(0u, 1u, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(InstructionComments(model, 1u), original);
+    ASSERT_TRUE(model.MoveLayer(1u, 0u, diagnostic)) << diagnostic.message;
+
+    // A layer toggle writes the document anew; the comments and the source hash stay.
+    ASSERT_TRUE(model.SetLayerEnabled(0u, !before.enabled, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerEnabled(0u, before.enabled, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.Save(saved.path, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(ReadFile(saved.path), ReadFile(source.path));
+}
+
 TEST(EditorDocumentModelParameters, SnapshotValuesAndMetadataSurviveSaveAndRejectStaleUse) {
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;

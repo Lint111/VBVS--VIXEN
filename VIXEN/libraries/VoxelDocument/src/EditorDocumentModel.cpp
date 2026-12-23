@@ -9,6 +9,7 @@
 #include <iterator>
 #include <limits>
 #include <optional>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -40,6 +41,42 @@ void EncodeFixedText(const std::string& value, uint8_t (&bytes)[N]) {
     std::fill(std::begin(bytes), std::end(bytes), 0u);
     const size_t count = std::min(value.size(), N);
     if (count != 0u) std::memcpy(bytes, value.data(), count);
+}
+
+using Yeroket::Sdf::Generated::VoxelDocComment;
+using Yeroket::Sdf::Generated::VoxelDocElement;
+using Yeroket::Sdf::Generated::VoxelDocumentView;
+
+// Calls visit(comment) for every comment of a document compiled for editing.
+template <typename Visit>
+void ForEachComment(const VoxelDocumentView& view, Visit&& visit) {
+    const uint8_t* at = view.edit.comments;
+    VoxelDocComment comment{};
+    for (uint32_t i = 0; i < view.edit.commentCount; ++i)
+        if (Yeroket::Sdf::Generated::NextVoxelDocComment(at, view.edit.end, comment)) visit(comment);
+}
+
+DocumentComment DecodeComment(const VoxelDocComment& comment) {
+    return {comment.place, std::string(comment.field, comment.fieldBytes),
+            std::string(comment.text, comment.textBytes)};
+}
+
+// The comments of `before`, lined up with `after`: an instruction that both programs hold keeps its
+// comments. Program edits insert or remove instructions, so one forward pass finds all of them.
+std::vector<DocumentComments> CarryComments(std::span<const SdfInstruction> before,
+                                            std::vector<DocumentComments> comments,
+                                            std::span<const SdfInstruction> after) {
+    const auto same = [](const SdfInstruction& a, const SdfInstruction& b) {
+        return std::memcmp(&a, &b, sizeof(SdfInstruction)) == 0;
+    };
+    const bool grew = after.size() > before.size();
+    std::vector<DocumentComments> carried(after.size());
+    for (size_t from = 0, to = 0; from < before.size() && to < after.size();) {
+        if (same(before[from], after[to])) carried[to++] = std::move(comments[from++]);
+        else if (grew) ++to;
+        else ++from;
+    }
+    return carried;
 }
 
 bool IsByteValue(float value) {
@@ -798,7 +835,7 @@ bool EditorDocumentModel::Load(const std::string& path, DocumentDiagnostic& diag
             return false;
         }
         candidateWires.push_back(LayerWire{row.readerLayerId, row.sourceLayerId,
-                                           static_cast<LayerPortKind>(row.type), input, output});
+                                           static_cast<LayerPortKind>(row.type), input, output, {}});
     }
     std::vector<LayerBinding> candidateBindings;
     candidateBindings.reserve(candidateView.bindingCount);
@@ -812,8 +849,14 @@ bool EditorDocumentModel::Load(const std::string& path, DocumentDiagnostic& diag
                           "v5 binding has an invalid input or query id"};
             return false;
         }
-        candidateBindings.push_back(LayerBinding{row.layerId, input, query});
+        candidateBindings.push_back(LayerBinding{row.layerId, input, query, {}});
     }
+    ForEachComment(candidateView, [&](const VoxelDocComment& comment) {
+        if (comment.element == VoxelDocElement::Wire)
+            candidateWires[comment.index].comments.push_back(DecodeComment(comment));
+        else if (comment.element == VoxelDocElement::Binding)
+            candidateBindings[comment.index].comments.push_back(DecodeComment(comment));
+    });
 
     uint32_t candidateMask = 0u;
     for (uint32_t i = 0; i < candidateView.header.layerCount; ++i) {
@@ -1412,7 +1455,54 @@ std::vector<EditableDocumentLayer> EditorDocumentModel::CopyLayers() const {
                              source.instructions + source.header->instructionCount);
         layers.push_back(std::move(layer));
     }
+    ForEachComment(view_, [&](const VoxelDocComment& comment) {
+        if (comment.element == VoxelDocElement::Layer) {
+            layers[comment.index].comments.push_back(DecodeComment(comment));
+        } else if (comment.element == VoxelDocElement::Instruction) {
+            auto& layer = layers[comment.index];
+            layer.instructionComments.resize(layer.program.size());
+            layer.instructionComments[comment.instruction].push_back(DecodeComment(comment));
+        }
+    });
     return layers;
+}
+
+std::vector<uint8_t> EditorDocumentModel::EditSection(
+    const std::vector<EditableDocumentLayer>& layers) const {
+    if (view_.edit.sourceHash == nullptr) return {};
+    std::vector<VoxelDocComment> rows;
+    const auto add = [&](const DocumentComments& comments, VoxelDocElement element, size_t index,
+                         size_t instruction = 0u) {
+        for (const auto& comment : comments)
+            rows.push_back({element, comment.place, static_cast<uint32_t>(index),
+                            static_cast<uint32_t>(instruction),
+                            comment.field.data(), static_cast<uint32_t>(comment.field.size()),
+                            comment.text.data(), static_cast<uint32_t>(comment.text.size())});
+    };
+    // No edit adds or removes channels or parameters, so their comments keep their address.
+    ForEachComment(view_, [&](const VoxelDocComment& comment) {
+        if (comment.element == VoxelDocElement::Document || comment.element == VoxelDocElement::Channel ||
+            comment.element == VoxelDocElement::Parameter) rows.push_back(comment);
+    });
+    for (size_t l = 0; l < layers.size(); ++l) {
+        add(layers[l].comments, VoxelDocElement::Layer, l);
+        for (size_t i = 0; i < layers[l].instructionComments.size(); ++i)
+            add(layers[l].instructionComments[i], VoxelDocElement::Instruction, l, i);
+    }
+    for (size_t w = 0; w < wires_.size(); ++w) add(wires_[w].comments, VoxelDocElement::Wire, w);
+    for (size_t b = 0; b < bindings_.size(); ++b) add(bindings_[b].comments, VoxelDocElement::Binding, b);
+
+    size_t required = 0;
+    const auto write = [&](std::vector<uint8_t>& out) {
+        return Yeroket::Sdf::Generated::WriteVoxelDocEditSection(
+            view_.edit.sourceHash, rows.data(), static_cast<uint32_t>(rows.size()),
+            out.data(), out.size(), required);
+    };
+    std::vector<uint8_t> section;
+    write(section);
+    section.resize(required);
+    write(section);
+    return section;
 }
 
 std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader>
@@ -1620,6 +1710,14 @@ bool EditorDocumentModel::Rebuild(
             return false;
         }
     }
+    for (auto& layer : layers) {
+        if (layer.instructionComments.empty() || layer.instructionComments.size() == layer.program.size()) continue;
+        uint32_t accepted = 0u;
+        if (!LayerIndexForId(layer.id, accepted)) { layer.instructionComments.clear(); continue; }
+        const auto& before = view_.layers[accepted];
+        layer.instructionComments = CarryComments({before.instructions, before.header->instructionCount},
+                                                  std::move(layer.instructionComments), layer.program);
+    }
     const bool hasV5 = v5FeaturesUsed_ || !wires_.empty() || !bindings_.empty() ||
                        std::any_of(layers.begin(), layers.end(), [](const EditableDocumentLayer& layer) {
                            return layer.op == 4u;
@@ -1715,6 +1813,8 @@ bool EditorDocumentModel::Rebuild(
         return false;
     }
     candidateBytes.resize(written);
+    const auto section = EditSection(layers);
+    candidateBytes.insert(candidateBytes.end(), section.begin(), section.end());
 
     VoxelDocumentView candidateView{};
     if (!ReadVoxelDocument(candidateBytes.data(), candidateBytes.size(), candidateView)) {
@@ -2482,6 +2582,26 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
     return Rebuild(std::move(layers), CopyParameters(), enabledMask_, diagnostic);
 }
 
+void EditorDocumentModel::AdoptSourceHash(const EditorDocumentModel& saved) {
+    if (view_.edit.sourceHash == nullptr || saved.view_.edit.sourceHash == nullptr) return;
+    std::copy_n(saved.view_.edit.sourceHash, Yeroket::Sdf::Generated::kVoxelDocSourceHashBytes,
+                rawBytes_.begin() + (view_.edit.sourceHash - rawBytes_.data()));
+}
+
+bool EditorDocumentModel::RestoreLayerProgram(uint32_t index, const EditableDocumentLayer& before,
+                                              DocumentDiagnostic& diagnostic) {
+    diagnostic.Clear();
+    if (index >= LayerCount()) {
+        diagnostic = {DocumentDiagnosticCode::InvalidLayerIndex,
+                      "layer index " + std::to_string(index) + " is outside the document"};
+        return false;
+    }
+    auto layers = CopyLayers();
+    layers[index].program = before.program;
+    layers[index].instructionComments = before.instructionComments;
+    return Rebuild(std::move(layers), CopyParameters(), enabledMask_, diagnostic);
+}
+
 bool EditorDocumentModel::InsertNodeAfter(uint32_t layerIndex, uint32_t nodeIndex,
                                           std::string_view opcode,
                                           DocumentDiagnostic& diagnostic) {
@@ -2585,6 +2705,9 @@ bool EditorDocumentModel::RemoveNode(uint32_t layerIndex, uint32_t nodeIndex,
     }
     auto candidateLayers = CopyLayers();
     candidateLayers[layerIndex].program = std::move(candidate);
+    auto& comments = candidateLayers[layerIndex].instructionComments;
+    // A port read may be replaced instead of removed; its comment then stays with the replacement.
+    if (candidateLayers[layerIndex].program.size() < comments.size()) comments.erase(comments.begin() + instructionIndex);
     if (removedWire != savedWires.size()) RewriteWireIndices(candidateLayers, removedWire);
     if (Rebuild(std::move(candidateLayers), CopyParameters(), enabledMask_, diagnostic)) return true;
     wires_ = savedWires;
@@ -3228,6 +3351,9 @@ bool EditorDocumentModel::Serialize(std::vector<uint8_t>& bytes,
         return false;
     }
     bytes.resize(written);
+    // Every edit that touches a comment's element rebuilds, so the accepted section is current.
+    const auto section = EditSection(CopyLayers());
+    bytes.insert(bytes.end(), section.begin(), section.end());
     return true;
 }
 
