@@ -88,4 +88,13 @@ TEST_F(EditorSession, QuitAfterAReadbackTearsDownCleanly) {
     app_.reset();
 }
 
+// Escape means "cancel" in an editor. With no panel to dismiss and no edit to cancel it used to close the
+// application on the spot, unsaved work included.
+TEST_F(EditorSession, EscapeWithNothingToCancelKeepsTheSessionOpen) {
+    Request("appflow.input", {{"kind", "key"}, {"key", "Escape"}, {"action", "press"}});
+    ASSERT_EQ(Ticks(3), TickStatus::Running);
+    Request("appflow.input", {{"kind", "key"}, {"key", "Escape"}, {"action", "release"}});
+    EXPECT_EQ(Ticks(10), TickStatus::Running);
+}
+
 }  // namespace

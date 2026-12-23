@@ -93,7 +93,9 @@ endfunction()
 if(BUILD_TESTS AND TARGET GTest::gtest_main)
     # One CTest entry per case: a session owns the process's device and ends with its teardown.
     vixen_add_editor_session_test(vixen_editor_session test_editor_session.cpp)
-    set(VIXEN_EDITOR_SESSION_CASES QuitAfterAReadbackTearsDownCleanly)
+    set(VIXEN_EDITOR_SESSION_CASES
+        QuitAfterAReadbackTearsDownCleanly
+        EscapeWithNothingToCancelKeepsTheSessionOpen)
     foreach(_case IN LISTS VIXEN_EDITOR_SESSION_CASES)
         add_test(NAME EditorSession.${_case}
             COMMAND vixen_editor_session --gtest_filter=EditorSession.${_case})
