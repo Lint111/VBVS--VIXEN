@@ -3356,7 +3356,7 @@ bool EditorApplication::SaveDocument() {
         }
     }
     lastSavedPath_ = outPath;
-    if (!openRecipeId_.empty()) doc_.MarkSaved();   // a loose document is only copied to .edited.vxd
+    doc_.MarkSaved();
     // R864.1 fallback: saving ends the edit session; the active recipe re-bakes in the background.
     EndProceduralRecipeEdits();
     lastSavedProgram_ = std::move(canonical.bytecode);

@@ -204,7 +204,8 @@ Every other field (name, op, blendRadius, instructions) is preserved unchanged, 
   `undertow-author recipe export` then writes the pack's text from it in the background. If that fails, the editor
   shows the program's message and the text is unchanged; if it succeeds, the log says `text saved`. The pack build
   flattens the text.
-- **Loose document (argv):** the input file is never overwritten; the output path is `<input>.edited.vxd`.
+- **Loose document (argv):** the input file is never overwritten; the output path is `<input>.edited.vxd`,
+  and the changes count as saved once that copy is written.
 
 The written path is logged (`[EDITOR/state] save … recipe=<id> path=<file>`).
 
