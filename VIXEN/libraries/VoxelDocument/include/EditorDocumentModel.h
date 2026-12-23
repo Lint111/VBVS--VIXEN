@@ -486,9 +486,10 @@ private:
     mutable uint64_t comparedRevision_ = 0;   // the revision `unsaved_` was worked out for
     mutable bool unsaved_ = false;
 
-    // The edit section (source hash and comments) of the document made of these layers, or nothing when
-    // this document was not compiled for editing.
-    std::vector<uint8_t> EditSection(const std::vector<EditableDocumentLayer>& layers) const;
+    // Appends the edit section (source hash and comments) to the document made of these layers, or nothing
+    // when this document was not compiled for editing.
+    bool AppendEditSection(const std::vector<EditableDocumentLayer>& layers, std::vector<uint8_t>& document,
+                           DocumentDiagnostic& diagnostic) const;
     void RefreshLayerGraphs();
 
     std::vector<uint8_t> rawBytes_;

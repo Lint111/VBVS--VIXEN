@@ -571,10 +571,11 @@ ScopedDocumentFile CommentedGolden() {
     std::array<uint8_t, 32> hash{};
     hash[31] = 7u;
     size_t required = 0;
-    WriteVoxelDocEditSection(hash.data(), comments.data(), static_cast<uint32_t>(comments.size()), nullptr, 0, required);
+    WriteVoxelDocEditSection(view, hash.data(), comments.data(), static_cast<uint32_t>(comments.size()), nullptr, 0, required);
     const size_t document = bytes.size();
     bytes.resize(document + required);
-    EXPECT_TRUE(WriteVoxelDocEditSection(hash.data(), comments.data(), static_cast<uint32_t>(comments.size()),
+    EXPECT_TRUE(ReadVoxelDocument(bytes.data(), document, view));   // the resize moved the bytes
+    EXPECT_TRUE(WriteVoxelDocEditSection(view, hash.data(), comments.data(), static_cast<uint32_t>(comments.size()),
                                          bytes.data() + document, required, required));
     auto file = MakeTempDocumentPath("commented");
     std::ofstream(file.path, std::ios::binary)

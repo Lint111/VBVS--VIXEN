@@ -123,10 +123,38 @@ inline bool ResolveVoxelDocumentWriteFormat(uint32_t authoredFormatVersion, uint
     return true;
 }
 
+// UTF-8 as the C# codec decodes it: no overlong form, no surrogate, nothing above U+10FFFF.
+inline bool IsVoxelDocUtf8(const char* text, uint32_t bytes) {
+    for (uint32_t i = 0; i < bytes;) {
+        const uint32_t lead = (uint8_t)text[i++];
+        if (lead < 0x80u) continue;
+        const uint32_t more = lead >= 0xC2u && lead <= 0xDFu ? 1u : (lead & 0xF0u) == 0xE0u ? 2u : lead >= 0xF0u && lead <= 0xF4u ? 3u : 0u;
+        if (more == 0u || bytes - i < more) return false;
+        uint32_t low = lead == 0xE0u ? 0xA0u : lead == 0xF0u ? 0x90u : 0x80u, high = lead == 0xEDu ? 0x9Fu : lead == 0xF4u ? 0x8Fu : 0xBFu;
+        for (uint32_t k = 0; k < more; ++k, low = 0x80u, high = 0xBFu) {
+            const uint32_t next = (uint8_t)text[i++];
+            if (next < low || next > high) return false;
+        }
+    }
+    return true;
+}
+// A comment that the format can hold: a known element and place, and one line of UTF-8.
+inline bool IsVoxelDocComment(const VoxelDocComment& comment) {
+    if ((uint8_t)comment.element >= 7u || (uint8_t)comment.place >= 5u) return false;
+    if (!IsVoxelDocUtf8(comment.field, comment.fieldBytes) || !IsVoxelDocUtf8(comment.text, comment.textBytes)) return false;
+    for (uint32_t i = 0; i < comment.textBytes; ++i) if (comment.text[i] == '\n' || comment.text[i] == '\r') return false;
+    return true;
+}
+// Whether the document has the element that a comment is about.
+inline bool HasVoxelDocElement(const VoxelDocumentView& view, const VoxelDocComment& comment) {
+    const uint32_t sizes[] = { 1u, view.header.channelCount, view.header.parameterCount, view.header.layerCount, view.header.layerCount, view.wireCount, view.bindingCount };
+    if (comment.index >= sizes[(size_t)comment.element]) return false;
+    return comment.instruction < (comment.element == VoxelDocElement::Instruction ? view.layers[comment.index].header->instructionCount : 1u);
+}
 // Steps through VoxelDocEditSection::comments; false at the end or on a malformed comment.
 inline bool NextVoxelDocComment(const uint8_t*& at, const uint8_t* end, VoxelDocComment& out) {
     if ((size_t)(end - at) < 20u) return false;
-    if (at[0] >= 7u || at[1] >= 5u || at[2] != 0u || at[3] != 0u) return false;
+    if (at[2] != 0u || at[3] != 0u) return false;
     uint32_t words[4];   // index, instruction, field bytes, text bytes
     for (size_t i = 0; i < sizeof(words); ++i) reinterpret_cast<uint8_t*>(words)[i] = at[4 + i];
     const uint8_t* field = at + 20;
@@ -135,7 +163,7 @@ inline bool NextVoxelDocComment(const uint8_t*& at, const uint8_t* end, VoxelDoc
     out.index = words[0]; out.instruction = words[1];
     out.field = reinterpret_cast<const char*>(field); out.fieldBytes = words[2];
     out.text = out.field + words[2]; out.textBytes = words[3];
-    for (uint32_t i = 0; i < out.textBytes; ++i) if (out.text[i] == '\n' || out.text[i] == '\r') return false;
+    if (!IsVoxelDocComment(out)) return false;
     at = field + words[2] + words[3];
     return true;
 }
@@ -152,11 +180,7 @@ inline bool ReadVoxelDocEditSection(const uint8_t* at, size_t len, VoxelDocument
     const uint8_t* next = comments;
     for (uint32_t c = 0; c < count; ++c) {
         VoxelDocComment comment{};
-        if (!NextVoxelDocComment(next, end, comment)) return false;
-        const uint32_t sizes[] = { 1u, view.header.channelCount, view.header.parameterCount, view.header.layerCount, view.header.layerCount, view.wireCount, view.bindingCount };
-        if (comment.index >= sizes[(size_t)comment.element]) return false;
-        const uint32_t instructions = comment.element == VoxelDocElement::Instruction ? view.layers[comment.index].header->instructionCount : 1u;
-        if (comment.instruction >= instructions) return false;
+        if (!NextVoxelDocComment(next, end, comment) || !HasVoxelDocElement(view, comment)) return false;
     }
     if (next != end) return false;
     view.edit.sourceHash = at + 4; view.edit.comments = comments; view.edit.end = end; view.edit.commentCount = count;
@@ -282,10 +306,14 @@ inline bool ReadVoxelDocument(const uint8_t* blob, size_t len, VoxelDocumentView
     return true;
 }
 
-// Writes the edit section; the caller puts it behind the bytes of WriteVoxelDocument or WriteVoxelDocumentV5.
-inline bool WriteVoxelDocEditSection(const uint8_t* sourceHash, const VoxelDocComment* comments, uint32_t commentCount,
+// Writes the edit section of `document`; the caller puts it behind the bytes that `document` was read from.
+// A comment that ReadVoxelDocument would refuse is refused here, so what is written can be read.
+// False with outLen > 0: the buffer is too small, outLen is the size it needs. False with outLen 0: refused.
+inline bool WriteVoxelDocEditSection(const VoxelDocumentView& document, const uint8_t* sourceHash, const VoxelDocComment* comments, uint32_t commentCount,
     uint8_t* outBuf, size_t outCap, size_t& outLen) {
+    outLen = 0;
     if (!sourceHash || (commentCount > 0u && !comments)) return false;
+    for (uint32_t c = 0; c < commentCount; ++c) if (!IsVoxelDocComment(comments[c]) || !HasVoxelDocElement(document, comments[c])) return false;
     size_t need = 40;
     for (uint32_t c = 0; c < commentCount; ++c) need += 20u + (size_t)comments[c].fieldBytes + comments[c].textBytes;
     if (!outBuf || outCap < need) { outLen = need; return false; }

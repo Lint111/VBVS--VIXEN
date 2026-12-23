@@ -1490,9 +1490,10 @@ std::vector<EditableDocumentLayer> EditorDocumentModel::CopyLayers() const {
     return layers;
 }
 
-std::vector<uint8_t> EditorDocumentModel::EditSection(
-    const std::vector<EditableDocumentLayer>& layers) const {
-    if (view_.edit.sourceHash == nullptr) return {};
+bool EditorDocumentModel::AppendEditSection(const std::vector<EditableDocumentLayer>& layers,
+                                            std::vector<uint8_t>& document,
+                                            DocumentDiagnostic& diagnostic) const {
+    if (view_.edit.sourceHash == nullptr) return true;
     std::vector<VoxelDocComment> rows;
     const auto add = [&](const DocumentComments& comments, VoxelDocElement element, size_t index,
                          size_t instruction = 0u) {
@@ -1515,17 +1516,27 @@ std::vector<uint8_t> EditorDocumentModel::EditSection(
     for (size_t w = 0; w < wires_.size(); ++w) add(wires_[w].comments, VoxelDocElement::Wire, w);
     for (size_t b = 0; b < bindings_.size(); ++b) add(bindings_[b].comments, VoxelDocElement::Binding, b);
 
-    size_t required = 0;
-    const auto write = [&](std::vector<uint8_t>& out) {
-        return Yeroket::Sdf::Generated::WriteVoxelDocEditSection(
-            view_.edit.sourceHash, rows.data(), static_cast<uint32_t>(rows.size()),
-            out.data(), out.size(), required);
-    };
+    VoxelDocumentView written{};
     std::vector<uint8_t> section;
-    write(section);
+    size_t required = 0;
+    const auto write = [&] {
+        return Yeroket::Sdf::Generated::WriteVoxelDocEditSection(
+            written, view_.edit.sourceHash, rows.data(), static_cast<uint32_t>(rows.size()),
+            section.data(), section.size(), required);
+    };
+    if (!Yeroket::Sdf::Generated::ReadVoxelDocument(document.data(), document.size(), written)) {
+        diagnostic = {DocumentDiagnosticCode::MalformedDocument,
+                      "edited document did not pass generated VoxelDocument validation"};
+        return false;
+    }
+    write();
     section.resize(required);
-    write(section);
-    return section;
+    if (required == 0u || !write()) {
+        diagnostic = {DocumentDiagnosticCode::WriteError, "a comment does not fit the edited document"};
+        return false;
+    }
+    document.insert(document.end(), section.begin(), section.end());
+    return true;
 }
 
 std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader>
@@ -1836,8 +1847,7 @@ bool EditorDocumentModel::Rebuild(
         return false;
     }
     candidateBytes.resize(written);
-    const auto section = EditSection(layers);
-    candidateBytes.insert(candidateBytes.end(), section.begin(), section.end());
+    if (!AppendEditSection(layers, candidateBytes, diagnostic)) return false;
 
     VoxelDocumentView candidateView{};
     if (!ReadVoxelDocument(candidateBytes.data(), candidateBytes.size(), candidateView)) {
@@ -3420,9 +3430,7 @@ bool EditorDocumentModel::Serialize(std::vector<uint8_t>& bytes,
     }
     bytes.resize(written);
     // Every edit that touches a comment's element rebuilds, so the accepted section is current.
-    const auto section = EditSection(CopyLayers());
-    bytes.insert(bytes.end(), section.begin(), section.end());
-    return true;
+    return AppendEditSection(CopyLayers(), bytes, diagnostic);
 }
 
 bool EditorDocumentModel::Save(const std::string& outPath,
