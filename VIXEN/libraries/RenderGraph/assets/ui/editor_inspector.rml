@@ -31,7 +31,7 @@
                 <div class="node-row">
                     <ut-disclosure class="node-toggle" data-attr-id="node.toggleId"
                                    data-attr-label="node.displayIndex + '  ' + node.name"
-                                   data-attr-open="node.isExpanded" data-attr-title="node.category" tabindex="0"> </ut-disclosure>
+                                   data-attr-open="node.isExpanded" data-attr-title="node.name + ' (' + node.category + ')'" tabindex="0"> </ut-disclosure>
                     <div class="node-summary" data-if="node.materialName == ''" data-attr-title="node.summary">{{node.summary}}</div>
                     <span class="node-material-chip" data-if="node.materialName != ''"
                           data-attr-style="node.materialColor == '' ? '' : '--material-color: ' + node.materialColor + '; --material-text-color: ' + node.materialTextColor">{{node.materialName}}</span>
