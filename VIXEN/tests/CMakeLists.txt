@@ -43,6 +43,12 @@ add_test(NAME Codegen.StageGpuSchemaSource
             -P "${VIXEN_ROOT}/cmake/tests/test_stage_gpu_schema_source.cmake")
 set_tests_properties(Codegen.StageGpuSchemaSource PROPERTIES LABELS "Codegen;cpu")
 
+add_test(NAME Native.StageAssetsRefresh
+    COMMAND "${CMAKE_COMMAND}" "-DVIXEN_STAGE_ASSETS_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/stage-assets-refresh"
+            "-DVIXEN_STAGE_ASSETS_GENERATOR=${CMAKE_GENERATOR}" "-DVIXEN_STAGE_ASSETS_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            -P "${VIXEN_ROOT}/cmake/tests/test_stage_assets_refresh.cmake")
+set_tests_properties(Native.StageAssetsRefresh PROPERTIES LABELS "cpu")
+
 add_test(NAME Native.NoReleaseDisabledAssertions
     COMMAND "${CMAKE_COMMAND}" "-DVIXEN_ASSERT_SCAN_ROOT=${VIXEN_ROOT}"
             -P "${VIXEN_ROOT}/cmake/tests/test_native_assertions.cmake")
