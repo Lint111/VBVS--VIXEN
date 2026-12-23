@@ -1,0 +1,91 @@
+// One real editor session per test, in this process and offscreen: the test owns the frame loop and drives the
+// shipped AppFlow channel, so it covers what a person does with the running application (open, look, press a key,
+// quit) including the process teardown. The run environment (document, channel descriptor) is set here, so the
+// binary needs no arguments.
+#include "EditorApplication.h"
+#include "EditorChannelClient.h"
+
+#include <gtest/gtest.h>
+
+#include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
+#include <string>
+
+namespace {
+
+using namespace Vixen::Editor::Test;
+
+void SetEnv(const char* name, const std::string& value) {
+#if defined(_WIN32)
+    _putenv_s(name, value.c_str());
+#else
+    ::setenv(name, value.c_str(), 1);
+#endif
+}
+
+class EditorSession : public ::testing::Test {
+protected:
+    void SetUp() override {
+        const auto directory = std::filesystem::temp_directory_path() /
+            ("vixen-editor-session-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        std::filesystem::create_directories(directory);
+        const std::string descriptor = (directory / "session.json").string();
+        SetEnv("VIXEN_EDITOR_OFFSCREEN_CAPTURE", "1");
+        SetEnv("VIXEN_APPFLOW_DESCRIPTOR", descriptor);
+        SetEnv("APPDATA", directory.string());  // the saved panel layout is this session's own
+        SetEnv("XDG_CONFIG_HOME", directory.string());
+
+        app_ = std::make_unique<EditorApplication>(VIXEN_EDITOR_DEFAULT_DOCUMENT);
+        ASSERT_TRUE(app_->LoadDocument(VIXEN_EDITOR_DEFAULT_DOCUMENT)) << app_->LastEditorError();
+        app_->Initialize();
+        app_->Prepare();
+        ASSERT_TRUE(app_->IsPrepared()) << app_->GetLastError();
+        bool open = false;
+        for (int i = 0; i < 200 && !open; ++i) {
+            ASSERT_EQ(app_->Tick(), TickStatus::Running);
+            open = client_.Open(descriptor);
+        }
+        ASSERT_TRUE(open) << "the editor did not publish its channel descriptor";
+    }
+
+    // Sends a request that the editor answers within one frame, and returns the reply.
+    Json Request(const std::string& method, const Json& params) {
+        const Sock s = client_.Send(method, params);
+        EXPECT_NE(s, kBadSock);
+        app_->Tick();
+        return client_.Receive(s);
+    }
+
+    TickStatus Ticks(int count) {
+        TickStatus status = TickStatus::Running;
+        for (int i = 0; i < count && status == TickStatus::Running; ++i) status = app_->Tick();
+        return status;
+    }
+
+    // A readback allocates the channel's staging buffers and command pools on the graph's device.
+    void ReadBackOneFrame() {
+        const Sock s = client_.Send("appflow.readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "raw"}});
+        ASSERT_NE(s, kBadSock);
+        ASSERT_EQ(Ticks(30), TickStatus::Running);
+        const Json reply = client_.Receive(s);
+        ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    }
+
+    std::unique_ptr<EditorApplication> app_;
+    ChannelClient client_;
+};
+
+// The window-close path tears down the graph's device before the application's DeInitialize runs. Everything the
+// editor allocated on that device has to be released first: the channel's readback ring used to release its command
+// buffers afterwards, which ended every session that had taken one picture with an abort.
+TEST_F(EditorSession, QuitAfterAReadbackTearsDownCleanly) {
+    ReadBackOneFrame();
+    Request("appflow.quit", nullptr);
+    EXPECT_EQ(Ticks(10), TickStatus::WindowClosed);
+    app_->DeInitialize();
+    app_.reset();
+}
+
+}  // namespace

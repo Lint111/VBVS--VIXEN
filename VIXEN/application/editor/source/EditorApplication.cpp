@@ -4909,10 +4909,15 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
     }
 
     if (method == "appflow.quit") {
-        // Orderly shutdown through the same path a closed window takes (system acknowledgements, log and
-        // cache extraction), so a finished agent or test session does not end as a killed process.
+        // Orderly shutdown through the same path a closed window takes (graph cleanup, system acknowledgements,
+        // log and cache extraction), so a finished agent or test session does not end as a killed process.
         RecordAppFlowEvent("quit");
-        HandleShutdownRequest();
+        auto* graph = GetRenderGraph();
+        if (auto* bus = graph ? graph->GetMessageBus() : nullptr) {
+            bus->Publish(std::make_unique<Vixen::EventBus::WindowCloseEvent>(0));
+        } else {
+            HandleShutdownRequest();
+        }
         return nlohmann::json{{"quitting", true}, {"frame", channelPresentedFrame_}}.dump();
     }
 

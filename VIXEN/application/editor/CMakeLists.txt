@@ -60,36 +60,52 @@ endif()
 # application/main so VIXEN_UI_ASSET_SOURCE_DIR's compiled-in fallback and the staged copy agree.
 vixen_stage_assets(vixen_editor ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
 
-# P1-a (B8): in-process edit-every-frame benchmark. Same sources and link line as vixen_editor
-# (minus main.cpp) plus the gtest driver. Benchmark builds only (R889); never registered with CTest.
-if(UNDERSET_NATIVE_BENCHMARK AND BUILD_TESTS AND TARGET GTest::gtest_main)
-    add_executable(vixen_editor_edit_every_frame
-        ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_editor_edit_every_frame.cpp
+# An in-process editor test: the sources and link line of vixen_editor without main.cpp, plus one gtest driver.
+function(vixen_add_editor_session_test target driver)
+    add_executable(${target}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/${driver}
         ${CMAKE_CURRENT_SOURCE_DIR}/source/EditorApplication.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/source/AppFlowChannel.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/source/AppFlowReadback.cpp
         ${CMAKE_CURRENT_SOURCE_DIR}/source/EditorLayersViewBridge.cpp
     )
-    target_include_directories(vixen_editor_edit_every_frame PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-    vixen_whole_archive_link_vixen_app(vixen_editor_edit_every_frame PRIVATE)
-    target_link_libraries(vixen_editor_edit_every_frame PRIVATE AppFlow GaiaVoxelWorld::GaiaVoxelWorld
-        VoxelDocument GTest::gtest_main)
+    target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    vixen_whole_archive_link_vixen_app(${target} PRIVATE)
+    target_link_libraries(${target} PRIVATE AppFlow GaiaVoxelWorld::GaiaVoxelWorld VoxelDocument GTest::gtest_main)
     if(WIN32)
-        target_link_libraries(vixen_editor_edit_every_frame PRIVATE ws2_32)
+        target_link_libraries(${target} PRIVATE ws2_32)
     endif()
-    target_compile_definitions(vixen_editor_edit_every_frame PRIVATE
+    target_compile_definitions(${target} PRIVATE
         VIXEN_EDITOR_DEFAULT_DOCUMENT="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
         VIXEN_EDITOR_APPFLOW_PATH="${VIXEN_ROOT}/libraries/AppFlow/assets/AppFlow.appflow")
     foreach(_cfg "" _DEBUG _RELEASE _MINSIZEREL _RELWITHDEBINFO)
-        set_property(TARGET vixen_editor_edit_every_frame PROPERTY RUNTIME_OUTPUT_DIRECTORY${_cfg} ${VIXEN_BINARIES_DIR})
+        set_property(TARGET ${target} PROPERTY RUNTIME_OUTPUT_DIRECTORY${_cfg} ${VIXEN_BINARIES_DIR})
     endforeach()
-    set_property(TARGET vixen_editor_edit_every_frame PROPERTY CXX_STANDARD 23)
-    set_property(TARGET vixen_editor_edit_every_frame PROPERTY CXX_STANDARD_REQUIRED ON)
-    set_target_properties(vixen_editor_edit_every_frame PROPERTIES FOLDER "Tests/Application")
+    set_property(TARGET ${target} PROPERTY CXX_STANDARD 23)
+    set_property(TARGET ${target} PROPERTY CXX_STANDARD_REQUIRED ON)
+    set_target_properties(${target} PROPERTIES FOLDER "Tests/Application")
     if(MSVC)
-        target_compile_options(vixen_editor_edit_every_frame PRIVATE /FS /bigobj)
+        target_compile_options(${target} PRIVATE /FS /bigobj)
     endif()
-    vixen_stage_assets(vixen_editor_edit_every_frame ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
+    vixen_stage_assets(${target} ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
+endfunction()
+
+if(BUILD_TESTS AND TARGET GTest::gtest_main)
+    # One CTest entry per case: a session owns the process's device and ends with its teardown.
+    vixen_add_editor_session_test(vixen_editor_session test_editor_session.cpp)
+    set(VIXEN_EDITOR_SESSION_CASES QuitAfterAReadbackTearsDownCleanly)
+    foreach(_case IN LISTS VIXEN_EDITOR_SESSION_CASES)
+        add_test(NAME EditorSession.${_case}
+            COMMAND vixen_editor_session --gtest_filter=EditorSession.${_case})
+        vixen_set_suite_properties(RenderGraph GPU TESTS EditorSession.${_case})
+        set_tests_properties(EditorSession.${_case} PROPERTIES
+            WORKING_DIRECTORY "$<TARGET_FILE_DIR:vixen_editor_session>" TIMEOUT 600)
+    endforeach()
+
+    # P1-a (B8): edit-every-frame benchmark. Benchmark builds only (R889); never registered with CTest.
+    if(UNDERSET_NATIVE_BENCHMARK)
+        vixen_add_editor_session_test(vixen_editor_edit_every_frame test_editor_edit_every_frame.cpp)
+    endif()
 endif()
 
 # GPU fixtures share one Dozen device with up to four queued shards; a producer measured at 32 s idle
