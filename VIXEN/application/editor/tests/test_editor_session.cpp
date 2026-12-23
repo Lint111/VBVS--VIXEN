@@ -123,6 +123,29 @@ protected:
         ASSERT_TRUE(app_->ConfigurePack(root.string(), (root / "schemas.json").string())) << app_->LastEditorError();
     }
 
+    // Changes a text of the open pack as another program would, with a later time than it had.
+    void ReplaceInText(const std::string& name, const std::string& from, const std::string& to) {
+        const auto path = directory_ / "pack" / "recipes" / (name + ".vxdt");
+        std::ifstream in(path, std::ios::binary);
+        std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        in.close();
+        const size_t at = text.find(from);
+        ASSERT_NE(at, std::string::npos) << from;
+        const auto before = std::filesystem::last_write_time(path);
+        std::ofstream(path, std::ios::binary) << text.replace(at, from.size(), to);
+        std::filesystem::last_write_time(path, before + std::chrono::seconds(1));
+    }
+
+    // Ticks until `done`. The recipe program runs beside the frames, so the limit is only a guard against a hang.
+    template<class Done>
+    bool TicksUntil(const Done& done) {
+        const auto limit = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+        while (!done()) {
+            if (Ticks(1) != TickStatus::Running || std::chrono::steady_clock::now() > limit) return false;
+        }
+        return true;
+    }
+
     // A readback allocates the channel's staging buffers and command pools on the graph's device.
     void ReadBackOneFrame() {
         const Sock s = client_.Send("appflow.readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "raw"}});
@@ -352,6 +375,34 @@ TEST_F(EditorSession, AnAnswerForOneRecipeDoesNotCountForTheNext) {
     }
     ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
     EXPECT_FALSE(app_->MayCloseWindow());
+}
+
+// Another program saves the text of the open recipe: the editor shows it without being asked, and the camera stays.
+TEST_F(EditorSession, ATextSavedByAnotherProgramIsShown) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    const float distance = CameraDistance();
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
+    ASSERT_TRUE(TicksUntil([&] { return app_->DocumentModel().LayerName(1) == "knob"; })) << app_->LastEditorError();
+    EXPECT_FALSE(app_->DocumentModel().HasUnsavedChanges());
+    EXPECT_FLOAT_EQ(CameraDistance(), distance);
+
+    // A text that does not compile is reported, and the last good document stays.
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: knob,", "name: ,"));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("first.vxdt:") != std::string::npos; }));
+    EXPECT_EQ(app_->DocumentModel().LayerName(1), "knob");
+}
+
+TEST_F(EditorSession, ATextSavedByAnotherProgramDoesNotDiscardChanges) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("changed outside the editor") != std::string::npos; }));
+    EXPECT_EQ(app_->DocumentModel().LayerName(1), "bulge");
+    EXPECT_TRUE(app_->DocumentModel().HasUnsavedChanges());
 }
 
 }  // namespace

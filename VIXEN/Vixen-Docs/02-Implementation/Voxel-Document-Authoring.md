@@ -108,7 +108,10 @@ A pack stores each arbitrary render recipe as text (`.vxdt`) in the directory th
 The editor does not read or write the text itself. The kernel's recipe program does both; `undertow-author recipe` runs
 the same code. VIXEN's build puts it in `recipe-tool/` beside the editor (`cmake/VixenRecipeText.cmake`). `yeroket-recipe
 import` compiles the pack's texts to layered documents (`.vxd`) in the temporary directory, once at start and again for
-texts that changed. Save writes the edited document there and runs `yeroket-recipe export` in the background, which
+texts that changed. While the editor runs it looks for changed texts every 15 frames and compiles them in the background,
+so a text saved by any program appears without opening the recipe again; the camera stays, and the undo history starts
+again. A text that does not compile is reported with its place and the last good document stays. Unsaved changes in the
+editor are never replaced. Save writes the edited document there and runs `yeroket-recipe export` in the background, which
 writes the text. The document carries the
 text's comments and SHA-256 in an optional section (`VDCE`): each comment follows its element through edits and undo, and
 the program refuses to write over a text that changed after it was compiled. A `.vxd` in a pack is not a recipe and is

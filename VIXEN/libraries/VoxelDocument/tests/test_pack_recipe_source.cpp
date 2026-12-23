@@ -229,4 +229,81 @@ TEST(PackRecipeSource, ADocumentIsOnlyCurrentForTheTextItWasCompiledFrom) {
     EXPECT_TRUE(source.Ready(*source.Find("probe:boulder"), error)) << error;
 }
 
+// Compiles what the source says has changed, as the editor does on another thread.
+size_t CompileChanged(PackRecipeSource& source) {
+    auto compile = source.Changed();
+    if (!compile.texts.empty()) {
+        PackRecipeSource::Run(compile);
+        source.Finish(compile);
+    }
+    return compile.texts.size();
+}
+
+TEST(PackRecipeSource, OnlyAChangedTextIsCompiled) {
+    ScopedPack pack;
+    PackRecipeSource source;
+    std::string error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), RECIPE_TOOL_PATH, error)) << error;
+    EXPECT_EQ(CompileChanged(source), 0u);
+
+    const auto before = ReadText(source.Find("probe:boulder")->document);
+    const std::string anvil = source.Find("probe:anvil")->document;
+    std::filesystem::remove(anvil);   // only a compile of the other text would bring it back
+    const auto text = pack.root / "recipes" / "boulder.vxdt";
+    const auto written = std::filesystem::last_write_time(text);
+    WriteText(text, ReadText(text) + "// another author\n");
+    std::filesystem::last_write_time(text, written + std::chrono::seconds(1));
+    EXPECT_EQ(CompileChanged(source), 1u);
+    EXPECT_TRUE(source.Ready(*source.Find("probe:boulder"), error)) << error;
+    EXPECT_NE(ReadText(source.Find("probe:boulder")->document), before);
+    EXPECT_FALSE(std::filesystem::exists(anvil));
+    EXPECT_EQ(CompileChanged(source), 0u);
+}
+
+// Another program can keep the old document from being replaced: Windows refuses while a file is open, and here the
+// folder is made read-only elsewhere.
+TEST(PackRecipeSource, ADocumentThatCannotBeReplacedIsNotTakenForTheNewText) {
+    ScopedPack pack;
+    PackRecipeSource source;
+    std::string error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), RECIPE_TOOL_PATH, error)) << error;
+    const std::filesystem::path document = source.Find("probe:boulder")->document;
+    const auto text = pack.root / "recipes" / "boulder.vxdt";
+    const auto written = std::filesystem::last_write_time(text);
+    WriteText(text, "not a recipe\n");
+    std::filesystem::last_write_time(text, written + std::chrono::seconds(1));
+    {
+        std::ifstream open(document, std::ios::binary);
+        const auto before = std::filesystem::status(document.parent_path()).permissions();
+        std::filesystem::permissions(document.parent_path(), std::filesystem::perms::owner_read | std::filesystem::perms::owner_exec);
+        EXPECT_EQ(CompileChanged(source), 1u);
+        std::filesystem::permissions(document.parent_path(), before);
+    }
+    ASSERT_TRUE(std::filesystem::exists(document)) << "the old document was removed, so this shows nothing";
+    EXPECT_FALSE(source.Ready(*source.Find("probe:boulder"), error));
+    EXPECT_NE(error.find("boulder.vxdt:1:"), std::string::npos) << error;
+}
+
+TEST(PackRecipeSource, ABrokenTextIsCompiledAgainOnlyWhenItChanges) {
+    ScopedPack pack;
+    PackRecipeSource source;
+    std::string error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), RECIPE_TOOL_PATH, error)) << error;
+    const auto text = pack.root / "recipes" / "boulder.vxdt";
+    const auto written = std::filesystem::last_write_time(text);
+    const std::string good = ReadText(text);
+    WriteText(text, "not a recipe\n");
+    std::filesystem::last_write_time(text, written + std::chrono::seconds(1));
+    EXPECT_EQ(CompileChanged(source), 1u);
+    EXPECT_EQ(CompileChanged(source), 0u);
+    EXPECT_FALSE(source.Ready(*source.Find("probe:boulder"), error));
+    EXPECT_EQ(error.find(source.Find("probe:boulder")->path + ":1:"), 0u) << error;
+    EXPECT_TRUE(source.Ready(*source.Find("probe:anvil"), error)) << error;
+
+    WriteText(text, good);
+    std::filesystem::last_write_time(text, written + std::chrono::seconds(2));
+    EXPECT_EQ(CompileChanged(source), 1u);
+    EXPECT_TRUE(source.Ready(*source.Find("probe:boulder"), error)) << error;
+}
+
 }  // namespace

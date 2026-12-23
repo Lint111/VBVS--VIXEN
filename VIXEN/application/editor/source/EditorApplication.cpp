@@ -2380,6 +2380,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
     rt_.RegisterHandler(FlowActionId::OpenRecipe, [this](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
         std::string recipeId;
         for (const auto& [name, value] : p) if (name == "recipeId") recipeId = value;
+        FinishTextCompile(/*wait=*/true);
         pack_.Refresh();
         if (pack_.Find(recipeId) == nullptr) {
             ReportEditorError("OpenRecipe: the open pack has no recipe '" + recipeId + "'");
@@ -3322,8 +3323,9 @@ bool EditorApplication::SaveDocument() {
             ReportEditorError("the open pack no longer lists recipe '" + openRecipeId_ + "'");
             return false;
         }
-        // An earlier save first: this one is checked against the text that it wrote.
+        // An earlier save first: this one is checked against the text that it wrote. A compile writes the same files.
         FinishTextSave(/*wait=*/true);
+        FinishTextCompile(/*wait=*/true);
         outPath = recipe->document;
         std::vector<uint8_t> bytes;
         if (!doc_.Serialize(bytes, diagnostic)) {
@@ -3385,6 +3387,91 @@ bool EditorApplication::FinishTextSave(bool wait) {
         Vixen::Editor::DocumentDiagnostic diagnostic;
         if (save.recipeId == openRecipeId_ && saved.Load(recipe->document, diagnostic)) doc_.AdoptSourceHash(saved);
         VIXEN_LOG_INFO(logger_, "[EDITOR/state] text saved recipe=" + save.recipeId + " path=" + recipe->path);
+    }
+    return true;
+}
+
+void EditorApplication::PollRecipeTexts() {
+    FinishTextCompile(/*wait=*/false);
+    ShowChangedRecipes();
+    constexpr long kPollIntervalTicks = 15;
+    if ((updateTick_ % kPollIntervalTicks) != 0 || textSave_.valid() || textCompile_.valid()) return;
+    auto compile = pack_.Changed();
+    if (compile.texts.empty()) return;
+    TraceEditorLatency("recipe_text", "begin", updateTick_);
+    textCompile_ = std::async(std::launch::async, [compile = std::move(compile)]() mutable {
+        Vixen::Editor::PackRecipeSource::Run(compile);
+        return std::move(compile);
+    });
+}
+
+void EditorApplication::FinishTextCompile(bool wait) {
+    if (!textCompile_.valid() ||
+        (!wait && textCompile_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return;
+    const auto compile = textCompile_.get();
+    pack_.Finish(compile);
+    for (const auto& text : compile.texts) changedRecipes_.insert(text.recipe.id);
+    TraceEditorLatency("recipe_text", "end", updateTick_);
+}
+
+void EditorApplication::ShowChangedRecipes() {
+    if (changedRecipes_.empty()) return;
+    const auto changed = std::exchange(changedRecipes_, {});
+    RefreshRecipesView();
+    // The shown document is the last one that compiled; a text that does not compile is only reported.
+    const auto ready = [this](const std::string& id) {
+        const auto* recipe = pack_.Find(id);
+        std::string problem = "the open pack no longer lists recipe '" + id + "'";
+        if (recipe != nullptr && pack_.Ready(*recipe, problem)) return recipe;
+        ReportEditorError(problem, "RecipeText");
+        RecordAppFlowEvent("recipe.reloaded", {{"ok", false}, {"recipe", id}, {"message", problem}});
+        return static_cast<const Vixen::Editor::PackRecipe*>(nullptr);
+    };
+    bool referenceChanged = false;
+    for (const auto& id : openReferences_) {
+        if (!changed.contains(id)) continue;
+        if (ready(id) == nullptr) return;
+        referenceChanged = true;
+    }
+    if (changed.contains(openRecipeId_)) {
+        const auto* recipe = ready(openRecipeId_);
+        if (recipe == nullptr) return;
+        Vixen::Editor::EditorDocumentModel compiled;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (!compiled.Load(recipe->document, diagnostic)) {
+            ReportEditorDiagnostic(diagnostic);
+            return;
+        }
+        if (!compiled.HasSameSource(doc_)) {
+            if (doc_.HasUnsavedChanges()) {
+                ReportEditorError(recipe->path + " changed outside the editor. Your unsaved changes are kept; open the "
+                                  "recipe again to load the text.", "RecipeText");
+                RecordAppFlowEvent("recipe.reloaded", {{"ok", false}, {"recipe", openRecipeId_}, {"message", lastEditorError_}});
+                return;
+            }
+            if (!AdoptPackRecipe(*recipe)) return;
+            RecordAppFlowEvent("recipe.reloaded", {{"ok", true}, {"recipe", openRecipeId_}});
+        }
+    }
+    if (!referenceChanged) return;
+    RegisterPackRecipeReferences(doc_);
+    lastProceduralProgram_.clear();   // the open program is the same, and what it calls is not
+    SyncAfterDocumentMutation();
+    if (!pendingReferenceDiagnostic_.empty()) ReportEditorError(pendingReferenceDiagnostic_, "RecipeReference");
+}
+
+bool EditorApplication::AdoptPackRecipe(const Vixen::Editor::PackRecipe& recipe) {
+    Vixen::Editor::EditorDocumentModel candidate;
+    Vixen::Editor::DocumentDiagnostic diagnostic;
+    if (!candidate.Load(recipe.document, diagnostic)) {
+        ReportEditorDiagnostic(diagnostic);
+        return false;
+    }
+    RegisterPackRecipeReferences(candidate);
+    if (!AdoptDocument(std::move(candidate))) return false;
+    documentPath_ = recipe.document;
+    if (!pendingReferenceDiagnostic_.empty()) {
+        ReportEditorError(pendingReferenceDiagnostic_, "RecipeReference");
     }
     return true;
 }
@@ -3614,6 +3701,8 @@ bool EditorApplication::RegisterPackRecipeReferences(Vixen::Editor::EditorDocume
             if (pendingReferenceDiagnostic_.empty()) pendingReferenceDiagnostic_ = diagnostic;
         }
     }
+    openReferences_.clear();
+    for (const auto& [id, registered] : state) openReferences_.insert(id);
     return allReady;
 }
 
@@ -3760,6 +3849,7 @@ bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::st
 
 bool EditorApplication::OpenPackRecipe(const std::string& recipeId) {
     if (!FinishTextSave(/*wait=*/true)) return false;
+    FinishTextCompile(/*wait=*/true);
     const auto* recipe = pack_.Find(recipeId);
     if (recipe == nullptr) {
         ReportEditorError("the open pack has no recipe '" + recipeId + "'");
@@ -3775,19 +3865,8 @@ bool EditorApplication::OpenPackRecipe(const std::string& recipeId) {
         // First document, before Prepare(): the ordinary initial load.
         if (!LoadDocument(path)) return false;
     } else {
-        Vixen::Editor::EditorDocumentModel candidate;
-        Vixen::Editor::DocumentDiagnostic diagnostic;
-        if (!candidate.Load(path, diagnostic)) {
-            ReportEditorDiagnostic(diagnostic);
-            return false;
-        }
-        RegisterPackRecipeReferences(candidate);
-        if (!AdoptDocument(std::move(candidate))) return false;
-        documentPath_ = path;
+        if (!AdoptPackRecipe(*recipe)) return false;
         reframePending_ = true;
-        if (!pendingReferenceDiagnostic_.empty()) {
-            ReportEditorError(pendingReferenceDiagnostic_, "RecipeReference");
-        }
     }
     openRecipeId_ = recipeId;
     RefreshRecipesView();
@@ -3851,6 +3930,7 @@ void EditorApplication::Update() {
     // a rejected candidate leaves the already-loaded runtime untouched.
     PollAppFlowFile();
     FinishTextSave(/*wait=*/false);
+    PollRecipeTexts();
     // Drain UI clicks (S4 pattern) and dispatch by selector -- carries no behavior itself; the
     // registered ToggleLayer/Return handlers decide what the click means (design §4.3). A
     // selector with no binding (a non-editor UI hit) resolves to RejectedByState and is ignored.

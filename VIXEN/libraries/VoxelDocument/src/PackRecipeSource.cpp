@@ -140,28 +140,78 @@ bool PackRecipeSource::Configure(const std::string& packRoot, const std::string&
 }
 
 void PackRecipeSource::Refresh() {
+    tried_.clear();   // the program itself may have been the problem
+    Compile compile = Changed();
+    if (compile.texts.empty()) return;
+    Run(compile);
+    Finish(compile);
+}
+
+PackRecipeSource::Compile PackRecipeSource::Changed() {
     recipes_.clear();
-    if (!configured_) return;
+    if (!configured_) return {};
     const std::filesystem::path directory = std::filesystem::path(packRoot_) / assetDirectory_;
     std::error_code ec;
-    if (!std::filesystem::is_directory(directory, ec)) return;
-    for (const auto& entry : std::filesystem::directory_iterator(directory, ec)) {
-        if (!entry.is_regular_file() || entry.path().extension() != kTextExtension) continue;
-        const std::string stem = entry.path().stem().string();
-        recipes_.push_back({packId_ + ":" + stem, entry.path().string(),
-                            (std::filesystem::path(compiledDirectory_) / (stem + ".vxd")).string()});
+    std::vector<Compile::Text> all;
+    for (std::filesystem::directory_iterator entry(directory, ec), end; !ec && entry != end; entry.increment(ec)) {
+        std::error_code gone;   // a text can be removed or replaced while it is listed
+        if (!entry->is_regular_file(gone) || entry->path().extension() != kTextExtension) continue;
+        const auto time = entry->last_write_time(gone);
+        if (gone) continue;
+        const std::string stem = entry->path().stem().string();
+        all.push_back({{packId_ + ":" + stem, entry->path().string(),
+                        (std::filesystem::path(compiledDirectory_) / (stem + ".vxd")).string()}, time});
     }
-    std::sort(recipes_.begin(), recipes_.end(),
-              [](const PackRecipe& a, const PackRecipe& b) { return a.id < b.id; });
-    if (std::all_of(recipes_.begin(), recipes_.end(), IsCurrent)) return;
-    std::vector<std::pair<std::string, std::filesystem::file_time_type>> compiled;   // document, and the time of its text
-    for (const auto& recipe : recipes_) {
-        compiled.emplace_back(recipe.document, std::filesystem::last_write_time(recipe.path, ec));
-        // A stale document must not look like the result of this compile when its text does not compile.
-        if (!IsCurrent(recipe)) std::filesystem::remove(recipe.document, ec);
+    std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.recipe.id < b.recipe.id; });
+
+    Compile compile{tool_, directory.string(), compiledDirectory_, {}, {}};
+    for (const auto& text : all) {
+        recipes_.push_back(text.recipe);
+        const auto tried = tried_.find(text.recipe.path);
+        if (tried != tried_.end() && tried->second == text.time) continue;
+        if (IsCurrent(text.recipe)) tried_[text.recipe.path] = text.time;
+        else compile.texts.push_back(text);
     }
-    compileOutput_ = RunTool(tool_, {"import", directory.string(), "-o", compiledDirectory_}).output;
-    for (const auto& [document, text] : compiled) std::filesystem::last_write_time(document, text, ec);
+    // The program compiles one text or the whole directory. The directory is one start of the program, but it
+    // also writes the documents that were current.
+    if (compile.texts.size() > 1) compile.texts = std::move(all);
+    return compile;
+}
+
+void PackRecipeSource::Run(Compile& compile) {
+    std::error_code ec;
+    // A stale document must not look like the result of this compile when its text does not compile. One that cannot
+    // be removed (another program has it open) stays stale unless the program writes it.
+    std::unordered_map<std::string, std::filesystem::file_time_type> kept;
+    for (const auto& text : compile.texts) {
+        const auto time = std::filesystem::last_write_time(text.recipe.document, ec);
+        if (ec || time == text.time) continue;
+        std::filesystem::remove(text.recipe.document, ec);
+        if (ec) kept.emplace(text.recipe.document, time);
+    }
+    const bool one = compile.texts.size() == 1;
+    compile.output = RunTool(compile.tool, {"import", one ? compile.texts.front().recipe.path : compile.directory, "-o",
+                                            one ? compile.texts.front().recipe.document : compile.compiledDirectory}).output;
+    for (const auto& text : compile.texts) {
+        const auto stale = kept.find(text.recipe.document);
+        if (stale == kept.end() || std::filesystem::last_write_time(text.recipe.document, ec) != stale->second)
+            std::filesystem::last_write_time(text.recipe.document, text.time, ec);
+    }
+}
+
+void PackRecipeSource::Finish(const Compile& compile) {
+    std::error_code ec;
+    for (const auto& [recipe, time] : compile.texts) {
+        tried_[recipe.path] = time;
+        problems_.erase(recipe.path);
+        if (std::filesystem::last_write_time(recipe.document, ec) == time && !ec) continue;
+        // The tool prints one line per problem, `<file>:<line>:<column>: error: ...`; keep this recipe's.
+        std::string problem;
+        std::istringstream lines(compile.output);
+        for (std::string line; std::getline(lines, line);)
+            if (line.starts_with(recipe.path + ":")) problem += (problem.empty() ? "" : "\n") + line;
+        problems_[recipe.path] = problem.empty() ? "cannot compile " + recipe.path + ": " + compile.output : problem;
+    }
 }
 
 std::vector<std::string> PackRecipeSource::IgnoredDocuments() const {
@@ -182,12 +232,8 @@ const PackRecipe* PackRecipeSource::Find(const std::string& id) const {
 
 bool PackRecipeSource::Ready(const PackRecipe& recipe, std::string& error) const {
     if (IsCurrent(recipe)) return true;
-    // The tool prints one line per problem, `<file>:<line>:<column>: error: ...`; keep this recipe's.
-    error.clear();
-    std::istringstream lines(compileOutput_);
-    for (std::string line; std::getline(lines, line);)
-        if (line.starts_with(recipe.path + ":")) error += (error.empty() ? "" : "\n") + line;
-    if (error.empty()) error = "cannot compile " + recipe.path + ": " + compileOutput_;
+    const auto problem = problems_.find(recipe.path);
+    error = problem != problems_.end() ? problem->second : recipe.path + " changed and is not compiled yet";
     return false;
 }
 

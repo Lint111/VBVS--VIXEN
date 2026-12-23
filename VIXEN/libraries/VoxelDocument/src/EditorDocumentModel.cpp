@@ -2654,6 +2654,13 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
     return Rebuild(std::move(layers), CopyParameters(), enabledMask_, diagnostic);
 }
 
+bool EditorDocumentModel::HasSameSource(const EditorDocumentModel& other) const {
+    const auto* mine = view_.edit.sourceHash;
+    const auto* theirs = other.view_.edit.sourceHash;
+    return mine != nullptr && theirs != nullptr &&
+           std::equal(mine, mine + Yeroket::Sdf::Generated::kVoxelDocSourceHashBytes, theirs);
+}
+
 void EditorDocumentModel::AdoptSourceHash(const EditorDocumentModel& saved) {
     if (view_.edit.sourceHash == nullptr || saved.view_.edit.sourceHash == nullptr) return;
     const auto adopt = [&](std::vector<uint8_t>& bytes, const uint8_t* hash) {

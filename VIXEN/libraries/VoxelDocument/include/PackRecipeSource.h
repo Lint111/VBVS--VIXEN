@@ -9,7 +9,9 @@
 // again. It never writes a flattened .vrc.
 
 #include <cstdint>
+#include <filesystem>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace Vixen::Editor {
@@ -32,8 +34,28 @@ public:
                    std::string& error);
 
     // Re-list the recipes (e.g. after a save created a new one) and compile the texts that changed since
-    // the last time. Ordinal by id.
+    // the last time. Ordinal by id. Waits for the program.
     void Refresh();
+
+    // One run of the recipe program: the texts it compiles, each with the time it had when the run was asked
+    // for. It is a value, so that Run can work on another thread while this source stays in use.
+    struct Compile {
+        struct Text {
+            PackRecipe recipe;
+            std::filesystem::file_time_type time;
+        };
+        std::string tool;
+        std::string directory;           // of the texts
+        std::string compiledDirectory;   // of the documents
+        std::vector<Text> texts;
+        std::string output;              // what the program printed
+    };
+
+    // Refresh in three steps. Changed re-lists the recipes and returns the run they need; no texts means none. A
+    // text that did not compile is not returned again until it changes. Finish takes the problems of a run.
+    Compile Changed();
+    static void Run(Compile& compile);
+    void Finish(const Compile& compile);
 
     // Whether the recipe's document can be loaded; if not, the program's reason (file, line, message).
     bool Ready(const PackRecipe& recipe, std::string& error) const;
@@ -74,7 +96,8 @@ private:
     std::string assetDirectory_;
     std::string tool_;
     std::string compiledDirectory_;
-    std::string compileOutput_;
+    std::unordered_map<std::string, std::filesystem::file_time_type> tried_;   // by text: its time in the last run
+    std::unordered_map<std::string, std::string> problems_;                    // by text: why it did not compile
     std::vector<PackRecipe> recipes_;
 };
 

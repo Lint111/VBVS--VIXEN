@@ -279,6 +279,17 @@ private:
     struct TextSave { std::string recipeId; std::string error; };
     std::future<TextSave> textSave_;
     bool FinishTextSave(bool wait);
+    // Texts that another program changed are compiled in the background and then shown, at the same cadence as
+    // PollAppFlowFile. FinishTextCompile takes the result; Update shows it, because that can reload the AppFlow
+    // runtime and must not happen inside the runtime's own dispatch.
+    std::future<Vixen::Editor::PackRecipeSource::Compile> textCompile_;
+    std::unordered_set<std::string> changedRecipes_;   // compiled, and not shown yet
+    std::unordered_set<std::string> openReferences_;   // the pack recipes that the open document is made of
+    void PollRecipeTexts();
+    void FinishTextCompile(bool wait);
+    void ShowChangedRecipes();
+    // Loads the document of a pack recipe and makes it the open document.
+    bool AdoptPackRecipe(const Vixen::Editor::PackRecipe& recipe);
     // Whether the document may be left by `action`. With unsaved changes the first request is refused with a
     // message in the status line; the same request again, with no edit in between, discards the changes.
     bool MayDiscardChanges(const std::string& action);

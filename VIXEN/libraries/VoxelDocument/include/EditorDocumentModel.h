@@ -326,6 +326,8 @@ public:
     // After a save as text: takes over the hash of the written text from the document the author tool
     // brought up to date, so that the next save is checked against that text.
     void AdoptSourceHash(const EditorDocumentModel& saved);
+    // Whether both documents were compiled from the same text.
+    bool HasSameSource(const EditorDocumentModel& other) const;
 
     // The exact inverse of any program edit: puts back the program and its comments from a layer
     // snapshot (GetLayer) taken before the edit.
