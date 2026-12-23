@@ -97,4 +97,26 @@ TEST_F(EditorSession, EscapeWithNothingToCancelKeepsTheSessionOpen) {
     EXPECT_EQ(Ticks(10), TickStatus::Running);
 }
 
+// A recipe leaves edit mode once it has been idle for a while, and is then compiled again as a settled recipe. That
+// second compile used to replace the edit's own compile when the driver needed longer than the idle time, so the
+// window kept the old object. With no idle time at all, the edit's own shader still has to go live once.
+TEST_F(EditorSession, AnEditGoesLiveBeforeItsRecipeLeavesEditMode) {
+    app_->SetProceduralEditIdleSeconds(0.0);
+    ASSERT_EQ(app_->LiveProceduralEditRecipeCount(), 0u);
+    const Json reply = Request("appflow.dispatch",
+                               {{"actionId", "CreatePrimitiveLayer"}, {"params", {{"primitive", "Sphere"}}}});
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
+
+    bool editWentLive = false;
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+    bool pending = true;
+    while (!editWentLive && pending && std::chrono::steady_clock::now() < deadline) {
+        ASSERT_EQ(Ticks(2), TickStatus::Running);
+        editWentLive = app_->LiveProceduralEditRecipeCount() != 0;
+        pending = app_->IsProceduralShaderSwapPending();
+    }
+    EXPECT_TRUE(editWentLive) << "the settled compile replaced the edit's compile before its swap";
+}
+
 }  // namespace

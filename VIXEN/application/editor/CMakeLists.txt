@@ -95,7 +95,8 @@ if(BUILD_TESTS AND TARGET GTest::gtest_main)
     vixen_add_editor_session_test(vixen_editor_session test_editor_session.cpp)
     set(VIXEN_EDITOR_SESSION_CASES
         QuitAfterAReadbackTearsDownCleanly
-        EscapeWithNothingToCancelKeepsTheSessionOpen)
+        EscapeWithNothingToCancelKeepsTheSessionOpen
+        AnEditGoesLiveBeforeItsRecipeLeavesEditMode)
     foreach(_case IN LISTS VIXEN_EDITOR_SESSION_CASES)
         add_test(NAME EditorSession.${_case}
             COMMAND vixen_editor_session --gtest_filter=EditorSession.${_case})
