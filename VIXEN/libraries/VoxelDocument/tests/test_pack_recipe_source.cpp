@@ -41,11 +41,11 @@ void WriteText(const std::filesystem::path& path, const std::string& text) {
 
 struct ScopedPack {
     std::filesystem::path root;
-    ScopedPack() {
+    explicit ScopedPack(const std::u8string& name = u8"pack") {
         static int sequence = 0;
-        root = std::filesystem::path(VXD_TEST_TEMP_DIR) /
-               ("pack-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
-                "-" + std::to_string(sequence++));
+        root = std::filesystem::path(VXD_TEST_TEMP_DIR) / name;
+        root += "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) +
+                "-" + std::to_string(sequence++);
         WriteText(root / "manifest.utdl", kManifest);
         WriteText(root / "schemas.json", kSchema);
         std::filesystem::create_directories(root / "recipes");
@@ -134,6 +134,23 @@ TEST(ToolProcess, PassesArgumentsUnchangedAndReturnsOutputAndExitCode) {
     const auto missing = Vixen::Editor::RunTool("no-such-program-for-this-test", {});
     EXPECT_EQ(missing.exitCode, -1);
     EXPECT_NE(missing.output.find("no-such-program-for-this-test"), std::string::npos);
+}
+
+// A folder can have any name: a user name with an accent already puts one in the path of the temporary folder.
+TEST(PackRecipeSource, AToolGetsThePathsOfAPackInAFolderWithAnyName) {
+    for (const std::u8string name : {u8"caf\u00e9", u8"\u65e5\u672c"}) {
+        SCOPED_TRACE(std::string(name.begin(), name.end()));
+        ScopedPack pack(name);
+        PackRecipeSource source;
+        std::string error;
+        ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), "", error)) << error;
+        const auto* recipe = source.Find("probe:boulder");
+        ASSERT_NE(recipe, nullptr);
+        const auto copied = Vixen::Editor::RunTool(
+            CMAKE_PROGRAM_PATH, {"-E", "copy", recipe->path, (pack.root / "copy.vxd").string()});
+        EXPECT_EQ(copied.exitCode, 0) << copied.output;
+        EXPECT_TRUE(std::filesystem::exists(pack.root / "copy.vxd"));
+    }
 }
 
 TEST(PackRecipeSource, ATextRecipeIsListedAndSaysWhyItCannotBeOpened) {
