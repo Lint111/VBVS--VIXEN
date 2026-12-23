@@ -438,6 +438,72 @@ TEST_F(PanelDockDocumentsTest, InspectorMaterialRowIsThePickerControlAndNodeOrdi
     EXPECT_NE(secondNode->GetAttribute<Rml::String>("label", "").find("1  Surface"), std::string::npos);
 }
 
+// The survey's inspector showed three of nine nodes at a time and cut off the wrap choices and the summaries.
+TEST_F(PanelDockDocumentsTest, InspectorShowsANodePerLineEveryWrapChoiceAndThePlacementInThreeRows) {
+    Vixen::App::EditorGraphData graph;
+    graph.rawProgram = false;
+    for (int i = 0; i < 9; ++i) {
+        Vixen::App::EditorNodeData node{};
+        node.nodeIndex = i;
+        node.displayIndex = i;
+        node.name = i == 0 ? "Transform" : "RoundedBox";
+        node.category = "Primitive";
+        node.summary = "half extents (24.8, 9.6, 9.6) \xC2\xB7 corner radius 1.25 \xC2\xB7 one more value 3";
+        node.indent = i % 3;
+        graph.nodes.push_back(node);
+    }
+    for (const char* op : {"Transform", "Elongate", "Twist", "Bend", "MirrorX", "Repeat", "Revolve", "Displace"})
+        graph.wrapChoices.push_back({0, 8, op, op});
+    Vixen::App::EditorPlacementData placement{};
+    placement.selectedName = "body";
+    layers_.PopulateFromDocument(0b01u, {{"body", "Union", true, 0.0f}}, {}, placement, {}, graph);
+    for (const float width : {320.0f, 220.0f}) {
+        ASSERT_EQ(dock_.Resize(DockRegion::Right, width), DockResult::Ok);
+        Layout();
+        EXPECT_TRUE(sys_.problems.empty()) << sys_.problems.front();
+        Rml::ElementDocument* doc = panelDocs_.at("inspector");
+        const float right = doc->GetAbsoluteOffset(Rml::BoxArea::Border).x + width;
+        const auto rightOf = [](Rml::Element* e) {
+            return e->GetAbsoluteOffset(Rml::BoxArea::Border).x + e->GetBox().GetSize(Rml::BoxArea::Border).x;
+        };
+        Rml::ElementList rows;
+        doc->QuerySelectorAll(rows, ".node-entry > .node-row");
+        ASSERT_GE(rows.size(), 9u);
+        for (int i = 0; i < 9; ++i) {
+            EXPECT_LE(rows[i]->GetBox().GetSize(Rml::BoxArea::Border).y, 26.0f) << "node " << i << " at width " << width;
+            EXPECT_LE(rightOf(rows[i]->QuerySelector(".node-remove")), right + 0.5f) << "node " << i << " at width " << width;
+        }
+        Rml::Element* picker = doc->QuerySelector(".wrap-picker");
+        Rml::ElementList choices;
+        picker->GetElementsByTagName(choices, "ut-button");
+        const float pickerBottom = picker->GetAbsoluteOffset(Rml::BoxArea::Border).y + picker->GetBox().GetSize(Rml::BoxArea::Border).y;
+        int visible = 0;
+        for (Rml::Element* choice : choices) {
+            if (!choice->IsVisible()) continue;
+            ++visible;
+            EXPECT_LE(rightOf(choice), right + 0.5f) << width;
+            EXPECT_LE(choice->GetAbsoluteOffset(Rml::BoxArea::Border).y + choice->GetBox().GetSize(Rml::BoxArea::Border).y, pickerBottom + 0.5f) << width;
+        }
+        EXPECT_EQ(visible, 8);
+        Rml::ElementList axes;
+        doc->QuerySelectorAll(axes, ".axis-row");
+        ASSERT_EQ(axes.size(), 3u);
+        for (Rml::Element* axis : axes) {
+            EXPECT_LE(axis->GetBox().GetSize(Rml::BoxArea::Border).y, 26.0f) << width;
+            Rml::ElementList inputs;
+            axis->GetElementsByTagName(inputs, "input");
+            int fields = 0;
+            for (Rml::Element* input : inputs) {
+                if (!input->IsVisible(true)) continue;
+                ++fields;
+                EXPECT_GE(input->GetBox().GetSize(Rml::BoxArea::Border).x, 28.0f) << "room for a value at width " << width;
+                EXPECT_LE(rightOf(input), right + 0.5f) << width;
+            }
+            EXPECT_EQ(fields, 3) << width;
+        }
+    }
+}
+
 // R876: the inspector's node fields show the catalogue label (the label text the table carries, plus the
 // component for a vector), the declared range inline, and a reset button only while the value differs from
 // the declared default. Primitive fields have one home in the expanded node row.
