@@ -100,6 +100,7 @@ if(BUILD_TESTS AND TARGET GTest::gtest_main)
         QuitAfterAReadbackTearsDownCleanly ClosingWhileAnEditCompilesTearsDownCleanly
         EscapeWithNothingToCancelKeepsTheSessionOpen
         OpeningAPanelKeepsTheCameraWhereTheUserPutIt
+        FramingShowsTheWholeDocumentAfterAnEdit
         AnEditGoesLiveBeforeItsRecipeLeavesEditMode
         AddingALayerLeavesNothingForTheFrameThreadToCompile
         ClosingWithUnsavedChangesAsksFirst

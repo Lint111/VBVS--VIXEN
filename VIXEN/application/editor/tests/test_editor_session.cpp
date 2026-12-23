@@ -110,10 +110,11 @@ protected:
         ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
     }
 
-    glm::vec3 CameraPosition() {
-        return static_cast<Vixen::RenderGraph::CameraNode*>(
-            app_->GetRenderGraph()->GetInstanceByName("raymarch_camera"))->GetCameraPositionForTest();
+    Vixen::RenderGraph::CameraNode& Camera() {
+        return *static_cast<Vixen::RenderGraph::CameraNode*>(app_->GetRenderGraph()->GetInstanceByName("raymarch_camera"));
     }
+    glm::vec3 CameraPosition() { return Camera().GetCameraPositionForTest(); }
+    float CameraDistance() { return glm::length(CameraPosition() - Camera().GetOrbitCenterForTest()); }
 
     std::filesystem::path directory_;
     std::unique_ptr<EditorApplication> app_;
@@ -150,6 +151,15 @@ TEST_F(EditorSession, OpeningAPanelKeepsTheCameraWhereTheUserPutIt) {
     ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
     ASSERT_EQ(Ticks(5), TickStatus::Running);
     EXPECT_LT(glm::length(CameraPosition() - placed), 1e-3f);
+}
+
+// Opening a document frames it. After an edit made it larger, F has to frame what is there now.
+TEST_F(EditorSession, FramingShowsTheWholeDocumentAfterAnEdit) {
+    ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+    const float opened = CameraDistance();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SetLayerTransform", {{"layerIndex", 0}, {"sx", 4}, {"sy", 4}, {"sz", 4}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+    EXPECT_GT(CameraDistance(), 2.0f * opened);
 }
 
 // An edit compiles its pipelines on workers. Closing the editor must stop them before the device they use is gone.
