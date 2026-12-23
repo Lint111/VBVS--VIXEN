@@ -2386,7 +2386,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
             VIXEN_LOG_WARNING(logger_, "[EditorApplication] " + lastEditorError_);
             return;
         }
-        pendingOpenRecipe_ = recipeId;
+        if (MayDiscardChanges("open the recipe")) pendingOpenRecipe_ = recipeId;
     });
 
     rt_.RegisterHandler(FlowActionId::Undo, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
@@ -3351,6 +3351,7 @@ bool EditorApplication::SaveDocument() {
         }
     }
     lastSavedPath_ = outPath;
+    if (!openRecipeId_.empty()) doc_.MarkSaved();   // a loose document is only copied to .edited.vxd
     // R864.1 fallback: saving ends the edit session; the active recipe re-bakes in the background.
     EndProceduralRecipeEdits();
     lastSavedProgram_ = std::move(canonical.bytecode);
@@ -3367,11 +3368,20 @@ bool EditorApplication::SaveDocument() {
     return true;
 }
 
+bool EditorApplication::MayDiscardChanges(const std::string& action) {
+    FinishTextSave(/*wait=*/true);
+    if (!doc_.HasUnsavedChanges() || discardWarnedRevision_ == doc_.Revision()) return true;
+    discardWarnedRevision_ = doc_.Revision();
+    ReportEditorError("Unsaved changes. Save them, or " + action + " again to discard them.", "UnsavedChanges");
+    return false;
+}
+
 bool EditorApplication::FinishTextSave(bool wait) {
     if (!textSave_.valid() ||
         (!wait && textSave_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return true;
     const TextSave save = textSave_.get();
     if (!save.error.empty()) {
+        if (save.recipeId == openRecipeId_) doc_.MarkUnsaved();
         ReportEditorError(save.error, "SaveText");
         return false;
     }
@@ -3644,6 +3654,7 @@ void EditorApplication::RefreshStatusView() {
     Vixen::App::EditorStatusData status;
     status.document = !openRecipeId_.empty() ? openRecipeId_
         : std::filesystem::path(documentPath_).filename().string();
+    if (doc_.HasUnsavedChanges()) status.document += " (unsaved)";
     const auto& presets = Vixen::App::Lookdev::LightingPresets();
     const auto& angles = Vixen::App::Lookdev::ReviewAngles();
     const std::string lookdevLabel = std::string(presets[std::min<std::size_t>(lookdevState_, presets.size() - 1)].name) +

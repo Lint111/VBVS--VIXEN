@@ -896,7 +896,30 @@ bool EditorDocumentModel::Load(const std::string& path, DocumentDiagnostic& diag
     serializationDirty_ = false;
     RefreshLayerGraphs();
     ++revision_;
+    MarkSaved();
     return true;
+}
+
+bool EditorDocumentModel::HasUnsavedChanges() const {
+    if (comparedRevision_ != revision_) {
+        std::vector<uint8_t> bytes;
+        DocumentDiagnostic diagnostic;
+        unsaved_ = !Serialize(bytes, diagnostic) || bytes != savedBytes_;
+        comparedRevision_ = revision_;
+    }
+    return unsaved_;
+}
+
+void EditorDocumentModel::MarkSaved() {
+    DocumentDiagnostic diagnostic;
+    unsaved_ = !Serialize(savedBytes_, diagnostic);
+    comparedRevision_ = revision_;
+}
+
+void EditorDocumentModel::MarkUnsaved() {
+    savedBytes_.clear();
+    unsaved_ = true;
+    comparedRevision_ = revision_;
 }
 
 const Yeroket::Sdf::Generated::VoxelDocumentView& EditorDocumentModel::View() const {
@@ -2623,8 +2646,14 @@ bool EditorDocumentModel::SetNodeArgument(uint32_t layerIndex, uint32_t nodeInde
 
 void EditorDocumentModel::AdoptSourceHash(const EditorDocumentModel& saved) {
     if (view_.edit.sourceHash == nullptr || saved.view_.edit.sourceHash == nullptr) return;
-    std::copy_n(saved.view_.edit.sourceHash, Yeroket::Sdf::Generated::kVoxelDocSourceHashBytes,
-                rawBytes_.begin() + (view_.edit.sourceHash - rawBytes_.data()));
+    const auto adopt = [&](std::vector<uint8_t>& bytes, const uint8_t* hash) {
+        std::copy_n(saved.view_.edit.sourceHash, Yeroket::Sdf::Generated::kVoxelDocSourceHashBytes,
+                    bytes.begin() + (hash - bytes.data()));
+    };
+    adopt(rawBytes_, view_.edit.sourceHash);
+    VoxelDocumentView savedView{};
+    if (Yeroket::Sdf::Generated::ReadVoxelDocument(savedBytes_.data(), savedBytes_.size(), savedView) &&
+        savedView.edit.sourceHash != nullptr) adopt(savedBytes_, savedView.edit.sourceHash);
 }
 
 bool EditorDocumentModel::RestoreLayerProgram(uint32_t index, const EditableDocumentLayer& before,

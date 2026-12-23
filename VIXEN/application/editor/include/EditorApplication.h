@@ -125,6 +125,7 @@ public:
 
     // Escape only ever cancels here: one press too many must not close a document with unsaved edits.
     bool EscapeQuits() const override { return false; }
+    bool MayCloseWindow() override { return MayDiscardChanges("close the window"); }
 
     // R766/R765: the editor's own panels in the three-region layout — outliner and layers (left),
     // inspector (right), status line (bottom) — all bound to the EditorLayers View. No game HUD or
@@ -275,6 +276,10 @@ private:
     struct TextSave { std::string recipeId; std::string error; };
     std::future<TextSave> textSave_;
     bool FinishTextSave(bool wait);
+    // Whether the document may be left by `action`. With unsaved changes the first request is refused with a
+    // message in the status line; the same request again, with no edit in between, discards the changes.
+    bool MayDiscardChanges(const std::string& action);
+    uint64_t discardWarnedRevision_ = 0;
     std::string lastSavedPath_;
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastSavedProgram_;
     std::array<float, 6> lastSavedParameters_{};

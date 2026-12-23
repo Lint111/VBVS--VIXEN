@@ -593,6 +593,24 @@ std::vector<std::string> InstructionComments(const EditorDocumentModel& model, u
     return texts;
 }
 
+TEST(EditorDocumentModelUnsaved, OnlyAChangeThatIsStillThereCounts) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(CommentedGolden().path, diagnostic)) << diagnostic.message;
+    EXPECT_FALSE(model.HasUnsavedChanges());
+    const std::string name = model.LayerName(0u);
+    ASSERT_TRUE(model.SetLayerName(0u, "renamed", diagnostic)) << diagnostic.message;
+    EXPECT_TRUE(model.HasUnsavedChanges());
+    ASSERT_TRUE(model.SetLayerName(0u, name, diagnostic)) << diagnostic.message;
+    EXPECT_FALSE(model.HasUnsavedChanges());
+
+    ASSERT_TRUE(model.SetLayerName(0u, "renamed", diagnostic)) << diagnostic.message;
+    model.MarkSaved();
+    EXPECT_FALSE(model.HasUnsavedChanges());
+    model.MarkUnsaved();
+    EXPECT_TRUE(model.HasUnsavedChanges());
+}
+
 TEST(EditorDocumentModelComments, CommentsFollowTheirElementThroughEditsUndoAndSave) {
     using Strings = std::vector<std::string>;
     const auto source = CommentedGolden();

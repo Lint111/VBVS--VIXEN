@@ -318,6 +318,11 @@ public:
                          const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& program,
                          DocumentDiagnostic& diagnostic);
 
+    // Whether the document differs from what was last loaded or saved. An edit that is undone does not count.
+    bool HasUnsavedChanges() const;
+    void MarkSaved();     // The document as it is now has been written to its file.
+    void MarkUnsaved();   // That write failed after all.
+
     // After a save as text: takes over the hash of the written text from the document the author tool
     // brought up to date, so that the next save is checked against that text.
     void AdoptSourceHash(const EditorDocumentModel& saved);
@@ -477,6 +482,10 @@ private:
     bool Rebuild(std::vector<EditableDocumentLayer> layers,
                  std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader> parameters,
                  uint32_t enabledMask, DocumentDiagnostic& diagnostic);
+    std::vector<uint8_t> savedBytes_;
+    mutable uint64_t comparedRevision_ = 0;   // the revision `unsaved_` was worked out for
+    mutable bool unsaved_ = false;
+
     // The edit section (source hash and comments) of the document made of these layers, or nothing when
     // this document was not compiled for editing.
     std::vector<uint8_t> EditSection(const std::vector<EditableDocumentLayer>& layers) const;
