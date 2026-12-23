@@ -19,6 +19,7 @@
 // in-Execute re-materialize — no MarkNeedsRecompile).
 #include "VulkanGraphApplication.h"
 #include "EditorDocumentModel.h"
+#include "EditorDocumentFraming.h"
 #include "RuntimeMaterialTable.h"
 #include "PackRecipeSource.h"
 #include "AppFlowChannel.h"
@@ -328,7 +329,8 @@ private:
     bool viewAngleSelected_ = false;
     // The one parameter-edit path: clamp to the declared range, one ActionStack entry (nothing when unchanged).
     void CommitParameter(Vixen::AppFlow::Generated::FlowActionId actionId, uint32_t index, float value);
-    void ApplyCameraFrame();           // FrameAsset: restore the orbit centre/distance fit
+    void SetCameraFrame(const Vixen::Editor::EditorCameraFrame& frame);   // frames new bounds
+    void ApplyCameraFrame();                                              // the same bounds in the current viewport
     void StepParameterScrub();         // ScrubParameter drag: SetParameter per frame inside one undo group
     glm::vec3 framedCenter_{0.0f};
     float framedDistance_ = 0.0f;

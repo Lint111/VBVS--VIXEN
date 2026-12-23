@@ -518,7 +518,7 @@ bool DeriveEditorLayerBounds(const Vixen::Editor::EditorDocumentModel& document,
     return true;
 }
 
-bool DeriveEditorDrawnBounds(const Vixen::Editor::EditorDocumentModel& document,
+bool DeriveEditorSetBounds(const Vixen::Editor::EditorDocumentModel& document,
                             const Vixen::Editor::DocumentBakeSnapshot& snapshot,
                             glm::vec3& center, float& radius) {
     std::optional<uint32_t> hullIndex;
@@ -564,6 +564,21 @@ bool DeriveEditorDrawnBounds(const Vixen::Editor::EditorDocumentModel& document,
     }
     radius += elementRadius;
     return true;
+}
+
+// What the camera frames. Elements that a set places stand on its hull, so that hull grown by one element is tighter
+// than the bounds of the expanded program; a document without a set has only the latter.
+Vixen::Editor::EditorCameraFrame FrameEditorDocument(const Vixen::Editor::EditorDocumentModel& document,
+                                                     const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                                                     const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
+    glm::vec3 center{};
+    float radius = 0.0f;
+    if (!DeriveEditorSetBounds(document, snapshot, center, radius)) {
+        center = entry.boundCenter;
+        radius = entry.boundRadius;
+    }
+    return Vixen::Editor::FitEditorCameraToWorldBounds(center + Vixen::App::Lookdev::kStageAnchor, radius,
+                                                       /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
 }
 
 bool SameProgram(const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& a,
@@ -1707,37 +1722,19 @@ void EditorApplication::RegisterAppFlowHandlers() {
     });
     rt_.RegisterHandler(FlowActionId::FrameAsset, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
         // FrameAsset is an authoring action over the current document, not a replay of the
-        // bounds captured when the file was opened.  Use the field producer's material hull and
-        // grow it by the wired element extent; set points are positions on that hull, so the
-        // expanded tape's sampling envelope would be a looser and less honest frame.
+        // bounds captured when the file was opened.
         Vixen::SVO::RecipeRegistry::RecipeEntry entry;
         Vixen::Editor::DocumentDiagnostic diagnostic;
         const auto snapshot = doc_.CaptureBakeSnapshot();
         uint32_t documentDefaultMaterial = 0u;
         if (doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true,
                                       documentDefaultMaterial, diagnostic)) {
-            glm::vec3 drawnCenter{};
-            float drawnRadius = 0.0f;
-            if (DeriveEditorDrawnBounds(doc_, snapshot, drawnCenter, drawnRadius)) {
-                drawnCenter += Vixen::App::Lookdev::kStageAnchor;
-                const auto frame = Vixen::Editor::FitEditorCameraToWorldBounds(
-                    drawnCenter, drawnRadius, /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
-                logger_->Info("[EditorApplication] FrameAsset hull+element bounds center=" +
-                              std::to_string(drawnCenter.x) + "," +
-                              std::to_string(drawnCenter.y) + "," +
-                              std::to_string(drawnCenter.z) + " radius=" +
-                              std::to_string(drawnRadius) + " distance=" +
-                              std::to_string(frame.distance));
-                framedBoundsCenter_ = frame.center;
-                framedBoundsRadius_ = frame.worldRadius;
-                framedCenter_ = frame.center;
-                framedDistance_ = frame.distance;
-                hasFrame_ = true;
-            } else {
-                logger_->Warning("[EditorApplication] FrameAsset could not derive hull+element bounds; retaining previous fit");
-            }
+            ApplyEditorPreviewBounds(entry, doc_);
+            SetCameraFrame(FrameEditorDocument(doc_, snapshot, entry));
+        } else {
+            ReportEditorDiagnostic(diagnostic);
+            ApplyCameraFrame();
         }
-        ApplyCameraFrame();
     });
     rt_.RegisterHandler(FlowActionId::SetViewAngle, [this](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
         SetViewAngle(ParseParam(p, "index"));
@@ -2723,6 +2720,18 @@ void EditorApplication::CommitParameter(Vixen::AppFlow::Generated::FlowActionId 
     });
 }
 
+void EditorApplication::SetCameraFrame(const Vixen::Editor::EditorCameraFrame& frame) {
+    framedBoundsCenter_ = frame.center;
+    framedBoundsRadius_ = frame.worldRadius;
+    framedCenter_ = frame.center;
+    framedDistance_ = frame.distance;
+    hasFrame_ = true;
+    VIXEN_LOG_INFO(logger_, "[EDITOR/state] frame center=" + std::to_string(frame.center.x) + "," +
+                  std::to_string(frame.center.y) + "," + std::to_string(frame.center.z) +
+                  " radius=" + std::to_string(frame.worldRadius));
+    ApplyCameraFrame();
+}
+
 void EditorApplication::ApplyCameraFrame() {
     if (!hasFrame_) return;
     auto* camera = EditorCamera();
@@ -3151,7 +3160,6 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         10.0f, static_cast<int>(kEditorBakeResolution), kEditorStoredRenderScale,
         kEditorRecipeUnitsPerVoxel);
     bodyPlacement.origin += Vixen::App::Lookdev::kStageAnchor;
-    bodyPlacement.worldCenter += Vixen::App::Lookdev::kStageAnchor;
     Vixen::SVO::SetInstanceTranslationScale(inst, bodyPlacement.origin, bodyPlacement.renderScale);
     inst.material.color[0] = 1.0f; inst.material.color[1] = 1.0f; inst.material.color[2] = 1.0f;
     inst.material.octreeIndex = 0u;
@@ -3196,17 +3204,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     VIXEN_LOG_INFO(logger_, values.str());
 
     if (reframeCamera) {
-        if (EditorCamera() != nullptr) {
-            const auto frame = Vixen::Editor::FitEditorCameraToWorldBounds(
-                bodyPlacement.worldCenter, bodyPlacement.worldRadius,
-                /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
-            framedBoundsCenter_ = frame.center;
-            framedBoundsRadius_ = frame.worldRadius;
-            framedCenter_ = frame.center;
-            framedDistance_ = frame.distance;
-            hasFrame_ = true;
-            ApplyCameraFrame();
-        }
+        if (EditorCamera() != nullptr) SetCameraFrame(FrameEditorDocument(doc_, snapshot, entry));
     }
 
     // Editor Brick-Residency Fix: the document body is the ONE object being directly edited and
