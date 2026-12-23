@@ -31,17 +31,20 @@ void SetEnv(const char* name, const std::string& value) {
 class EditorSession : public ::testing::Test {
 protected:
     void SetUp() override {
-        const auto directory = std::filesystem::temp_directory_path() /
+        directory_ = std::filesystem::temp_directory_path() /
             ("vixen-editor-session-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
-        std::filesystem::create_directories(directory);
-        const std::string descriptor = (directory / "session.json").string();
+        std::filesystem::create_directories(directory_);
+        const std::string descriptor = (directory_ / "session.json").string();
+        // A save writes beside the document, so the session opens its own copy.
+        const std::string document = (directory_ / "sample.vxd").string();
+        std::filesystem::copy_file(VIXEN_EDITOR_DEFAULT_DOCUMENT, document);
         SetEnv("VIXEN_EDITOR_OFFSCREEN_CAPTURE", "1");
         SetEnv("VIXEN_APPFLOW_DESCRIPTOR", descriptor);
-        SetEnv("APPDATA", directory.string());  // the saved panel layout is this session's own
-        SetEnv("XDG_CONFIG_HOME", directory.string());
+        SetEnv("APPDATA", directory_.string());  // the saved panel layout is this session's own
+        SetEnv("XDG_CONFIG_HOME", directory_.string());
 
-        app_ = std::make_unique<EditorApplication>(VIXEN_EDITOR_DEFAULT_DOCUMENT);
-        ASSERT_TRUE(app_->LoadDocument(VIXEN_EDITOR_DEFAULT_DOCUMENT)) << app_->LastEditorError();
+        app_ = std::make_unique<EditorApplication>(document);
+        ASSERT_TRUE(app_->LoadDocument(document)) << app_->LastEditorError();
         app_->Initialize();
         app_->Prepare();
         ASSERT_TRUE(app_->IsPrepared()) << app_->GetLastError();
@@ -51,6 +54,12 @@ protected:
             open = client_.Open(descriptor);
         }
         ASSERT_TRUE(open) << "the editor did not publish its channel descriptor";
+    }
+
+    void TearDown() override {
+        app_.reset();
+        std::error_code ignored;
+        std::filesystem::remove_all(directory_, ignored);
     }
 
     // Sends a request that the editor answers within one frame, and returns the reply.
@@ -81,6 +90,7 @@ protected:
             app_->GetRenderGraph()->GetInstanceByName("raymarch_camera"))->GetCameraPositionForTest();
     }
 
+    std::filesystem::path directory_;
     std::unique_ptr<EditorApplication> app_;
     ChannelClient client_;
 };
