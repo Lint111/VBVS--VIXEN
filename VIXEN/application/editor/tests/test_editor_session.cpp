@@ -20,6 +20,8 @@
 namespace {
 
 using namespace Vixen::Editor::Test;
+using Vixen::Editor::DocumentDiagnostic;
+using Vixen::Editor::EditorDocumentModel;
 
 void SetEnv(const char* name, const std::string& value) {
 #if defined(_WIN32)
@@ -211,6 +213,20 @@ TEST_F(EditorSession, ClosingWithUnsavedChangesAsksFirst) {
     EXPECT_TRUE(app_->MayCloseWindow()) << "the second request discards the changes";
     Request("appflow.dispatch", {{"actionId", "Undo"}});
     EXPECT_TRUE(app_->MayCloseWindow());
+}
+
+// Save never overwrites a document that is not part of a pack: it writes a copy beside it. The refusal says "save
+// them", so a saved copy has to be enough to close the window.
+TEST_F(EditorSession, SavingALooseDocumentSavesItsChanges) {
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("Save", Json::object()));
+    EXPECT_TRUE(app_->MayCloseWindow()) << app_->LastEditorError();
+    EditorDocumentModel saved;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(saved.Load((directory_ / "sample.edited.vxd").string(), diagnostic)) << diagnostic.message;
+    EXPECT_EQ(saved.EnabledMask(), app_->DocumentModel().EnabledMask());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    EXPECT_FALSE(app_->MayCloseWindow()) << "the copy does not have this change";
 }
 
 // A refused close is an answer to that one request. It must not let the next action discard the changes unasked.

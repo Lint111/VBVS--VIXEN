@@ -100,6 +100,7 @@ if(BUILD_TESTS AND TARGET GTest::gtest_main)
         AnEditGoesLiveBeforeItsRecipeLeavesEditMode
         AddingALayerLeavesNothingForTheFrameThreadToCompile
         ClosingWithUnsavedChangesAsksFirst
+        SavingALooseDocumentSavesItsChanges
         ARefusedRequestDoesNotAllowADifferentOne
         AnAnswerForOneRecipeDoesNotCountForTheNext)
     foreach(_case IN LISTS VIXEN_EDITOR_SESSION_CASES)
