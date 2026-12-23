@@ -666,6 +666,33 @@ TEST(EditorDocumentModelComments, CommentsFollowTheirElementThroughEditsUndoAndS
     EXPECT_EQ(ReadFile(saved.path), ReadFile(source.path));
 }
 
+// A comment is one line in the recipe text, so one with a line break has no place in the document.
+TEST(EditorDocumentModelComments, ACommentThatCannotBeWrittenRefusesTheEdit) {
+    const auto source = CommentedGolden();
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(source.path, diagnostic)) << diagnostic.message;
+    Vixen::Editor::EditableDocumentLayer layer;
+    ASSERT_TRUE(model.DeleteLayer(0u, &layer, diagnostic)) << diagnostic.message;
+    ASSERT_FALSE(layer.comments.empty());
+    layer.comments.front().text = "one line\nand another";
+    const uint32_t layerCount = model.LayerCount();
+    const uint64_t revision = model.Revision();
+    std::vector<std::uint8_t> before, after;
+    ASSERT_TRUE(model.Serialize(before, diagnostic)) << diagnostic.message;
+
+    EXPECT_FALSE(model.InsertLayer(0u, layer, diagnostic));
+    EXPECT_EQ(diagnostic.code, DocumentDiagnosticCode::WriteError);
+    EXPECT_EQ(diagnostic.message, "a comment does not fit the edited document");
+    EXPECT_EQ(model.LayerCount(), layerCount);
+    EXPECT_EQ(model.Revision(), revision);
+    ASSERT_TRUE(model.Serialize(after, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(after, before);
+
+    layer.comments.front().text = "one line";
+    EXPECT_TRUE(model.InsertLayer(0u, layer, diagnostic)) << diagnostic.message;
+}
+
 TEST(EditorDocumentModelParameters, SnapshotValuesAndMetadataSurviveSaveAndRejectStaleUse) {
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;
