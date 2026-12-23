@@ -10,6 +10,7 @@
 #include <iterator>
 #include <sstream>
 #include <system_error>
+#include <utility>
 
 #include <nlohmann/json.hpp>
 
@@ -31,14 +32,14 @@ bool IsIdChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
 }
 
-// Whether the recipe's document was compiled from the text as it is now.
+// Whether the recipe's document was compiled from the text as it is now: it has the time of that text.
 bool IsCurrent(const PackRecipe& recipe) {
     if (!recipe.IsText()) return true;
     std::error_code ec;
     const auto compiled = std::filesystem::last_write_time(recipe.document, ec);
     if (ec) return false;
     const auto text = std::filesystem::last_write_time(recipe.path, ec);
-    return !ec && compiled >= text;
+    return !ec && compiled == text;
 }
 
 }  // namespace
@@ -154,9 +155,19 @@ void PackRecipeSource::Refresh() {
     std::sort(recipes_.begin(), recipes_.end(),
               [](const PackRecipe& a, const PackRecipe& b) { return a.id < b.id; });
     if (std::all_of(recipes_.begin(), recipes_.end(), IsCurrent)) return;
-    compileOutput_ = authorTool_.empty()
-        ? "this pack stores its recipes as text, and no undertow-author program is set to compile them"
-        : RunTool(authorTool_, {"recipe", "import", directory.string(), "-o", compiledDirectory_}).output;
+    if (authorTool_.empty()) {
+        compileOutput_ = "this pack stores its recipes as text, and no undertow-author program is set to compile them";
+        return;
+    }
+    std::vector<std::pair<std::string, std::filesystem::file_time_type>> compiled;   // document, and the time of its text
+    for (const auto& recipe : recipes_) {
+        if (!recipe.IsText()) continue;
+        compiled.emplace_back(recipe.document, std::filesystem::last_write_time(recipe.path, ec));
+        // A stale document must not look like the result of this compile when its text does not compile.
+        if (!IsCurrent(recipe)) std::filesystem::remove(recipe.document, ec);
+    }
+    compileOutput_ = RunTool(authorTool_, {"recipe", "import", directory.string(), "-o", compiledDirectory_}).output;
+    for (const auto& [document, text] : compiled) std::filesystem::last_write_time(document, text, ec);
 }
 
 const PackRecipe* PackRecipeSource::Find(const std::string& id) const {
@@ -187,6 +198,7 @@ bool PackRecipeSource::SaveText(const std::string& authorTool, const PackRecipe&
         return false;
     }
     std::error_code ec;
+    std::filesystem::last_write_time(edited, std::filesystem::last_write_time(recipe.path, ec), ec);
     std::filesystem::rename(edited, recipe.document, ec);
     if (ec) error = "cannot replace " + recipe.document + ": " + ec.message();
     return !ec;
