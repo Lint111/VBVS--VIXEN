@@ -140,7 +140,7 @@ private:
     // Helpers for CompileImpl
     void SetupDeviceAndShaderBundle(TypedCompileContext& ctx, std::shared_ptr<::ShaderManagement::ShaderDataBundle>& outShaderBundle);
     void RegisterDescriptorCacher();
-    void CreateDescriptorSetLayout(const std::vector<::ShaderManagement::SpirvDescriptorBinding>& descriptorBindings);
+    void CreateDescriptorSetLayout(const ::ShaderManagement::ShaderDataBundle& shaderBundle);
     void CreateDescriptorPool(const ::ShaderManagement::ShaderDataBundle& shaderBundle, uint32_t imageCount);
     void AllocateDescriptorSets(uint32_t imageCount);
 

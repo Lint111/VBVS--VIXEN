@@ -133,6 +133,16 @@ VkDescriptorSetLayout BuildDescriptorSetLayoutFromReflection(
 );
 
 /**
+ * @brief The parameters under which every caller shares one cached layout for a shader's set 0.
+ *
+ * The binding content is the identity, so shaders with equal bindings get the same VkDescriptorSetLayout.
+ */
+DescriptorSetLayoutCreateParams ReflectedSetLayoutParams(
+    const ShaderManagement::ShaderDataBundle& bundle,
+    ::Vixen::Vulkan::Resources::VulkanDevice* device
+);
+
+/**
  * @brief Helper: Extract VkPushConstantRange from ShaderDataBundle
  *
  * Converts SPIR-V push constant reflection to Vulkan ranges.

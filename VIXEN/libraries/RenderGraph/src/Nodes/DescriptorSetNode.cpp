@@ -119,27 +119,13 @@ void DescriptorSetNode::RegisterDescriptorCacher() {
     }
 }
 
-void DescriptorSetNode::CreateDescriptorSetLayout(const std::vector<ShaderManagement::SpirvDescriptorBinding>& descriptorBindings) {
-    // Phase 2: Generate descriptor set layout from shader reflection data
-    // Convert SpirvDescriptorBinding to VkDescriptorSetLayoutBinding
-    std::vector<VkDescriptorSetLayoutBinding> vkBindings;
-    vkBindings.reserve(descriptorBindings.size());
-
-    for (const auto& spirvBinding : descriptorBindings) {
-        VkDescriptorSetLayoutBinding vkBinding{};
-        vkBinding.binding = spirvBinding.binding;
-        vkBinding.descriptorType = spirvBinding.descriptorType;
-        vkBinding.descriptorCount = spirvBinding.descriptorCount;
-        vkBinding.stageFlags = spirvBinding.stageFlags;
-        vkBinding.pImmutableSamplers = nullptr;
-
-        vkBindings.push_back(vkBinding);
-
-        NODE_LOG_DEBUG("[DescriptorSetNode::CreateLayout] Binding " + std::to_string(vkBinding.binding) +
-                      ": type=" + std::to_string(vkBinding.descriptorType) +
-                      ", count=" + std::to_string(vkBinding.descriptorCount) +
-                      ", stages=0x" + std::to_string(vkBinding.stageFlags) +
-                      ", name=" + spirvBinding.name);
+void DescriptorSetNode::CreateDescriptorSetLayout(const ShaderManagement::ShaderDataBundle& shaderBundle) {
+    const auto layoutParams = CashSystem::ReflectedSetLayoutParams(shaderBundle, device);
+    for (const auto& binding : layoutParams.manualBindings) {
+        NODE_LOG_DEBUG("[DescriptorSetNode::CreateLayout] Binding " + std::to_string(binding.binding) +
+                      ": type=" + std::to_string(binding.descriptorType) +
+                      ", count=" + std::to_string(binding.descriptorCount) +
+                      ", stages=0x" + std::to_string(binding.stageFlags));
     }
 
     auto* setLayoutCacher = ::RenderGraph::NodeHelpers::RegisterCacherIfNeeded<
@@ -147,10 +133,6 @@ void DescriptorSetNode::CreateDescriptorSetLayout(const std::vector<ShaderManage
         CashSystem::DescriptorSetLayoutWrapper,
         CashSystem::DescriptorSetLayoutCreateParams
     >(GetOwningGraph(), device, "DescriptorSetLayout");
-    CashSystem::DescriptorSetLayoutCreateParams layoutParams;
-    layoutParams.manualBindings = std::move(vkBindings);
-    layoutParams.layoutKey = "reflected.set0";  // the binding content is the identity
-    layoutParams.device = device;
     setLayoutWrapper = setLayoutCacher->GetOrCreate(layoutParams);
     if (!setLayoutWrapper || setLayoutWrapper->layout == VK_NULL_HANDLE) {
         throw std::runtime_error("DescriptorSetNode: Failed to create descriptor set layout from reflection");
@@ -231,7 +213,7 @@ void DescriptorSetNode::TypedCompileImpl(TypedCompileContext& ctx) {
     NODE_LOG_INFO("[DescriptorSetNode::Compile] Found " + std::to_string(descriptorBindings.size()) + " descriptor bindings in set 0");
 
     // Create descriptor set layout from shader reflection
-    CreateDescriptorSetLayout(descriptorBindings);
+    CreateDescriptorSetLayout(*shaderBundle);
 
     // Get swapchain image count for per-image resource allocation.
     // Read swapChainImageCount from the SwapChainPublicVariables pointer (canonical pattern,

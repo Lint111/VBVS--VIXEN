@@ -148,6 +148,13 @@ void ComputePipelineNode::TypedCompileImpl(TypedCompileContext& ctx) {
                           workgroupX, workgroupY, workgroupZ);
     compiledInterfaceUuid_ = shaderBundle->uuid;
     compiledDescriptorSetLayout_ = descriptorSetLayout;
+    auto* setLayoutCacher = ::RenderGraph::NodeHelpers::RegisterCacherIfNeeded<
+        CashSystem::DescriptorSetLayoutCacher,
+        CashSystem::DescriptorSetLayoutWrapper,
+        CashSystem::DescriptorSetLayoutCreateParams
+    >(GetOwningGraph(), devicePtr, "DescriptorSetLayout");
+    const auto reflectedLayout = setLayoutCacher->GetOrCreate(CashSystem::ReflectedSetLayoutParams(*shaderBundle, devicePtr));
+    layoutFollowsShader_ = reflectedLayout && reflectedLayout->layout == descriptorSetLayout;
     compiledWorkgroup_[0] = workgroupX;
     compiledWorkgroup_[1] = workgroupY;
     compiledWorkgroup_[2] = workgroupZ;
@@ -334,16 +341,27 @@ ComputePipelineNode::MakePipelineWarmer() {
     auto* computeCacher = mainCacher.GetCacher<CashSystem::ComputePipelineCacher, CashSystem::ComputePipelineWrapper,
                                                CashSystem::ComputePipelineCreateParams>(
         typeid(CashSystem::ComputePipelineWrapper), device);
-    if (moduleCacher == nullptr || layoutCacher == nullptr || computeCacher == nullptr) return {};
+    auto* setLayoutCacher = mainCacher.GetCacher<CashSystem::DescriptorSetLayoutCacher, CashSystem::DescriptorSetLayoutWrapper,
+                                                 CashSystem::DescriptorSetLayoutCreateParams>(
+        typeid(CashSystem::DescriptorSetLayoutWrapper), device);
+    if (moduleCacher == nullptr || layoutCacher == nullptr || computeCacher == nullptr || setLayoutCacher == nullptr) return {};
 
-    return [node = GetInstanceName(), moduleCacher, layoutCacher, computeCacher, interfaceUuid = compiledInterfaceUuid_,
+    return [node = GetInstanceName(), device, moduleCacher, layoutCacher, computeCacher, setLayoutCacher,
+            interfaceUuid = compiledInterfaceUuid_, layoutFollowsShader = layoutFollowsShader_,
             descriptorSetLayout = compiledDescriptorSetLayout_, workgroupX = compiledWorkgroup_[0],
             workgroupY = compiledWorkgroup_[1], workgroupZ = compiledWorkgroup_[2]](
                const std::shared_ptr<ShaderManagement::ShaderDataBundle>& bundle) -> std::string {
         if (!bundle) return node + ": no shader bundle";
-        // A changed descriptor interface means a changed layout: leave it to the swap Compile.
+        VkDescriptorSetLayout setLayout = descriptorSetLayout;
         if (bundle->uuid != interfaceUuid) {
-            return node + ": the descriptor interface changed from " + interfaceUuid + " to " + bundle->uuid;
+            // The descriptors changed. The swap Compile will get its layout from the new shader's reflection;
+            // the cacher gives this worker the same one. A layout with another origin is not known here.
+            if (!layoutFollowsShader) {
+                return node + ": its descriptors changed, and its layout does not come from its shader";
+            }
+            const auto reflected = setLayoutCacher->GetOrCreate(CashSystem::ReflectedSetLayoutParams(*bundle, device));
+            if (!reflected || reflected->layout == VK_NULL_HANDLE) return node + ": no descriptor set layout";
+            setLayout = reflected->layout;
         }
         const auto& spirv = bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
         if (spirv.empty()) return node + ": no compute SPIR-V";
@@ -351,7 +369,7 @@ ComputePipelineNode::MakePipelineWarmer() {
         auto module = moduleCacher->GetOrCreateFromSpirv(
             spirv, entryPoint, {}, VK_SHADER_STAGE_COMPUTE_BIT, bundle->GetProgramName());
         if (!module || module->shaderModule == VK_NULL_HANDLE) return node + ": no shader module";
-        auto layout = layoutCacher->GetOrCreate(PipelineLayoutParams(*bundle, descriptorSetLayout));
+        auto layout = layoutCacher->GetOrCreate(PipelineLayoutParams(*bundle, setLayout));
         if (!layout) return node + ": no pipeline layout";
 
         CashSystem::ComputePipelineCreateParams params;

@@ -160,6 +160,24 @@ std::vector<VkDescriptorSetLayoutBinding> DescriptorSetLayoutCacher::ExtractBind
 
 // ===== Helper Functions =====
 
+DescriptorSetLayoutCreateParams ReflectedSetLayoutParams(
+    const ShaderManagement::ShaderDataBundle& bundle,
+    ::Vixen::Vulkan::Resources::VulkanDevice* device
+) {
+    DescriptorSetLayoutCreateParams params;
+    for (const auto& reflected : bundle.GetDescriptorSet(0)) {
+        VkDescriptorSetLayoutBinding binding{};
+        binding.binding = reflected.binding;
+        binding.descriptorType = reflected.descriptorType;
+        binding.descriptorCount = reflected.descriptorCount;
+        binding.stageFlags = reflected.stageFlags;
+        params.manualBindings.push_back(binding);
+    }
+    params.layoutKey = "reflected.set0";
+    params.device = device;
+    return params;
+}
+
 VkDescriptorSetLayout BuildDescriptorSetLayoutFromReflection(
     ::Vixen::Vulkan::Resources::VulkanDevice* device,
     const ShaderManagement::ShaderDataBundle& bundle,

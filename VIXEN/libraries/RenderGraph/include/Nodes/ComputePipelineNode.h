@@ -70,10 +70,11 @@ public:
      *
      * Resolved here, on the frame thread: the device, the cachers, the current descriptor set
      * layout, the workgroup size and the current descriptor-interface uuid. The returned callable
-     * touches no node state and returns why it created nothing (empty = created). It creates nothing when the new bundle's interface differs (its
-     * pipeline would be built against a stale layout; the swap Compile builds it instead), and
-     * nothing before the node's first Compile (empty function). The swap Compile then finds the
-     * pipeline in the cacher instead of compiling it on the frame thread.
+     * touches no node state and returns why it created nothing (empty = created). When the new
+     * bundle's descriptors differ it takes the layout from the bundle's reflection, as
+     * DescriptorSetNode does; a node whose layout has another origin leaves that pipeline to the
+     * swap Compile. Before the node's first Compile the function is empty. The swap Compile then
+     * finds the pipeline in the cacher instead of compiling it on the frame thread.
      */
     std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)> MakePipelineWarmer();
 
@@ -87,6 +88,7 @@ private:
     // Descriptor-interface uuid of the bundle the pipeline was last compiled from (R864.4 warmer guard)
     std::string compiledInterfaceUuid_;
     VkDescriptorSetLayout compiledDescriptorSetLayout_ = VK_NULL_HANDLE;
+    bool layoutFollowsShader_ = false;   // that layout is the one the shader's own reflection gives
     uint32_t compiledWorkgroup_[3] = {8, 8, 1};
 
     // Cached outputs (for multi-frame stability)
