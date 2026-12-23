@@ -197,6 +197,7 @@ struct Registry::Impl {
     std::set<std::string> reported;       // one diagnostic per (document, tag, attribute)
     std::vector<std::unique_ptr<Rml::ElementInstancer>> instancers;
     bool registered = false;
+    bool instancingFragment = false;      // the elements being made are the kit's own, which name their part
 
     struct Tooltip {
         Rml::ObserverPtr<Rml::Element> document;
@@ -246,6 +247,7 @@ struct Registry::Impl {
                 const Rml::String v = value.Get<Rml::String>();
                 if (v == "none" || v == "ellipse") continue;
             }
+            if (name == "part" && instancingFragment) continue;
             names.push_back(name);
         }
         const auto refused = RefusedAttributes(tag, names);
@@ -332,7 +334,9 @@ public:
                     sourceUrl.insert(0, "file:///");
                 else if (!sourceUrl.empty() && sourceUrl[0] == '/') sourceUrl.insert(0, "file://");
                 stream.SetSourceURL(sourceUrl);
+                host_.instancingFragment = true;
                 Rml::Factory::InstanceElementStream(this, &stream);
+                host_.instancingFragment = false;
                 fragmentChildren_ = GetNumChildren(true);
                 for (const auto& part : info_.parts) {
                     if (!FindPart(*this, part))

@@ -79,6 +79,7 @@ TEST(UiKitContract, InstancesMayOnlyCarryTheOverrideContract) {
     EXPECT_FALSE(UiKit::AttributeAllowed("ut-number-field", "hit-mask")) << "an instance cannot skip the hit rules";
     EXPECT_FALSE(UiKit::AttributeAllowed("ut-number-field", "data-attr-onclick"));
     EXPECT_FALSE(UiKit::AttributeAllowed("ut-button", "value"));
+    EXPECT_FALSE(UiKit::AttributeAllowed("ut-icon", "part")) << "only the kit's own fragments name parts";
     EXPECT_TRUE(UiKit::AttributeAllowed("ut-button", "disabled"));
     EXPECT_TRUE(UiKit::AttributeAllowed("ut-button", "data-attr-disabled"));
     EXPECT_TRUE(UiKit::AttributeAllowed("div", "anything")) << "non-kit tags are not the kit's business";
