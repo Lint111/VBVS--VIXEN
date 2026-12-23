@@ -3837,6 +3837,7 @@ void EditorApplication::Update() {
     StartPendingReadbacks();
     if (channelPaused_ && channelStepBudget_ == 0) return;
     VulkanGraphApplication::Update();
+    if (IsShutdownRequested()) return;
 
     // PanelDockHost has already placed the current layout in the base update. Reframe once when the free viewport
     // changes (ResizeRegion, window resize), and only while the camera still shows the automatic frame: a zoom or pan

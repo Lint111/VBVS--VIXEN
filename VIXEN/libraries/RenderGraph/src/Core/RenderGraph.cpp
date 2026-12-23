@@ -2640,6 +2640,8 @@ void RenderGraph::RecompileDirtyNodes() {
     if (dirtyNodes.empty()) {
         return;  // Nothing to recompile
     }
+    // After shutdown cleanup there is no device to compile on; RenderFrame() stops for the same reason.
+    if (isCleanedUp) return;
 
     // Defer recompilation while rendering is paused — UNLESS the pause is for swapchain recreation.
     // In that case THIS recompile IS the recreation (and it publishes the PAUSE_END that resumes
