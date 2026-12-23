@@ -39,6 +39,47 @@ struct VoxelDocLayerView {
     const SdfInstruction* instructions;
 };
 
+// The optional section behind the last layer of a document compiled for editing.
+enum class VoxelDocElement : uint8_t {
+    /// <summary>The document itself; a reference is the field "ref" plus its id.</summary>
+    Document = 0,
+    /// <summary>Index into the channel table.</summary>
+    Channel = 1,
+    /// <summary>Index into the parameter table.</summary>
+    Parameter = 2,
+    /// <summary>Index into the layers.</summary>
+    Layer = 3,
+    /// <summary>Index into the layers, and the instruction's index in that layer's program.</summary>
+    Instruction = 4,
+    /// <summary>Index into the wire table.</summary>
+    Wire = 5,
+    /// <summary>Index into the binding table.</summary>
+    Binding = 6,
+};
+enum class VoxelDocCommentPlace : uint8_t {
+    /// <summary>On its own line before it.</summary>
+    Above = 0,
+    /// <summary>Behind it on the same line.</summary>
+    SameLine = 1,
+    /// <summary>Behind its opening bracket on the same line.</summary>
+    Open = 2,
+    /// <summary>On its own line before its closing bracket.</summary>
+    End = 3,
+    /// <summary>On its own line after the document's closing bracket.</summary>
+    After = 4,
+};
+inline constexpr uint32_t kVoxelDocSourceHashBytes = 32u;   // SHA-256 of the text a document was compiled from
+struct VoxelDocComment {
+    VoxelDocElement element; VoxelDocCommentPlace place;
+    uint32_t index; uint32_t instruction;
+    const char* field; uint32_t fieldBytes;   // UTF-8, not NUL-terminated; empty = the element itself
+    const char* text; uint32_t textBytes;     // one line, as written after the two slashes
+};
+struct VoxelDocEditSection {
+    const uint8_t* sourceHash;   // kVoxelDocSourceHashBytes; null = no section
+    const uint8_t* comments; const uint8_t* end; uint32_t commentCount;
+};
+
 struct VoxelDocumentView {
     VoxelDocumentHeader header;
     const VoxelDocChannel* channels;
@@ -53,6 +94,7 @@ struct VoxelDocumentView {
     uint32_t wireCount;
     const VoxelDocBinding* bindings;
     uint32_t bindingCount;
+    VoxelDocEditSection edit;        // empty unless the document was compiled for editing
     VoxelDocLayerView layers[256];   // capacity bound — LayerCount is authoritative
 };
 
@@ -64,6 +106,7 @@ inline bool IsValidVoxelDocumentLegacyMaterialFields(uint32_t majorMaterialId, u
     if (minorMaterialId == 0u && majorWeightPercent == 0u) return true;
     return IsValidVoxelDocumentMaterialRegions(majorMaterialId, minorMaterialId, majorWeightPercent);
 }
+
 
 inline bool ResolveVoxelDocumentWriteFormat(uint32_t authoredFormatVersion, uint32_t parameterCount,
     uint32_t majorMaterialId, uint32_t minorMaterialId, uint32_t majorWeightPercent,
@@ -77,6 +120,46 @@ inline bool ResolveVoxelDocumentWriteFormat(uint32_t authoredFormatVersion, uint
     if (hasDefaultMaterial && required < 5u) required = 5u;
     if (hasLayerPorts && required < 5u) required = 5u;
     writeFormat = requested > required ? requested : required;
+    return true;
+}
+
+// Steps through VoxelDocEditSection::comments; false at the end or on a malformed comment.
+inline bool NextVoxelDocComment(const uint8_t*& at, const uint8_t* end, VoxelDocComment& out) {
+    if ((size_t)(end - at) < 20u) return false;
+    if (at[0] >= 7u || at[1] >= 5u || at[2] != 0u || at[3] != 0u) return false;
+    uint32_t words[4];   // index, instruction, field bytes, text bytes
+    for (size_t i = 0; i < sizeof(words); ++i) reinterpret_cast<uint8_t*>(words)[i] = at[4 + i];
+    const uint8_t* field = at + 20;
+    if ((uint64_t)words[2] + words[3] > (uint64_t)(end - field)) return false;
+    out.element = (VoxelDocElement)at[0]; out.place = (VoxelDocCommentPlace)at[1];
+    out.index = words[0]; out.instruction = words[1];
+    out.field = reinterpret_cast<const char*>(field); out.fieldBytes = words[2];
+    out.text = out.field + words[2]; out.textBytes = words[3];
+    for (uint32_t i = 0; i < out.textBytes; ++i) if (out.text[i] == '\n' || out.text[i] == '\r') return false;
+    at = field + words[2] + words[3];
+    return true;
+}
+inline bool ReadVoxelDocEditSection(const uint8_t* at, size_t len, VoxelDocumentView& view) {
+    if (len < 40u) return false;
+    uint32_t magic = 0u, count = 0u;
+    for (size_t i = 0; i < sizeof(uint32_t); ++i) {
+        reinterpret_cast<uint8_t*>(&magic)[i] = at[i];
+        reinterpret_cast<uint8_t*>(&count)[i] = at[36 + i];
+    }
+    if (magic != 0x45434456u) return false;   // 'VDCE'
+    const uint8_t* const comments = at + 40;
+    const uint8_t* const end = at + len;
+    const uint8_t* next = comments;
+    for (uint32_t c = 0; c < count; ++c) {
+        VoxelDocComment comment{};
+        if (!NextVoxelDocComment(next, end, comment)) return false;
+        const uint32_t sizes[] = { 1u, view.header.channelCount, view.header.parameterCount, view.header.layerCount, view.header.layerCount, view.wireCount, view.bindingCount };
+        if (comment.index >= sizes[(size_t)comment.element]) return false;
+        const uint32_t instructions = comment.element == VoxelDocElement::Instruction ? view.layers[comment.index].header->instructionCount : 1u;
+        if (comment.instruction >= instructions) return false;
+    }
+    if (next != end) return false;
+    view.edit.sourceHash = at + 4; view.edit.comments = comments; view.edit.end = end; view.edit.commentCount = count;
     return true;
 }
 
@@ -193,8 +276,33 @@ inline bool ReadVoxelDocument(const uint8_t* blob, size_t len, VoxelDocumentView
             }
         }
     }
-    if (offset != len) return false;   // strict total-length check
+    // Only an edit section may follow the last layer.
+    if (offset != len && !ReadVoxelDocEditSection(blob + offset, len - offset, view)) return false;
     out = view;
+    return true;
+}
+
+// Writes the edit section; the caller puts it behind the bytes of WriteVoxelDocument or WriteVoxelDocumentV5.
+inline bool WriteVoxelDocEditSection(const uint8_t* sourceHash, const VoxelDocComment* comments, uint32_t commentCount,
+    uint8_t* outBuf, size_t outCap, size_t& outLen) {
+    if (!sourceHash || (commentCount > 0u && !comments)) return false;
+    size_t need = 40;
+    for (uint32_t c = 0; c < commentCount; ++c) need += 20u + (size_t)comments[c].fieldBytes + comments[c].textBytes;
+    if (!outBuf || outCap < need) { outLen = need; return false; }
+    size_t offset = 0;
+    const auto put = [&](const void* bytes, size_t count) {
+        for (size_t i = 0; i < count; ++i) outBuf[offset + i] = static_cast<const uint8_t*>(bytes)[i];
+        offset += count;
+    };
+    const uint32_t magic = 0x45434456u;
+    put(&magic, sizeof(magic)); put(sourceHash, 32); put(&commentCount, sizeof(commentCount));
+    for (uint32_t c = 0; c < commentCount; ++c) {
+        const VoxelDocComment& comment = comments[c];
+        const uint8_t kind[4] = { (uint8_t)comment.element, (uint8_t)comment.place, 0u, 0u };
+        const uint32_t words[4] = { comment.index, comment.instruction, comment.fieldBytes, comment.textBytes };
+        put(kind, sizeof(kind)); put(words, sizeof(words)); put(comment.field, comment.fieldBytes); put(comment.text, comment.textBytes);
+    }
+    outLen = offset;
     return true;
 }
 
