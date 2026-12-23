@@ -616,8 +616,8 @@ EditorApplication::~EditorApplication() {
 }
 
 void EditorApplication::DeInitialize() {
-    // The readback ring owns Vulkan objects of the device that the base teardown destroys; freeing
-    // them afterwards (member destruction) hit an invalid device on every clean channel session.
+    // A session that ends without a window close (frame limit, failed Prepare) still has its device here, and the
+    // base teardown destroys it. A window close destroys it earlier: BuildRenderGraph orders that release.
     appFlowReadback_.reset();
     VulkanGraphApplication::DeInitialize();
 }
@@ -2700,6 +2700,12 @@ void EditorApplication::BuildRenderGraph() {
 
     // Apply the selected editor look to the live lighting resolver without rebuilding shaders.
     SetLookdevStateIndex(lookdevState_);
+
+    // The channel's readback ring holds buffers and command pools of the graph's device. A window close runs the
+    // graph cleanup, which destroys that device, before DeInitialize: the graph has to order this release.
+    if (auto* graph = GetRenderGraph()) {
+        graph->RegisterExternalCleanup("main_device", [this] { appFlowReadback_.reset(); }, "AppFlowReadback");
+    }
 
     if (auto* cameraInst = GetRenderGraph() ? GetRenderGraph()->GetInstanceByName("raymarch_camera") : nullptr) {
         using CC = Vixen::RenderGraph::CameraNodeConfig;
