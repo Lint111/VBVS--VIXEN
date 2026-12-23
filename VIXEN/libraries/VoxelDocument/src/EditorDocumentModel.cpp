@@ -2472,6 +2472,51 @@ void EditorDocumentModel::RefreshLayerGraphs() {
     }
 }
 
+std::vector<int> EditorDocumentModel::NodeDepths(const LayerGraph& graph) {
+    std::vector<int> depths;
+    for (uint32_t n = 0; n < graph.view.nodeCount; ++n) {
+        int indent = 0;
+        int32_t frame = graph.view.nodes[n].domainFrame;
+        for (uint32_t depth = 0; frame >= 0 && depth < graph.view.nodeCount; ++depth) {
+            ++indent;
+            const auto* enclosing = std::find_if(
+                graph.view.nodes, graph.view.nodes + graph.view.nodeCount,
+                [frame](const auto& candidate) { return static_cast<int32_t>(candidate.instructionIndex) == frame; });
+            if (enclosing == graph.view.nodes + graph.view.nodeCount) break;
+            frame = enclosing->domainFrame;
+        }
+        depths.push_back(indent);
+    }
+    return depths;
+}
+
+std::vector<EditorDocumentModel::WrapChoice> EditorDocumentModel::WrapChoices(uint32_t layerIndex) const {
+    std::vector<WrapChoice> choices;
+    DocumentDiagnostic ignored;
+    const LayerGraph* graph = GetLayerGraph(layerIndex, ignored);
+    if (graph == nullptr || graph->raw) return choices;
+    const auto& layer = view_.layers[layerIndex];
+    const std::span<const SdfInstruction> program(layer.instructions, layer.header->instructionCount);
+    for (uint32_t first = 0; first < graph->view.nodeCount; ++first) {
+        for (uint32_t last = first; last < graph->view.nodeCount; ++last) {
+            for (const auto& info : Vixen::SVO::Recipe::SdfOpInfoTable) {
+                if (info.opensDomainFrame == 0u) continue;
+                std::vector<SdfInstruction> candidate(program.size() + 2u);
+                uint32_t candidateCount = 0u;
+                Vixen::SVO::Recipe::SdfGraphDiagnostic wrapDiagnostic{};
+                if (!Vixen::SVO::Recipe::WrapInDomain(
+                        program, graph->view.nodes[first].instructionIndex, graph->view.nodes[last].instructionIndex,
+                        info.opcode, std::span<SdfInstruction>(candidate.data(), candidate.size()), candidateCount,
+                        wrapDiagnostic)) continue;
+                if (std::none_of(choices.begin(), choices.end(),
+                                 [&](const WrapChoice& choice) { return choice.op == info.name; }))
+                    choices.push_back({first, last, info.name});
+            }
+        }
+    }
+    return choices;
+}
+
 const LayerGraph* EditorDocumentModel::GetLayerGraph(uint32_t index,
                                                      DocumentDiagnostic& diagnostic) const {
     diagnostic.Clear();

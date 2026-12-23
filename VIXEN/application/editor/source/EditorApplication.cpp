@@ -815,21 +815,7 @@ void EditorApplication::RefreshLayersView() {
                     }
                     return std::string("Unknown");
                 };
-                const auto indentFor = [graph](const Vixen::SVO::Recipe::SdfGraphNode& node) {
-                    int indent = 0;
-                    int32_t frame = node.domainFrame;
-                    for (uint32_t depth = 0; frame >= 0 && depth < graph->view.nodeCount; ++depth) {
-                        ++indent;
-                        const auto* enclosing = std::find_if(
-                            graph->view.nodes, graph->view.nodes + graph->view.nodeCount,
-                            [frame](const auto& candidate) {
-                                return static_cast<int32_t>(candidate.instructionIndex) == frame;
-                            });
-                        if (enclosing == graph->view.nodes + graph->view.nodeCount) break;
-                        frame = enclosing->domainFrame;
-                    }
-                    return indent;
-                };
+                const auto depths = Vixen::Editor::EditorDocumentModel::NodeDepths(*graph);
                 const auto& layer = doc_.View().layers[selectedLayer_];
                 const std::span<const Vixen::SVO::Recipe::SdfInstruction> program(
                     layer.instructions, layer.header->instructionCount);
@@ -1061,7 +1047,7 @@ void EditorApplication::RefreshLayersView() {
                                                nodeCategory, std::move(addOp),
                                                std::move(summary), canRemove, nodeIndex == expandedNode_,
                                                std::move(addReason), std::move(removeReason), std::move(removeTitle),
-                                               indentFor(node),
+                                               depths[nodeIndex],
                                                {}, std::move(materialName), std::move(materialColor), displayIndex++,
                                                std::move(materialTextColor)});
                 }
@@ -1077,35 +1063,9 @@ void EditorApplication::RefreshLayersView() {
                 if (graphData.readPortChoices.empty()) {
                     graphData.readPortEmptyReason = "needs an element";
                 }
-                // The catalogue is the only source for domain choices. The generated rewrite is
-                // tried for every contiguous pair; only candidates accepted by its validation are published.
-                for (uint32_t first = 0; !graph->raw && first < graph->view.nodeCount; ++first) {
-                    for (uint32_t last = first; last < graph->view.nodeCount; ++last) {
-                        for (const auto& info : Vixen::SVO::Recipe::SdfOpInfoTable) {
-                            if (info.opensDomainFrame == 0u) continue;
-                            std::vector<Vixen::SVO::Recipe::SdfInstruction> candidate(program.size() + 2u);
-                            uint32_t candidateCount = 0u;
-                            Vixen::SVO::Recipe::SdfGraphDiagnostic wrapDiagnostic{};
-                            if (!Vixen::SVO::Recipe::WrapInDomain(
-                                    program, graph->view.nodes[first].instructionIndex,
-                                    graph->view.nodes[last].instructionIndex, info.opcode,
-                                    std::span<Vixen::SVO::Recipe::SdfInstruction>(candidate.data(), candidate.size()),
-                                    candidateCount, wrapDiagnostic)) continue;
-                            const auto duplicate = std::find_if(graphData.wrapChoices.begin(), graphData.wrapChoices.end(),
-                                [&](const Vixen::App::EditorNodeWrapData& choice) {
-                                    // The inspector is a compact operation picker, not a list of every
-                                    // contiguous range that the rewrite validator happens to accept. Keep
-                                    // one representative range per domain operation; publishing every
-                                    // valid range rendered the same "wrap in..." choices repeatedly.
-                                    return choice.op == info.name;
-                                });
-                            if (duplicate == graphData.wrapChoices.end()) {
-                                graphData.wrapChoices.push_back({static_cast<int>(first), static_cast<int>(last),
-                                                                 info.name, Vixen::Editor::EditorDocumentModel::DisplayName(info.name)});
-                            }
-                        }
-                    }
-                }
+                for (auto& choice : doc_.WrapChoices(selectedLayer_))
+                    graphData.wrapChoices.push_back({static_cast<int>(choice.firstNode), static_cast<int>(choice.lastNode),
+                                                     choice.op, Vixen::Editor::EditorDocumentModel::DisplayName(choice.op)});
             }
         }
     }

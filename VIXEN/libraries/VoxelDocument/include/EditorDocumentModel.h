@@ -330,6 +330,11 @@ public:
     // R876 LM-V1: node-level graph editing. Structural edits are delegated to the generated
     // graph rewrites; argument edits use the generated catalogue and are re-derived before commit.
     const LayerGraph* GetLayerGraph(uint32_t index, DocumentDiagnostic& diagnostic) const;
+    // How many domain operations enclose each node, in node order. RestorePos sits level with the operation it closes.
+    static std::vector<int> NodeDepths(const LayerGraph& graph);
+    struct WrapChoice { uint32_t firstNode = 0; uint32_t lastNode = 0; std::string op; };
+    // One entry per domain operation that can wrap this layer's shape.
+    std::vector<WrapChoice> WrapChoices(uint32_t layerIndex) const;
     static std::string GraphDiagnosticMessage(
         const Vixen::SVO::Recipe::SdfGraphDiagnostic& diagnostic);
     bool SetNodeArgument(uint32_t layerIndex, uint32_t nodeIndex, std::string_view argumentName,
