@@ -5,6 +5,7 @@
 #include "Data/Nodes/ShaderLibraryNodeConfig.h"
 #include <ShaderDataBundle.h>
 #include <ShaderBundleBuilder.h>
+#include <atomic>
 #include <memory>
 #include <functional>
 #include <future>
@@ -107,7 +108,7 @@ public:
      * live recipe table), and only the resulting ShaderBundleBuilder::Build() moves to the worker.
      * Build() fills the on-disk SPIR-V cache and its finished bundle is handed to the next Compile of
      * this node (the frame boundary swap), which then skips the rebuild. A second call supersedes the first: the older job
-     * is retired (it cannot be cancelled, it is waited for at node destruction). No-op without a
+     * is retired (its shader build cannot be cancelled; it is waited for before the device goes away). No-op without a
      * registered builder.
      *
      * R864.4: each warmer runs on the same worker after a successful Build(), with the finished
@@ -136,6 +137,8 @@ protected:
     void TypedCompileImpl(TypedCompileContext& ctx) override;
     void TypedExecuteImpl(TypedExecuteContext& ctx) override;
     void TypedCleanupImpl(TypedCleanupContext& ctx) override;
+    /// Waits for the precompile workers: their warmers create pipelines on the device that is released next.
+    void DeviceReleaseImpl() override;
 
 private:
     // Note: device member is inherited from base class NodeInstance
@@ -176,6 +179,7 @@ private:
     };
     std::shared_future<PrecompileResult> precompile_;
     std::vector<std::shared_future<PrecompileResult>> retiredPrecompiles_;
+    std::shared_ptr<std::atomic<bool>> stopWarming_ = std::make_shared<std::atomic<bool>>(false);
     int precompileVulkan_ = 0;
     int precompileSpirv_ = 0;
 

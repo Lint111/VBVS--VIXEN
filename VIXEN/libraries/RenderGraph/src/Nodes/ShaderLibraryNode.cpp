@@ -121,6 +121,16 @@ void ShaderLibraryNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
     NODE_LOG_DEBUG("Cleanup: ShaderLibraryNode complete");
 }
 
+void ShaderLibraryNode::DeviceReleaseImpl() {
+    // A driver compile in progress cannot be interrupted, but the pipelines behind it are not started any more.
+    stopWarming_->store(true);
+    if (precompile_.valid()) retiredPrecompiles_.push_back(std::move(precompile_));
+    for (const auto& job : retiredPrecompiles_) job.wait();
+    retiredPrecompiles_.clear();
+    precompile_ = {};
+    stopWarming_ = std::make_shared<std::atomic<bool>>(false);  // a node that survives a device loss compiles again
+}
+
 void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
     if (shaderBuilderFuncs.empty()) {
         return;
@@ -141,7 +151,7 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
     }
     precompileVulkan_ = deviceVulkanVersion;
     precompileSpirv_ = deviceSpirvVersion;
-    precompile_ = std::async(std::launch::async, [builder, name = GetInstanceName(),
+    precompile_ = std::async(std::launch::async, [builder, name = GetInstanceName(), stop = stopWarming_,
                                                    warmers = std::move(warmers)]() -> PrecompileResult {
         static_cast<void>(name);  // read only by the benchmark-build spans below
         PrecompileResult prepared;
@@ -156,6 +166,7 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
             prepared.bundle = std::move(result.bundle);
         }
         for (const auto& warm : warmers) {
+            if (stop->load()) break;
             if (!warm) continue;
             VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "precreate:" + name);
             try {
@@ -248,7 +259,7 @@ void ShaderLibraryNode::CompileShaderBundle(int targetVulkan, int targetSpirv) {
 
     if (precompile_.valid()) {
         if (precompile_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-            retiredPrecompiles_.push_back(std::move(precompile_));  // not finished: never used, waited for at destruction
+            retiredPrecompiles_.push_back(std::move(precompile_));  // not finished: never used, waited for before the device goes away
         } else {
             const auto prepared = precompile_.get().bundle;
             precompile_ = {};  // consume once
