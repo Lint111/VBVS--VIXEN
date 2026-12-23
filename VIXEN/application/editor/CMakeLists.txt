@@ -96,6 +96,7 @@ if(BUILD_TESTS AND TARGET GTest::gtest_main)
     set(VIXEN_EDITOR_SESSION_CASES
         QuitAfterAReadbackTearsDownCleanly
         EscapeWithNothingToCancelKeepsTheSessionOpen
+        OpeningAPanelKeepsTheCameraWhereTheUserPutIt
         AnEditGoesLiveBeforeItsRecipeLeavesEditMode)
     foreach(_case IN LISTS VIXEN_EDITOR_SESSION_CASES)
         add_test(NAME EditorSession.${_case}

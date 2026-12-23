@@ -5,6 +5,9 @@
 #include "EditorApplication.h"
 #include "EditorChannelClient.h"
 
+#include "Core/RenderGraph.h"
+#include "Nodes/CameraNode.h"
+
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -73,6 +76,11 @@ protected:
         ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
     }
 
+    glm::vec3 CameraPosition() {
+        return static_cast<Vixen::RenderGraph::CameraNode*>(
+            app_->GetRenderGraph()->GetInstanceByName("raymarch_camera"))->GetCameraPositionForTest();
+    }
+
     std::unique_ptr<EditorApplication> app_;
     ChannelClient client_;
 };
@@ -95,6 +103,18 @@ TEST_F(EditorSession, EscapeWithNothingToCancelKeepsTheSessionOpen) {
     ASSERT_EQ(Ticks(3), TickStatus::Running);
     Request("appflow.input", {{"kind", "key"}, {"key", "Escape"}, {"action", "release"}});
     EXPECT_EQ(Ticks(10), TickStatus::Running);
+}
+
+// Opening a panel changes the dock layout. The camera a person has just placed has to stay where it is.
+TEST_F(EditorSession, OpeningAPanelKeepsTheCameraWhereTheUserPutIt) {
+    Request("appflow.dispatch", {{"actionId", "ZoomCamera"}, {"params", {{"delta", 3.0}}}});
+    ASSERT_EQ(Ticks(5), TickStatus::Running);
+    const glm::vec3 placed = CameraPosition();
+    const Json reply = Request("appflow.dispatch", {{"actionId", "OpenPanel"}, {"params", {{"panelId", "picker"}}}});
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
+    ASSERT_EQ(Ticks(5), TickStatus::Running);
+    EXPECT_LT(glm::length(CameraPosition() - placed), 1e-3f);
 }
 
 // A recipe leaves edit mode once it has been idle for a while, and is then compiled again as a settled recipe. That

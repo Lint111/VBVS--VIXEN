@@ -901,6 +901,29 @@ TEST(EditorDocumentFraming, StoredAndProceduralPlacementShareTheCameraBoundsSour
     EXPECT_NEAR(storedFrame.distance, proceduralFrame.distance, 1e-5f);
 }
 
+// The panels cover part of the window, and the projection still spans all of it. The framed sphere has to fit the
+// uncovered rectangle, and has to fill most of it: too close crops the object, too far leaves it tiny.
+TEST(EditorDocumentFraming, FramedSphereFillsTheUncoveredViewportWithoutLeavingIt) {
+    struct Layout { const char* name; float windowHeight, viewportWidth, viewportHeight; };
+    constexpr float kFov = 60.0f;
+    constexpr float kMargin = 24.0f;
+    const float halfFovTangent = std::tan(kFov * 3.14159265358979323846f / 360.0f);
+    for (const Layout& layout : {Layout{"landscape", 1080.0f, 1260.0f, 1050.0f},
+                                 Layout{"portrait", 1840.0f, 418.0f, 1812.0f},
+                                 Layout{"wide", 1440.0f, 2700.0f, 1412.0f}}) {
+        for (const float radius : {0.5f, 12.0f, 50.4f}) {  // 50.4 is core:wayfarer_tug_hull
+            const float distance = Vixen::Editor::EditorViewportFitDistance(
+                radius, layout.windowHeight, layout.viewportWidth, layout.viewportHeight, kFov, kMargin);
+            ASSERT_GT(distance, radius) << layout.name << " radius " << radius;
+            const float silhouettePixels = std::tan(std::asin(radius / distance)) / halfFovTangent *
+                                           layout.windowHeight * 0.5f;
+            const float usablePixels = std::min(layout.viewportWidth, layout.viewportHeight) * 0.5f - kMargin;
+            EXPECT_LE(silhouettePixels, usablePixels) << layout.name << " radius " << radius << " is cropped";
+            EXPECT_GE(silhouettePixels, usablePixels * 0.8f) << layout.name << " radius " << radius << " is tiny";
+        }
+    }
+}
+
 TEST(EditorDocumentFraming, SamplesTransformAndDomainWrapperBoundsInsideTheBakeDomain) {
     using Vixen::SVO::Recipe::SdfInstruction;
     using Vixen::SVO::Recipe::SdfOpCode;
