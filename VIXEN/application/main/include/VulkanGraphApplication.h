@@ -311,6 +311,9 @@ protected:
     // orbit-tuned heuristic, silently stomping the grant back to false every tick.
     virtual bool SkipResidencyHeuristic() const { return false; }
 
+    // Whether Escape, when no text field or dismissible panel takes it, closes the application.
+    virtual bool EscapeQuits() const { return true; }
+
     // R766: the app's panels. BuildRenderGraph mounts exactly what an app declares here through the
     // panel dock (PanelDockHost), so per-app mounting is the declarations: the game declares its HUD
     // (the UI node's primary document) and the building inspector as overlay panels; EditorApplication

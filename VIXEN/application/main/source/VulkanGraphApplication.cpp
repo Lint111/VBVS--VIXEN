@@ -2814,8 +2814,9 @@ void VulkanGraphApplication::Update() {
                 // (no Escape shutdown, no movement axes, no debug-mode digits). State as of the last UI Execute.
                 const auto* ui = GetUiRenderNode();
                 input->SetKeyboardCapturedByUi(ui && ui->WantsKeyboard());
-                // An open dismissible panel takes Escape as "cancel" (the app closes it), not as "quit".
-                input->SetEscapeConsumedByUi(panelDock_->Dock().HasOpenDismissible());
+                // Escape is "cancel" while a dismissible panel is open (the app closes it), and always in an app
+                // that does not quit on Escape.
+                input->SetEscapeConsumedByUi(!EscapeQuits() || panelDock_->Dock().HasOpenDismissible());
                 input->ProcessPendingInput();
             }
         }

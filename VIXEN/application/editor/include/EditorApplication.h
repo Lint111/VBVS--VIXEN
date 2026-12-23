@@ -122,6 +122,9 @@ public:
     // grants residency unconditionally instead).
     bool SkipResidencyHeuristic() const override { return true; }
 
+    // Escape only ever cancels here: one press too many must not close a document with unsaved edits.
+    bool EscapeQuits() const override { return false; }
+
     // R766/R765: the editor's own panels in the three-region layout — outliner and layers (left),
     // inspector (right), status line (bottom) — all bound to the EditorLayers View. No game HUD or
     // building inspector is declared, so neither is mounted. The layout persists as "editor".
