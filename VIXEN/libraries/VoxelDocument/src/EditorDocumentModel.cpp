@@ -2474,18 +2474,13 @@ void EditorDocumentModel::RefreshLayerGraphs() {
 
 std::vector<int> EditorDocumentModel::NodeDepths(const LayerGraph& graph) {
     std::vector<int> depths;
+    depths.reserve(graph.view.nodeCount);
+    int open = 0;
     for (uint32_t n = 0; n < graph.view.nodeCount; ++n) {
-        int indent = 0;
-        int32_t frame = graph.view.nodes[n].domainFrame;
-        for (uint32_t depth = 0; frame >= 0 && depth < graph.view.nodeCount; ++depth) {
-            ++indent;
-            const auto* enclosing = std::find_if(
-                graph.view.nodes, graph.view.nodes + graph.view.nodeCount,
-                [frame](const auto& candidate) { return static_cast<int32_t>(candidate.instructionIndex) == frame; });
-            if (enclosing == graph.view.nodes + graph.view.nodeCount) break;
-            frame = enclosing->domainFrame;
-        }
-        depths.push_back(indent);
+        const auto& info = *graph.view.nodes[n].opcodeInfo;
+        open -= info.positionPop;
+        depths.push_back(open);
+        open += info.positionPush;
     }
     return depths;
 }
@@ -2497,22 +2492,21 @@ std::vector<EditorDocumentModel::WrapChoice> EditorDocumentModel::WrapChoices(ui
     if (graph == nullptr || graph->raw) return choices;
     const auto& layer = view_.layers[layerIndex];
     const std::span<const SdfInstruction> program(layer.instructions, layer.header->instructionCount);
-    for (uint32_t first = 0; first < graph->view.nodeCount; ++first) {
-        for (uint32_t last = first; last < graph->view.nodeCount; ++last) {
-            for (const auto& info : Vixen::SVO::Recipe::SdfOpInfoTable) {
-                if (info.opensDomainFrame == 0u) continue;
-                std::vector<SdfInstruction> candidate(program.size() + 2u);
-                uint32_t candidateCount = 0u;
-                Vixen::SVO::Recipe::SdfGraphDiagnostic wrapDiagnostic{};
-                if (!Vixen::SVO::Recipe::WrapInDomain(
-                        program, graph->view.nodes[first].instructionIndex, graph->view.nodes[last].instructionIndex,
-                        info.opcode, std::span<SdfInstruction>(candidate.data(), candidate.size()), candidateCount,
-                        wrapDiagnostic)) continue;
-                if (std::none_of(choices.begin(), choices.end(),
-                                 [&](const WrapChoice& choice) { return choice.op == info.name; }))
-                    choices.push_back({first, last, info.name});
-            }
-        }
+    // The whole shape is wrapped. A shorter range could close the layer's own Transform early and move the shapes
+    // after it. The material pair stays outside, because a layer's material is its last instruction.
+    uint32_t end = graph->view.nodeCount;
+    while (end > 0u && (graph->view.nodes[end - 1u].opcode == static_cast<uint8_t>(SdfOpCode::Attach) ||
+                        graph->view.nodes[end - 1u].opcode == static_cast<uint8_t>(SdfOpCode::MaterialRef))) --end;
+    if (end == 0u) return choices;
+    std::vector<SdfInstruction> candidate(program.size() + 2u);
+    for (const auto& info : Vixen::SVO::Recipe::SdfOpInfoTable) {
+        if (info.opensDomainFrame == 0u) continue;
+        uint32_t candidateCount = 0u;
+        Vixen::SVO::Recipe::SdfGraphDiagnostic refused{};
+        if (Vixen::SVO::Recipe::WrapInDomain(
+                program, graph->view.nodes[0].instructionIndex, graph->view.nodes[end - 1u].instructionIndex, info.opcode,
+                std::span<SdfInstruction>(candidate.data(), candidate.size()), candidateCount, refused))
+            choices.push_back({0u, end - 1u, info.name});
     }
     return choices;
 }
