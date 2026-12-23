@@ -95,10 +95,10 @@ protected:
         std::filesystem::create_directories(root / "recipes");
         std::ofstream(root / "manifest.utdl") << "{\n  type: manifest,\n  id: probe,\n}\n";
         std::ofstream(root / "schemas.json")
-            << R"({ "render_recipe": { "assetFiles": { "directory": "recipes", "extension": ".vxd" } } })";
-        for (const char* name : {"first.vxd", "second.vxd"})
-            std::filesystem::copy_file(VIXEN_EDITOR_DEFAULT_DOCUMENT, root / "recipes" / name);
-        ASSERT_TRUE(app_->ConfigurePack(root.string(), (root / "schemas.json").string(), "")) << app_->LastEditorError();
+            << R"({ "render_recipe": { "assetFiles": { "directory": "recipes", "extension": ".vxdt" } } })";
+        for (const char* name : {"first.vxdt", "second.vxdt"})
+            std::filesystem::copy_file(VIXEN_EDITOR_SAMPLE_TEXT, root / "recipes" / name);
+        ASSERT_TRUE(app_->ConfigurePack(root.string(), (root / "schemas.json").string())) << app_->LastEditorError();
     }
 
     // A readback allocates the channel's staging buffers and command pools on the graph's device.

@@ -39,6 +39,9 @@ std::filesystem::path UserCacheDirectory();
 /// Always absolute; never relative to the working directory.
 std::filesystem::path UserSettingsDirectory();
 
+/// The directory that holds the running program; empty when the host does not say.
+std::filesystem::path ExecutableDirectory();
+
 /// True while a process with this identifier exists (a recycled identifier counts as alive).
 bool IsProcessAlive(std::uint64_t processId) noexcept;
 

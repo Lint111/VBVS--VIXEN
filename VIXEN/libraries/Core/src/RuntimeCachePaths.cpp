@@ -169,6 +169,19 @@ TemporaryDirectoryLifetime& ProcessTemporaryDirectoryLifetime() {
     return lifetime;
 }
 
+std::filesystem::path ResolveRuntimeCachePath(const std::filesystem::path& configuredPath) {
+    if (configuredPath.is_absolute()) return configuredPath;
+
+    if (const auto executableDirectory = ExecutableDirectory(); !executableDirectory.empty()) {
+        return executableDirectory / configuredPath;
+    }
+
+    std::error_code ec;
+    return std::filesystem::absolute(configuredPath, ec);
+}
+
+} // namespace
+
 std::filesystem::path ExecutableDirectory() {
     std::error_code ec;
 #ifdef _WIN32
@@ -182,19 +195,6 @@ std::filesystem::path ExecutableDirectory() {
     return ec ? std::filesystem::path{} : executable.parent_path();
 #endif
 }
-
-std::filesystem::path ResolveRuntimeCachePath(const std::filesystem::path& configuredPath) {
-    if (configuredPath.is_absolute()) return configuredPath;
-
-    if (const auto executableDirectory = ExecutableDirectory(); !executableDirectory.empty()) {
-        return executableDirectory / configuredPath;
-    }
-
-    std::error_code ec;
-    return std::filesystem::absolute(configuredPath, ec);
-}
-
-} // namespace
 
 std::filesystem::path RuntimeCacheDirectory() {
     if (const char* overridePath = std::getenv("VIXEN_CACHE_DIR");

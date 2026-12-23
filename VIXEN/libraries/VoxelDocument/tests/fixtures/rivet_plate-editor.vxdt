@@ -1,0 +1,34 @@
+{
+  format: 5,
+
+  layer: {
+    id: 1, name: hull, op: Union, enabled: true, blendRadius: 0,
+    program: [
+      { RoundedBox: { halfExtents: [2, 0.35, 1.25], roundRadius: 0.2 } },
+    ],
+  },
+
+  layer: {
+    id: 2, name: rivet, op: Provide, enabled: true, blendRadius: 0,
+    program: [
+      { Cylinder: { height: 0.18, radius: 0.12 } },
+    ],
+  },
+
+  layer: {
+    id: 3, name: spots, op: Provide, enabled: true, blendRadius: 0,
+    program: [
+      { SampleSurface: { surface: hull.field, count: 12, seed: 7, spacing: 0.5, limit: 12 } },
+    ],
+  },
+
+  layer: {
+    id: 4, name: rivets, op: SmoothUnion, enabled: true, blendRadius: 0.5,
+    program: [
+      { Instance: { at: spots.points, element: rivet.field, size: 1, align: Normal, spin: 0 } },
+    ],
+  },
+  wire: { reader: spots, input: surface, source: hull, output: field, type: 0 },
+  wire: { reader: rivets, input: at, source: spots, output: points, type: 4 },
+  wire: { reader: rivets, input: element, source: rivet, output: field, type: 0 },
+}

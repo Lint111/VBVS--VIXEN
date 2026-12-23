@@ -922,6 +922,58 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         add_custom_target(vixen_glyph_bake_files DEPENDS ${_glyph_bake_outputs})
         add_dependencies(vixen_glyph_bake vixen_glyph_bake_files)
     endif()
+
+    # Recipe texts: build the kernel's recipe program from the same pinned snapshot, then compile the declared texts.
+    # Names and outputs are in cmake/VixenRecipeText.cmake.
+    set(_recipe_tool_project
+        "${_yk_root}/Packages/com.yeroket.utility.kernel-framework/Recipe~/Tool/Yeroket.KernelFramework.Recipe.Tool.csproj")
+    if(_codegen_need_wsl_bridge)
+        message(WARNING "[recipe-text] recipes are not compiled through the WSL dotnet bridge; the editor cannot open "
+            "text recipes. Fix: provision a native dotnet (build.bat provision).")
+    elseif(NOT EXISTS "${_recipe_tool_project}")
+        message(FATAL_ERROR "[recipe-text] the pinned kernel ${YEROKET_KERNEL_SHA} has no Recipe~ project; "
+            "the tracked pin must contain the recipe text compiler")
+    else()
+        # The program has one fixed place, so the pin in this file is what says that it must be built again.
+        set(_recipe_tool_pin "${CMAKE_CURRENT_BINARY_DIR}/recipe-tool.pin")
+        set(_recipe_tool_built "${CMAKE_CURRENT_BINARY_DIR}/recipe-tool.built")
+        vixen_write_if_different("${_recipe_tool_pin}" "${YEROKET_KERNEL_SHA}\n")
+        if(UNIX AND NOT APPLE)
+            # A .NET program file finds only a system-wide runtime; this one uses the dotnet that built it.
+            set(_recipe_tool_build ${_codegen_linux_dotnet_cli_command} "${_recipe_tool_project}" -p:UseAppHost=false)
+            file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/recipe-tool.stage/yeroket-recipe"
+                "#!/bin/sh\nexec \"${VIXEN_DOTNET}\" \"${VIXEN_RECIPE_TOOL_DIR}/yeroket-recipe.dll\" \"$@\"\n")
+            file(COPY "${CMAKE_CURRENT_BINARY_DIR}/recipe-tool.stage/yeroket-recipe" DESTINATION "${VIXEN_RECIPE_TOOL_DIR}"
+                FILE_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
+        else()
+            set(_recipe_tool_build "${VIXEN_DOTNET}" build "${_recipe_tool_project}")
+        endif()
+        add_custom_command(OUTPUT "${_recipe_tool_built}"
+            COMMAND ${_recipe_tool_build} -c Release -m:1 -nodeReuse:false -nologo -v q
+                --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/recipe-tool-artifacts"
+                --output "${VIXEN_RECIPE_TOOL_DIR}/"
+            COMMAND "${CMAKE_COMMAND}" -E touch "${_recipe_tool_built}"
+            DEPENDS "${_recipe_tool_pin}"
+            COMMENT "[recipe-text] building the kernel recipe program"
+            JOB_POOL msbuild VERBATIM)
+        add_custom_target(vixen_recipe_tool_files DEPENDS "${_recipe_tool_built}")
+        add_dependencies(vixen_recipe_tool vixen_recipe_tool_files)
+        set(_recipe_documents "")
+        foreach(_recipe_text IN LISTS VIXEN_RECIPE_TEXTS)
+            get_filename_component(_recipe_name "${_recipe_text}" NAME_WE)
+            vixen_recipe_document(_recipe_document "${_recipe_name}")
+            add_custom_command(OUTPUT "${_recipe_document}"
+                COMMAND "${CMAKE_COMMAND}" -E make_directory "${VIXEN_RECIPE_DOCUMENT_DIR}"
+                COMMAND "${VIXEN_DOTNET}" "${VIXEN_RECIPE_TOOL_DIR}/yeroket-recipe.dll"
+                    import "${_recipe_text}" -o "${_recipe_document}" --no-comments
+                DEPENDS "${_recipe_text}" "${_recipe_tool_built}"
+                COMMENT "[recipe-text] ${_recipe_name}"
+                VERBATIM)
+            list(APPEND _recipe_documents "${_recipe_document}")
+        endforeach()
+        add_custom_target(vixen_recipe_document_files DEPENDS ${_recipe_documents})
+        add_dependencies(vixen_recipe_documents vixen_recipe_document_files)
+    endif()
     if(_codegen_need_wsl_bridge)
         _codegen_to_wsl_path("${_yk_dll}" _yk_dll_run)
     else()

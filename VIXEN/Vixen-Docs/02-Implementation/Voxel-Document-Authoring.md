@@ -88,8 +88,8 @@ slot carries the smooth radius) is read from the canonical C# op kernels, not gu
 vixen_editor [path/to/document.vxd]
 ```
 
-With no argument it loads the default sample, `BuiltAssets/documents/sample_tri_layer.vxd` (a golden
-3-layer document: base box, smooth-union sphere bulge at a corner, subtract cylinder that protrudes through
+With no argument it loads the default sample, which the build compiles from
+`BuiltAssets/documents/sample_tri_layer.vxdt` (a 3-layer document: base box, smooth-union sphere bulge at a corner, subtract cylinder that protrudes through
 a face so the cut is visible in silhouette).
 
 On startup the app reads the document, flattens it, registers the resulting VRC1 blob as the editor's
@@ -98,20 +98,21 @@ procedural recipe (`kEditorProceduralRecipeId`), and renders one body instance t
 ### Pack mode (R765)
 
 ```
-VIXEN_EDITOR_PACK=<pack root> VIXEN_EDITOR_PACK_SCHEMA=<the pack's generated schemas.json> \
-  VIXEN_EDITOR_AUTHOR=<the undertow-author program> vixen_editor
+VIXEN_EDITOR_PACK=<pack root> VIXEN_EDITOR_PACK_SCHEMA=<the pack's generated schemas.json> vixen_editor
 ```
 
 A pack stores each arbitrary render recipe as text (`.vxdt`) in the directory that the pack schema declares for the
 `render_recipe` kind (`AssetFilesAt`, projected into `schemas.json` as `assetFiles`). The pack build
 (`undertow-author bake`) flattens it into the runtime VRC1 blob; no flattened `.vrc` is ever written into the pack.
 
-The editor does not read or write the text itself. `undertow-author recipe import` compiles the pack's texts to layered
-documents (`.vxd`) in the temporary directory, once at start and again for texts that changed. Save writes the edited
-document there and runs `undertow-author recipe export` in the background, which writes the text. The document carries the
+The editor does not read or write the text itself. The kernel's recipe program does both; `undertow-author recipe` runs
+the same code. VIXEN's build puts it in `recipe-tool/` beside the editor (`cmake/VixenRecipeText.cmake`). `yeroket-recipe
+import` compiles the pack's texts to layered documents (`.vxd`) in the temporary directory, once at start and again for
+texts that changed. Save writes the edited document there and runs `yeroket-recipe export` in the background, which
+writes the text. The document carries the
 text's comments and SHA-256 in an optional section (`VDCE`): each comment follows its element through edits and undo, and
-the tool refuses to write over a text that changed after it was compiled. A pack that still stores a `.vxd` is edited in
-place.
+the program refuses to write over a text that changed after it was compiled. A `.vxd` in a pack is not a recipe and is
+not listed.
 
 - `PackRecipeSource` (`libraries/VoxelDocument`) lists the documents by content id, `<pack id>:<file stem>`.
   This is the id a `render_recipe` row's `blob:` names. The pack id comes from `manifest.utdl`.
@@ -201,7 +202,7 @@ A UI button/hotkey writes the current state back out via the generated `WriteVox
 Every other field (name, op, blendRadius, instructions) is preserved unchanged, so reopening keeps the layers.
 
 - **Pack recipe:** the compiled document is replaced atomically (written to `<file>.saving`, then renamed), and
-  `undertow-author recipe export` then writes the pack's text from it in the background. If that fails, the editor
+  `yeroket-recipe export` then writes the pack's text from it in the background. If that fails, the editor
   shows the program's message and the text is unchanged; if it succeeds, the log says `text saved`. The pack build
   flattens the text.
 - **Loose document (argv):** the input file is never overwritten; the output path is `<input>.edited.vxd`,

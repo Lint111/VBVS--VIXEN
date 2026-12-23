@@ -91,6 +91,16 @@ public sealed class WindowedCaptureTests
     }
 
     [Test]
+    public void TheEditorRunGetsItsOwnCopyOfTheCompiledSample()
+    {
+        var run = Run("captures");
+        Assert.That(run.Code, Is.Zero, run.Output);
+        string document = Path.Combine(_root, "captures", "editor", "sample_tri_layer.vxd");
+        Assert.That(File.ReadAllLines(_record + ".producer"), Does.Contain(document));
+        Assert.That(File.ReadAllText(document), Is.EqualTo("compiled sample"));
+    }
+
+    [Test]
     public void AFailedRunShowsItsLogAndStopsTheRest()
     {
         WriteProgram(Path.Combine(_runtime, "VIXEN"), "#!/usr/bin/env bash\necho the reason\nexit 7\n");

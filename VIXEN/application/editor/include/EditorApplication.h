@@ -90,7 +90,7 @@ public:
 
     // R765: browse a pack's render-recipe documents. packRoot holds manifest.utdl; schemaPath is the
     // generated pack schema (schemas.json) that declares the render_recipe asset directory/extension.
-    bool ConfigurePack(const std::string& packRoot, const std::string& schemaPath, const std::string& authorTool);
+    bool ConfigurePack(const std::string& packRoot, const std::string& schemaPath);
     const Vixen::Editor::PackRecipeSource& Pack() const { return pack_; }
     // The id of the open pack recipe, empty when the editor edits a loose file.
     const std::string& OpenRecipeId() const { return openRecipeId_; }

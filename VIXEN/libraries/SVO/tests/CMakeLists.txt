@@ -1043,8 +1043,9 @@ else()
     target_link_libraries(test_voxel_document_flatten PRIVATE GTest::gtest_main)
 endif()
 target_compile_definitions(test_voxel_document_flatten PRIVATE
-    SAMPLE_TRI_LAYER_VXD_PATH="${CMAKE_SOURCE_DIR}/BuiltAssets/documents/sample_tri_layer.vxd"
+    SAMPLE_TRI_LAYER_VXD_PATH="${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd"
 )
+add_dependencies(test_voxel_document_flatten vixen_recipe_documents)
 set_target_properties(test_voxel_document_flatten PROPERTIES FOLDER "Tests/SVO Tests")
 
 vixen_gtest_discover_tests(SVO test_voxel_document_flatten)

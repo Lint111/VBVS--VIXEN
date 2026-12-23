@@ -11,6 +11,7 @@ if(DEFINED ENV{VIXEN_EDITOR_CAPTURE_DIR} AND NOT "$ENV{VIXEN_EDITOR_CAPTURE_DIR}
     set(_editor_capture_dir "$ENV{VIXEN_EDITOR_CAPTURE_DIR}")
 endif()
 file(MAKE_DIRECTORY "${_editor_capture_dir}")
+file(COPY_FILE "@VIXEN_EDITOR_SAMPLE_DOCUMENT@" "${_editor_document}")
 # Native CMake already resolved the path-compatible .NET launcher for codegen.  The
 # Python AppFlow adapter consumes the launcher through YEROKET_DOTNET; export the
 # resolved path here so native CTest does not depend on dotnet.exe being on PATH.

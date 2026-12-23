@@ -33,7 +33,7 @@ try
 
     // The producer drives the editor through its AppFlow channel (R468.4) and saves, so it gets its own copy of the sample.
     string document = Path.Combine(editorImages, "sample_tri_layer.vxd");
-    File.Copy(Path.Combine(repository, "VIXEN", "BuiltAssets", "documents", "sample_tri_layer.vxd"), document, overwrite: true);
+    File.Copy(Path.Combine(build, "recipe-documents", "sample_tri_layer.vxd"), document, overwrite: true);
     if (!CaptureRun.Start("editor", editorRuntime, Path.Combine(root, "editor.log"),
             [.. shared, ("VIXEN_EDITOR_CAPTURE_DIR", editorImages), ("VIXEN_EDITOR_TEST_CAMERA", "top-down")],
             "python3", Path.Combine(repository, "VIXEN", "tools", "editor_capture_producer.py"),

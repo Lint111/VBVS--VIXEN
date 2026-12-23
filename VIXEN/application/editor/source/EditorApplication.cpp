@@ -3322,8 +3322,8 @@ bool EditorApplication::SaveDocument() {
 
     std::string outPath;
     if (!openRecipeId_.empty()) {
-        // R765: a pack recipe saves its layered document back into the pack's authored form; the pack
-        // build flattens it. No side file and no flattened .vrc is written.
+        // R765: a pack recipe is saved as the pack's text; the pack build flattens it. No side file and no
+        // flattened .vrc is written.
         const auto* recipe = pack_.Find(openRecipeId_);
         if (recipe == nullptr) {
             ReportEditorError("the open pack no longer lists recipe '" + openRecipeId_ + "'");
@@ -3337,18 +3337,11 @@ bool EditorApplication::SaveDocument() {
             ReportEditorDiagnostic(diagnostic);
             return false;
         }
-        std::string writeError;
-        if (recipe->IsText()) {
-            textSave_ = std::async(std::launch::async,
-                [tool = pack_.AuthorTool(), recipe = *recipe, bytes = std::move(bytes)] {
-                    TextSave save{recipe.id, {}};
-                    Vixen::Editor::PackRecipeSource::SaveText(tool, recipe, bytes, save.error);
-                    return save;
-                });
-        } else if (!Vixen::Editor::PackRecipeSource::WriteAtomically(outPath, bytes, writeError)) {
-            ReportEditorError(writeError);
-            return false;
-        }
+        textSave_ = std::async(std::launch::async, [tool = pack_.Tool(), recipe = *recipe, bytes = std::move(bytes)] {
+            TextSave save{recipe.id, {}};
+            Vixen::Editor::PackRecipeSource::SaveText(tool, recipe, bytes, save.error);
+            return save;
+        });
     } else {
         const size_t dot = documentPath_.find_last_of('.');
         const std::string base = (dot == std::string::npos) ? documentPath_ : documentPath_.substr(0, dot);
@@ -3729,10 +3722,9 @@ void EditorApplication::AfterPanelVerb(const char* verb, Vixen::RenderGraph::Doc
                        (result == Vixen::RenderGraph::DockResult::Ok ? "" : "." + resultName));
 }
 
-bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::string& schemaPath,
-                                      const std::string& authorTool) {
+bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::string& schemaPath) {
     std::string error;
-    if (!pack_.Configure(packRoot, schemaPath, authorTool, error)) {
+    if (!pack_.Configure(packRoot, schemaPath, Vixen::Editor::PackRecipeSource::InstalledTool(), error)) {
         ReportEditorError(error);
         return false;
     }

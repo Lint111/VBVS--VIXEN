@@ -818,9 +818,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
         const char* schemaEnv = std::getenv("VIXEN_LOOKDEV_PACK_SCHEMA");
         const std::filesystem::path schema = schemaEnv && *schemaEnv
             ? std::filesystem::path(schemaEnv) : root / "schemas.json";
-        // The author tool compiles a recipe that the pack stores as text.
-        const char* authorTool = std::getenv("VIXEN_EDITOR_AUTHOR");
-        if (!packSource.Configure(root.string(), schema.string(), authorTool ? authorTool : "", error)) {
+        if (!packSource.Configure(root.string(), schema.string(), RECIPE_TOOL_PATH, error)) {
             error = "R796 recipe preview failed for pack '" + root.string() + "': " + error +
                     "; fix: provide manifest.utdl and schemas.json with render_recipe.assetFiles";
             return false;
@@ -3573,9 +3571,8 @@ TEST(LookdevCapture, RendersNamedRecipe) {
     const char* schemaEnv = std::getenv("VIXEN_LOOKDEV_PACK_SCHEMA");
     const std::filesystem::path schema = schemaEnv && *schemaEnv ? std::filesystem::path(schemaEnv)
                                                                   : root / "schemas.json";
-    const char* authorTool = std::getenv("VIXEN_EDITOR_AUTHOR");
     Vixen::Editor::PackRecipeSource packSource;
-    ASSERT_TRUE(packSource.Configure(root.string(), schema.string(), authorTool ? authorTool : "", error))
+    ASSERT_TRUE(packSource.Configure(root.string(), schema.string(), RECIPE_TOOL_PATH, error))
         << "R796 recipe preview failed for pack '" << root.string() << "': " << error;
     const std::vector<Vixen::Editor::PackRecipe> recipes = packSource.Recipes();
     ASSERT_FALSE(recipes.empty()) << "R796 recipe preview failed: pack '" << root.string()

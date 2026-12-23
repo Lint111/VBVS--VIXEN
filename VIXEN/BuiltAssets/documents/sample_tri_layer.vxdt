@@ -1,0 +1,28 @@
+{
+  format: 2,
+  channel: { semanticId: 0, elemCount: 1, fieldKind: 1 },
+  param: { slot: 0, name: bulgeRadius, unit: voxels, default: 0.6, min: 0.25, max: 1.5, value: 0.6 },
+
+  layer: {
+    name: base, op: Union, enabled: true, blendRadius: 0,
+    program: [
+      { Box: { b: [1, 1, 1] } },
+    ],
+  },
+
+  layer: {
+    name: bulge, op: SmoothUnion, enabled: true, blendRadius: 0.15,
+    program: [
+      { Sphere: { center: [0, 0, 0], radius: 0 } },
+      { ReadParam: bulgeRadius },
+      { MathSub: {} },
+    ],
+  },
+
+  layer: {
+    name: cut, op: Subtract, enabled: true, blendRadius: 0,
+    program: [
+      { Cylinder: { height: 1.5, radius: 0.35 } },
+    ],
+  },
+}

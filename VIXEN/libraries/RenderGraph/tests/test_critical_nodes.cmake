@@ -528,10 +528,11 @@ else()
 endif()
 target_compile_definitions(test_rendergraph_criticalnodes_gpurender2 PRIVATE
     GLSL_RAYMARCH_SPV="${_brm_spv}"
-    VXD_GOLDEN_PATH="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd")
+    VXD_GOLDEN_PATH="${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd")
 if(VIXEN_WSL_DZN_ICD)
     target_compile_definitions(test_rendergraph_criticalnodes_gpurender2 PRIVATE VIXEN_WSL_DZN_ICD="${VIXEN_WSL_DZN_ICD}")
 endif()
+add_dependencies(test_rendergraph_criticalnodes_gpurender2 vixen_recipe_documents)
 set_target_properties(test_rendergraph_criticalnodes_gpurender2 PROPERTIES FOLDER "Tests/RenderGraph Tests")
 vixen_gtest_discover_tests(RenderGraph test_rendergraph_criticalnodes_gpurender2
     GPU
@@ -606,10 +607,11 @@ else()
 endif()
 target_compile_definitions(test_appflow_editor_toggle_render PRIVATE
     GLSL_RAYMARCH_SPV="${_brm_spv}"
-    VXD_GOLDEN_PATH="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd")
+    VXD_GOLDEN_PATH="${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd")
 if(VIXEN_WSL_DZN_ICD)
     target_compile_definitions(test_appflow_editor_toggle_render PRIVATE VIXEN_WSL_DZN_ICD="${VIXEN_WSL_DZN_ICD}")
 endif()
+add_dependencies(test_appflow_editor_toggle_render vixen_recipe_documents)
 set_target_properties(test_appflow_editor_toggle_render PROPERTIES FOLDER "Tests/RenderGraph Tests")
 vixen_gtest_discover_tests(RenderGraph test_appflow_editor_toggle_render
     GPU

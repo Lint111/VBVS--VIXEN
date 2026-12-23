@@ -39,7 +39,7 @@ endif()
 # Default document path (no argv[1]) resolves relative to the source-tree BuiltAssets dir, not
 # the exe's CWD -- so `vixen_editor` works from any working directory.
 target_compile_definitions(vixen_editor PRIVATE
-    VIXEN_EDITOR_DEFAULT_DOCUMENT="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
+    VIXEN_EDITOR_DEFAULT_DOCUMENT="${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd"
     VIXEN_EDITOR_APPFLOW_PATH="${VIXEN_ROOT}/libraries/AppFlow/assets/AppFlow.appflow")
 
 set_property(TARGET vixen_editor PROPERTY RUNTIME_OUTPUT_DIRECTORY ${VIXEN_BINARIES_DIR})
@@ -59,6 +59,7 @@ endif()
 # in libraries/RenderGraph/assets/ui) next to the executable, same helper + same source dir as
 # application/main so VIXEN_UI_ASSET_SOURCE_DIR's compiled-in fallback and the staged copy agree.
 vixen_stage_assets(vixen_editor ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
+add_dependencies(vixen_editor vixen_recipe_tool vixen_recipe_documents)
 
 # An in-process editor test: the sources and link line of vixen_editor without main.cpp, plus one gtest driver.
 function(vixen_add_editor_session_test target driver)
@@ -76,7 +77,8 @@ function(vixen_add_editor_session_test target driver)
         target_link_libraries(${target} PRIVATE ws2_32)
     endif()
     target_compile_definitions(${target} PRIVATE
-        VIXEN_EDITOR_DEFAULT_DOCUMENT="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
+        VIXEN_EDITOR_SAMPLE_TEXT="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxdt"
+        VIXEN_EDITOR_DEFAULT_DOCUMENT="${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd"
         VIXEN_EDITOR_APPFLOW_PATH="${VIXEN_ROOT}/libraries/AppFlow/assets/AppFlow.appflow")
     foreach(_cfg "" _DEBUG _RELEASE _MINSIZEREL _RELWITHDEBINFO)
         set_property(TARGET ${target} PROPERTY RUNTIME_OUTPUT_DIRECTORY${_cfg} ${VIXEN_BINARIES_DIR})
@@ -88,6 +90,7 @@ function(vixen_add_editor_session_test target driver)
         target_compile_options(${target} PRIVATE /FS /bigobj)
     endif()
     vixen_stage_assets(${target} ${VIXEN_ROOT}/libraries/RenderGraph/assets DEST assets)
+    add_dependencies(${target} vixen_recipe_tool vixen_recipe_documents)
 endfunction()
 
 if(BUILD_TESTS AND TARGET GTest::gtest_main)
@@ -169,11 +172,10 @@ if(BUILD_TESTS AND TARGET VIXEN)
     set(VIXEN_EDITOR_CAPTURE_ROOT "${VIXEN_CAPTURE_DEFAULT_ROOT}")
     set(VIXEN_EDITOR_CAPTURE_DIR "${VIXEN_EDITOR_CAPTURE_ROOT}/editor")
     file(MAKE_DIRECTORY "${VIXEN_EDITOR_CAPTURE_DIR}")
-    # SaveDocument writes beside its input. Give the capture producer a build-tree copy so its
-    # save/reopen script never mutates the tracked BuiltAssets sample.
+    # SaveDocument writes beside its input. Give the capture producer its own copy, so its
+    # save/reopen script leaves nothing beside the document that other targets open.
     set(VIXEN_EDITOR_TEST_DOCUMENT "${VIXEN_EDITOR_CAPTURE_DIR}/sample_tri_layer.vxd")
-    configure_file("${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
-        "${VIXEN_EDITOR_TEST_DOCUMENT}" COPYONLY)
+    vixen_recipe_document(VIXEN_EDITOR_SAMPLE_DOCUMENT sample_tri_layer)
     set(VIXEN_EDITOR_TARGET_FILE
         "${VIXEN_BINARIES_DIR}/vixen_editor${CMAKE_EXECUTABLE_SUFFIX}")
     set(_editor_capture_cmake_script "${CMAKE_CURRENT_BINARY_DIR}/run_editor_capture.cmake")
@@ -190,7 +192,7 @@ if(BUILD_TESTS AND TARGET VIXEN)
                 document=\"\${capture_dir}/sample_tri_layer.vxd\"
                 mkdir -p \"\${capture_dir}\"
                 rm -f \"\${capture_dir}\"/editor_capture_*.png  # stale PNGs must not satisfy the consumers (T-2982)
-                cp -- \"${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd\" \"\${document}\"
+                cp -- \"${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd\" \"\${document}\"
                 rm -f \"\${capture_dir}\"/*.png
                 export VIXEN_EDITOR_CAPTURE_DIR=\"\${capture_dir}\"
                 ${VIXEN_EDITOR_FRESH_CLEAN}
@@ -397,7 +399,7 @@ if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGE
             document=\"\${capture_dir}/sample_tri_layer.vxd\"
             transcript=\"\${capture_dir}/appflow-channel-transcript.json\"
             mkdir -p \"\${capture_dir}\"
-            cp -- \"${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd\" \"\${document}\"
+            cp -- \"${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd\" \"\${document}\"
             export VIXEN_EDITOR_CAPTURE_DIR=\"\${capture_dir}\"
             exec \"${Python3_EXECUTABLE}\" \"${VIXEN_ROOT}/tools/appflow_channel_gate.py\" --editor \"$<TARGET_FILE:vixen_editor>\" --server \"${VIXEN_ROOT}/tools/appflow_mcp_server.py\" --document \"\${document}\" --transcript \"\${transcript}\"")
     set_tests_properties(vixen_editor_appflow_channel_gate PROPERTIES
@@ -422,7 +424,7 @@ if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGE
             --mode gate
             --app "$<TARGET_FILE:VIXEN>"
             --editor "$<TARGET_FILE:vixen_editor>"
-            --document "${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
+            --document "${VIXEN_RECIPE_DOCUMENT_DIR}/sample_tri_layer.vxd"
             --work-dir "${VIXEN_CAPTURE_DEFAULT_ROOT}/multiinstance")
     set_tests_properties(vixen_multiinstance_cache_gate PROPERTIES TIMEOUT 1200)
     vixen_set_suite_properties(nightly GPU TESTS vixen_multiinstance_cache_gate)
