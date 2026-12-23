@@ -73,7 +73,7 @@ void CameraNode::TypedSetupImpl(TypedSetupContext& ctx) {
     applyIfChanged(CameraNodeConfig::PARAM_ORBIT_CENTER_Y, lastParamOrbitCY_, [&](float v) { orbitCenter.y = v; });
     applyIfChanged(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, lastParamOrbitCZ_, [&](float v) { orbitCenter.z = v; });
     applyIfChanged(CameraNodeConfig::PARAM_ORBIT_DISTANCE, lastParamOrbitDist_, [&](float v) {
-        orbitDistance = glm::clamp(v, kOrbitDistanceMin, kOrbitDistanceMax);
+        orbitDistance = glm::clamp(v, kOrbitDistanceMin, orbitDistanceMax_);
     });
     // Tiered-ESVO Inc3 M8: an explicit look-target write is itself a declaration of intent
     // (mirrors the orbit-center block below) -- latch hasLookTarget_ so UpdateCameraData stops
@@ -262,7 +262,7 @@ void CameraNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         if (inputState->wheelZoom && inputState->wheelDelta.y != 0.0f) {
             EngageOrbit();
             orbitDistance -= inputState->wheelDelta.y * inputState->wheelZoomSpeed;
-            orbitDistance = glm::clamp(orbitDistance, kOrbitDistanceMin, kOrbitDistanceMax);
+            orbitDistance = glm::clamp(orbitDistance, kOrbitDistanceMin, orbitDistanceMax_);
         }
 
         // A recompile/WSLg stall must not teleport the camera (field bug 2026-07-03: latched
@@ -430,7 +430,7 @@ void CameraNode::PanBy(float dx, float dy) {
 void CameraNode::ZoomBy(float delta) {
     if (!std::isfinite(delta)) return;
     EngageOrbit();
-    orbitDistance = glm::clamp(orbitDistance - delta, kOrbitDistanceMin, kOrbitDistanceMax);
+    orbitDistance = glm::clamp(orbitDistance - delta, kOrbitDistanceMin, orbitDistanceMax_);
 }
 
 void CameraNode::SetOrbit(const glm::vec3& center, float distance) {
@@ -438,7 +438,7 @@ void CameraNode::SetOrbit(const glm::vec3& center, float distance) {
         !std::isfinite(distance)) return;
     EngageOrbit();
     orbitCenter = center;
-    orbitDistance = glm::clamp(distance, kOrbitDistanceMin, kOrbitDistanceMax);
+    orbitDistance = glm::clamp(distance, kOrbitDistanceMin, orbitDistanceMax_);
     NotifyCameraCut();
 }
 
@@ -464,7 +464,7 @@ void CameraNode::EngageOrbit() {
     const glm::vec3 offset = cameraPosition - orbitCenter;
     const float distance = glm::length(offset);
     if (distance > 1e-4f) {
-        orbitDistance = glm::clamp(distance, kOrbitDistanceMin, kOrbitDistanceMax);
+        orbitDistance = glm::clamp(distance, kOrbitDistanceMin, orbitDistanceMax_);
         pitch = asin(glm::clamp(offset.y / distance, -1.0f, 1.0f));
         yaw   = atan2(offset.x, offset.z);
     }
@@ -521,7 +521,7 @@ void CameraNode::ApplyMovement(float deltaTime) {
     // W/S controls zoom (orbit distance)
     float zoomSpeed = 100.0f;  // Scaled for 128^3 world
     orbitDistance -= movementDelta.z * zoomSpeed * deltaTime;  // W zooms in, S zooms out
-    orbitDistance = glm::clamp(orbitDistance, kOrbitDistanceMin, kOrbitDistanceMax);  // Keep camera inside 128^3 world bounds
+    orbitDistance = glm::clamp(orbitDistance, kOrbitDistanceMin, orbitDistanceMax_);  // The host's far limit; by default inside the 128^3 world
 
     // A/D and Q/E move the orbit center
     glm::vec3 moveVector(0.0f);

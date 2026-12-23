@@ -1727,11 +1727,17 @@ void EditorApplication::RegisterAppFlowHandlers() {
     rt_.RegisterHandler(FlowActionId::PanCamera, [this](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
         const auto dx = ParseFloatParam(p, "dx");
         const auto dy = ParseFloatParam(p, "dy");
-        if (auto* camera = EditorCamera(); camera && dx && dy) camera->PanBy(*dx, *dy);
+        if (auto* camera = EditorCamera(); camera && dx && dy) {
+            camera->PanBy(*dx, *dy);
+            cameraPlacedByUser_ = true;
+        }
     });
     rt_.RegisterHandler(FlowActionId::ZoomCamera, [this](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
         const auto delta = ParseFloatParam(p, "delta");
-        if (auto* camera = EditorCamera(); camera && delta) camera->ZoomBy(*delta);
+        if (auto* camera = EditorCamera(); camera && delta) {
+            camera->ZoomBy(*delta);
+            cameraPlacedByUser_ = true;
+        }
     });
     rt_.RegisterHandler(FlowActionId::FrameAsset, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
         // FrameAsset is an authoring action over the current document, not a replay of the
@@ -1758,7 +1764,6 @@ void EditorApplication::RegisterAppFlowHandlers() {
                               std::to_string(frame.distance));
                 framedBoundsCenter_ = frame.center;
                 framedBoundsRadius_ = frame.worldRadius;
-                framedFitDistance_ = frame.distance;
                 framedCenter_ = frame.center;
                 framedDistance_ = frame.distance;
                 hasFrame_ = true;
@@ -2791,15 +2796,10 @@ void EditorApplication::ApplyCameraFrame() {
     const float viewportWidth = hasViewport ? viewport.width : windowWidth;
     const float viewportHeight = hasViewport ? viewport.height : windowHeight;
 
-    // FitEditorCameraToWorldBounds already uses the camera's vertical FOV. The viewport is an
-    // overlay on the same projection, so use the smaller ratio only for the small framebuffer
-    // margin; taking the larger ratio would apply the narrow center-panel width twice and make a
-    // correctly derived hull look tiny.
     constexpr float kViewportMargin = 24.0f;
-    const float usableWidth = std::max(1.0f, viewportWidth - 2.0f * kViewportMargin);
-    const float usableHeight = std::max(1.0f, viewportHeight - 2.0f * kViewportMargin);
-    const float viewportScale = std::max(viewportWidth / usableWidth, viewportHeight / usableHeight);
-    const float distance = std::clamp(framedFitDistance_ * viewportScale, 0.1f, 120.0f);
+    const float distance = Vixen::Editor::EditorViewportFitDistance(
+        framedBoundsRadius_, windowHeight, viewportWidth, viewportHeight,
+        Vixen::App::Lookdev::kReviewVerticalFovDegrees, kViewportMargin);
 
     // CameraNode's orbit basis at the editor's default three-quarter view. Keeping the target
     // offset in this basis moves the document into the viewport without moving the document body.
@@ -2827,10 +2827,10 @@ void EditorApplication::ApplyCameraFrame() {
     framedDistance_ = distance;
     if (std::getenv("VIXEN_EDITOR_MARCH_DIAGNOSTICS")) {
         std::fprintf(stderr,
-            "[MarchDiag] frameInput window=%.6gx%.6g viewport=(%.6g,%.6g,%.6g,%.6g) hasViewport=%d boundsCenter=(%.6g,%.6g,%.6g) boundsRadius=%.6g fitDistance=%.6g center=(%.6g,%.6g,%.6g) distance=%.6g\n",
+            "[MarchDiag] frameInput window=%.6gx%.6g viewport=(%.6g,%.6g,%.6g,%.6g) hasViewport=%d boundsCenter=(%.6g,%.6g,%.6g) boundsRadius=%.6g center=(%.6g,%.6g,%.6g) distance=%.6g\n",
             windowWidth, windowHeight, viewport.x, viewport.y, viewport.width, viewport.height, hasViewport,
             framedBoundsCenter_.x, framedBoundsCenter_.y, framedBoundsCenter_.z, framedBoundsRadius_,
-            framedFitDistance_, framedCenter_.x, framedCenter_.y, framedCenter_.z, framedDistance_);
+            framedCenter_.x, framedCenter_.y, framedCenter_.z, framedDistance_);
     }
     // Keep the declarative pose request in sync with the live orbit. CameraNode reapplies present
     // pose parameters during a graph recompile; without these writes a shader splice could restore
@@ -2840,11 +2840,10 @@ void EditorApplication::ApplyCameraFrame() {
     camera->SetParameter(CC::PARAM_ORBIT_CENTER_Y, framedCenter_.y);
     camera->SetParameter(CC::PARAM_ORBIT_CENTER_Z, framedCenter_.z);
     camera->SetParameter(CC::PARAM_ORBIT_DISTANCE, framedDistance_);
+    camera->SetOrbitDistanceMax(Vixen::Editor::kEditorOrbitDistanceMax);
     camera->SetOrbit(framedCenter_, framedDistance_);
-    lastFramedDockRevision_ = Panels().Dock().Revision();
-    lastFramedWindowWidth_ = windowWidth;
-    lastFramedWindowHeight_ = windowHeight;
     lastFramedViewport_ = viewport;
+    cameraPlacedByUser_ = false;
 }
 
 void EditorApplication::SetViewAngle(uint32_t index) {
@@ -3238,7 +3237,6 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
                 /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
             framedBoundsCenter_ = frame.center;
             framedBoundsRadius_ = frame.worldRadius;
-            framedFitDistance_ = frame.distance;
             framedCenter_ = frame.center;
             framedDistance_ = frame.distance;
             hasFrame_ = true;
@@ -3835,15 +3833,10 @@ void EditorApplication::Update() {
     if (channelPaused_ && channelStepBudget_ == 0) return;
     VulkanGraphApplication::Update();
 
-    // PanelDockHost has already placed the current layout in the base update. Reframe once when
-    // that placement changes (including ResizeRegion and window resize), never on a steady frame.
-    if (hasFrame_) {
-        const auto viewport = Panels().Frame().viewport;
-        if (Panels().Dock().Revision() != lastFramedDockRevision_ ||
-            viewport != lastFramedViewport_) {
-            ApplyCameraFrame();
-        }
-    }
+    // PanelDockHost has already placed the current layout in the base update. Reframe once when the free viewport
+    // changes (ResizeRegion, window resize), and only while the camera still shows the automatic frame: a zoom or pan
+    // is the user's own until the next FrameAsset or open.
+    if (hasFrame_ && !cameraPlacedByUser_ && Panels().Frame().viewport != lastFramedViewport_) ApplyCameraFrame();
 
     // Inc-2b M3 (carried over from the M2 validator): the base VulkanGraphApplication::Update's
     // try/catch (VulkanGraphApplication.cpp) is scoped to that method's OWN body -- it returns

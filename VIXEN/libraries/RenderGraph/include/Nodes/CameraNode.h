@@ -86,7 +86,7 @@ public:
      */
     void SetOrbitDistanceForTest(float distance) {
         EngageOrbit();
-        orbitDistance = glm::clamp(distance, kOrbitDistanceMin, kOrbitDistanceMax);
+        orbitDistance = glm::clamp(distance, kOrbitDistanceMin, orbitDistanceMax_);
     }
     void SetYawForTest(float yawRadians) { EngageOrbit(); yaw = yawRadians; }
     /**
@@ -183,6 +183,8 @@ public:
     void ZoomBy(float delta);
     /// Re-anchor the orbit (framing); yaw/pitch are kept. Cuts temporal history like a pose-param write.
     void SetOrbit(const glm::vec3& center, float distance);
+    /// Farthest orbit distance every zoom and framing path clamps to (default kOrbitDistanceMax, the game world's size).
+    void SetOrbitDistanceMax(float distance) { orbitDistanceMax_ = glm::max(distance, kOrbitDistanceMin); }
     /// Set the orbit yaw (radians) keeping pitch/centre/distance. Cuts temporal history.
     void SetOrbitYaw(float yawRadians);
     float GetMouseSensitivity() const { return mouseSensitivity; }
@@ -286,6 +288,7 @@ private:
     // (120 already comfortably frames a full 48-unit-diameter T0 orbit view).
     static constexpr float kOrbitDistanceMin = 1e-6f;
     static constexpr float kOrbitDistanceMax = 120.0f;
+    float orbitDistanceMax_ = kOrbitDistanceMax;
 
     // Accumulated input deltas (cleared after applying)
     glm::vec3 movementDelta{0.0f};  // Local-space WASD + global Y for QE
