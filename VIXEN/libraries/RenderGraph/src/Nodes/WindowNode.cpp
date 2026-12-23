@@ -316,6 +316,10 @@ void WindowNode::OnFramebufferSize(GLFWwindow* w, int width, int height) {
 void WindowNode::OnWindowClose(GLFWwindow* w) {
     WindowNode* self = FromGlfw(w);
     if (!self) return;
+    if (self->mayClose_ && !self->mayClose_()) {
+        glfwSetWindowShouldClose(w, GLFW_FALSE);
+        return;
+    }
     self->pendingEvents.Push({WindowEvent::Type::Close});
 }
 

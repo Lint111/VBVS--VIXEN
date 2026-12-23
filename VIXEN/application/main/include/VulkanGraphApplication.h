@@ -275,6 +275,9 @@ public:
      */
     void CompileRenderGraph();
 
+    // Asked when the user closes the window. An app with something to lose returns false and says why.
+    virtual bool MayCloseWindow() { return true; }
+
 protected:
     /**
      * @brief Record the native provider as the compiled upscaler for a graph that builds no

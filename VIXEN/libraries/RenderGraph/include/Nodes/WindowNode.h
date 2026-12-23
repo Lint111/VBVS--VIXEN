@@ -3,6 +3,7 @@
 #include "Core/TypedNodeInstance.h"
 #include "Core/NodeType.h"
 #include "Data/Nodes/WindowNodeConfig.h"
+#include <functional>
 #include <memory>
 #include <vector>
 #include "OverwriteRing.h"
@@ -80,6 +81,9 @@ public:
     // the normal unpaused path; draining an already-empty queue is a no-op either way.
     void ProcessPendingEvents();
 
+    // Asked when the user closes the window; false keeps it open. Unset = every close is granted.
+    void SetCloseGuard(std::function<bool()> mayClose) { mayClose_ = std::move(mayClose); }
+
 protected:
 	// Template method pattern - override *Impl() methods
 	void TypedSetupImpl(TypedSetupContext& ctx) override;
@@ -106,6 +110,8 @@ private:
     // Shared tail of ExecuteImpl / ProcessPendingEvents: publish everything except Resize (which each
     // caller handles itself, since only ExecuteImpl has a ctx to republish graph-slot outputs through).
     void PublishNonResizeEvent(const WindowEvent& event);
+
+    std::function<bool()> mayClose_;
 
     uint32_t width = 0;
     uint32_t height = 0;

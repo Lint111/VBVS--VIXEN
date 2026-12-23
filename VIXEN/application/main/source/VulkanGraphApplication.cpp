@@ -1021,6 +1021,7 @@ void VulkanGraphApplication::Update() {
         // WindowNode::ProcessPendingEvents() for the full explanation.
         if (renderGraph) {
             if (auto* window = static_cast<WindowNode*>(renderGraph->GetInstance(windowNode_))) {
+                window->SetCloseGuard([this] { return MayCloseWindow(); });
                 window->ProcessPendingEvents();
             }
         }

@@ -170,4 +170,16 @@ TEST_F(EditorSession, AddingALayerLeavesNothingForTheFrameThreadToCompile) {
     EXPECT_TRUE(blockers.empty()) << blockers;
 }
 
+// Closing the window with unsaved changes used to discard them without a word.
+TEST_F(EditorSession, ClosingWithUnsavedChangesAsksFirst) {
+    EXPECT_TRUE(app_->MayCloseWindow());
+    const Json reply = Request("appflow.dispatch", {{"actionId", "ToggleLayer"}, {"params", {{"layerIndex", 0}}}});
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    EXPECT_FALSE(app_->MayCloseWindow());
+    EXPECT_NE(app_->LastEditorError().find("Unsaved changes"), std::string::npos) << app_->LastEditorError();
+    EXPECT_TRUE(app_->MayCloseWindow()) << "the second request discards the changes";
+    Request("appflow.dispatch", {{"actionId", "Undo"}});
+    EXPECT_TRUE(app_->MayCloseWindow());
+}
+
 }  // namespace
