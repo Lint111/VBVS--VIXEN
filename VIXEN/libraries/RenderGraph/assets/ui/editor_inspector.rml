@@ -30,22 +30,22 @@
                  data-attr-style="'padding-left: ' + (node.indent * 14) + 'px'">
                 <div class="node-row">
                     <ut-disclosure class="node-toggle" data-attr-id="node.toggleId"
-                                   data-attr-label="node.displayIndex + '  ' + node.name + '  (' + node.category + ')'"
-                                   data-attr-open="node.isExpanded" data-attr-title="node.summary" tabindex="0"> </ut-disclosure>
+                                   data-attr-label="node.displayIndex + '  ' + node.name"
+                                   data-attr-open="node.isExpanded" data-attr-title="node.category" tabindex="0"> </ut-disclosure>
+                    <div class="node-summary" data-if="node.materialName == ''" data-attr-title="node.summary">{{node.summary}}</div>
                     <span class="node-material-chip" data-if="node.materialName != ''"
                           data-attr-style="node.materialColor == '' ? '' : '--material-color: ' + node.materialColor + '; --material-text-color: ' + node.materialTextColor">{{node.materialName}}</span>
-                    <div class="node-summary">{{node.summary}}</div>
-                    <div class="node-warning" data-if="node.warning != ''">{{node.warning}}</div>
                     <div class="node-actions">
-                        <ut-button class="node-action" data-attr-id="node.addId" label="+"
+                        <ut-button class="node-action" data-attr-id="node.addId" icon="add"
                                    data-attr-disabled="node.addOp == ''"
                                    data-attr-title="node.addReason == '' ? 'add ' + node.addOp : node.addReason"
                                    data-attr-reason="node.addReason"> </ut-button>
-                        <ut-button class="node-action node-remove" data-attr-id="node.removeId" label="x"
+                        <ut-button class="node-action node-remove" data-attr-id="node.removeId" icon="remove"
                                    data-attr-disabled="!node.canRemove" data-attr-title="node.removeTitle"
                                    data-attr-reason="node.removeReason"> </ut-button>
                     </div>
                 </div>
+                <div class="node-warning" data-if="node.warning != ''">{{node.warning}}</div>
                 <div class="node-fields" data-if="node.isExpanded">
                     <ut-number-field data-for="field : nodeArguments" data-if="field.nodeIndex == node.nodeIndex &amp;&amp; !field.isPort"
                                      data-attr-label="field.label" data-attr-value="field.value"
@@ -83,8 +83,18 @@
         <!-- Placement is the one layer-level transform shortcut. Transform node arguments are summarized above,
              not repeated here, so position/rotation/scale have one editable representation. -->
         <div class="subtitle">Placement of {{selectedLayerName}} (layer {{selectedLayer}})</div>
-        <ut-number-field variant="inline" data-for="field : transform" data-attr-label="field.label"
-                         data-attr-value="field.value" data-attr-value-id="field.valueId"> </ut-number-field>
+        <div class="axis-row"><span class="ut-field-label">position</span>
+            <ut-number-field variant="axis" data-for="field : transform" data-if="it_index &lt; 3"
+                             data-attr-label="it_index == 0 ? 'x' : (it_index == 1 ? 'y' : 'z')"
+                             data-attr-value="field.value" data-attr-value-id="field.valueId"> </ut-number-field></div>
+        <div class="axis-row"><span class="ut-field-label">rotation</span>
+            <ut-number-field variant="axis" data-for="field : transform" data-if="it_index >= 3 &amp;&amp; it_index &lt; 6"
+                             data-attr-label="it_index == 3 ? 'x' : (it_index == 4 ? 'y' : 'z')"
+                             data-attr-value="field.value" data-attr-value-id="field.valueId"> </ut-number-field></div>
+        <div class="axis-row"><span class="ut-field-label">scale</span>
+            <ut-number-field variant="axis" data-for="field : transform" data-if="it_index >= 6"
+                             data-attr-label="it_index == 6 ? 'x' : (it_index == 7 ? 'y' : 'z')"
+                             data-attr-value="field.value" data-attr-value-id="field.valueId"> </ut-number-field></div>
         <div class="subtitle">Layers</div>
         <div class="kv">{{activeLayerCount}} of {{layers.size}} enabled layers</div>
     </ut-panel>

@@ -114,8 +114,8 @@ body.layers .outputs-pinned:focus-within {
     flex: 1 1 auto;
     min-width: 0;
     margin-left: 0;
-    color: var(--material-text-color, #f0f2ff);
-    background-color: var(--material-color, #506090);
+    border-left-width: 18px;
+    border-left-color: var(--material-color, #506090);
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
@@ -151,20 +151,13 @@ body.layers .outputs-pinned:focus-within {
 .material-coverage.stale .material-chip,
 .material-coverage.stale .material-coverage-percent { opacity: 0.55; }
 .col-op { display: inline-block; min-width: 72px; max-width: 96px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.node-material-chip { flex: 0 0 auto; margin-top: 4px; font-size: 11px; }
-.layer-action-legend {
-    flex: none;
-    margin: 0 0 3px 0;
-    color: #7886a8;
-    font-size: 10px;
-    line-height: 13px;
-    white-space: nowrap;
-}
+.node-material-chip { flex: 0 1 auto; margin-right: auto; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11px; }
 .node-list-header { display: block; min-width: 0; }
 .node-list-header > .subtitle { display: block; min-width: 0; }
-.node-list-header > .wrap-picker { display: block; margin: 0 0 4px 0; }
-.node-list-header > .wrap-picker > .ut-label { width: auto; margin-right: 3px; }
-.node-list-header > .wrap-picker ut-button { margin-left: 1px; padding: 1px 3px; }
+/* Every choice stays visible: the buttons wrap to as many rows as they need. */
+.node-list-header > .wrap-picker { display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; margin: 0 0 6px 0; }
+.node-list-header > .wrap-picker > .ut-label { flex: none; width: auto; margin-right: 3px; }
+.node-list-header > .wrap-picker ut-button { flex: none; margin: 0 3px 3px 0; padding: 1px 4px; }
 
 /* The Add flyout: a filter field above the matching catalogue primitives (R872.1 rows, ranked by match). */
 body.picker {
@@ -194,72 +187,26 @@ body.picker {
     padding-top: 6px;
 }
 
-.node-entry {
-    display: block;
-    margin-bottom: 4px;
-    border-bottom-width: 1px;
-    border-color: #252b40;
-    padding-bottom: 3px;
-}
-
-.node-row {
-    display: flex;
-    flex-direction: row;
-    flex-wrap: wrap;
-    align-items: flex-start;
-    min-width: 0;
-}
-
-.node-toggle {
-    flex: 1 1 180px;
-    min-width: 0;
-    margin-right: 6px;
-}
-
+/* One line per node: the operation (click it for its values), what it is set to, and the row's actions. */
+.node-entry { display: block; border-bottom-width: 1px; border-color: #252b40; }
+.node-row { display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; min-width: 0; }
+.node-toggle { flex: none; margin: 0; padding: 2px 6px 2px 2px; border-width: 0; background-color: transparent; }
+.node-toggle:hover, .node-toggle.open { background-color: #26324c; }
 .node-summary {
-    flex: 1 1 auto;
+    flex: 1 1 0;
     min-width: 0;
-    margin: 5px 4px 0 0;
+    margin-right: 4px;
     overflow: hidden;
     color: #a0b0d0;
     font-size: 12px;
     white-space: nowrap;
+    text-overflow: ellipsis;
 }
-
-.node-action {
-    flex: 0 0 auto;
-    margin-top: 2px;
-    margin-left: 3px;
-}
-
-.node-actions {
-    display: flex;
-    flex: 0 0 100%;
-    flex-direction: row;
-    align-items: center;
-    justify-content: flex-end;
-    min-width: 0;
-    margin-top: 1px;
-}
-
-/* A refused remove is reported by the editor status line and remains available as the button
-   title. Keep the generated reason part out of the resting row: an empty reason span must not
-   become a disabled text-box-looking column beside every node. */
+.node-actions { display: flex; flex: none; flex-direction: row; align-items: center; }
+/* A refused remove explains itself in the tooltip and, once tried, in the status line. */
 .node-actions ut-button .ut-reason { display: none; }
 
-.node-actions .node-action:last-child {
-    flex: 0 0 auto;
-    min-width: 0;
-}
-
-.node-actions .node-remove {
-    flex: 0 0 18px;
-    width: 18px;
-    min-width: 18px;
-    margin-left: 3px;
-    padding: 1px 2px;
-    text-align: center;
-}
+.node-actions .node-action { flex: none; margin-left: 3px; padding: 1px 2px; }
 
 .node-fields {
     display: block;
@@ -412,17 +359,3 @@ body.layers .layer-icon-button {
     padding: 1px 0;
 }
 body.layers .layer-diagnostic { margin-left: 24px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-
-/* The wrap picker stays reachable below the node list without pushing the layer transform and
-   material rows below the viewport. Hover/focus expands the same control in place. */
-.wrap-picker {
-    max-height: 24px;
-    overflow: hidden;
-    border-bottom-width: 1px;
-    border-color: #303050;
-    padding-bottom: 2px;
-}
-.wrap-picker:hover, .wrap-picker:focus-within {
-    max-height: 180px;
-    overflow-y: auto;
-}
