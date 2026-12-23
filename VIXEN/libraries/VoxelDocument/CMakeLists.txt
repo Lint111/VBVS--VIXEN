@@ -17,6 +17,11 @@ target_include_directories(VoxelDocument
 )
 target_link_libraries(VoxelDocument PUBLIC SVO PRIVATE nlohmann_json::nlohmann_json)
 set_target_properties(VoxelDocument PROPERTIES FOLDER "Libraries")
+if(WIN32)
+    # A program that opens packs and starts tools must hold every file name in a narrow string.
+    target_sources(VoxelDocument INTERFACE
+        "$<$<STREQUAL:$<TARGET_PROPERTY:TYPE>,EXECUTABLE>:${CMAKE_CURRENT_SOURCE_DIR}/utf8-code-page.manifest>")
+endif()
 
 if(MSVC)
     target_compile_options(VoxelDocument PRIVATE /W4 /WX)

@@ -10,7 +10,7 @@ struct ToolResult {
     std::string output;   // everything it printed, on both streams
 };
 
-// Starts `program` with `arguments` (UTF-8, passed on as they are: no shell reads them), waits until it
+// Starts `program` with `arguments` (passed on as they are: no shell reads them), waits until it
 // ends and returns what it printed. Blocks the calling thread.
 ToolResult RunTool(const std::string& program, const std::vector<std::string>& arguments);
 
