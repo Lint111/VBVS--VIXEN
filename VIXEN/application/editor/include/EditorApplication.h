@@ -39,6 +39,7 @@
 #include <atomic>
 #include <chrono>
 #include <filesystem>
+#include <future>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -88,7 +89,7 @@ public:
 
     // R765: browse a pack's render-recipe documents. packRoot holds manifest.utdl; schemaPath is the
     // generated pack schema (schemas.json) that declares the render_recipe asset directory/extension.
-    bool ConfigurePack(const std::string& packRoot, const std::string& schemaPath);
+    bool ConfigurePack(const std::string& packRoot, const std::string& schemaPath, const std::string& authorTool);
     const Vixen::Editor::PackRecipeSource& Pack() const { return pack_; }
     // The id of the open pack recipe, empty when the editor edits a loose file.
     const std::string& OpenRecipeId() const { return openRecipeId_; }
@@ -270,6 +271,10 @@ private:
     uint32_t lastLayerDiagnosticId_ = 0;
     std::string lastLayerDiagnostic_;
     Vixen::EventBus::MessageBus* appFlowBus_ = nullptr;
+    // A save of a text recipe runs in the background. Returns false, and reports why, when it failed.
+    struct TextSave { std::string recipeId; std::string error; };
+    std::future<TextSave> textSave_;
+    bool FinishTextSave(bool wait);
     std::string lastSavedPath_;
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastSavedProgram_;
     std::array<float, 6> lastSavedParameters_{};

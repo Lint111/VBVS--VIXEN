@@ -1,9 +1,12 @@
 #include "PackRecipeSource.h"
 
+#include "ToolProcess.h"
+
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <sstream>
 #include <system_error>
@@ -15,6 +18,7 @@ namespace {
 
 constexpr const char* kRecipeKind = "render_recipe";
 constexpr const char* kManifestFile = "manifest.utdl";
+constexpr const char* kTextExtension = ".vxdt";
 
 bool ReadText(const std::filesystem::path& path, std::string& out) {
     std::ifstream in(path, std::ios::binary);
@@ -27,10 +31,20 @@ bool IsIdChar(char c) {
     return std::isalnum(static_cast<unsigned char>(c)) || c == '_' || c == '-';
 }
 
+// Whether the recipe's document was compiled from the text as it is now.
+bool IsCurrent(const PackRecipe& recipe) {
+    if (!recipe.IsText()) return true;
+    std::error_code ec;
+    const auto compiled = std::filesystem::last_write_time(recipe.document, ec);
+    if (ec) return false;
+    const auto text = std::filesystem::last_write_time(recipe.path, ec);
+    return !ec && compiled >= text;
+}
+
 }  // namespace
 
 bool PackRecipeSource::ParseAssetFacet(const std::string& schemaJson, std::string& directory,
-                                       std::string& extension, std::string& error) {
+                                       std::vector<std::string>& extensions, std::string& error) {
     const auto schema = nlohmann::json::parse(schemaJson, nullptr, /*allow_exceptions=*/false);
     if (schema.is_discarded() || !schema.is_object()) {
         error = "pack schema is not a JSON object";
@@ -52,7 +66,10 @@ bool PackRecipeSource::ParseAssetFacet(const std::string& schemaJson, std::strin
         return false;
     }
     directory = facet.at("directory").get<std::string>();
-    extension = facet.at("extension").get<std::string>();
+    extensions = {facet.at("extension").get<std::string>()};
+    if (facet.contains("alternateExtensions"))
+        for (const auto& alternate : facet.at("alternateExtensions"))
+            if (alternate.is_string()) extensions.push_back(alternate.get<std::string>());
     return true;
 }
 
@@ -83,7 +100,7 @@ bool PackRecipeSource::ParseManifestId(const std::string& manifestText, std::str
 }
 
 bool PackRecipeSource::Configure(const std::string& packRoot, const std::string& schemaPath,
-                                 std::string& error) {
+                                 const std::string& authorTool, std::string& error) {
     configured_ = false;
     recipes_.clear();
     std::error_code ec;
@@ -103,8 +120,16 @@ bool PackRecipeSource::Configure(const std::string& packRoot, const std::string&
         return false;
     }
     if (!ParseManifestId(manifest, packId_, error)) return false;
-    if (!ParseAssetFacet(schema, assetDirectory_, assetExtension_, error)) return false;
+    if (!ParseAssetFacet(schema, assetDirectory_, assetExtensions_, error)) return false;
     packRoot_ = root.string();
+    authorTool_ = authorTool;
+    compiledDirectory_ = (std::filesystem::temp_directory_path(ec) / "vixen-editor" /
+                          (packId_ + "-" + std::to_string(std::hash<std::string>{}(packRoot_)))).string();
+    std::filesystem::create_directories(compiledDirectory_, ec);
+    if (ec) {
+        error = "cannot create " + compiledDirectory_ + ": " + ec.message();
+        return false;
+    }
     configured_ = true;
     Refresh();
     return true;
@@ -117,20 +142,54 @@ void PackRecipeSource::Refresh() {
     std::error_code ec;
     if (!std::filesystem::is_directory(directory, ec)) return;
     for (const auto& entry : std::filesystem::directory_iterator(directory, ec)) {
-        if (!entry.is_regular_file() || entry.path().extension().string() != assetExtension_) continue;
-        recipes_.push_back({packId_ + ":" + entry.path().stem().string(), entry.path().string()});
+        const std::string extension = entry.path().extension().string();
+        if (!entry.is_regular_file() ||
+            std::find(assetExtensions_.begin(), assetExtensions_.end(), extension) == assetExtensions_.end()) continue;
+        const std::string stem = entry.path().stem().string();
+        const std::string path = entry.path().string();
+        recipes_.push_back({packId_ + ":" + stem, path,
+                            extension == kTextExtension
+                                ? (std::filesystem::path(compiledDirectory_) / (stem + ".vxd")).string() : path});
     }
     std::sort(recipes_.begin(), recipes_.end(),
               [](const PackRecipe& a, const PackRecipe& b) { return a.id < b.id; });
+    if (std::all_of(recipes_.begin(), recipes_.end(), IsCurrent)) return;
+    compileOutput_ = authorTool_.empty()
+        ? "this pack stores its recipes as text, and no undertow-author program is set to compile them"
+        : RunTool(authorTool_, {"recipe", "import", directory.string(), "-o", compiledDirectory_}).output;
 }
 
-bool PackRecipeSource::TryResolve(const std::string& id, std::string& outPath) const {
-    for (const auto& recipe : recipes_) {
-        if (recipe.id != id) continue;
-        outPath = recipe.path;
-        return true;
-    }
+const PackRecipe* PackRecipeSource::Find(const std::string& id) const {
+    const auto found = std::find_if(recipes_.begin(), recipes_.end(),
+                                    [&](const PackRecipe& recipe) { return recipe.id == id; });
+    return found == recipes_.end() ? nullptr : &*found;
+}
+
+bool PackRecipeSource::Ready(const PackRecipe& recipe, std::string& error) const {
+    if (IsCurrent(recipe)) return true;
+    // The tool prints one line per problem, `<file>:<line>:<column>: error: ...`; keep this recipe's.
+    error.clear();
+    std::istringstream lines(compileOutput_);
+    for (std::string line; std::getline(lines, line);)
+        if (line.starts_with(recipe.path + ":")) error += (error.empty() ? "" : "\n") + line;
+    if (error.empty()) error = "cannot compile " + recipe.path + ": " + compileOutput_;
     return false;
+}
+
+bool PackRecipeSource::SaveText(const std::string& authorTool, const PackRecipe& recipe,
+                                const std::vector<uint8_t>& bytes, std::string& error) {
+    const std::string edited = recipe.document + ".edited";
+    if (!WriteAtomically(edited, bytes, error)) return false;
+    // The tool also brings the edited document up to date with the text it wrote.
+    const auto result = RunTool(authorTool, {"recipe", "export", edited, "-o", recipe.path});
+    if (result.exitCode != 0) {
+        error = "cannot save " + recipe.path + ": " + result.output;
+        return false;
+    }
+    std::error_code ec;
+    std::filesystem::rename(edited, recipe.document, ec);
+    if (ec) error = "cannot replace " + recipe.document + ": " + ec.message();
+    return !ec;
 }
 
 bool PackRecipeSource::WriteAtomically(const std::string& path, const std::vector<uint8_t>& bytes,

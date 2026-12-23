@@ -3,8 +3,10 @@ cmake_minimum_required(VERSION 3.15...4.2 FATAL_ERROR)
 add_library(VoxelDocument STATIC
     include/EditorDocumentModel.h
     include/PackRecipeSource.h
+    include/ToolProcess.h
     src/EditorDocumentModel.cpp
     src/PackRecipeSource.cpp
+    src/ToolProcess.cpp
 )
 
 target_compile_features(VoxelDocument PUBLIC cxx_std_23)

@@ -77,7 +77,7 @@ TEST(EditorEditEveryFrame, RunsSixtySecondEditEveryFrameSession) {
     if (const char* packRoot = std::getenv("VIXEN_EDITOR_PACK"); packRoot && *packRoot) {
         const char* schema = std::getenv("VIXEN_EDITOR_PACK_SCHEMA");
         ASSERT_NE(schema, nullptr);
-        ASSERT_TRUE(app->ConfigurePack(packRoot, schema)) << app->LastEditorError();
+        ASSERT_TRUE(app->ConfigurePack(packRoot, schema, EnvOr("VIXEN_EDITOR_AUTHOR", ""))) << app->LastEditorError();
     }
     ASSERT_TRUE(app->LoadDocument(doc)) << app->LastEditorError();
 

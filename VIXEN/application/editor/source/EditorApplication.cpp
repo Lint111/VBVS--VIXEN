@@ -1536,13 +1536,11 @@ void EditorApplication::RegisterAppFlowHandlers() {
                               "NeedsPack");
             return;
         }
-        std::string recipePath;
-        if (!pack_.TryResolve(recipeId, recipePath)) {
+        if (pack_.Find(recipeId) == nullptr) {
             ReportEditorDiagnostic({Vixen::Editor::DocumentDiagnosticCode::ReferenceNotFound,
                                     "InsertRecipeReference: pack has no recipe '" + recipeId + "'"});
             return;
         }
-        (void)recipePath;
         const bool existed = std::find(doc_.References().begin(), doc_.References().end(), recipeId) !=
                              doc_.References().end();
         if (!existed && doc_.References().size() >= 32u) {
@@ -1909,8 +1907,8 @@ void EditorApplication::RegisterAppFlowHandlers() {
                    [this, layerId, afterNode, source](Vixen::Editor::DocumentDiagnostic& d) {
                        return doc_.InsertPortRead(layerId, afterNode, source, d);
                    },
-                   [this, layerId, index, program = std::move(before.program)](Vixen::Editor::DocumentDiagnostic& d) {
-                       if (!doc_.SetLayerProgram(index, program, d)) return false;
+                   [this, layerId, index, before = std::move(before)](Vixen::Editor::DocumentDiagnostic& d) {
+                       if (!doc_.RestoreLayerProgram(index, before, d)) return false;
                        return doc_.RemoveWire(layerId, "read", d);
                    });
     });
@@ -2056,8 +2054,8 @@ void EditorApplication::RegisterAppFlowHandlers() {
             current.scale == next.scale) return;
         recordEdit(actionId, "SetLayerTransform",
                    [this, index, next](Vixen::Editor::DocumentDiagnostic& d) { return doc_.SetLayerTransform(index, next, d); },
-                   [this, index, program = std::move(layerBefore.program)](Vixen::Editor::DocumentDiagnostic& d) {
-                       return doc_.SetLayerProgram(index, program, d); });
+                   [this, index, before = std::move(layerBefore)](Vixen::Editor::DocumentDiagnostic& d) {
+                       return doc_.RestoreLayerProgram(index, before, d); });
         lastEditorError_.clear();
     };
 
@@ -2083,8 +2081,8 @@ void EditorApplication::RegisterAppFlowHandlers() {
         if (current == value) return;
         recordEdit(actionId, "SetLayerPrimitiveField",
                    [this, index, field, value](Vixen::Editor::DocumentDiagnostic& d) { return doc_.SetLayerPrimitiveField(index, field, value, d); },
-                   [this, index, program = std::move(layerBefore.program)](Vixen::Editor::DocumentDiagnostic& d) {
-                       return doc_.SetLayerProgram(index, program, d); });
+                   [this, index, before = std::move(layerBefore)](Vixen::Editor::DocumentDiagnostic& d) {
+                       return doc_.RestoreLayerProgram(index, before, d); });
         lastEditorError_.clear();
     };
     const auto setNodeArgument = [this, recordEdit, refuse](FlowActionId actionId, uint32_t layerIndex,
@@ -2100,9 +2098,9 @@ void EditorApplication::RegisterAppFlowHandlers() {
                    [this, layerIndex, nodeIndex, field, value](Vixen::Editor::DocumentDiagnostic& d) {
                        return doc_.SetNodeArgument(layerIndex, nodeIndex, field, value, d);
                    },
-                   [this, layerIndex, program = std::move(layerBefore.program)](
+                   [this, layerIndex, before = std::move(layerBefore)](
                        Vixen::Editor::DocumentDiagnostic& d) {
-                       return doc_.SetLayerProgram(layerIndex, program, d);
+                       return doc_.RestoreLayerProgram(layerIndex, before, d);
                    });
         lastEditorError_.clear();
     };
@@ -2152,9 +2150,9 @@ void EditorApplication::RegisterAppFlowHandlers() {
                            return doc_.RemoveNode(layerIndex, first, d);
                        return doc_.WrapNodes(layerIndex, first, last, op, d);
                    },
-                   [this, layerIndex, program = std::move(layerBefore.program), wiresBefore](
+                   [this, layerIndex, before = std::move(layerBefore), wiresBefore](
                        Vixen::Editor::DocumentDiagnostic& d) {
-                       if (!doc_.SetLayerProgram(layerIndex, program, d)) return false;
+                       if (!doc_.RestoreLayerProgram(layerIndex, before, d)) return false;
                        if (doc_.Wires().size() == wiresBefore.size() &&
                            std::equal(doc_.Wires().begin(), doc_.Wires().end(), wiresBefore.begin(),
                                       [](const auto& a, const auto& b) {
@@ -2423,8 +2421,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
         std::string recipeId;
         for (const auto& [name, value] : p) if (name == "recipeId") recipeId = value;
         pack_.Refresh();
-        std::string path;
-        if (!pack_.TryResolve(recipeId, path)) {
+        if (pack_.Find(recipeId) == nullptr) {
             ReportEditorError("OpenRecipe: the open pack has no recipe '" + recipeId + "'");
             VIXEN_LOG_WARNING(logger_, "[EditorApplication] " + lastEditorError_);
             return;
@@ -3359,17 +3356,28 @@ bool EditorApplication::SaveDocument() {
     if (!openRecipeId_.empty()) {
         // R765: a pack recipe saves its layered document back into the pack's authored form; the pack
         // build flattens it. No side file and no flattened .vrc is written.
-        if (!pack_.TryResolve(openRecipeId_, outPath)) {
+        const auto* recipe = pack_.Find(openRecipeId_);
+        if (recipe == nullptr) {
             ReportEditorError("the open pack no longer lists recipe '" + openRecipeId_ + "'");
             return false;
         }
+        // An earlier save first: this one is checked against the text that it wrote.
+        FinishTextSave(/*wait=*/true);
+        outPath = recipe->document;
         std::vector<uint8_t> bytes;
         if (!doc_.Serialize(bytes, diagnostic)) {
             ReportEditorDiagnostic(diagnostic);
             return false;
         }
         std::string writeError;
-        if (!Vixen::Editor::PackRecipeSource::WriteAtomically(outPath, bytes, writeError)) {
+        if (recipe->IsText()) {
+            textSave_ = std::async(std::launch::async,
+                [tool = pack_.AuthorTool(), recipe = *recipe, bytes = std::move(bytes)] {
+                    TextSave save{recipe.id, {}};
+                    Vixen::Editor::PackRecipeSource::SaveText(tool, recipe, bytes, save.error);
+                    return save;
+                });
+        } else if (!Vixen::Editor::PackRecipeSource::WriteAtomically(outPath, bytes, writeError)) {
             ReportEditorError(writeError);
             return false;
         }
@@ -3394,8 +3402,25 @@ bool EditorApplication::SaveDocument() {
     std::ostringstream state;
     state << "[EDITOR/state] save revision=" << snapshot.revision << " mask=" << lastSavedMask_
           << " parameterCount=" << doc_.ParameterCount();
-    if (!openRecipeId_.empty()) state << " recipe=" << openRecipeId_ << " path=" << outPath;
+    if (!openRecipeId_.empty()) state << " recipe=" << openRecipeId_ << " path=" << pack_.Find(openRecipeId_)->path;
     VIXEN_LOG_INFO(logger_, state.str());
+    return true;
+}
+
+bool EditorApplication::FinishTextSave(bool wait) {
+    if (!textSave_.valid() ||
+        (!wait && textSave_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return true;
+    const TextSave save = textSave_.get();
+    if (!save.error.empty()) {
+        ReportEditorError(save.error, "SaveText");
+        return false;
+    }
+    if (const auto* recipe = pack_.Find(save.recipeId)) {
+        Vixen::Editor::EditorDocumentModel saved;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (save.recipeId == openRecipeId_ && saved.Load(recipe->document, diagnostic)) doc_.AdoptSourceHash(saved);
+        VIXEN_LOG_INFO(logger_, "[EDITOR/state] text saved recipe=" + save.recipeId + " path=" + recipe->path);
+    }
     return true;
 }
 
@@ -3404,6 +3429,7 @@ bool EditorApplication::ReopenSavedDocument() {
         ReportEditorError("ReopenSavedDocument requires a successful save first");
         return false;
     }
+    if (!FinishTextSave(/*wait=*/true)) return false;
     Vixen::Editor::EditorDocumentModel candidate;
     Vixen::Editor::DocumentDiagnostic diagnostic;
     if (!candidate.Load(lastSavedPath_, diagnostic)) {
@@ -3526,16 +3552,16 @@ bool EditorApplication::RegisterPackRecipeRecursive(
         unavailablePackReferences_.insert(id);
         return false;
     }
-    std::string path;
-    if (!pack_.TryResolve(id, path)) {
-        diagnostic = "pack has no recipe '" + id + "'";
+    const auto* recipe = pack_.Find(id);
+    if (recipe == nullptr) diagnostic = "pack has no recipe '" + id + "'";
+    if (recipe == nullptr || !pack_.Ready(*recipe, diagnostic)) {
         state[id] = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
     Vixen::Editor::EditorDocumentModel child;
     Vixen::Editor::DocumentDiagnostic childDiagnostic;
-    if (!child.Load(path, childDiagnostic)) {
+    if (!child.Load(recipe->document, childDiagnostic)) {
         diagnostic = childDiagnostic.message;
         state[id] = 3u;
         unavailablePackReferences_.insert(id);
@@ -3728,14 +3754,15 @@ void EditorApplication::AfterPanelVerb(const char* verb, Vixen::RenderGraph::Doc
                        (result == Vixen::RenderGraph::DockResult::Ok ? "" : "." + resultName));
 }
 
-bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::string& schemaPath) {
+bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::string& schemaPath,
+                                      const std::string& authorTool) {
     std::string error;
-    if (!pack_.Configure(packRoot, schemaPath, error)) {
+    if (!pack_.Configure(packRoot, schemaPath, authorTool, error)) {
         ReportEditorError(error);
         return false;
     }
     VIXEN_LOG_INFO(logger_, "[EDITOR/state] pack root=" + pack_.PackRoot() + " id=" + pack_.PackId() +
-                  " assets=" + pack_.AssetDirectory() + "/*" + pack_.AssetExtension() +
+                  " assets=" + pack_.AssetDirectory() +
                   " recipes=" + std::to_string(pack_.Recipes().size()));
     materialTable_ = Vixen::SVO::RuntimeMaterialTable::LoadFromPackRoot(packRoot);
     if (!materialTable_.Loaded()) {
@@ -3766,11 +3793,18 @@ bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::st
 }
 
 bool EditorApplication::OpenPackRecipe(const std::string& recipeId) {
-    std::string path;
-    if (!pack_.TryResolve(recipeId, path)) {
+    if (!FinishTextSave(/*wait=*/true)) return false;
+    const auto* recipe = pack_.Find(recipeId);
+    if (recipe == nullptr) {
         ReportEditorError("the open pack has no recipe '" + recipeId + "'");
         return false;
     }
+    std::string problem;
+    if (!pack_.Ready(*recipe, problem)) {
+        ReportEditorError(problem);
+        return false;
+    }
+    const std::string path = recipe->document;
     if (GetRenderGraph() == nullptr) {
         // First document, before Prepare(): the ordinary initial load.
         if (!LoadDocument(path)) return false;
@@ -3793,7 +3827,7 @@ bool EditorApplication::OpenPackRecipe(const std::string& recipeId) {
     RefreshRecipesView();
     if (layersView_ != nullptr) PublishPickerPrimitives();
     std::ostringstream state;
-    state << "[EDITOR/state] open recipe=" << recipeId << " path=" << path
+    state << "[EDITOR/state] open recipe=" << recipeId << " path=" << recipe->path
           << " layers=" << doc_.LayerCount() << " mask=" << doc_.EnabledMask() << " parameters=[";
     for (uint32_t i = 0; i < doc_.ParameterCount(); ++i) {
         if (i) state << ',';
@@ -3849,6 +3883,7 @@ void EditorApplication::Update() {
     // reload therefore supplies the new trigger/key tables to the running editor immediately;
     // a rejected candidate leaves the already-loaded runtime untouched.
     PollAppFlowFile();
+    FinishTextSave(/*wait=*/false);
     // Drain UI clicks (S4 pattern) and dispatch by selector -- carries no behavior itself; the
     // registered ToggleLayer/Return handlers decide what the click means (design §4.3). A
     // selector with no binding (a non-editor UI hit) resolves to RejectedByState and is ignored.
@@ -4678,7 +4713,8 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
             {"views", std::move(views)},
             {"materials", std::move(materials)},
             {"pack", {{"root", pack_.PackRoot()}, {"id", pack_.PackId()}, {"recipes", std::move(recipes)},
-                      {"open", openRecipeId_}, {"lastSaved", lastSavedPath_}}},
+                      {"open", openRecipeId_}, {"lastSaved", lastSavedPath_},
+                      {"saving", textSave_.valid()}}},
             {"panelLayout", nlohmann::json::parse(Panels().LayoutJson())},
             {"diagnostic", {{"code", lastEditorDiagnosticCode_}, {"message", lastEditorError_}}},
             {"editor", {{"documentRevision", documentRevision},

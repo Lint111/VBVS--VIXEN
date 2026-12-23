@@ -818,16 +818,21 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
         const char* schemaEnv = std::getenv("VIXEN_LOOKDEV_PACK_SCHEMA");
         const std::filesystem::path schema = schemaEnv && *schemaEnv
             ? std::filesystem::path(schemaEnv) : root / "schemas.json";
-        if (!packSource.Configure(root.string(), schema.string(), error)) {
+        // The author tool compiles a recipe that the pack stores as text.
+        const char* authorTool = std::getenv("VIXEN_EDITOR_AUTHOR");
+        if (!packSource.Configure(root.string(), schema.string(), authorTool ? authorTool : "", error)) {
             error = "R796 recipe preview failed for pack '" + root.string() + "': " + error +
                     "; fix: provide manifest.utdl and schemas.json with render_recipe.assetFiles";
             return false;
         }
-        if (!packSource.TryResolve(requestedId, sourcePath)) {
+        const auto* recipe = packSource.Find(requestedId);
+        if (recipe == nullptr) {
             error = "R796 recipe preview failed: unknown recipe id '" + std::string(requestedId) +
                     "' in pack '" + root.string() + "'; fix: choose one of the ids listed by PackRecipeSource";
             return false;
         }
+        if (!packSource.Ready(*recipe, error)) return false;
+        sourcePath = recipe->document;
         scene.recipeId = requestedId;
         packRecipes = packSource.Recipes();
     } else if (const char* path = std::getenv("VIXEN_LOOKDEV_RECIPE_PATH")) {
@@ -878,7 +883,8 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
             }
             Vixen::SVO::RecipeRegistry::RecipeEntry dependencyEntry;
             std::array<float, 6> dependencyParams{};
-            if (!LoadRecipeFile(recipe->path, dependencyEntry, dependencyParams, materialTable, error) ||
+            if (!packSource.Ready(*recipe, error) ||
+                !LoadRecipeFile(recipe->document, dependencyEntry, dependencyParams, materialTable, error) ||
                 !LoadRecipeGlyphRows(dependencyEntry, recipe->id, recipe->path, error)) return false;
             for (const auto& instruction : dependencyEntry.bytecode)
                 if (static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==

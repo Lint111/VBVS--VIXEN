@@ -28,6 +28,7 @@ add_executable(test_pack_recipe_source
 target_compile_features(test_pack_recipe_source PRIVATE cxx_std_23)
 target_link_libraries(test_pack_recipe_source PRIVATE VoxelDocument GTest::gtest_main)
 target_compile_definitions(test_pack_recipe_source PRIVATE
+    CMAKE_PROGRAM_PATH="${CMAKE_COMMAND}"
     VXD_GOLDEN_PATH="${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxd"
     VXD_TEST_TEMP_DIR="${CMAKE_BINARY_DIR}/VoxelDocument-tests"
 )

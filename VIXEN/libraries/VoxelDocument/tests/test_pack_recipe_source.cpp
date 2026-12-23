@@ -2,6 +2,7 @@
 
 #include "EditorDocumentModel.h"
 #include "PackRecipeSource.h"
+#include "ToolProcess.h"
 
 #include <chrono>
 #include <cstdint>
@@ -12,6 +13,9 @@
 
 #ifndef VXD_GOLDEN_PATH
 #error "VXD_GOLDEN_PATH must be defined by CMake"
+#endif
+#ifndef CMAKE_PROGRAM_PATH
+#error "CMAKE_PROGRAM_PATH must be defined by CMake"
 #endif
 #ifndef VXD_TEST_TEMP_DIR
 #error "VXD_TEST_TEMP_DIR must be defined by CMake"
@@ -25,7 +29,7 @@ using Vixen::Editor::PackRecipeSource;
 
 constexpr const char* kSchema = R"({
   "//": "test projection of the generated schemas.json",
-  "render_recipe": { "fields": [], "assetFiles": { "directory": "recipes", "extension": ".vxd" } }
+  "render_recipe": { "fields": [], "assetFiles": { "directory": "recipes", "extension": ".vxd", "alternateExtensions": [".vxdt"] } }
 })";
 
 constexpr const char* kManifest = "UTDL\n// a comment that mentions id: wrong\n{\n  type: manifest,\n  id: probe,\n  version: \"1.0.0\",\n}\n";
@@ -56,14 +60,15 @@ struct ScopedPack {
 };
 
 TEST(PackRecipeSource, ReadsTheAssetFacetFromTheSchemaAndThePackIdFromTheManifest) {
-    std::string directory, extension, packId, error;
-    ASSERT_TRUE(PackRecipeSource::ParseAssetFacet(kSchema, directory, extension, error)) << error;
+    std::string directory, packId, error;
+    std::vector<std::string> extensions;
+    ASSERT_TRUE(PackRecipeSource::ParseAssetFacet(kSchema, directory, extensions, error)) << error;
     EXPECT_EQ(directory, "recipes");
-    EXPECT_EQ(extension, ".vxd");
+    EXPECT_EQ(extensions, (std::vector<std::string>{".vxd", ".vxdt"}));
     ASSERT_TRUE(PackRecipeSource::ParseManifestId(kManifest, packId, error)) << error;
     EXPECT_EQ(packId, "probe");
 
-    EXPECT_FALSE(PackRecipeSource::ParseAssetFacet(R"({"render_recipe": {"fields": []}})", directory, extension, error));
+    EXPECT_FALSE(PackRecipeSource::ParseAssetFacet(R"({"render_recipe": {"fields": []}})", directory, extensions, error));
     EXPECT_FALSE(PackRecipeSource::ParseManifestId("{ type: manifest }", packId, error));
 }
 
@@ -71,16 +76,15 @@ TEST(PackRecipeSource, ListsThePacksDocumentsByContentIdInOrdinalOrder) {
     ScopedPack pack;
     PackRecipeSource source;
     std::string error;
-    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), error)) << error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), "", error)) << error;
 
     ASSERT_EQ(source.Recipes().size(), 2u);
     EXPECT_EQ(source.Recipes()[0].id, "probe:anvil");
     EXPECT_EQ(source.Recipes()[1].id, "probe:boulder");
-    std::string path;
-    ASSERT_TRUE(source.TryResolve("probe:boulder", path));
-    EXPECT_EQ(std::filesystem::path(path).filename(), "boulder.vxd");
-    EXPECT_FALSE(source.TryResolve("probe:recipes", path));
-    EXPECT_FALSE(source.TryResolve("core:boulder", path));
+    ASSERT_NE(source.Find("probe:boulder"), nullptr);
+    EXPECT_EQ(std::filesystem::path(source.Find("probe:boulder")->document).filename(), "boulder.vxd");
+    EXPECT_EQ(source.Find("probe:recipes"), nullptr);
+    EXPECT_EQ(source.Find("core:boulder"), nullptr);
 }
 
 // The R765 round trip at the document level: open a pack recipe, toggle a layer and change a parameter,
@@ -89,9 +93,9 @@ TEST(PackRecipeSource, SavedDocumentReopensWithItsLayersAndEdits) {
     ScopedPack pack;
     PackRecipeSource source;
     std::string error;
-    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), error)) << error;
-    std::string path;
-    ASSERT_TRUE(source.TryResolve("probe:boulder", path));
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), "", error)) << error;
+    ASSERT_NE(source.Find("probe:boulder"), nullptr);
+    const std::string path = source.Find("probe:boulder")->document;
 
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;
@@ -118,6 +122,39 @@ TEST(PackRecipeSource, SavedDocumentReopensWithItsLayersAndEdits) {
     // Saving never drops a flattened container into the pack.
     for (const auto& entry : std::filesystem::directory_iterator(pack.root / "recipes"))
         EXPECT_NE(entry.path().extension(), ".vrc");
+}
+
+TEST(ToolProcess, PassesArgumentsUnchangedAndReturnsOutputAndExitCode) {
+    const auto echo = Vixen::Editor::RunTool(CMAKE_PROGRAM_PATH, {"-E", "echo", "a \"quoted\" word", "back\\slash\\", "$HOME %PATH%"});
+    EXPECT_EQ(echo.exitCode, 0) << echo.output;
+    EXPECT_EQ(echo.output.substr(0, echo.output.find_last_not_of("\r\n") + 1),
+              "a \"quoted\" word back\\slash\\ $HOME %PATH%");
+    EXPECT_NE(Vixen::Editor::RunTool(CMAKE_PROGRAM_PATH, {"-E", "false"}).exitCode, 0);
+
+    const auto missing = Vixen::Editor::RunTool("no-such-program-for-this-test", {});
+    EXPECT_EQ(missing.exitCode, -1);
+    EXPECT_NE(missing.output.find("no-such-program-for-this-test"), std::string::npos);
+}
+
+TEST(PackRecipeSource, ATextRecipeIsListedAndSaysWhyItCannotBeOpened) {
+    ScopedPack pack;
+    WriteText(pack.root / "recipes" / "crate.vxdt", "not compiled\n");
+    PackRecipeSource source;
+    std::string error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), "", error)) << error;
+    ASSERT_EQ(source.Recipes().size(), 3u);
+    const auto* crate = source.Find("probe:crate");
+    ASSERT_NE(crate, nullptr);
+    EXPECT_TRUE(crate->IsText());
+    EXPECT_EQ(std::filesystem::path(crate->path).filename(), "crate.vxdt");
+    EXPECT_FALSE(source.Ready(*crate, error));
+    EXPECT_NE(error.find("undertow-author"), std::string::npos) << error;
+    EXPECT_TRUE(source.Ready(*source.Find("probe:boulder"), error));
+
+    // A save that the tool does not carry out leaves the text as it was.
+    EXPECT_FALSE(PackRecipeSource::SaveText(CMAKE_PROGRAM_PATH, *crate, {1, 2, 3}, error));
+    EXPECT_FALSE(error.empty());
+    EXPECT_FALSE(std::filesystem::exists(crate->document));
 }
 
 }  // namespace

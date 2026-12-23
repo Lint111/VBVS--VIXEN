@@ -65,7 +65,9 @@ int main(int argc, char** argv) {
             VIXEN_LOG_ERROR(mainLogger, "VIXEN_EDITOR_PACK requires VIXEN_EDITOR_PACK_SCHEMA (the pack's generated schemas.json)");
             return -1;
         }
-        if (!app->ConfigurePack(packRoot, schemaPath)) {
+        // The undertow-author program: it compiles the pack's text recipes and writes them on Save.
+        const char* authorTool = std::getenv("VIXEN_EDITOR_AUTHOR");
+        if (!app->ConfigurePack(packRoot, schemaPath, authorTool != nullptr ? authorTool : "")) {
             VIXEN_LOG_ERROR(mainLogger, "Failed to open pack: " + app->LastEditorError());
             return -1;
         }
