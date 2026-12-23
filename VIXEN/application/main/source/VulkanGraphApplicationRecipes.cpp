@@ -977,14 +977,14 @@ void VulkanGraphApplication::FlushProceduralShaderSwap() {
 void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
     VIXEN_FRAME_TRACE_SCOPE("update", "procedural-swap-mark");
     // Each skip is a pipeline the swap below compiles on the frame thread.
-    if (mainLogger) {
-        for (const auto handle : proceduralShaderLibNodes_) {
-            auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
-            if (!lib) continue;
-            for (const std::string& skip : lib->PrecompileSkips()) {
-                VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication] recipe swap blocks the frame thread, " +
-                    lib->GetInstanceName() + " was not precompiled: " + skip);
-            }
+    recipeSwapBlockers_.clear();
+    for (const auto handle : proceduralShaderLibNodes_) {
+        auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
+        if (!lib) continue;
+        for (const std::string& skip : lib->PrecompileSkips()) {
+            recipeSwapBlockers_.push_back(lib->GetInstanceName() + " was not precompiled: " + skip);
+            if (mainLogger) VIXEN_LOG_WARNING(mainLogger,
+                "[VulkanGraphApplication] recipe swap blocks the frame thread, " + recipeSwapBlockers_.back());
         }
     }
     recipeCompilePendingSerial_ = recipeEditSerial_;

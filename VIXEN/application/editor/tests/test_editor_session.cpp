@@ -139,4 +139,22 @@ TEST_F(EditorSession, AnEditGoesLiveBeforeItsRecipeLeavesEditMode) {
     EXPECT_TRUE(editWentLive) << "the settled compile replaced the edit's compile before its swap";
 }
 
+// A new layer changes the generated shader and, with it, the shader's descriptor interface. The workers used to
+// leave every pipeline of such an edit to the swap, which then held the window for the whole driver compile.
+TEST_F(EditorSession, AddingALayerLeavesNothingForTheFrameThreadToCompile) {
+    const Json reply = Request("appflow.dispatch",
+                               {{"actionId", "CreatePrimitiveLayer"}, {"params", {{"primitive", "Sphere"}}}});
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
+    ASSERT_EQ(Ticks(2), TickStatus::Running);
+    ASSERT_TRUE(app_->IsProceduralShaderSwapPending()) << "the edit started no compile";
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
+    while (app_->IsProceduralShaderSwapPending() && std::chrono::steady_clock::now() < deadline)
+        ASSERT_EQ(Ticks(2), TickStatus::Running);
+    ASSERT_FALSE(app_->IsProceduralShaderSwapPending()) << "the compile did not finish in five minutes";
+    std::string blockers;
+    for (const std::string& blocker : app_->RecipeSwapBlockers()) blockers += "\n  " + blocker;
+    EXPECT_TRUE(blockers.empty()) << blockers;
+}
+
 }  // namespace

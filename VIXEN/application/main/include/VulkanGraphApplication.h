@@ -544,6 +544,7 @@ private:
     // Registered source families share the recipe registry and its live invalidation.
     std::vector<NodeHandle> proceduralShaderLibNodes_;
     bool lockstepProceduralRecompile_ = false;
+    std::vector<std::string> recipeSwapBlockers_;
     bool proceduralSwapPending_ = false;             // precompiles running; swap at the next update tick when done
     bool proceduralShaderPrecompileBuilding_ = false;
     bool proceduralShapeDirty_ = false;
@@ -849,6 +850,8 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    // What the latest recipe swap left for the frame thread to compile; empty when the workers did it all.
+    [[nodiscard]] const std::vector<std::string>& RecipeSwapBlockers() const { return recipeSwapBlockers_; }
     [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
         return proceduralShaderPrecompileBuilding_;
     }
