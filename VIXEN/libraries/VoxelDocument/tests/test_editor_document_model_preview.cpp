@@ -2364,6 +2364,18 @@ TEST(EditorDocumentModelLayerPorts, DeletingAReaderLeavesTheOtherReadersLinked) 
     EXPECT_TRUE(model.FlattenToRecipeEntry(flattened, diagnostic)) << diagnostic.message;
 }
 
+TEST(EditorDocumentModelUnsaved, ALayerThatIsAddedAndTakenOutAgainDoesNotCount) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeTwoReaders(model, diagnostic));
+    model.MarkSaved();
+
+    const uint32_t added = AddBarePrimitive(model, Vixen::SVO::Recipe::SdfOpCode::Box, "added", diagnostic);
+    EXPECT_TRUE(model.HasUnsavedChanges());
+    ASSERT_TRUE(model.DeleteLayer(added, nullptr, diagnostic)) << diagnostic.message;
+    EXPECT_FALSE(model.HasUnsavedChanges());
+}
+
 TEST(EditorDocumentModelLayerPorts, ALayerThatOthersReadIsNotDeleted) {
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;
