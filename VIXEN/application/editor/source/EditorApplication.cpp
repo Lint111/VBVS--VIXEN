@@ -174,8 +174,8 @@ std::optional<float> ParseFloatParam(const Vixen::AppFlow::AppFlowRuntime::Param
 // Formats a float for an AppFlow param string with round-trip precision.
 std::string FloatParamText(float value) {
     char buffer[32];
-    std::snprintf(buffer, sizeof(buffer), "%.9g", static_cast<double>(value));
-    return buffer;
+    // The shortest text that reads back as the same float, so 24.8 is shown as 24.8 and not as 24.7999992.
+    return {buffer, std::to_chars(buffer, buffer + sizeof(buffer), value).ptr};
 }
 
 // Typed-param readers for the E3 layer edits. Unlike ParseParam they report absence/garbage, so a
@@ -963,7 +963,7 @@ void EditorApplication::RefreshLayersView() {
                         }
                         if (argument.source != Vixen::SVO::Recipe::SdfArgumentSource::InstructionData) continue;
                         static constexpr const char* kComponents[4] = {"x", "y", "z", "w"};
-                        const bool isTransform = node.opcodeInfo->name == "Transform";
+                        const bool isTransform = std::string_view(node.opcodeInfo->name) == "Transform";
                         std::string argumentLabel = argument.label;
                         uint32_t referencedMaterial = 0u;
                         const float rawMaterialIndex = layer.instructions[node.instructionIndex].data[0];
@@ -983,7 +983,7 @@ void EditorApplication::RefreshLayersView() {
                                 }
                             }
                             argumentLabel = "material " + materialName;
-                        } else if (node.opcodeInfo->name == "ReadParam") {
+                        } else if (std::string_view(node.opcodeInfo->name) == "ReadParam") {
                             const float rawParameter = layer.instructions[node.instructionIndex]
                                 .data[argument.offset];
                             if (std::isfinite(rawParameter) && rawParameter >= 0.0f &&
@@ -1000,7 +1000,7 @@ void EditorApplication::RefreshLayersView() {
                             const std::string componentName = kComponents[component];
                             const float value = layer.instructions[node.instructionIndex]
                                 .data[argument.offset + static_cast<int16_t>(component)];
-                            if (isMaterialRef || (node.opcodeInfo->name == "ReadParam" &&
+                            if (isMaterialRef || (std::string_view(node.opcodeInfo->name) == "ReadParam" &&
                                                   argument.width == 1u && argumentLabel != argument.label)) {
                                 continue;
                             }
@@ -1028,7 +1028,7 @@ void EditorApplication::RefreshLayersView() {
                     std::string summary;
                     if (node.opcodeInfo->opcode == static_cast<uint8_t>(Vixen::SVO::Recipe::SdfOpCode::ReadPort)) {
                         summary = displayName;
-                    } else if (node.opcodeInfo->name == "Transform") {
+                    } else if (std::string_view(node.opcodeInfo->name) == "Transform") {
                         const auto vec = [](const std::array<float, 9>& values, size_t offset, const char* suffix) {
                             return std::string(suffix) + " (" + FloatParamText(values[offset]) + ", " +
                                    FloatParamText(values[offset + 1u]) + ", " + FloatParamText(values[offset + 2u]) + ")";
