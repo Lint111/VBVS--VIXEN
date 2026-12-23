@@ -3386,6 +3386,9 @@ bool EditorDocumentModel::Serialize(std::vector<uint8_t>& bytes,
         EncodeFixedText(wires_[i].output, wireRows[i].output);
     }
     const auto bindingRows = CopyBindings();
+    // The id that the text of this document gives its next layer. nextLayerId_ also counts the ids that this
+    // session gave to layers that are gone again, which is no difference between two documents.
+    const uint32_t nextFreeId = layerIds_.empty() ? 1u : *std::max_element(layerIds_.begin(), layerIds_.end()) + 1u;
 
     size_t required = 0;
     if (v5FeaturesUsed_) {
@@ -3393,7 +3396,7 @@ bool EditorDocumentModel::Serialize(std::vector<uint8_t>& bytes,
                              parameters.data(), static_cast<uint32_t>(parameters.size()),
                              writes.data(), LayerCount(),
                              referenceRows.data(), static_cast<uint32_t>(referenceRows.size()),
-                             nextLayerId_, layerIds_.data(), static_cast<uint32_t>(layerIds_.size()),
+                             nextFreeId, layerIds_.data(), static_cast<uint32_t>(layerIds_.size()),
                              wireRows.data(), static_cast<uint32_t>(wireRows.size()),
                              bindingRows.data(), static_cast<uint32_t>(bindingRows.size()),
                              defaultMaterialReference, 0u, 0u,
@@ -3413,7 +3416,7 @@ bool EditorDocumentModel::Serialize(std::vector<uint8_t>& bytes,
                                parameters.data(), static_cast<uint32_t>(parameters.size()),
                                writes.data(), LayerCount(),
                                referenceRows.data(), static_cast<uint32_t>(referenceRows.size()),
-                               nextLayerId_, layerIds_.data(), static_cast<uint32_t>(layerIds_.size()),
+                               nextFreeId, layerIds_.data(), static_cast<uint32_t>(layerIds_.size()),
                                wireRows.data(), static_cast<uint32_t>(wireRows.size()),
                                bindingRows.data(), static_cast<uint32_t>(bindingRows.size()),
                                defaultMaterialReference, 0u, 0u,
