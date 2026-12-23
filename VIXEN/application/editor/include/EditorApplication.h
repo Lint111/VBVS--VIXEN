@@ -43,6 +43,7 @@
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 #include <vector>
 #include <optional>
 
@@ -206,6 +207,7 @@ private:
     // R766: applies one panel verb's result: persists the layout and records a channel event.
     void AfterPanelVerb(const char* verb, Vixen::RenderGraph::DockResult result);
     std::string statusMessage_;
+    void ReplaceDocument(Vixen::Editor::EditorDocumentModel candidate);
     // Replaces doc_ with an accepted candidate: AppFlow runtime reload (fresh undo history), handlers,
     // view and render resync. Shared by the reopen witness and OpenPackRecipe.
     bool AdoptDocument(Vixen::Editor::EditorDocumentModel candidate);
@@ -279,7 +281,7 @@ private:
     // Whether the document may be left by `action`. With unsaved changes the first request is refused with a
     // message in the status line; the same request again, with no edit in between, discards the changes.
     bool MayDiscardChanges(const std::string& action);
-    uint64_t discardWarnedRevision_ = 0;
+    std::optional<std::pair<std::string, uint64_t>> discardWarning_;   // the refused action, and the revision it would lose
     std::string lastSavedPath_;
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastSavedProgram_;
     std::array<float, 6> lastSavedParameters_{};

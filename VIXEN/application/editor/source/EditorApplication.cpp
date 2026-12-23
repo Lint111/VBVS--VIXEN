@@ -1325,6 +1325,16 @@ void EditorApplication::ReconcileLayersView() {
     RefreshLayersView();
 }
 
+void EditorApplication::ReplaceDocument(Vixen::Editor::EditorDocumentModel candidate) {
+    doc_ = std::move(candidate);
+    materialCoverageRevision_.fetch_add(1u, std::memory_order_acq_rel);
+    std::atomic_store_explicit(&materialCoverage_,
+                               std::shared_ptr<const EditorMaterialCoverageSnapshot>{},
+                               std::memory_order_release);
+    materialCoverageGeneration_.fetch_add(1u, std::memory_order_release);
+    discardWarning_.reset();   // it named a revision of the old document
+}
+
 bool EditorApplication::LoadDocument(const std::string& path) {
     Vixen::Editor::EditorDocumentModel candidate;
     Vixen::Editor::DocumentDiagnostic diagnostic;
@@ -1348,12 +1358,7 @@ bool EditorApplication::LoadDocument(const std::string& path) {
         layerProvider_.WriteU32(ViewNounKey{ViewNounId::EditorNouns_layerMask}, candidate.EnabledMask());
     }
 
-    doc_ = std::move(candidate);
-    materialCoverageRevision_.fetch_add(1u, std::memory_order_acq_rel);
-    std::atomic_store_explicit(&materialCoverage_,
-                               std::shared_ptr<const EditorMaterialCoverageSnapshot>{},
-                               std::memory_order_release);
-    materialCoverageGeneration_.fetch_add(1u, std::memory_order_release);
+    ReplaceDocument(std::move(candidate));
     documentPath_ = path;
     ClearEditorError();
     if (doc_.MajorMaterialId() != 0u || doc_.MinorMaterialId() != 0u ||
@@ -2386,7 +2391,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
             VIXEN_LOG_WARNING(logger_, "[EditorApplication] " + lastEditorError_);
             return;
         }
-        if (MayDiscardChanges("open the recipe")) pendingOpenRecipe_ = recipeId;
+        if (MayDiscardChanges("open the recipe '" + recipeId + "'")) pendingOpenRecipe_ = recipeId;
     });
 
     rt_.RegisterHandler(FlowActionId::Undo, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
@@ -3370,8 +3375,9 @@ bool EditorApplication::SaveDocument() {
 
 bool EditorApplication::MayDiscardChanges(const std::string& action) {
     FinishTextSave(/*wait=*/true);
-    if (!doc_.HasUnsavedChanges() || discardWarnedRevision_ == doc_.Revision()) return true;
-    discardWarnedRevision_ = doc_.Revision();
+    const std::pair request{action, doc_.Revision()};
+    if (!doc_.HasUnsavedChanges() || discardWarning_ == request) return true;
+    discardWarning_ = request;
     ReportEditorError("Unsaved changes. Save them, or " + action + " again to discard them.", "UnsavedChanges");
     return false;
 }
@@ -3466,12 +3472,7 @@ bool EditorApplication::AdoptDocument(Vixen::Editor::EditorDocumentModel candida
     }
     channelGroupOpen_ = false;  // the reloaded runtime starts with an empty undo history
     channelGroupLabel_.clear();
-    doc_ = std::move(candidate);
-    materialCoverageRevision_.fetch_add(1u, std::memory_order_acq_rel);
-    std::atomic_store_explicit(&materialCoverage_,
-                               std::shared_ptr<const EditorMaterialCoverageSnapshot>{},
-                               std::memory_order_release);
-    materialCoverageGeneration_.fetch_add(1u, std::memory_order_release);
+    ReplaceDocument(std::move(candidate));
     // Re-establish the pack callees after the candidate becomes the live document. Reopen's
     // comparison registers its temporary candidate, but the dirty re-apply below consumes the
     // adopted document and must see the same reference table in the live recipe registry.
