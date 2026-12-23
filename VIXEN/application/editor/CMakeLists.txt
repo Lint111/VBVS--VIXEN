@@ -99,7 +99,9 @@ if(BUILD_TESTS AND TARGET GTest::gtest_main)
         OpeningAPanelKeepsTheCameraWhereTheUserPutIt
         AnEditGoesLiveBeforeItsRecipeLeavesEditMode
         AddingALayerLeavesNothingForTheFrameThreadToCompile
-        ClosingWithUnsavedChangesAsksFirst)
+        ClosingWithUnsavedChangesAsksFirst
+        ARefusedRequestDoesNotAllowADifferentOne
+        AnAnswerForOneRecipeDoesNotCountForTheNext)
     foreach(_case IN LISTS VIXEN_EDITOR_SESSION_CASES)
         add_test(NAME EditorSession.${_case}
             COMMAND vixen_editor_session --gtest_filter=EditorSession.${_case})

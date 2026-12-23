@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -74,6 +75,26 @@ protected:
         TickStatus status = TickStatus::Running;
         for (int i = 0; i < count && status == TickStatus::Running; ++i) status = app_->Tick();
         return status;
+    }
+
+    // Dispatches an action that the editor has to accept (its handler may still refuse the request).
+    void Dispatch(const std::string& actionId, const Json& params) {
+        const Json reply = Request("appflow.dispatch", {{"actionId", actionId}, {"params", params}});
+        ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+        ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
+        ASSERT_EQ(Ticks(2), TickStatus::Running);
+    }
+
+    // A pack with two recipes that hold the same document, probe:first and probe:second.
+    void OpenPack() {
+        const auto root = directory_ / "pack";
+        std::filesystem::create_directories(root / "recipes");
+        std::ofstream(root / "manifest.utdl") << "{\n  type: manifest,\n  id: probe,\n}\n";
+        std::ofstream(root / "schemas.json")
+            << R"({ "render_recipe": { "assetFiles": { "directory": "recipes", "extension": ".vxd" } } })";
+        for (const char* name : {"first.vxd", "second.vxd"})
+            std::filesystem::copy_file(VIXEN_EDITOR_DEFAULT_DOCUMENT, root / "recipes" / name);
+        ASSERT_TRUE(app_->ConfigurePack(root.string(), (root / "schemas.json").string(), "")) << app_->LastEditorError();
     }
 
     // A readback allocates the channel's staging buffers and command pools on the graph's device.
@@ -190,6 +211,36 @@ TEST_F(EditorSession, ClosingWithUnsavedChangesAsksFirst) {
     EXPECT_TRUE(app_->MayCloseWindow()) << "the second request discards the changes";
     Request("appflow.dispatch", {{"actionId", "Undo"}});
     EXPECT_TRUE(app_->MayCloseWindow());
+}
+
+// A refused close is an answer to that one request. It must not let the next action discard the changes unasked.
+TEST_F(EditorSession, ARefusedRequestDoesNotAllowADifferentOne) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    ASSERT_FALSE(app_->MayCloseWindow());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    EXPECT_EQ(app_->OpenRecipeId(), "") << "opening a recipe discarded the changes";
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:second"}}));
+    EXPECT_EQ(app_->OpenRecipeId(), "") << "opening another recipe discarded the changes";
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:second"}}));
+    EXPECT_EQ(app_->OpenRecipeId(), "probe:second") << app_->LastEditorError();
+}
+
+// Both recipes count their revisions from the same start, so an equal number must not stand for an equal edit.
+TEST_F(EditorSession, AnAnswerForOneRecipeDoesNotCountForTheNext) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    for (const char* next : {"probe:second", "probe:first"}) {
+        ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+        const std::string open = app_->OpenRecipeId();
+        ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", next}}));
+        ASSERT_EQ(app_->OpenRecipeId(), open) << "the changes of " << open << " were discarded";
+        ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", next}}));
+        ASSERT_EQ(app_->OpenRecipeId(), next) << app_->LastEditorError();
+    }
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    EXPECT_FALSE(app_->MayCloseWindow());
 }
 
 }  // namespace
