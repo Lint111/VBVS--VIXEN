@@ -284,6 +284,7 @@ private:
     // runtime and must not happen inside the runtime's own dispatch.
     std::future<Vixen::Editor::PackRecipeSource::Compile> textCompile_;
     std::unordered_set<std::string> changedRecipes_;   // compiled, and not shown yet
+    bool showChangedRecipes_ = false;                  // a compile finished since they were last tried
     std::unordered_set<std::string> openReferences_;   // the pack recipes that the open document is made of
     void PollRecipeTexts();
     void FinishTextCompile(bool wait);

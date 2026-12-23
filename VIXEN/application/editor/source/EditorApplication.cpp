@@ -3411,12 +3411,14 @@ void EditorApplication::FinishTextCompile(bool wait) {
     const auto compile = textCompile_.get();
     pack_.Finish(compile);
     for (const auto& text : compile.texts) changedRecipes_.insert(text.recipe.id);
+    showChangedRecipes_ = true;
     TraceEditorLatency("recipe_text", "end", updateTick_);
 }
 
 void EditorApplication::ShowChangedRecipes() {
-    if (changedRecipes_.empty()) return;
-    const auto changed = std::exchange(changedRecipes_, {});
+    // While a save runs the document counts as saved, and the save can still be refused.
+    if (!showChangedRecipes_ || textSave_.valid()) return;
+    showChangedRecipes_ = false;
     RefreshRecipesView();
     // The shown document is the last one that compiled; a text that does not compile is only reported.
     const auto ready = [this](const std::string& id) {
@@ -3427,33 +3429,42 @@ void EditorApplication::ShowChangedRecipes() {
         RecordAppFlowEvent("recipe.reloaded", {{"ok", false}, {"recipe", id}, {"message", problem}});
         return static_cast<const Vixen::Editor::PackRecipe*>(nullptr);
     };
-    bool referenceChanged = false;
-    for (const auto& id : openReferences_) {
-        if (!changed.contains(id)) continue;
-        if (ready(id) == nullptr) return;
-        referenceChanged = true;
-    }
-    if (changed.contains(openRecipeId_)) {
+    // What cannot be shown now is tried again after the next compile.
+    const auto showOpenRecipe = [&] {
         const auto* recipe = ready(openRecipeId_);
-        if (recipe == nullptr) return;
+        if (recipe == nullptr) return false;
         Vixen::Editor::EditorDocumentModel compiled;
         Vixen::Editor::DocumentDiagnostic diagnostic;
         if (!compiled.Load(recipe->document, diagnostic)) {
             ReportEditorDiagnostic(diagnostic);
-            return;
+            return false;
         }
-        if (!compiled.HasSameSource(doc_)) {
-            if (doc_.HasUnsavedChanges()) {
-                ReportEditorError(recipe->path + " changed outside the editor. Your unsaved changes are kept; open the "
-                                  "recipe again to load the text.", "RecipeText");
-                RecordAppFlowEvent("recipe.reloaded", {{"ok", false}, {"recipe", openRecipeId_}, {"message", lastEditorError_}});
-                return;
-            }
-            if (!AdoptPackRecipe(*recipe)) return;
-            RecordAppFlowEvent("recipe.reloaded", {{"ok", true}, {"recipe", openRecipeId_}});
+        if (compiled.HasSameSource(doc_)) return true;
+        if (doc_.HasUnsavedChanges()) {
+            ReportEditorError(recipe->path + " changed outside the editor. Your unsaved changes are kept; open the "
+                              "recipe again to load the text.", "RecipeText");
+            RecordAppFlowEvent("recipe.reloaded", {{"ok", false}, {"recipe", openRecipeId_}, {"message", lastEditorError_}});
+            return false;
         }
+        if (!AdoptPackRecipe(*recipe)) return false;
+        RecordAppFlowEvent("recipe.reloaded", {{"ok", true}, {"recipe", openRecipeId_}});
+        return true;
+    };
+    if (changedRecipes_.contains(openRecipeId_) && showOpenRecipe()) changedRecipes_.erase(openRecipeId_);
+
+    // After the open recipe, because its new text decides what it refers to.
+    std::erase_if(changedRecipes_, [this](const std::string& id) {
+        return id != openRecipeId_ && !openReferences_.contains(id);
+    });
+    bool referenceChanged = false;
+    bool referencesReady = true;
+    for (const auto& id : changedRecipes_) {
+        if (id == openRecipeId_) continue;
+        referenceChanged = true;
+        if (ready(id) == nullptr) referencesReady = false;
     }
-    if (!referenceChanged) return;
+    if (!referenceChanged || !referencesReady) return;
+    std::erase_if(changedRecipes_, [this](const std::string& id) { return id != openRecipeId_; });
     RegisterPackRecipeReferences(doc_);
     lastProceduralProgram_.clear();   // the open program is the same, and what it calls is not
     SyncAfterDocumentMutation();
@@ -4761,7 +4772,7 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
             {"materials", std::move(materials)},
             {"pack", {{"root", pack_.PackRoot()}, {"id", pack_.PackId()}, {"recipes", std::move(recipes)},
                       {"open", openRecipeId_}, {"lastSaved", lastSavedPath_},
-                      {"saving", textSave_.valid()}}},
+                      {"saving", textSave_.valid()}, {"compiling", textCompile_.valid()}}},
             {"panelLayout", nlohmann::json::parse(Panels().LayoutJson())},
             {"diagnostic", {{"code", lastEditorDiagnosticCode_}, {"message", lastEditorError_}}},
             {"editor", {{"documentRevision", documentRevision},

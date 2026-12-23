@@ -405,4 +405,45 @@ TEST_F(EditorSession, ATextSavedByAnotherProgramDoesNotDiscardChanges) {
     EXPECT_TRUE(app_->DocumentModel().HasUnsavedChanges());
 }
 
+// A save marks the document saved at once and is refused later, because the text changed. The changes have to
+// survive the time between.
+TEST_F(EditorSession, SavingWhileATextCompilesKeepsTheChanges) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    const uint32_t mask = app_->DocumentModel().EnabledMask();
+    const auto pack = [&](const char* state) {
+        return Request("appflow.read", Json::object()).at("result").at("pack").at(state).get<bool>();
+    };
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
+    ASSERT_TRUE(TicksUntil([&] { return pack("compiling"); }));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("Save", Json::object()));
+    ASSERT_TRUE(TicksUntil([&] { return !pack("saving"); }));
+    ASSERT_EQ(Ticks(2), TickStatus::Running);
+    EXPECT_EQ(app_->DocumentModel().LayerName(1), "bulge");
+    EXPECT_EQ(app_->DocumentModel().EnabledMask(), mask);
+    EXPECT_TRUE(app_->DocumentModel().HasUnsavedChanges());
+}
+
+// first calls second. One save of both texts, where second does not compile, still shows the change of first.
+TEST_F(EditorSession, ABrokenReferenceDoesNotHideTheOpenRecipesChange) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "format: 2,", "format: 4,"));
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "{ Box: { b: [1, 1, 1] } }",
+                                          "{ InvokeRecipe: { callee: \"probe:second\" } }"));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    ASSERT_EQ(app_->LastEditorError(), "");
+
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("second", "name: bulge,", "name: ,"));
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("second.vxdt:") != std::string::npos; }));
+    EXPECT_EQ(app_->DocumentModel().LayerName(1), "knob");
+
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("second", "name: ,", "name: bulge,"));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().empty(); })) << app_->LastEditorError();
+    EXPECT_EQ(app_->DocumentModel().LayerName(1), "knob");
+}
+
 }  // namespace
