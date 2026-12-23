@@ -187,7 +187,7 @@ TEST(PackRecipeSource, APackInAFolderWithAnyNameCompiles) {
 }
 
 TEST(PackRecipeSource, ABrokenTextIsListedAndSaysWhereItIsBroken) {
-    ScopedPack pack;
+    ScopedPack pack(u8"caf\u00e9");   // the program's message has to name the file the way the editor does
     WriteText(pack.root / "recipes" / "crate.vxdt", "not a recipe\n");
     PackRecipeSource source;
     std::string error;
