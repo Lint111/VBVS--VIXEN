@@ -258,7 +258,7 @@ TEST_F(PanelDockDocumentsTest, LayersPanelKeepsItsWidthWithThePickerAndManyRows)
     }
 }
 
-TEST_F(PanelDockDocumentsTest, OutputsCollapseAndActionLegendKeepFiveLayersVisible) {
+TEST_F(PanelDockDocumentsTest, OutputsCollapseAndKeepFiveLayersVisible) {
     std::vector<Vixen::App::EditorLayerData> rows;
     for (int i = 0; i < 5; ++i) {
         rows.push_back({"layer" + std::to_string(i), "Union", true, 0.0f});
@@ -279,7 +279,6 @@ TEST_F(PanelDockDocumentsTest, OutputsCollapseAndActionLegendKeepFiveLayersVisib
     ASSERT_NE(outputs, nullptr);
     EXPECT_EQ(outputs->GetProperty("overflow-y")->ToString(), "hidden");
     EXPECT_LE(outputs->GetClientHeight(), 20.0f);
-    EXPECT_NE(doc->GetInnerRML().find("P provide | S solo | ^/v move | x remove"), std::string::npos);
     EXPECT_NE(outputs->QuerySelector(".section-summary")->GetAttribute<Rml::String>("title", ""), "");
     EXPECT_LE(doc->GetScrollHeight(), doc->GetClientHeight() + 1.0f);
 }

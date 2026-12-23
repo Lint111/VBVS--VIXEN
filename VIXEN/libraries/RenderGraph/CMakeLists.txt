@@ -453,6 +453,7 @@ set(RENDERGRAPH_UI_HEADERS
     include/Ui/PanelLayoutView.h
     include/Ui/UiInputForwarder.h
     include/Ui/UiKit.h
+    include/Ui/UiIcon.h
     include/Ui/UiDocumentReloader.h
     include/Ui/UiTrackingFileInterface.h
     include/Data/Nodes/UIRenderNodeConfig.h
@@ -472,6 +473,7 @@ set(RENDERGRAPH_UI_SOURCES
     src/Ui/PanelDockHost.cpp
     src/Ui/UiInputForwarder.cpp
     src/Ui/UiKit.cpp
+    src/Ui/UiIcon.cpp
     src/Ui/UiDocumentReloader.cpp
     # UIRenderNode.cpp moved to RENDERGRAPH_NODE_SOURCES (Inc-1 M4) -- it's a node, and needs its
     # own RenderGraphNode_UIRenderNode OBJECT lib for scoped linkage to work correctly.

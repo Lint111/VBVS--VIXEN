@@ -13,6 +13,7 @@
 
 #include "Text/RmlFontEngine.h"
 #include "Ui/UiHitMask.h"
+#include "Ui/UiIcon.h"
 #include "Ui/UiKit.h"
 
 #include <cstdint>
@@ -85,12 +86,12 @@ TEST(UiKitContract, InstancesMayOnlyCarryTheOverrideContract) {
               (std::vector<std::string>{"bogus", "hit-mask"}));
     EXPECT_TRUE(UiKit::AttributeAllowed("ut-disclosure", "reason"));
     EXPECT_TRUE(UiKit::AttributeAllowed("ut-disclosure", "tabindex"));
-    EXPECT_EQ(UiKit::Tags().size(), 11u);
+    EXPECT_EQ(UiKit::Tags().size(), 12u);
 }
 
 TEST(UiKitContract, EveryKitFragmentUsesFontSafeAsciiGlyphs) {
     constexpr const char* kFragments[] = {
-        "button", "choice-group", "disclosure", "number-field", "status-line", "toggle"};
+        "button", "choice-group", "disclosure", "number-field", "status-line", "toggle", "tooltip"};
     for (const char* fragment : kFragments) {
         std::ifstream input(std::string("assets/ui/kit/") + fragment + ".rml");
         ASSERT_TRUE(input.good()) << fragment;
@@ -217,24 +218,73 @@ TEST_F(UiKitTest, ButtonVariantRoundForcesTheEllipseHitMask) {
     EXPECT_EQ(doc_->GetElementById("t")->GetAttribute<Rml::String>("hit-mask", ""), "none");
 }
 
-TEST_F(UiKitTest, IconButtonPublishesAVisibleSelfExplainingGlyph) {
-    ASSERT_NE(Load(R"(<rml><body>
-        <ut-button id="provide" label="provide" icon="provide"/>
-        <ut-button id="solo" label="solo" icon="solo"/>
+TEST_F(UiKitTest, AnIconButtonShowsItsIconInsteadOfItsLabel) {
+    ASSERT_NE(Load(R"(<rml><head><link type="text/rcss" href="assets/ui/kit/kit.rcss"/></head><body>
         <ut-button id="up" label="move up" icon="up"/>
-        <ut-button id="down" label="move down" icon="down"/>
-        <ut-button id="remove" label="remove" icon="remove"/>
+        <ut-button id="add" label="Add"/>
     </body></rml>)"), nullptr);
-    const std::vector<std::pair<const char*, const char*>> glyphs = {
-        {"provide", "P"}, {"solo", "S"}, {"up", "^"}, {"down", "v"}, {"remove", "x"}};
-    for (const auto& [id, glyph] : glyphs) {
-        auto* button = doc_->GetElementById(id);
-        ASSERT_NE(button, nullptr) << id;
-        ASSERT_NE(Part(button, "icon"), nullptr);
-        EXPECT_EQ(Part(button, "icon")->GetNumChildren(), 5);
-        EXPECT_NE(Part(button, "icon")->GetInnerRML().find(glyph), std::string::npos) << id;
+    auto* up = doc_->GetElementById("up");
+    EXPECT_EQ(Part(up, "icon")->GetAttribute<Rml::String>("name", ""), "up");
+    EXPECT_TRUE(Part(up, "icon")->IsVisible());
+    EXPECT_FALSE(Part(up, "label")->IsVisible());
+    EXPECT_EQ(Part(up, "label")->GetInnerRML(), "move up");
+    auto* add = doc_->GetElementById("add");
+    EXPECT_FALSE(Part(add, "icon")->IsVisible());
+    EXPECT_TRUE(Part(add, "label")->IsVisible());
+    EXPECT_TRUE(sys_.errors.empty()) << sys_.errors[0];
+}
+
+TEST_F(UiKitTest, EveryIconIsDrawnInsideItsBox) {
+    for (const std::string& name : UiKit::IconNames()) {
+        const Rml::Mesh mesh = UiKit::IconMesh(name, 12.0f, Rml::ColourbPremultiplied(255, 255, 255, 255));
+        EXPECT_FALSE(mesh.indices.empty()) << name;
+        for (const auto& vertex : mesh.vertices) {
+            EXPECT_GE(std::min(vertex.position.x, vertex.position.y), 0.0f) << name;
+            EXPECT_LE(std::max(vertex.position.x, vertex.position.y), 12.0f) << name;
+        }
     }
-    EXPECT_EQ(Part(doc_->GetElementById("up"), "label")->GetInnerRML(), "move up");
+    EXPECT_TRUE(UiKit::IconMesh("nothing", 12.0f, {}).indices.empty());
+    Load(R"(<rml><body><ut-button label="x" icon="nothing"/></body></rml>)");
+    ASSERT_FALSE(sys_.errors.empty());
+    EXPECT_NE(sys_.errors[0].find("no icon 'nothing'"), std::string::npos);
+}
+
+TEST_F(UiKitTest, ATitleIsShownOnceThePointerRestsOnTheElement) {
+    ASSERT_NE(Load(R"(<rml><head><link type="text/rcss" href="assets/ui/kit/kit.rcss"/><style>
+        body { font-family: LatoLatin; font-size: 15px; position: absolute; left: 0; top: 0; width: 800px; height: 600px; }
+        #low { position: absolute; left: 780px; top: 580px; width: 15px; height: 15px; }
+    </style></head><body><ut-button id="up" icon="up" title="move bands up"/><div id="low" title="a longer explanation"/></body></rml>)"), nullptr);
+    const auto hover = [&](const char* id) {
+        auto* element = doc_->GetElementById(id);
+        const auto at = element->GetAbsoluteOffset(Rml::BoxArea::Border) + Rml::Vector2f(3.0f, 3.0f);
+        ctx_->ProcessMouseMove(static_cast<int>(at.x), static_cast<int>(at.y), 0);
+    };
+    const auto shown = [&]() -> Rml::ElementDocument* {
+        for (int i = 0; i < ctx_->GetNumDocuments(); ++i)
+            if (ctx_->GetDocument(i)->IsClassSet("ut-tooltip") && ctx_->GetDocument(i)->IsVisible()) return ctx_->GetDocument(i);
+        return nullptr;
+    };
+    hover("up");
+    kit_->UpdateTooltip(*ctx_, 10.0);
+    kit_->UpdateTooltip(*ctx_, 10.2);
+    EXPECT_EQ(shown(), nullptr) << "not while the pointer only passes";
+    kit_->UpdateTooltip(*ctx_, 10.6);
+    ctx_->Update();
+    ASSERT_NE(shown(), nullptr);
+    EXPECT_NE(shown()->GetInnerRML().find("move bands up"), std::string::npos);
+
+    hover("low");
+    kit_->UpdateTooltip(*ctx_, 11.0);
+    EXPECT_EQ(shown(), nullptr);
+    kit_->UpdateTooltip(*ctx_, 11.6);
+    ctx_->Update();
+    ASSERT_NE(shown(), nullptr);
+    const auto at = shown()->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const auto size = shown()->GetBox().GetSize(Rml::BoxArea::Border);
+    EXPECT_GT(size.x, 20.0f);
+    EXPECT_LE(at.x + size.x, 800.5f) << "kept inside the window";
+    EXPECT_LE(at.y + size.y, 580.5f) << "above an element at the bottom edge";
+    EXPECT_TRUE(sys_.errors.empty()) << sys_.errors[0];
 }
 
 TEST_F(UiKitTest, DisabledButtonIsVisibleButDoesNotTakePointerInput) {
@@ -263,7 +313,7 @@ TEST_F(UiKitTest, DisabledReasonIsVisibleAndDisclosurePublishesOpenState) {
     ASSERT_NE(disclosure, nullptr);
     EXPECT_TRUE(disclosure->IsClassSet("open"));
     ASSERT_NE(Part(disclosure, "marker"), nullptr);
-    EXPECT_EQ(Part(disclosure, "marker")->GetInnerRML(), "v");
+    EXPECT_EQ(Part(disclosure, "marker")->GetAttribute<Rml::String>("name", ""), "down");
     Rml::Dictionary key;
     key["key_identifier"] = static_cast<int>(Rml::Input::KI_RETURN);
     disclosure->DispatchEvent("keydown", key);

@@ -1,6 +1,6 @@
 #pragma once
 // R874: the foundation UI kit. Base elements (<ut-button>, <ut-toggle>, <ut-text-field>, <ut-number-field>,
-// <ut-choice-group>, <ut-list>, <ut-toolbar>, <ut-status-line>, <ut-panel>, <ut-flyout>) are registered ONCE here, in
+// <ut-icon>, <ut-choice-group>, <ut-list>, <ut-toolbar>, <ut-status-line>, <ut-panel>, <ut-flyout>) are registered ONCE here, in
 // the generic UI node every app hosts (the <ut-text> precedent): nothing in them names the editor. Each element's
 // behaviour lives in its one class (UiKit.cpp); its structure is a kit fragment file (assets/ui/kit/<name>.rml) and its
 // look is assets/ui/kit/kit.rcss, so editing either on a running app updates every instance (the fragments are
@@ -16,6 +16,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+namespace Rml { class Context; }
 
 namespace Vixen::RenderGraph::UiKit {
 
@@ -63,6 +65,9 @@ public:
     /// Opens every existing fragment through the file interface so a document load that is being tracked
     /// records them as its dependencies, whether or not the document instances that element yet.
     void TouchFragments();
+    /// Shows the `title` of the element under the pointer once it has rested there; call once per frame before the
+    /// context's Update. `seconds` is any steadily increasing clock.
+    void UpdateTooltip(Rml::Context& context, double seconds);
 
     struct Impl;
 private:

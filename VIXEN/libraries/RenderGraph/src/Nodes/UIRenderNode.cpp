@@ -22,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -484,6 +485,7 @@ void UIRenderNode::RecordFrame(VkCommandBuffer cmd, VkFramebuffer framebuffer, u
     if (context_ && !hudSuppressed) {
         ApplyPlacements();
         context_->SetDimensions(Rml::Vector2i(static_cast<int>(extent_.width), static_cast<int>(extent_.height)));
+        if (uiKit_) uiKit_->UpdateTooltip(*context_, std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count());
         context_->Update();
         ApplyPendingRestores();  // scroll / focus / caret of a just-reloaded document, once its rows exist
         context_->Render();

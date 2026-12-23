@@ -1,5 +1,7 @@
 #include "Ui/UiKit.h"
+#include "Ui/UiIcon.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
@@ -11,7 +13,10 @@
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/Factory.h>
 #include <RmlUi/Core/FileInterface.h>
+#include <RmlUi/Core/Geometry.h>
 #include <RmlUi/Core/Log.h>
+#include <RmlUi/Core/PropertyIdSet.h>
+#include <RmlUi/Core/RenderManager.h>
 #include <RmlUi/Core/StreamMemory.h>
 #include <RmlUi/Core/SystemInterface.h>
 
@@ -113,7 +118,7 @@ std::string LayerOpShortLabel(std::string_view catalogueName) {
 // ================================================================================================ the override contract
 namespace {
 
-enum class Kind { Button, Disclosure, Toggle, TextField, NumberField, ChoiceGroup, List, Toolbar, StatusLine, Panel, Flyout };
+enum class Kind { Icon, Button, Disclosure, Toggle, TextField, NumberField, ChoiceGroup, List, Toolbar, StatusLine, Panel, Flyout };
 
 struct KindInfo {
     Kind kind;
@@ -125,6 +130,7 @@ struct KindInfo {
 
 const std::vector<KindInfo>& Kinds() {
     static const std::vector<KindInfo> kinds = {
+        {Kind::Icon, "ut-icon", nullptr, {"name"}, {}},
         {Kind::Button, "ut-button", "button", {"label", "variant", "disabled", "reason", "icon"}, {"icon", "label", "reason"}},
         {Kind::Disclosure, "ut-disclosure", "disclosure", {"label", "open", "disabled", "reason", "tabindex"},
          {"marker", "label", "reason"}},
@@ -191,6 +197,14 @@ struct Registry::Impl {
     std::set<std::string> reported;       // one diagnostic per (document, tag, attribute)
     std::vector<std::unique_ptr<Rml::ElementInstancer>> instancers;
     bool registered = false;
+
+    struct Tooltip {
+        Rml::ObserverPtr<Rml::Element> document;
+        const Rml::Element* owner = nullptr;   // compared only: a rebuilt row may have freed it
+        std::string text;
+        double since = 0.0;
+        bool visible = false;
+    } tooltip;
 
     std::string FragmentPath(const char* fragment) const {
         return resolve(std::string("assets/ui/kit/") + fragment + ".rml");
@@ -406,11 +420,9 @@ private:
         }
     }
 
-    void RefreshIcon() {
-        if (info_.kind != Kind::Button) return;
-        const std::string icon = Attr("icon");
-        for (const char* name : {"provide", "solo", "up", "down", "remove"})
-            SetClass(std::string("icon-") + name, icon == name);
+    void SetIcon(const char* part, const std::string& name) {
+        Rml::Element* icon = Part(part);
+        if (icon && icon->GetAttribute<Rml::String>("name", "") != name) icon->SetAttribute("name", name);
     }
 
     // Do not use the Windows SDK's min/max macro names in the kit's native state.
@@ -426,7 +438,8 @@ private:
     void Refresh() {
         switch (info_.kind) {
             case Kind::Button:
-                RefreshIcon();
+                SetIcon("icon", Attr("icon"));
+                SetClass("has-icon", !Attr("icon").empty());
                 SetText(Part("label"), Attr("label"));
                 RefreshActionState();
                 break;
@@ -434,7 +447,7 @@ private:
             {
                 SetText(Part("label"), Attr("label"));
                 const bool open = Truthy(Attr("open"));
-                SetText(Part("marker"), open ? "v" : ">");
+                SetIcon("marker", open ? "down" : "right");
                 SetClass("open", open);
                 RefreshActionState();
                 break;
@@ -586,12 +599,50 @@ public:
     explicit KitTextField(const Rml::String& tag) : Rml::ElementFormControlInput(tag) {}
 };
 
+// <ut-icon name="...">: a line drawing in the element's text colour, as large as its box.
+class KitIcon final : public Rml::Element {
+public:
+    KitIcon(const Rml::String& tag, Registry::Impl& host) : Rml::Element(tag), host_(host) {}
+
+protected:
+    void OnAttributeChange(const Rml::ElementAttributes& changed) override {
+        Rml::Element::OnAttributeChange(changed);
+        const auto name = GetAttribute<Rml::String>("name", "");
+        if (!name.empty() && std::find(IconNames().begin(), IconNames().end(), name) == IconNames().end())
+            host_.Report("<ut-icon>", 0, "there is no icon '" + name + "'");
+        dirty_ = true;
+    }
+    void OnPropertyChange(const Rml::PropertyIdSet& changed) override {
+        Rml::Element::OnPropertyChange(changed);
+        if (changed.Contains(Rml::PropertyId::Color) || changed.Contains(Rml::PropertyId::Opacity)) dirty_ = true;
+    }
+    void OnResize() override { dirty_ = true; }
+    void OnRender() override {
+        if (dirty_) {
+            const auto& style = GetComputedValues();
+            const Rml::Vector2f box = GetBox().GetSize(Rml::BoxArea::Content);
+            geometry_ = {};
+            Rml::Mesh mesh = IconMesh(GetAttribute<Rml::String>("name", ""), std::min(box.x, box.y),
+                                      style.color().ToPremultiplied(style.opacity()));
+            if (mesh) geometry_ = GetRenderManager()->MakeGeometry(std::move(mesh));
+            dirty_ = false;
+        }
+        if (geometry_) geometry_.Render(GetAbsoluteOffset(Rml::BoxArea::Content).Round());
+    }
+
+private:
+    Registry::Impl& host_;
+    Rml::Geometry geometry_;
+    bool dirty_ = true;
+};
+
 class Instancer final : public Rml::ElementInstancer {
 public:
     Instancer(const KindInfo& info, Registry::Impl& host) : info_(info), host_(host) {}
     Rml::ElementPtr InstanceElement(Rml::Element* parent, const Rml::String& tag, const Rml::XMLAttributes& attributes) override {
         host_.CheckAttributes(parent, tag, attributes);
         if (info_.kind == Kind::TextField) return Rml::ElementPtr(new KitTextField(tag));
+        if (info_.kind == Kind::Icon) return Rml::ElementPtr(new KitIcon(tag, host_));
         auto* element = new KitElement(tag, info_, host_);
         element->Build();
         return Rml::ElementPtr(element);
@@ -621,6 +672,7 @@ bool Registry::Register() {
 
 void Registry::Unregister() {
     if (!impl_ || !impl_->registered) return;
+    impl_->tooltip = {};   // its observer must not outlive RmlUi
     for (const auto& k : Kinds()) Rml::Factory::RegisterElementInstancer(k.tag, nullptr);
     impl_->registered = false;
 }
@@ -632,6 +684,45 @@ void Registry::TouchFragments() {
         impl_->cache.erase(impl_->FragmentPath(k.fragment));  // force the open through the (tracking) file interface
         impl_->Read(impl_->FragmentPath(k.fragment), text);
     }
+}
+
+void Registry::UpdateTooltip(Rml::Context& context, double seconds) {
+    constexpr double kRestSeconds = 0.5;
+    constexpr float kGap = 4.0f;
+    auto& tip = impl_->tooltip;
+    Rml::Element* owner = context.GetHoverElement();
+    std::string text;
+    for (; owner; owner = owner->GetParentNode())
+        if (!(text = owner->GetAttribute<Rml::String>("title", "")).empty()) break;
+
+    if (owner != tip.owner || text != tip.text) {
+        if (tip.visible && tip.document) static_cast<Rml::ElementDocument*>(tip.document.get())->Hide();
+        tip.owner = owner;
+        tip.text = text;
+        tip.since = seconds;
+        tip.visible = false;
+    }
+    if (!owner || tip.visible || seconds - tip.since < kRestSeconds) return;
+
+    if (!tip.document) {
+        Rml::ElementDocument* loaded = context.LoadDocument(impl_->FragmentPath("tooltip"));
+        if (!loaded) return;
+        tip.document = loaded->GetObserverPtr();
+    }
+    auto* document = static_cast<Rml::ElementDocument*>(tip.document.get());
+    SetText(FindPart(*document, "text"), text);
+    document->Show(Rml::ModalFlag::None, Rml::FocusFlag::None);
+    document->PullToFront();
+    document->UpdateDocument();   // its size, to keep it inside the window
+
+    const Rml::Vector2f size = document->GetBox().GetSize(Rml::BoxArea::Border);
+    const Rml::Vector2f window(context.GetDimensions());
+    const Rml::Vector2f at = owner->GetAbsoluteOffset(Rml::BoxArea::Border);
+    const float below = at.y + owner->GetBox().GetSize(Rml::BoxArea::Border).y + kGap;
+    const float top = below + size.y <= window.y ? below : std::max(0.0f, at.y - kGap - size.y);
+    document->SetProperty(Rml::PropertyId::Left, Rml::Property(std::clamp(at.x, 0.0f, std::max(0.0f, window.x - size.x)), Rml::Unit::PX));
+    document->SetProperty(Rml::PropertyId::Top, Rml::Property(top, Rml::Unit::PX));
+    tip.visible = true;
 }
 
 }  // namespace Vixen::RenderGraph::UiKit

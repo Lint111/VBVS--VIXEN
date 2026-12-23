@@ -1,0 +1,8 @@
+<rml>
+<head>
+    <title>Tooltip</title>
+    <link type="text/rcss" href="kit.rcss"/>
+</head>
+<!-- The one tooltip: UiKit.cpp (Registry::UpdateTooltip) fills and places it for whatever element has a `title`. -->
+<body class="ut-tooltip"><span part="text"></span></body>
+</rml>

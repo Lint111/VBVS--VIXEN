@@ -15,41 +15,15 @@ ut-button, ut-disclosure, ut-number-field .ut-step, ut-number-field .ut-reset {
     pointer-events: auto;
 }
 ut-button .ut-label, ut-disclosure .ut-label, ut-disclosure .ut-marker { pointer-events: none; }
-ut-button .ut-icon, ut-button .ut-icon-glyph { pointer-events: none; }
-ut-button .ut-icon { display: none; width: 12px; height: 12px; position: relative; vertical-align: middle; }
-ut-button.icon-provide .ut-icon,
-ut-button.icon-solo .ut-icon,
-ut-button.icon-up .ut-icon,
-ut-button.icon-down .ut-icon,
-ut-button.icon-remove .ut-icon { display: inline-block; }
-ut-button.icon-provide .ut-label,
-ut-button.icon-solo .ut-label,
-ut-button.icon-up .ut-label,
-ut-button.icon-down .ut-label,
-ut-button.icon-remove .ut-label { display: none; }
-ut-button .ut-icon-glyph {
-    display: none;
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 12px;
-    height: 12px;
-    color: #d0e0ff;
-    font-size: 11px;
-    font-weight: bold;
-    line-height: 12px;
-    text-align: center;
-}
-ut-button.icon-provide .ut-icon-provide,
-ut-button.icon-solo .ut-icon-solo,
-ut-button.icon-up .ut-icon-up,
-ut-button.icon-down .ut-icon-down,
-ut-button.icon-remove .ut-icon-remove { display: block; }
-/* The glyph itself names the action: P provide, S solo, ^/v move, x remove. */
+/* An icon is drawn in the text colour of the control that holds it. */
+ut-icon { display: inline-block; width: 12px; height: 12px; vertical-align: middle; pointer-events: none; }
+ut-button > ut-icon { display: none; }
+ut-button.has-icon > ut-icon { display: inline-block; }
+ut-button.has-icon > .ut-label { display: none; }
 ut-button .ut-reason, ut-disclosure .ut-reason { display: block; margin-top: 2px; color: #d09a9a; font-size: 11px; white-space: normal; pointer-events: none; }
-ut-disclosure { display: flex; flex-wrap: wrap; align-items: baseline; margin: 0; padding: 3px 4px; text-align: left; }
-ut-disclosure .ut-marker { width: 14px; color: #9fb0d0; }
-ut-disclosure .ut-label { flex: 1 1 auto; }
+ut-disclosure { display: flex; flex-wrap: nowrap; align-items: baseline; margin: 0; padding: 3px 4px; text-align: left; }
+ut-disclosure .ut-marker { flex: none; align-self: center; margin-right: 5px; color: #9fb0d0; }
+ut-disclosure .ut-label { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 ut-disclosure.open .ut-marker { color: #ffffff; }
 ut-disclosure .ut-reason { flex-basis: 100%; padding-left: 14px; }
 ut-button.selected, ut-button.open { color: #ffffff; background-color: #50609a; border-color: #a0c0ff; }
@@ -129,6 +103,14 @@ ut-number-field .ut-range { flex: 0 1 auto; min-width: 0; margin-left: 6px; over
 ut-number-field.inline { display: flex; flex-direction: row; align-items: center; }
 ut-number-field.inline .ut-label { width: 110px; margin-right: 0; }
 ut-number-field.inline .ut-controls { margin-top: 0; }
+/* one axis of a vector: its letter (drag it to change the value) and the value */
+ut-number-field.axis { display: flex; flex: 1 1 0; flex-direction: row; align-items: center; min-width: 0; margin: 0 0 0 4px; }
+ut-number-field.axis .ut-label { flex: none; margin-right: 3px; }
+ut-number-field.axis .ut-controls { flex: 1 1 0; min-width: 0; margin-top: 0; }
+ut-number-field.axis .ut-controls .ut-input { flex: 1 1 0; width: auto; min-width: 0; }
+ut-number-field.axis .ut-step { display: none; }
+.axis-row { display: flex; flex-direction: row; align-items: center; margin-top: 4px; }
+.axis-row > .ut-field-label { flex: none; width: 60px; }
 
 /* ---- choice group / list / toolbar / panel / flyout / status line ---- */
 ut-choice-group { display: block; margin-top: 3px; }
@@ -208,3 +190,20 @@ body.building-inspector > #building .ut-hud-owned { display: block; margin-top: 
 body.building-inspector > #building .impact-ok { color: #80e0a0; }
 body.building-inspector > #building .impact-throttled { color: #f0c060; }
 body.building-inspector > #building .impact-halted { color: #f07060; }
+
+/* ---- tooltip: whatever has a title can be hovered to read it ---- */
+[title] { pointer-events: auto; }
+body.ut-tooltip {
+    position: absolute;
+    width: auto;
+    height: auto;
+    max-width: 320px;
+    padding: 3px 7px;
+    font-family: LatoLatin;
+    font-size: 13px;
+    color: #e8eeff;
+    background-color: #0d111c;
+    border-width: 1px;
+    border-color: #6080c0;
+    pointer-events: none;
+}

@@ -1,10 +1,4 @@
 <!-- ut-button: structure. Required parts: icon, label. Behaviour: UiKit.cpp (KitElement); look: kit.rcss. -->
-<span part="icon" class="ut-icon">
-    <span class="ut-icon-glyph ut-icon-provide">P</span>
-    <span class="ut-icon-glyph ut-icon-solo">S</span>
-    <span class="ut-icon-glyph ut-icon-up">^</span>
-    <span class="ut-icon-glyph ut-icon-down">v</span>
-    <span class="ut-icon-glyph ut-icon-remove">x</span>
-</span>
+<ut-icon part="icon"></ut-icon>
 <span part="label" class="ut-label"></span>
 <span part="reason" class="ut-reason"></span>
