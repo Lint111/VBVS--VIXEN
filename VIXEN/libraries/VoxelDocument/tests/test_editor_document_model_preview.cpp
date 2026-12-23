@@ -2332,6 +2332,51 @@ uint32_t FindGraphNode(const EditorDocumentModel& model, uint32_t layerIndex,
 
 } // namespace
 
+namespace {
+
+// Three layers: the first one is read by the other two. Each reader has its own link in the document's table.
+void MakeTwoReaders(EditorDocumentModel& model, DocumentDiagnostic& diagnostic) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    while (model.LayerCount() > 1u)
+        ASSERT_TRUE(model.DeleteLayer(model.LayerCount() - 1u, nullptr, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(0u), true, diagnostic)) << diagnostic.message;
+    for (const char* name : {"first", "second"}) {
+        const uint32_t reader = AddBarePrimitive(model, SdfOpCode::Sphere, name, diagnostic);
+        ASSERT_TRUE(model.InsertPortRead(model.LayerId(reader), 0u, model.LayerName(0u) + ".field", diagnostic))
+            << diagnostic.message;
+    }
+    ASSERT_EQ(model.Wires().size(), 2u);
+}
+
+} // namespace
+
+TEST(EditorDocumentModelLayerPorts, DeletingAReaderLeavesTheOtherReadersLinked) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeTwoReaders(model, diagnostic));
+
+    ASSERT_TRUE(model.DeleteLayer(1u, nullptr, diagnostic)) << diagnostic.message;
+
+    ASSERT_EQ(model.Wires().size(), 1u);
+    EXPECT_EQ(model.Wires().front().readerLayerId, model.LayerId(1u));
+    Vixen::SVO::RecipeRegistry::RecipeEntry flattened;
+    EXPECT_TRUE(model.FlattenToRecipeEntry(flattened, diagnostic)) << diagnostic.message;
+}
+
+TEST(EditorDocumentModelLayerPorts, ALayerThatOthersReadIsNotDeleted) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeTwoReaders(model, diagnostic));
+    const uint64_t revision = model.Revision();
+
+    EXPECT_FALSE(model.DeleteLayer(0u, nullptr, diagnostic));
+
+    EXPECT_NE(diagnostic.message.find("first"), std::string::npos) << diagnostic.message;
+    EXPECT_EQ(model.Revision(), revision);
+    EXPECT_EQ(model.Wires().size(), 2u);
+}
+
 TEST(EditorDocumentModelServices, RivetPlateOpensWithMissingAnalysisAndPlanServices) {
     using Vixen::SVO::Recipe::RecipeServiceApis;
     using Vixen::SVO::Recipe::SdfInstruction;
