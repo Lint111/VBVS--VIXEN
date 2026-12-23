@@ -99,7 +99,7 @@ function(vixen_stage_assets target src_dir)
             COMMAND ${CMAKE_COMMAND} -E make_directory "${_assets_root}/links"
             COMMAND ${CMAKE_COMMAND} -DMODE=link "-DROOT=${_bundle_root}" "-DDEST=${_dest}"
                     "-DSTAMP=${_link_stamp}" -P "${_script}"
-            DEPENDS "${_script}"
+            DEPENDS "${_script}" "${_bundle_root}/bundle.stamp"   # a copied destination follows every new bundle
             COMMENT "vixen_stage_assets: linking ${_dest} -> asset bundle"
             VERBATIM)
         add_custom_target(${_link_target} DEPENDS "${_link_stamp}")

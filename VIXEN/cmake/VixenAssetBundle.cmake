@@ -142,12 +142,13 @@ elseif(MODE STREQUAL "link")
         if(IS_SYMLINK "${DEST}")
             file(REMOVE "${DEST}")
         elseif(IS_DIRECTORY "${DEST}")
-            # A real directory is only replaced when it is a stale staged copy: every file in it
-            # must also exist in the bundle. Anything else is not ours to delete.
+            # A real directory is only replaced when it is a stale staged copy: every file in it must
+            # also exist in a published bundle (this one or an earlier one). Anything else is not ours to delete.
             file(GLOB_RECURSE _present RELATIVE "${DEST}" LIST_DIRECTORIES false "${DEST}/*")
             foreach(_rel IN LISTS _present)
-                if(NOT EXISTS "${_want}/${_rel}")
-                    _vab_fail("refusing to replace a directory that is not a staged asset copy" "${DEST}" "'${_rel}' is not part of the asset bundle" "move or delete ${DEST} yourself, then rebuild")
+                file(GLOB _known "${ROOT}/*/assets/${_rel}")
+                if(NOT _known)
+                    _vab_fail("refusing to replace a directory that is not a staged asset copy" "${DEST}" "'${_rel}' was never part of the asset bundle" "move or delete ${DEST} yourself, then rebuild")
                 endif()
             endforeach()
             file(REMOVE_RECURSE "${DEST}")
