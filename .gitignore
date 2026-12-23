@@ -123,3 +123,7 @@ NUL
 tools/planetref/.venv/
 tools/planetref/out/
 tools/planetref/**/__pycache__/
+
+# C# tools under tools/
+/tools/*/bin/
+/tools/*/obj/
