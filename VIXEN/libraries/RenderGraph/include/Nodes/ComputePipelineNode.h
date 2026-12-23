@@ -70,12 +70,12 @@ public:
      *
      * Resolved here, on the frame thread: the device, the cachers, the current descriptor set
      * layout, the workgroup size and the current descriptor-interface uuid. The returned callable
-     * touches no node state. It creates nothing when the new bundle's interface differs (its
+     * touches no node state and returns why it created nothing (empty = created). It creates nothing when the new bundle's interface differs (its
      * pipeline would be built against a stale layout; the swap Compile builds it instead), and
      * nothing before the node's first Compile (empty function). The swap Compile then finds the
      * pipeline in the cacher instead of compiling it on the frame thread.
      */
-    std::function<void(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)> MakePipelineWarmer();
+    std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)> MakePipelineWarmer();
 
 protected:
     void TypedSetupImpl(TypedSetupContext& ctx) override;

@@ -318,7 +318,7 @@ void ComputePipelineNode::CreateComputePipeline(
     NODE_LOG_INFO("[ComputePipelineNode] Layout: " + std::to_string(reinterpret_cast<uint64_t>(pipelineLayout_)));
 }
 
-std::function<void(const std::shared_ptr<ShaderManagement::ShaderDataBundle>&)>
+std::function<std::string(const std::shared_ptr<ShaderManagement::ShaderDataBundle>&)>
 ComputePipelineNode::MakePipelineWarmer() {
     VulkanDevice* device = GetDevice();
     if (device == nullptr || compiledInterfaceUuid_.empty() || GetOwningGraph() == nullptr) return {};
@@ -336,20 +336,23 @@ ComputePipelineNode::MakePipelineWarmer() {
         typeid(CashSystem::ComputePipelineWrapper), device);
     if (moduleCacher == nullptr || layoutCacher == nullptr || computeCacher == nullptr) return {};
 
-    return [moduleCacher, layoutCacher, computeCacher, interfaceUuid = compiledInterfaceUuid_,
+    return [node = GetInstanceName(), moduleCacher, layoutCacher, computeCacher, interfaceUuid = compiledInterfaceUuid_,
             descriptorSetLayout = compiledDescriptorSetLayout_, workgroupX = compiledWorkgroup_[0],
             workgroupY = compiledWorkgroup_[1], workgroupZ = compiledWorkgroup_[2]](
-               const std::shared_ptr<ShaderManagement::ShaderDataBundle>& bundle) {
+               const std::shared_ptr<ShaderManagement::ShaderDataBundle>& bundle) -> std::string {
+        if (!bundle) return node + ": no shader bundle";
         // A changed descriptor interface means a changed layout: leave it to the swap Compile.
-        if (!bundle || bundle->uuid != interfaceUuid) return;
+        if (bundle->uuid != interfaceUuid) {
+            return node + ": the descriptor interface changed from " + interfaceUuid + " to " + bundle->uuid;
+        }
         const auto& spirv = bundle->GetSpirv(ShaderManagement::ShaderStage::Compute);
-        if (spirv.empty()) return;
+        if (spirv.empty()) return node + ": no compute SPIR-V";
         const std::string entryPoint = bundle->GetEntryPoint(ShaderManagement::ShaderStage::Compute);
         auto module = moduleCacher->GetOrCreateFromSpirv(
             spirv, entryPoint, {}, VK_SHADER_STAGE_COMPUTE_BIT, bundle->GetProgramName());
-        if (!module || module->shaderModule == VK_NULL_HANDLE) return;
+        if (!module || module->shaderModule == VK_NULL_HANDLE) return node + ": no shader module";
         auto layout = layoutCacher->GetOrCreate(PipelineLayoutParams(*bundle, descriptorSetLayout));
-        if (!layout) return;
+        if (!layout) return node + ": no pipeline layout";
 
         CashSystem::ComputePipelineCreateParams params;
         params.shaderModule = module->shaderModule;
@@ -361,6 +364,7 @@ ComputePipelineNode::MakePipelineWarmer() {
         params.workgroupSizeY = workgroupY;
         params.workgroupSizeZ = workgroupZ;
         static_cast<void>(computeCacher->GetOrCreate(params));
+        return {};
     };
 }
 

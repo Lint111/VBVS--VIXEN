@@ -859,7 +859,12 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
         for (auto* node : pipelineNodes) {
             if (!node->DependsOn(lib)) continue;
             if (auto* pipelineNode = dynamic_cast<Vixen::RenderGraph::ComputePipelineNode*>(node)) {
-                if (auto warm = pipelineNode->MakePipelineWarmer()) warmers.push_back(std::move(warm));
+                if (auto warm = pipelineNode->MakePipelineWarmer()) {
+                    warmers.push_back(std::move(warm));
+                } else if (mainLogger) {
+                    VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication] " + node->GetInstanceName() +
+                        " cannot be precompiled: it has not compiled yet");
+                }
             }
         }
         lib->BeginPrecompile(std::move(warmers));
@@ -968,6 +973,17 @@ void VulkanGraphApplication::FlushProceduralShaderSwap() {
 
 void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
     VIXEN_FRAME_TRACE_SCOPE("update", "procedural-swap-mark");
+    // Each skip is a pipeline the swap below compiles on the frame thread.
+    if (mainLogger) {
+        for (const auto handle : proceduralShaderLibNodes_) {
+            auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
+            if (!lib) continue;
+            for (const std::string& skip : lib->PrecompileSkips()) {
+                VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication] recipe swap blocks the frame thread, " +
+                    lib->GetInstanceName() + " was not precompiled: " + skip);
+            }
+        }
+    }
     recipeCompilePendingSerial_ = recipeEditSerial_;
     // Replacing editor rule layers rebuilds the shader library and every dependent pipeline.
     // Drain prior frame submissions first: those pipelines may still be referenced by GPU work

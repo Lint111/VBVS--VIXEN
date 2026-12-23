@@ -128,7 +128,7 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
     if (precompile_.valid()) {
         retiredPrecompiles_.push_back(std::move(precompile_));
     }
-    std::erase_if(retiredPrecompiles_, [](std::future<PrecompileResult>& job) {
+    std::erase_if(retiredPrecompiles_, [](const std::shared_future<PrecompileResult>& job) {
         return job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
     });
 
@@ -144,25 +144,32 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
     precompile_ = std::async(std::launch::async, [builder, name = GetInstanceName(),
                                                    warmers = std::move(warmers)]() -> PrecompileResult {
         static_cast<void>(name);  // read only by the benchmark-build spans below
-        PrecompileResult bundle;
+        PrecompileResult prepared;
         {
             VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "spirv:" + name);
             // A failed build yields null: the swap-time Compile builds again and reports the message.
             auto result = builder->Build();
-            if (!result.success) return nullptr;
-            bundle = std::move(result.bundle);
+            if (!result.success) {
+                prepared.skips.push_back("the shader build failed: " + result.errorMessage);
+                return prepared;
+            }
+            prepared.bundle = std::move(result.bundle);
         }
         for (const auto& warm : warmers) {
             if (!warm) continue;
             VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "precreate:" + name);
             try {
-                warm(bundle);
-            } catch (const std::exception&) {
-                // The swap Compile creates this pipeline on the frame thread and reports the error.
+                if (std::string skip = warm(prepared.bundle); !skip.empty()) prepared.skips.push_back(std::move(skip));
+            } catch (const std::exception& error) {
+                prepared.skips.push_back(error.what());
             }
         }
-        return bundle;
-    });
+        return prepared;
+    }).share();
+}
+
+std::vector<std::string> ShaderLibraryNode::PrecompileSkips() const {
+    return precompile_.valid() && IsPrecompileReady() ? precompile_.get().skips : std::vector<std::string>{};
 }
 
 bool ShaderLibraryNode::IsPrecompileReady() const {
@@ -243,10 +250,11 @@ void ShaderLibraryNode::CompileShaderBundle(int targetVulkan, int targetSpirv) {
         if (precompile_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             retiredPrecompiles_.push_back(std::move(precompile_));  // not finished: never used, waited for at destruction
         } else {
-            PrecompileResult prepared = precompile_.get();  // consume once
+            const auto prepared = precompile_.get().bundle;
+            precompile_ = {};  // consume once
             if (prepared && precompileVulkan_ == targetVulkan && precompileSpirv_ == targetSpirv) {
                 NODE_LOG_INFO("ShaderLibraryNode: using the precompiled shader bundle (no frame-thread rebuild)");
-                shaderBundle_ = std::move(prepared);
+                shaderBundle_ = prepared;
                 return;
             }
         }

@@ -113,14 +113,19 @@ public:
      * R864.4: each warmer runs on the same worker after a successful Build(), with the finished
      * bundle (ComputePipelineNode::MakePipelineWarmer creates the consumer pipeline through its
      * cacher key). IsPrecompileReady() therefore also means "consumer pipelines exist", and the
-     * swap Compile finds them instead of creating them on the frame thread. A throwing warmer is
-     * ignored: the swap Compile then creates that pipeline itself and reports any error.
+     * swap Compile finds them instead of creating them on the frame thread. A warmer returns why it
+     * created nothing (empty = created): the swap Compile then creates that pipeline on the frame
+     * thread, which can hold a frame for many seconds, so PrecompileSkips() lets the host report it.
      */
-    using PipelineWarmer = std::function<void(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)>;
+    using PipelineWarmer = std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)>;
     void BeginPrecompile(std::vector<PipelineWarmer> warmers = {});
 
     /// True when no precompile is running (none started, or the latest one finished).
     [[nodiscard]] bool IsPrecompileReady() const;
+
+    /// Why the latest finished precompile left pipelines to the frame thread; empty when it left none.
+    /// Call between IsPrecompileReady() and the swap Compile, which consumes the result.
+    [[nodiscard]] std::vector<std::string> PrecompileSkips() const;
 
     /// Block until the latest precompile has finished (used by deterministic capture).
     void WaitPrecompile();
@@ -165,9 +170,12 @@ private:
     // A precompile yields the built bundle (null when the build failed). The next Compile of this node
     // consumes a FINISHED latest bundle instead of rebuilding it (preprocess, cache lookup, reflection and
     // SDI generation cost ~65 ms per library on the frame thread); an unfinished one is retired unused.
-    using PrecompileResult = std::shared_ptr<::ShaderManagement::ShaderDataBundle>;
-    std::future<PrecompileResult> precompile_;
-    std::vector<std::future<PrecompileResult>> retiredPrecompiles_;
+    struct PrecompileResult {
+        std::shared_ptr<::ShaderManagement::ShaderDataBundle> bundle;
+        std::vector<std::string> skips;
+    };
+    std::shared_future<PrecompileResult> precompile_;
+    std::vector<std::shared_future<PrecompileResult>> retiredPrecompiles_;
     int precompileVulkan_ = 0;
     int precompileSpirv_ = 0;
 
