@@ -327,8 +327,15 @@ void ComputePipelineNode::CreateComputePipeline(
 
 std::function<std::string(const std::shared_ptr<ShaderManagement::ShaderDataBundle>&)>
 ComputePipelineNode::MakePipelineWarmer() {
+    const auto cannot = [this](const std::string& why) {
+        return [reason = GetInstanceName() + ": " + why](const std::shared_ptr<ShaderManagement::ShaderDataBundle>&) {
+            return reason;
+        };
+    };
     VulkanDevice* device = GetDevice();
-    if (device == nullptr || compiledInterfaceUuid_.empty() || GetOwningGraph() == nullptr) return {};
+    if (device == nullptr || compiledInterfaceUuid_.empty() || GetOwningGraph() == nullptr) {
+        return cannot("it has not compiled yet");
+    }
     auto& mainCacher = GetOwningGraph()->GetMainCacher();
     // Resolved here (frame thread): MainCacher's registry is not built for concurrent lookup. The
     // cachers themselves are lock-free per key (TypedCacher), so the worker may call them.
@@ -344,7 +351,9 @@ ComputePipelineNode::MakePipelineWarmer() {
     auto* setLayoutCacher = mainCacher.GetCacher<CashSystem::DescriptorSetLayoutCacher, CashSystem::DescriptorSetLayoutWrapper,
                                                  CashSystem::DescriptorSetLayoutCreateParams>(
         typeid(CashSystem::DescriptorSetLayoutWrapper), device);
-    if (moduleCacher == nullptr || layoutCacher == nullptr || computeCacher == nullptr || setLayoutCacher == nullptr) return {};
+    if (moduleCacher == nullptr || layoutCacher == nullptr || computeCacher == nullptr || setLayoutCacher == nullptr) {
+        return cannot("its device has no cacher for a shader module, a layout or a compute pipeline");
+    }
 
     return [node = GetInstanceName(), device, moduleCacher, layoutCacher, computeCacher, setLayoutCacher,
             interfaceUuid = compiledInterfaceUuid_, layoutFollowsShader = layoutFollowsShader_,

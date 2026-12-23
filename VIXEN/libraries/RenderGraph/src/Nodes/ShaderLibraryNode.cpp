@@ -167,7 +167,6 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
         }
         for (const auto& warm : warmers) {
             if (stop->load()) break;
-            if (!warm) continue;
             VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "precreate:" + name);
             try {
                 if (std::string skip = warm(prepared.bundle); !skip.empty()) prepared.skips.push_back(std::move(skip));

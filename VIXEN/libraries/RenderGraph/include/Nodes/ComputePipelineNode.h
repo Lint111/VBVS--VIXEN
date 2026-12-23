@@ -73,8 +73,9 @@ public:
      * touches no node state and returns why it created nothing (empty = created). When the new
      * bundle's descriptors differ it takes the layout from the bundle's reflection, as
      * DescriptorSetNode does; a node whose layout has another origin leaves that pipeline to the
-     * swap Compile. Before the node's first Compile the function is empty. The swap Compile then
-     * finds the pipeline in the cacher instead of compiling it on the frame thread.
+     * swap Compile. Before the node's first Compile there is nothing to create, and the callable
+     * says so. The swap Compile then finds the pipeline in the cacher instead of compiling it on
+     * the frame thread.
      */
     std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)> MakePipelineWarmer();
 

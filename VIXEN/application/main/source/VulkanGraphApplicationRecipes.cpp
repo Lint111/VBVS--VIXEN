@@ -861,14 +861,8 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
         std::vector<ShaderLibraryNode::PipelineWarmer> warmers;
         for (auto* node : pipelineNodes) {
             if (!node->DependsOn(lib)) continue;
-            if (auto* pipelineNode = dynamic_cast<Vixen::RenderGraph::ComputePipelineNode*>(node)) {
-                if (auto warm = pipelineNode->MakePipelineWarmer()) {
-                    warmers.push_back(std::move(warm));
-                } else if (mainLogger) {
-                    VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication] " + node->GetInstanceName() +
-                        " cannot be precompiled: it has not compiled yet");
-                }
-            }
+            if (auto* pipelineNode = dynamic_cast<Vixen::RenderGraph::ComputePipelineNode*>(node))
+                warmers.push_back(pipelineNode->MakePipelineWarmer());
         }
         lib->BeginPrecompile(std::move(warmers));
     }
