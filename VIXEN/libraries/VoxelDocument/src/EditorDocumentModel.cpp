@@ -170,31 +170,38 @@ bool IsWireIndexedArgument(Vixen::SVO::Recipe::SdfArgumentSource source) {
     return source == Source::FieldPort || source == Source::SetPort;
 }
 
-void RewriteWireIndices(std::vector<EditableDocumentLayer>& layers, size_t removedIndex) {
+// Replaces every wire index in the layers' programs by `newIndex(index)`.
+template <typename NewIndex>
+void MapWireIndices(std::vector<EditableDocumentLayer>& layers, NewIndex newIndex) {
+    const auto map = [&newIndex](float& raw) {
+        if (std::isfinite(raw) && raw >= 0.0f && std::floor(raw) == raw)
+            raw = static_cast<float>(newIndex(static_cast<size_t>(raw)));
+    };
     for (auto& layer : layers) {
         for (auto& instruction : layer.program) {
             const auto* info = Vixen::SVO::Recipe::FindSdfOpInfo(
                 static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode));
             if (info == nullptr) continue;
-            if (static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::ReadPort) {
-                const float raw = instruction.data[0];
-                if (std::isfinite(raw) && raw >= 0.0f && std::floor(raw) == raw) {
-                    const size_t index = static_cast<size_t>(raw);
-                    if (index == removedIndex) instruction.data[0] = 0.0f;
-                    else if (index > removedIndex) instruction.data[0] = static_cast<float>(index - 1u);
-                }
-            }
+            if (static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::ReadPort) map(instruction.data[0]);
             const auto* args = Vixen::SVO::Recipe::SdfOpArguments(*info);
-            for (uint32_t i = 0; i < info->argumentCount; ++i) {
-                if (!IsWireIndexedArgument(args[i].source)) continue;
-                const float raw = instruction.data[args[i].offset];
-                if (!std::isfinite(raw) || raw < 0.0f || std::floor(raw) != raw) continue;
-                const size_t index = static_cast<size_t>(raw);
-                if (index == removedIndex) instruction.data[args[i].offset] = 0.0f;
-                else if (index > removedIndex) instruction.data[args[i].offset] = static_cast<float>(index - 1u);
-            }
+            for (uint32_t i = 0; i < info->argumentCount; ++i)
+                if (IsWireIndexedArgument(args[i].source)) map(instruction.data[args[i].offset]);
         }
     }
+}
+
+void RewriteWireIndices(std::vector<EditableDocumentLayer>& layers, size_t removedIndex) {
+    MapWireIndices(layers, [removedIndex](size_t index) {
+        return index == removedIndex ? size_t{0} : index > removedIndex ? index - 1u : index;
+    });
+}
+
+// The positions in `wires` of the links that layer `readerId` does not read through, in order.
+std::vector<size_t> WiresOfOtherReaders(const std::vector<LayerWire>& wires, uint32_t readerId) {
+    std::vector<size_t> positions;
+    for (size_t i = 0; i < wires.size(); ++i)
+        if (wires[i].readerLayerId != readerId) positions.push_back(i);
+    return positions;
 }
 
 void BindWireIndex(std::vector<EditableDocumentLayer>& layers, uint32_t readerIndex,
@@ -1678,16 +1685,6 @@ bool EditorDocumentModel::ValidateWireSet(const std::vector<LayerWire>& wires,
     return true;
 }
 
-bool EditorDocumentModel::RemoveWiresForLayer(uint32_t layerId) {
-    const auto oldSize = wires_.size();
-    wires_.erase(std::remove_if(wires_.begin(), wires_.end(),
-                                [layerId](const LayerWire& wire) {
-                                    return wire.readerLayerId == layerId || wire.sourceLayerId == layerId;
-                                }),
-                wires_.end());
-    return oldSize != wires_.size();
-}
-
 bool EditorDocumentModel::BuildEvaluationMask(std::vector<uint8_t>& mask,
                                               DocumentDiagnostic& diagnostic) const {
     diagnostic.Clear();
@@ -1898,9 +1895,7 @@ bool EditorDocumentModel::GetLayer(uint32_t index, EditableDocumentLayer& out,
     return true;
 }
 
-bool EditorDocumentModel::InsertLayer(uint32_t index, const EditableDocumentLayer& layer,
-                                      DocumentDiagnostic& diagnostic) {
-    diagnostic.Clear();
+bool EditorDocumentModel::CanInsertLayer(uint32_t index, DocumentDiagnostic& diagnostic) const {
     if (index > LayerCount()) {
         diagnostic = {DocumentDiagnosticCode::InvalidLayerIndex,
                       "insert index " + std::to_string(index) + " is outside the document"};
@@ -1912,38 +1907,99 @@ bool EditorDocumentModel::InsertLayer(uint32_t index, const EditableDocumentLaye
                           " document layers"};
         return false;
     }
+    return true;
+}
 
-    auto layers = CopyLayers();
-    layers.insert(layers.begin() + index, layer);
+bool EditorDocumentModel::RebuildKeepingEnabled(std::vector<EditableDocumentLayer> layers,
+                                                DocumentDiagnostic& diagnostic) {
     uint32_t mask = 0u;
     for (uint32_t i = 0; i < layers.size(); ++i)
         if (layers[i].enabled) mask |= (1u << i);
     return Rebuild(std::move(layers), CopyParameters(), mask, diagnostic);
 }
 
-bool EditorDocumentModel::DeleteLayer(uint32_t index, EditableDocumentLayer* removed,
+bool EditorDocumentModel::InsertLayer(uint32_t index, const EditableDocumentLayer& layer,
                                       DocumentDiagnostic& diagnostic) {
+    diagnostic.Clear();
+    if (!CanInsertLayer(index, diagnostic)) return false;
+    auto layers = CopyLayers();
+    layers.insert(layers.begin() + index, layer);
+    return RebuildKeepingEnabled(std::move(layers), diagnostic);
+}
+
+bool EditorDocumentModel::CanDeleteLayer(uint32_t index, DocumentDiagnostic& diagnostic) const {
     diagnostic.Clear();
     if (index >= LayerCount()) {
         diagnostic = {DocumentDiagnosticCode::InvalidLayerIndex,
                       "layer index " + std::to_string(index) + " is outside the document"};
         return false;
     }
+    for (const LayerWire& wire : wires_) {
+        uint32_t reader = 0u;
+        if (wire.sourceLayerId != LayerId(index) || !LayerIndexForId(wire.readerLayerId, reader)) continue;
+        diagnostic = {DocumentDiagnosticCode::InvalidLayerId,
+                      "layer '" + LayerName(index) + "' is read by layer '" + LayerName(reader) +
+                          "'; remove that link first"};
+        return false;
+    }
+    return true;
+}
+
+bool EditorDocumentModel::DeleteLayer(uint32_t index, EditableDocumentLayer* removed,
+                                      DocumentDiagnostic& diagnostic) {
+    if (!CanDeleteLayer(index, diagnostic)) return false;
 
     auto layers = CopyLayers();
     EditableDocumentLayer deleted = std::move(layers[index]);
     layers.erase(layers.begin() + index);
     const auto savedWires = wires_;
-    RemoveWiresForLayer(deleted.id);
-    uint32_t mask = 0u;
-    for (uint32_t i = 0; i < layers.size(); ++i)
-        if (layers[i].enabled) mask |= (1u << i);
-    if (!Rebuild(std::move(layers), CopyParameters(), mask, diagnostic)) {
+    const auto savedBindings = bindings_;
+    const std::vector<size_t> kept = WiresOfOtherReaders(savedWires, deleted.id);
+    wires_.clear();
+    for (const size_t position : kept) wires_.push_back(savedWires[position]);
+    std::erase_if(bindings_, [&deleted](const LayerBinding& binding) { return binding.layerId == deleted.id; });
+    MapWireIndices(layers, [&kept](size_t position) {
+        return static_cast<size_t>(std::lower_bound(kept.begin(), kept.end(), position) - kept.begin());
+    });
+    if (!RebuildKeepingEnabled(std::move(layers), diagnostic)) {
         wires_ = savedWires;
+        bindings_ = savedBindings;
         return false;
     }
     if (removed) *removed = std::move(deleted);
     return true;
+}
+
+bool EditorDocumentModel::GetLayerSnapshot(uint32_t index, LayerSnapshot& out,
+                                           DocumentDiagnostic& diagnostic) const {
+    if (!GetLayer(index, out.layer, diagnostic)) return false;
+    out.index = index;
+    out.wires = wires_;
+    out.bindings = bindings_;
+    return true;
+}
+
+bool EditorDocumentModel::InsertLayer(const LayerSnapshot& snapshot, DocumentDiagnostic& diagnostic) {
+    diagnostic.Clear();
+    if (!CanInsertLayer(snapshot.index, diagnostic)) return false;
+    const std::vector<size_t> others = WiresOfOtherReaders(snapshot.wires, snapshot.layer.id);
+    if (others.size() != wires_.size()) {
+        diagnostic = {DocumentDiagnosticCode::InvalidWire,
+                      "the links of the document changed since layer '" + snapshot.layer.name + "' was taken from it"};
+        return false;
+    }
+
+    auto layers = CopyLayers();
+    MapWireIndices(layers, [&others](size_t position) {
+        return position < others.size() ? others[position] : position;
+    });
+    layers.insert(layers.begin() + snapshot.index, snapshot.layer);
+    const auto savedWires = std::exchange(wires_, snapshot.wires);
+    const auto savedBindings = std::exchange(bindings_, snapshot.bindings);
+    if (RebuildKeepingEnabled(std::move(layers), diagnostic)) return true;
+    wires_ = savedWires;
+    bindings_ = savedBindings;
+    return false;
 }
 
 bool EditorDocumentModel::MoveLayer(uint32_t from, uint32_t to,
@@ -1960,10 +2016,7 @@ bool EditorDocumentModel::MoveLayer(uint32_t from, uint32_t to,
     EditableDocumentLayer moved = std::move(layers[from]);
     layers.erase(layers.begin() + from);
     layers.insert(layers.begin() + to, std::move(moved));
-    uint32_t mask = 0u;
-    for (uint32_t i = 0; i < layers.size(); ++i)
-        if (layers[i].enabled) mask |= (1u << i);
-    return Rebuild(std::move(layers), CopyParameters(), mask, diagnostic);
+    return RebuildKeepingEnabled(std::move(layers), diagnostic);
 }
 
 bool EditorDocumentModel::SetLayerProvide(uint32_t layerId, bool provide,

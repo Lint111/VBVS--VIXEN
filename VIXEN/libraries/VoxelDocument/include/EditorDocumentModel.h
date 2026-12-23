@@ -122,6 +122,14 @@ struct LayerBinding {
     DocumentComments comments{};
 };
 
+// One layer with its place in the stack and the document's links at that moment: what puts the layer (back) in.
+struct LayerSnapshot {
+    uint32_t index = 0;
+    EditableDocumentLayer layer;
+    std::vector<LayerWire> wires;
+    std::vector<LayerBinding> bindings;
+};
+
 // A layer's placement as the editor shows it: position, Euler rotation (degrees, R = Rz * Ry * Rx)
 // and per-axis scale. It is stored as the layer program's leading Transform instruction wrapped
 // with a closing RestorePos (translation data[0..2], inverse rotation xyzw data[4..7], inverse
@@ -263,8 +271,13 @@ public:
                   DocumentDiagnostic& diagnostic) const;
     bool InsertLayer(uint32_t index, const EditableDocumentLayer& layer,
                      DocumentDiagnostic& diagnostic);
+    // Takes the layer out with the links it reads through. Refused (CanDeleteLayer) while another layer reads it.
+    bool CanDeleteLayer(uint32_t index, DocumentDiagnostic& diagnostic) const;
     bool DeleteLayer(uint32_t index, EditableDocumentLayer* removed,
                      DocumentDiagnostic& diagnostic);
+    // DeleteLayer and InsertLayer(snapshot) are exact inverses.
+    bool GetLayerSnapshot(uint32_t index, LayerSnapshot& out, DocumentDiagnostic& diagnostic) const;
+    bool InsertLayer(const LayerSnapshot& snapshot, DocumentDiagnostic& diagnostic);
     bool MoveLayer(uint32_t from, uint32_t to, DocumentDiagnostic& diagnostic);
     bool SetLayerProvide(uint32_t layerId, bool provide, DocumentDiagnostic& diagnostic);
     // R872.11: a material is authored as a typed MaterialRef/Attach suffix on the layer's
@@ -481,7 +494,9 @@ private:
     bool BuildEvaluationMask(std::vector<uint8_t>& mask, DocumentDiagnostic& diagnostic) const;
     static LayerPortKind InferPortKind(std::string_view name);
     static bool ValidatePortName(std::string_view name, DocumentDiagnostic& diagnostic);
-    bool RemoveWiresForLayer(uint32_t layerId);
+    bool CanInsertLayer(uint32_t index, DocumentDiagnostic& diagnostic) const;
+    // Rebuild with the enabled state that each layer carries.
+    bool RebuildKeepingEnabled(std::vector<EditableDocumentLayer> layers, DocumentDiagnostic& diagnostic);
     bool Rebuild(std::vector<EditableDocumentLayer> layers,
                  std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader> parameters,
                  uint32_t enabledMask, DocumentDiagnostic& diagnostic);

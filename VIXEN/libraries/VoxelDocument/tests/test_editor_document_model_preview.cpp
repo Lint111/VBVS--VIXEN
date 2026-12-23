@@ -2356,12 +2356,20 @@ TEST(EditorDocumentModelLayerPorts, DeletingAReaderLeavesTheOtherReadersLinked) 
     DocumentDiagnostic diagnostic;
     ASSERT_NO_FATAL_FAILURE(MakeTwoReaders(model, diagnostic));
 
+    std::vector<std::uint8_t> before, after;
+    ASSERT_TRUE(model.Serialize(before, diagnostic)) << diagnostic.message;
+    Vixen::Editor::LayerSnapshot removed;
+    ASSERT_TRUE(model.GetLayerSnapshot(1u, removed, diagnostic)) << diagnostic.message;
     ASSERT_TRUE(model.DeleteLayer(1u, nullptr, diagnostic)) << diagnostic.message;
 
     ASSERT_EQ(model.Wires().size(), 1u);
     EXPECT_EQ(model.Wires().front().readerLayerId, model.LayerId(1u));
     Vixen::SVO::RecipeRegistry::RecipeEntry flattened;
     EXPECT_TRUE(model.FlattenToRecipeEntry(flattened, diagnostic)) << diagnostic.message;
+
+    ASSERT_TRUE(model.InsertLayer(removed, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.Serialize(after, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(after, before);
 }
 
 TEST(EditorDocumentModelUnsaved, ALayerThatIsAddedAndTakenOutAgainDoesNotCount) {

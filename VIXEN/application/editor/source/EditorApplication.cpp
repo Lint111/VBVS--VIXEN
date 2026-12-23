@@ -1492,17 +1492,17 @@ void EditorApplication::RegisterAppFlowHandlers() {
                 "DeleteLayer: a document must retain one rule layer"});
             return;
         }
-        Vixen::Editor::EditableDocumentLayer removed;
+        Vixen::Editor::LayerSnapshot removed;
         Vixen::Editor::DocumentDiagnostic diagnostic;
-        if (!doc_.GetLayer(index, removed, diagnostic)) {
+        if (!doc_.GetLayerSnapshot(index, removed, diagnostic) || !doc_.CanDeleteLayer(index, diagnostic)) {
             ReportEditorDiagnostic(diagnostic);
             return;
         }
-        rt_.Stack().Dispatch(FlowActionId::DeleteLayer, [this, index, removed](bool forward) {
+        rt_.Stack().Dispatch(FlowActionId::DeleteLayer, [this, removed](bool forward) {
             Vixen::Editor::DocumentDiagnostic opDiagnostic;
             const bool ok = forward
-                ? doc_.DeleteLayer(index, nullptr, opDiagnostic)
-                : doc_.InsertLayer(index, removed, opDiagnostic);
+                ? doc_.DeleteLayer(removed.index, nullptr, opDiagnostic)
+                : doc_.InsertLayer(removed, opDiagnostic);
             if (!ok) {
                 ReportEditorDiagnostic(opDiagnostic);
                 VIXEN_LOG_ERROR(logger_, "[EditorApplication] DeleteLayer operation failed: " + opDiagnostic.message);
