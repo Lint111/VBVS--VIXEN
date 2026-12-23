@@ -1173,6 +1173,7 @@ if(TARGET GTest::gtest_main)
         Nodes/test_bandwidth_ab_measurement.cpp
         Nodes/test_buffer_sync_gatherer_node.cpp
         Nodes/test_probegridconfig_layout.cpp
+        Nodes/test_compute_pipeline_warmer.cpp
     )
     if(TARGET RenderGraph)
         target_link_libraries(test_rendergraph_nodes PRIVATE GTest::gtest_main RenderGraph)
