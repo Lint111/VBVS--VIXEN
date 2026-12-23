@@ -98,13 +98,20 @@ procedural recipe (`kEditorProceduralRecipeId`), and renders one body instance t
 ### Pack mode (R765)
 
 ```
-VIXEN_EDITOR_PACK=<pack root> VIXEN_EDITOR_PACK_SCHEMA=<the pack's generated schemas.json> vixen_editor
+VIXEN_EDITOR_PACK=<pack root> VIXEN_EDITOR_PACK_SCHEMA=<the pack's generated schemas.json> \
+  VIXEN_EDITOR_AUTHOR=<the undertow-author program> vixen_editor
 ```
 
-A pack stores each arbitrary render recipe as its layered document (`.vxd`), in the directory and extension
-that the pack schema declares for the `render_recipe` kind. For Undertow that is `recipes/*.vxd`, from
-`AssetFilesAt` projected into `schemas.json` as `assetFiles`. The pack build (`undertow-author bake`)
-flattens each document into the runtime VRC1 blob; no flattened `.vrc` is ever written into the pack.
+A pack stores each arbitrary render recipe as text (`.vxdt`) in the directory that the pack schema declares for the
+`render_recipe` kind (`AssetFilesAt`, projected into `schemas.json` as `assetFiles`). The pack build
+(`undertow-author bake`) flattens it into the runtime VRC1 blob; no flattened `.vrc` is ever written into the pack.
+
+The editor does not read or write the text itself. `undertow-author recipe import` compiles the pack's texts to layered
+documents (`.vxd`) in the temporary directory, once at start and again for texts that changed. Save writes the edited
+document there and runs `undertow-author recipe export` in the background, which writes the text. The document carries the
+text's comments and SHA-256 in an optional section (`VDCE`): each comment follows its element through edits and undo, and
+the tool refuses to write over a text that changed after it was compiled. A pack that still stores a `.vxd` is edited in
+place.
 
 - `PackRecipeSource` (`libraries/VoxelDocument`) lists the documents by content id, `<pack id>:<file stem>`.
   This is the id a `render_recipe` row's `blob:` names. The pack id comes from `manifest.utdl`.
@@ -193,8 +200,10 @@ A UI button/hotkey writes the current state back out via the generated `WriteVox
 `enabled` byte of each layer replaced by the live `enabledOverride` values and the parameters' current values.
 Every other field (name, op, blendRadius, instructions) is preserved unchanged, so reopening keeps the layers.
 
-- **Pack recipe:** the layered document is written back to its file in the pack, replaced atomically (written
-  to `<file>.saving`, then renamed). The pack build then flattens it.
+- **Pack recipe:** the compiled document is replaced atomically (written to `<file>.saving`, then renamed), and
+  `undertow-author recipe export` then writes the pack's text from it in the background. If that fails, the editor
+  shows the program's message and the text is unchanged; if it succeeds, the log says `text saved`. The pack build
+  flattens the text.
 - **Loose document (argv):** the input file is never overwritten; the output path is `<input>.edited.vxd`.
 
 The written path is logged (`[EDITOR/state] save … recipe=<id> path=<file>`).
