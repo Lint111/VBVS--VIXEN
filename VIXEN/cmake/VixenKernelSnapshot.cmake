@@ -49,10 +49,24 @@ set(_vixen_kernel_codegen_paths
     Packages/com.utility.sdf/Runtime/Kernels
     Packages/com.utility.graph-framework/Runtime/VM/SDFInstruction.cs)
 
-# Interface library `target` for the pinned kernel's native headers in `source`.
+# Interface library `target` for the pinned kernel's native headers in `source`. A snapshot directory is named after
+# the kernel sha, so targets include a copy at a fixed path instead: a pin that leaves the headers alone then changes
+# no compile command. configure_file rewrites a header only when its content differs, and reconfigures when it is edited.
 function(vixen_add_kernel_native_headers target source)
+    set(_staged "${CMAKE_CURRENT_BINARY_DIR}/kernel-native-headers")
+    file(GLOB_RECURSE _headers RELATIVE "${source}" "${source}/*.h")
+    foreach(_header IN LISTS _headers)
+        configure_file("${source}/${_header}" "${_staged}/${_header}" COPYONLY)
+    endforeach()
+    file(GLOB_RECURSE _stale RELATIVE "${_staged}" "${_staged}/*.h")
+    if(_headers)
+        list(REMOVE_ITEM _stale ${_headers})
+    endif()
+    foreach(_header IN LISTS _stale)
+        file(REMOVE "${_staged}/${_header}")
+    endforeach()
     add_library(${target} INTERFACE)
-    target_include_directories(${target} SYSTEM INTERFACE "${source}")
+    target_include_directories(${target} SYSTEM INTERFACE "${_staged}")
 endfunction()
 
 function(_vixen_cache_entry_is_old path out_old)
