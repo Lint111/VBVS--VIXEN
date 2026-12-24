@@ -178,7 +178,9 @@ void UiInputForwarder::ProcessEvent(Rml::Event& event) {
             }
             break;
         case Rml::EventId::Blur:
-            if (!cancelOnBlur_ && ValueOf(*target) != valueAtFocus_) QueueCommit(*target);
+            if (!cancelOnBlur_ && ValueOf(*target) != valueAtFocus_ &&
+                target->GetAttribute<Rml::String>("commit", "") != "enter")
+                QueueCommit(*target);
             cancelOnBlur_ = false;
             break;
         default: break;

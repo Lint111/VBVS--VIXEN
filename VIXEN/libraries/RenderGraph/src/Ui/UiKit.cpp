@@ -135,7 +135,7 @@ const std::vector<KindInfo>& Kinds() {
         {Kind::Disclosure, "ut-disclosure", "disclosure", {"label", "open", "disabled", "reason", "tabindex"},
          {"marker", "label", "reason"}},
         {Kind::Toggle, "ut-toggle", "toggle", {"checked", "variant"}, {"mark"}},
-        {Kind::TextField, "ut-text-field", nullptr, {"value", "autofocus", "variant", "type"}, {}},
+        {Kind::TextField, "ut-text-field", nullptr, {"value", "autofocus", "variant", "type", "commit"}, {}},
         {Kind::NumberField, "ut-number-field", "number-field",
          {"label", "value", "value-id", "reset-id", "default", "min", "max", "unit", "step", "variant"},
          {"label", "input", "down", "up", "reset", "range"}},
