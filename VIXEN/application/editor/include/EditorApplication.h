@@ -212,6 +212,11 @@ private:
     // Replaces doc_ with an accepted candidate: AppFlow runtime reload (fresh undo history), handlers,
     // view and render resync. Shared by the reopen witness and OpenPackRecipe.
     bool AdoptDocument(Vixen::Editor::EditorDocumentModel candidate);
+    // The program that every preview consumer reads: the open document flattened, its materials as runtime rows, the
+    // recipes it calls written out, and its bounds.
+    bool FlattenOpenDocument(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
+                             const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                             Vixen::Editor::DocumentDiagnostic& diagnostic);
     bool RegisterPackRecipeReferences(Vixen::Editor::EditorDocumentModel& document);
     bool RegisterPackRecipeRecursive(const std::string& id,
                                      std::unordered_map<std::string, uint8_t>& state,
@@ -324,7 +329,8 @@ private:
     std::atomic<uint64_t> materialCoverageGeneration_{0};
     uint64_t materialCoverageUiGeneration_ = 0;
     std::unordered_map<std::string, uint32_t> packRecipeRegistryIds_;
-    std::unordered_map<uint32_t, Vixen::SVO::RecipeRegistry::RecipeEntry> packRecipeEntries_;
+    // The recipes that the open one calls, each ready to be written into its caller.
+    Vixen::SVO::RecipeRegistry packRecipes_;
     std::unordered_set<std::string> unavailablePackReferences_;
     std::string pendingReferenceDiagnostic_;
     // Rising-edge detector over every mapped key; each press resolves its chord through the runtime's

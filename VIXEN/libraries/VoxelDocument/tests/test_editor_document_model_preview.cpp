@@ -3047,3 +3047,91 @@ TEST(EditorDocumentModelGraph, WrappingALayerKeepsEveryShapeInItsPlacement) {
         }
     }
 }
+
+namespace {
+Vixen::SVO::Recipe::SdfInstruction Instr(Vixen::SVO::Recipe::SdfOpCode op, std::initializer_list<float> data = {}) {
+    Vixen::SVO::Recipe::SdfInstruction instruction{};
+    instruction.opCode = static_cast<uint8_t>(op);
+    if (op == Vixen::SVO::Recipe::SdfOpCode::ReadParam) instruction.paramMask = 1u;
+    std::copy(data.begin(), data.end(), instruction.data);
+    return instruction;
+}
+
+void ExpectSameProgram(const std::vector<Vixen::SVO::Recipe::SdfInstruction>& actual,
+                       const std::vector<Vixen::SVO::Recipe::SdfInstruction>& expected) {
+    ASSERT_EQ(actual.size(), expected.size());
+    for (size_t i = 0; i < actual.size(); ++i)
+        EXPECT_EQ(std::memcmp(&actual[i], &expected[i], sizeof(actual[i])), 0) << "instruction " << i;
+}
+}  // namespace
+
+TEST(EditorRecipeCalls, ACalledRecipeIsWrittenIntoItsCallerWithItsOwnMaterialsAndValues) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    DocumentDiagnostic diagnostic;
+    Vixen::SVO::RecipeRegistry callees;
+    Vixen::SVO::RecipeRegistry::RecipeEntry inner, middle, caller;
+    inner.bytecode = {Instr(Sphere, {1.0f, 0.0f, 0.0f, 2.0f}), Instr(ReadParam, {0.0f}), Instr(Union),
+                      Instr(MaterialRef, {5.0f}), Instr(Attach)};
+    inner.parameterValues = {0.25f};
+    ASSERT_TRUE(Vixen::Editor::WriteOutParameterReads(inner, diagnostic)) << diagnostic.message;
+    ASSERT_EQ(callees.Register(10u, inner), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+    middle.bytecode = {Instr(InvokeRecipe, {10.0f}), Instr(Sphere, {0.0f, 3.0f, 0.0f, 1.0f}), Instr(Union)};
+    ASSERT_TRUE(Vixen::Editor::WriteOutRecipeCalls(middle, callees, diagnostic)) << diagnostic.message;
+    ASSERT_EQ(callees.Register(11u, middle), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+    caller.bytecode = {Instr(Sphere, {0.0f, 0.0f, 0.0f, 1.0f}), Instr(ReadParam, {0.0f}), Instr(Union),
+                       Instr(InvokeRecipe, {11.0f}), Instr(Union)};
+    caller.parameterValues = {0.5f};
+
+    ASSERT_TRUE(Vixen::Editor::WriteOutRecipeCalls(caller, callees, diagnostic)) << diagnostic.message;
+
+    // The caller still reads its own parameter; the called recipe has the value it was authored with.
+    ExpectSameProgram(caller.bytecode, {
+        Instr(Sphere, {0.0f, 0.0f, 0.0f, 1.0f}), Instr(ReadParam, {0.0f}), Instr(Union),
+        Instr(Sphere, {1.0f, 0.0f, 0.0f, 2.0f}), Instr(PushParam, {0.25f}), Instr(Union), Instr(MaterialRef, {5.0f}), Instr(Attach),
+        Instr(Sphere, {0.0f, 3.0f, 0.0f, 1.0f}), Instr(Union),
+        Instr(Union)});
+    // The preview shader refuses a program that still has a call.
+    EXPECT_FALSE(Vixen::SVO::Recipe::RecipeGpuField(caller.bytecode.data(),
+        static_cast<uint32_t>(caller.bytecode.size()), 1u).empty());
+}
+
+TEST(EditorRecipeCalls, ACalledRecipeThatReadsAVectorParameterIsRefused) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    for (const auto op : {ReadParamFloat3, ReadParamU32, ReadParamQ16}) {
+        DocumentDiagnostic diagnostic;
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        entry.bytecode = {Instr(op, {0.0f})};
+        entry.parameterValues = {1.0f, 2.0f, 3.0f};
+        EXPECT_FALSE(Vixen::Editor::WriteOutParameterReads(entry, diagnostic));
+        EXPECT_NE(diagnostic.message.find("only hold single values"), std::string::npos) << diagnostic.message;
+    }
+}
+
+TEST(EditorRecipeCalls, CallsAndCopiesInOneRecipeAreRefused) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    using Entry = Vixen::SVO::RecipeRegistry::RecipeEntry;
+    Entry plain, withCopies;
+    plain.bytecode = {Instr(Sphere, {0.0f, 0.0f, 0.0f, 1.0f})};
+    withCopies = plain;
+    withCopies.planContextAvailable = true;
+    withCopies.planInstructions = plain.bytecode;
+    Vixen::SVO::RecipeRegistry callees;
+    ASSERT_EQ(callees.Register(10u, plain), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+    ASSERT_EQ(callees.Register(11u, withCopies), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+
+    Entry callsOneWithCopies, copiesNextToACall, copiesOfACall;
+    callsOneWithCopies.bytecode = {Instr(InvokeRecipe, {11.0f})};
+    copiesNextToACall = withCopies;
+    copiesNextToACall.bytecode = {Instr(InvokeRecipe, {10.0f})};
+    copiesOfACall = withCopies;
+    copiesOfACall.planInstructions = {Instr(InvokeRecipe, {10.0f})};
+    for (Entry entry : {callsOneWithCopies, copiesNextToACall, copiesOfACall}) {
+        const auto before = entry.bytecode;
+        DocumentDiagnostic diagnostic;
+        EXPECT_FALSE(Vixen::Editor::WriteOutRecipeCalls(entry, callees, diagnostic));
+        EXPECT_NE(diagnostic.message.find("places copies of a layer"), std::string::npos) << diagnostic.message;
+        ExpectSameProgram(entry.bytecode, before);
+    }
+    DocumentDiagnostic diagnostic;
+    EXPECT_TRUE(Vixen::Editor::WriteOutRecipeCalls(withCopies, callees, diagnostic)) << diagnostic.message;
+}

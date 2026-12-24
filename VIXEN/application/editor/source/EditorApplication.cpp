@@ -1721,10 +1721,7 @@ void EditorApplication::RegisterAppFlowHandlers() {
         Vixen::SVO::RecipeRegistry::RecipeEntry entry;
         Vixen::Editor::DocumentDiagnostic diagnostic;
         const auto snapshot = doc_.CaptureBakeSnapshot();
-        uint32_t documentDefaultMaterial = 0u;
-        if (doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true,
-                                      documentDefaultMaterial, diagnostic)) {
-            ApplyEditorPreviewBounds(entry, doc_);
+        if (FlattenOpenDocument(entry, snapshot, diagnostic)) {
             SetCameraFrame(FrameEditorDocument(doc_, snapshot, entry));
         } else {
             ReportEditorDiagnostic(diagnostic);
@@ -2595,8 +2592,7 @@ void EditorApplication::BuildRenderGraph() {
         SetPresentationTarget(PresentationTarget::Offscreen);
     }
 
-    // The initial document is loaded before Prepare(); now that the graph owns the registry,
-    // register every pack callee before flattening the open document below.
+    // Every recipe that the open document calls must be ready before the document is flattened below.
     if (!RegisterPackRecipeReferences(doc_) && !pendingReferenceDiagnostic_.empty()) {
         ReportEditorError(pendingReferenceDiagnostic_, "RecipeReference");
     }
@@ -2608,16 +2604,7 @@ void EditorApplication::BuildRenderGraph() {
         const auto snapshot = doc_.CaptureBakeSnapshot();
         Vixen::SVO::RecipeRegistry::RecipeEntry entry;
         Vixen::Editor::DocumentDiagnostic diagnostic;
-        uint32_t documentDefaultMaterial = 0u;
-        if (doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true,
-                                      documentDefaultMaterial, diagnostic)) {
-            std::string materialError;
-            if (!ConvertMaterialHandlesToRuntimeRows(entry, documentDefaultMaterial, materialError)) {
-                ReportEditorError(materialError, "MaterialTable");
-                return;
-            }
-            entry.defaultMaterialId = documentDefaultMaterial;
-            ApplyEditorPreviewBounds(entry, doc_);
+        if (FlattenOpenDocument(entry, snapshot, diagnostic)) {
             const auto result = RegisterProceduralRecipe(kEditorProceduralRecipeId, entry);
             if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
                 proceduralPreviewRegistered_ = true;
@@ -2913,22 +2900,31 @@ void EditorApplication::StepParameterScrub() {
     scrub_ = ParameterScrub{};
 }
 
+bool EditorApplication::FlattenOpenDocument(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
+                                            const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                                            Vixen::Editor::DocumentDiagnostic& diagnostic) {
+    if (!doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true, diagnostic)) return false;
+    // Before the calls are written out: a called recipe already names runtime rows.
+    std::string materialError;
+    if (!ConvertMaterialHandlesToRuntimeRows(entry, entry.defaultMaterialId, materialError)) {
+        diagnostic = {Vixen::Editor::DocumentDiagnosticCode::FlattenError, std::move(materialError)};
+        return false;
+    }
+    if (!Vixen::Editor::WriteOutRecipeCalls(entry, packRecipes_, diagnostic)) return false;
+    ApplyEditorPreviewBounds(entry, doc_);
+    return true;
+}
+
 bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     TraceEditorLatency("flatten", "begin", updateTick_);
     Vixen::SVO::RecipeRegistry::RecipeEntry entry;
     Vixen::Editor::DocumentDiagnostic diagnostic;
     const Vixen::Editor::DocumentBakeSnapshot snapshot = doc_.CaptureBakeSnapshot();
-    uint32_t documentDefaultMaterial = 0u;
-    if (!doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true,
-                                   documentDefaultMaterial, diagnostic)) {
+    if (!FlattenOpenDocument(entry, snapshot, diagnostic)) {
         ReportEditorDiagnostic(diagnostic);
         return false;
     }
-    std::string materialError;
-    if (!ConvertMaterialHandlesToRuntimeRows(entry, documentDefaultMaterial, materialError)) {
-        ReportEditorError(materialError, "MaterialTable");
-        return false;
-    }
+    const uint32_t documentDefaultMaterial = entry.defaultMaterialId;
     for (uint32_t layerIndex = 0u; layerIndex < doc_.LayerCount(); ++layerIndex) {
         const auto state = doc_.GetLayerSetState(layerIndex);
         if (!state.producer) continue;
@@ -2937,8 +2933,6 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
                       " eval=" + std::to_string(state.producerEvaluations) +
                       " recomputeMs=" + std::to_string(state.recomputeMs));
     }
-    entry.defaultMaterialId = documentDefaultMaterial;
-    ApplyEditorPreviewBounds(entry, doc_);
     const bool hasDrawableProgram = HasDrawableEditorProgram(entry);
     TraceEditorLatency("flatten", "end", updateTick_);
     TraceEditorLatency("registry", "begin", updateTick_);
@@ -2995,39 +2989,6 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     TraceEditorLatency("registry", "end", updateTick_);
     TraceEditorLatency("bake", "begin", updateTick_);
     Vixen::SVO::RecipeRegistry reg;
-    // The bake-local registry validates InvokeRecipe callees independently of the live render
-    // registry. Include the pack entries in dependency order so a reopened document containing a
-    // recipe-reference layer can pass the same local validation as its live preview.
-    std::vector<std::pair<uint32_t, const Vixen::SVO::RecipeRegistry::RecipeEntry*>> pendingPackRecipes;
-    pendingPackRecipes.reserve(packRecipeRegistryIds_.size());
-    for (const auto& [reference, registryId] : packRecipeRegistryIds_) {
-        (void)reference;
-        const auto packEntry = packRecipeEntries_.find(registryId);
-        if (packEntry != packRecipeEntries_.end()) {
-            pendingPackRecipes.emplace_back(registryId, &packEntry->second);
-        }
-    }
-    while (!pendingPackRecipes.empty()) {
-        std::vector<std::pair<uint32_t, const Vixen::SVO::RecipeRegistry::RecipeEntry*>> deferred;
-        bool registeredAny = false;
-        for (const auto& [registryId, packEntry] : pendingPackRecipes) {
-            const auto packResult = reg.Register(registryId, *packEntry);
-            if (packResult == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-                registeredAny = true;
-            } else if (packResult == Vixen::SVO::RecipeRegistry::RegisterResult::UnknownCalleeRecipe) {
-                deferred.emplace_back(registryId, packEntry);
-            } else {
-                ReportEditorError("pack recipe registry copy failed (code " +
-                                  std::to_string(static_cast<int>(packResult)) + ")");
-                return false;
-            }
-        }
-        if (!registeredAny) {
-            ReportEditorError("pack recipe registry copy could not resolve a dependency");
-            return false;
-        }
-        pendingPackRecipes = std::move(deferred);
-    }
     static constexpr uint32_t kRecipeId = 1u;
     const auto result = reg.Register(kRecipeId, entry);
     if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
@@ -3466,7 +3427,6 @@ void EditorApplication::ShowChangedRecipes() {
     if (!referenceChanged || !referencesReady) return;
     std::erase_if(changedRecipes_, [this](const std::string& id) { return id != openRecipeId_; });
     RegisterPackRecipeReferences(doc_);
-    lastProceduralProgram_.clear();   // the open program is the same, and what it calls is not
     SyncAfterDocumentMutation();
     if (!pendingReferenceDiagnostic_.empty()) ReportEditorError(pendingReferenceDiagnostic_, "RecipeReference");
 }
@@ -3601,7 +3561,7 @@ bool EditorApplication::RegisterPackRecipeRecursive(
     }
     state[id] = 1u;
     uint32_t registryId = 0xC0000000u + static_cast<uint32_t>(packRecipeRegistryIds_.size());
-    const auto [idIt, inserted] = packRecipeRegistryIds_.emplace(id, registryId);
+    const auto idIt = packRecipeRegistryIds_.emplace(id, registryId).first;
     registryId = idIt->second;
 
     if (!pack_.Configured()) {
@@ -3662,23 +3622,16 @@ bool EditorApplication::RegisterPackRecipeRecursive(
         return false;
     }
     entry.defaultMaterialId = childDefaultMaterial;
-    std::array<float, 3> center{};
-    float radius = 0.0f;
-    child.DeriveBoundsOf(entry, center, radius);
-    entry.boundCenter = glm::vec3(center[0], center[1], center[2]);
-    entry.boundRadius = radius;
-    packRecipeEntries_[registryId] = entry;
-    // The first document is admitted before Prepare(), when the render graph (and its recipe
-    // registry/cache owner) does not exist yet. Keep the dependency graph proven in the model;
-    // BuildRenderGraph repeats this registration pass once the owner is live.
-    if (GetRenderGraph() == nullptr) {
-        state[id] = 2u;
-        return true;
+    if (!Vixen::Editor::WriteOutRecipeCalls(entry, packRecipes_, childDiagnostic) ||
+        !Vixen::Editor::WriteOutParameterReads(entry, childDiagnostic)) {
+        diagnostic = "recipe '" + id + "': " + childDiagnostic.message;
+        state[id] = 3u;
+        unavailablePackReferences_.insert(id);
+        return false;
     }
-    const auto result = inserted ? RegisterProceduralRecipe(registryId, entry)
-                                 : ReplaceProceduralRecipe(registryId, entry);
+    const auto result = packRecipes_.Get(registryId) == nullptr ? packRecipes_.Register(registryId, entry)
+                                                                : packRecipes_.Replace(registryId, entry);
     if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-        if (inserted) packRecipeEntries_.erase(registryId);
         diagnostic = "could not register pack recipe '" + id + "' (code " +
                      std::to_string(static_cast<int>(result)) + ")";
         state[id] = 3u;
@@ -4311,10 +4264,9 @@ void EditorApplication::StartPendingReadbacks() {
                 }
                 Vixen::SVO::RecipeRegistry::RecipeEntry recipe;
                 Vixen::Editor::DocumentDiagnostic diagnostic;
-                if (!doc_.FlattenToRecipeEntry(recipe, doc_.CaptureBakeSnapshot(), RecipeResolver(), MaterialResolver(), true, diagnostic)) {
+                if (!FlattenOpenDocument(recipe, doc_.CaptureBakeSnapshot(), diagnostic)) {
                     throw std::runtime_error("could not derive scene instance bounds: " + diagnostic.message);
                 }
-                ApplyEditorPreviewBounds(recipe, doc_);
                 const glm::mat4 localToWorld = Vixen::SVO::ToMat4(scene->GetInstances()[index].transform.localToWorld);
                 const glm::mat4 viewProjection = camera->GetCurrentViewProj();
                 double minX = std::numeric_limits<double>::infinity();

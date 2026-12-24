@@ -535,4 +535,13 @@ private:
     mutable PlanPreviewStats planPreviewStats_;
 };
 
+// Replaces every recipe call in `entry` with the program of the recipe it names, so that analysis, preview shader and
+// bake all read one program without calls. `callees` holds entries that are themselves ready to be called.
+bool WriteOutRecipeCalls(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, const Vixen::SVO::RecipeRegistry& callees,
+                         DocumentDiagnostic& diagnostic);
+
+// Replaces every parameter read with the entry's own value of it, and refuses a read of more than a single value.
+// A called recipe needs this: inside its caller the same slot is a parameter of the caller.
+bool WriteOutParameterReads(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, DocumentDiagnostic& diagnostic);
+
 }  // namespace Vixen::Editor

@@ -2879,19 +2879,7 @@ bool EditorDocumentModel::Flatten(
         // V5 document export is the persistence-side VRC1 bake face. The preview entry keeps
         // ReadParam dynamic so a parameter edit can update the viewport without recompiling;
         // the generated authoring flattener resolves the same scalar reads to PushParam bytes.
-        for (auto& instruction : entry.bytecode) {
-            if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::ReadParam) continue;
-            const float rawSlot = instruction.data[0];
-            if (!std::isfinite(rawSlot) || rawSlot < 0.0f || std::floor(rawSlot) != rawSlot ||
-                rawSlot >= static_cast<float>(snapshot.parameterValues.size())) {
-                diagnostic = {DocumentDiagnosticCode::FlattenError,
-                              "ReadParam export slot is outside the document parameter table"};
-                return false;
-            }
-            instruction = {};
-            instruction.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
-            instruction.data[0] = snapshot.parameterValues[static_cast<size_t>(rawSlot)];
-        }
+        if (!WriteOutParameterReads(entry, diagnostic)) return false;
         using namespace Yeroket::Sdf::Generated;
         RecipeContainerHeader header{};
         header.magic = kRecipeContainerMagic;
@@ -3455,6 +3443,61 @@ bool EditorDocumentModel::Save(const std::string& outPath,
     if (!file.good()) {
         diagnostic = {DocumentDiagnosticCode::IoError, "failed writing output path: " + outPath};
         return false;
+    }
+    return true;
+}
+
+bool WriteOutRecipeCalls(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, const Vixen::SVO::RecipeRegistry& callees,
+                         DocumentDiagnostic& diagnostic) {
+    bool calls = false;
+    bool placesCopies = entry.planContextAvailable;
+    for (const auto* program : {&entry.bytecode, &entry.planInstructions}) {
+        for (const auto& instruction : *program) {
+            if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::InvokeRecipe) continue;
+            calls = true;
+            const auto* callee = callees.Get(static_cast<uint32_t>(instruction.data[0]));
+            if (callee != nullptr && callee->planContextAvailable) placesCopies = true;
+        }
+    }
+    if (!calls) return true;
+    if (placesCopies) {
+        // The same refusal as in the pack build: a set operation names the start and length of the programs it reads.
+        diagnostic = {DocumentDiagnosticCode::FlattenError,
+                      "the recipe invokes another recipe, and one of the two places copies of a layer; a recipe cannot "
+                      "hold both yet. Fix: write the invoked shapes into this recipe, or turn the layer with the copies off"};
+        return false;
+    }
+    std::vector<SdfInstruction> writtenOut;
+    std::string error;
+    if (!Vixen::SVO::UnrollRecipeInstructions(entry.bytecode.data(), static_cast<uint32_t>(entry.bytecode.size()),
+                                              callees, writtenOut, error)) {
+        diagnostic = {DocumentDiagnosticCode::FlattenError, std::move(error)};
+        return false;
+    }
+    entry.bytecode = std::move(writtenOut);
+    return true;
+}
+
+bool WriteOutParameterReads(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, DocumentDiagnostic& diagnostic) {
+    for (auto& instruction : entry.bytecode) {
+        const auto op = static_cast<SdfOpCode>(instruction.opCode);
+        if (op == SdfOpCode::ReadParamFloat3 || op == SdfOpCode::ReadParamU32 || op == SdfOpCode::ReadParamQ16) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "the recipe reads a vector, whole or fixed-point parameter, and an exported or called recipe can "
+                          "only hold single values. Use a ReadParam node for each value."};
+            return false;
+        }
+        if (op != SdfOpCode::ReadParam) continue;
+        const float rawSlot = instruction.data[0];
+        if (!std::isfinite(rawSlot) || rawSlot < 0.0f || std::floor(rawSlot) != rawSlot ||
+            rawSlot >= static_cast<float>(entry.parameterValues.size())) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "ReadParam export slot is outside the document parameter table"};
+            return false;
+        }
+        instruction = {};
+        instruction.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+        instruction.data[0] = entry.parameterValues[static_cast<size_t>(rawSlot)];
     }
     return true;
 }
