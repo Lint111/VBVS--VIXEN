@@ -992,6 +992,33 @@ if(VIXEN_GLSLC)
         DISCOVERY_MODE PRE_TEST
         DISCOVERY_TIMEOUT 120)
     message(STATUS "[RenderGraph Tests] Added: test_instance_occlusion_cull_device (Raster-proxy B1 M3 device gate)")
+
+    # GB1 device gate: dispatch the shipped tile scatter; a body in open sky must be listed.
+    set(_tile_bin_scatter_src "${_brm_shader_dir}/Generated/TileBinScatterSystem.comp")
+    set(_tile_bin_scatter_spv "${CMAKE_CURRENT_BINARY_DIR}/TileBinScatterSystem.spv")
+    add_custom_command(
+        OUTPUT  ${_tile_bin_scatter_spv}
+        COMMAND ${VIXEN_GLSLC} -fshader-stage=compute --target-env=vulkan1.2
+                ${_tile_bin_scatter_src} -o ${_tile_bin_scatter_spv}
+        DEPENDS ${_tile_bin_scatter_src}
+        COMMENT "Compiling TileBinScatterSystem.comp -> SPIR-V (GB1 device gate)"
+        VERBATIM)
+    add_custom_target(tile_bin_scatter_spv DEPENDS ${_tile_bin_scatter_spv})
+    add_executable(test_tile_binning_device
+        Nodes/test_tile_binning_device.cpp
+    )
+    add_dependencies(test_tile_binning_device tile_bin_scatter_spv)
+    target_link_libraries(test_tile_binning_device PRIVATE ${RENDERGRAPH_TEST_COMMON_LIBS})
+    target_compile_definitions(test_tile_binning_device PRIVATE
+        TILE_BIN_SCATTER_SPV="${_tile_bin_scatter_spv}")
+    if(VIXEN_WSL_DZN_ICD)
+        target_compile_definitions(test_tile_binning_device PRIVATE VIXEN_WSL_DZN_ICD="${VIXEN_WSL_DZN_ICD}")
+    endif()
+    set_target_properties(test_tile_binning_device PROPERTIES FOLDER "Tests/RenderGraph Tests")
+    vixen_gtest_discover_tests(RenderGraph test_tile_binning_device
+        GPU
+        DISCOVERY_MODE PRE_TEST
+        DISCOVERY_TIMEOUT 120)
 else()
     message(STATUS "[RenderGraph Tests] SKIPPED test_instance_occlusion_cull_device — no glslc runnable on this platform found")
 endif()
