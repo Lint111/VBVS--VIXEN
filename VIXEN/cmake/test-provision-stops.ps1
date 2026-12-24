@@ -90,6 +90,15 @@ public static class Stub { public static int Main(string[] args) {
     Check 'Build Tools that vswhere does not list are reported as a broken lookup' (
         $run.Output -match 'vswhere does not list' -and $run.Output -match 'Setup\\x86\\Microsoft\.VisualStudio\.Setup\.Configuration\.Native\.dll') $run.Output
 
+    Set-Content (Join-Path (Split-Path -Parent $vswhere) 'vswhere.all.txt') 'C:\Other\Visual Studio'
+    $run = Invoke-Provision $root 'provision'
+    Check 'another listed Visual Studio does not hide the broken lookup' ($run.Output -match 'vswhere does not list') $run.Output
+
+    Remove-Item -LiteralPath $vswhere
+    $run = Invoke-Provision $root 'provision'
+    Check 'Build Tools without vswhere.exe are reported as a broken lookup' (
+        $run.Output -match 'do not reinstall' -and $run.Output -match 'Missing file: .*vswhere\.exe') $run.Output
+
     $root = New-Sandbox 'dotnet'
     $dotnetDir = Join-Path $root 'pf\dotnet'
     New-Item -ItemType Directory -Path $dotnetDir | Out-Null
