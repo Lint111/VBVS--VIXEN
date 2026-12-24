@@ -174,6 +174,19 @@ TEST(BindingPattern, TypedValueSelectorsBindTheValueToTheNamedParameter) {
     EXPECT_EQ(placement.action, FlowActionId::SetLayerTransform);
     EXPECT_EQ(placement.params[1], (Param{"rz", "90"}));
 
+    // An input's name may end like another control's id. It still names the input and presses no other control.
+    for (const auto& [selector, action, param] : {
+        std::tuple{"parameter-add-big-delete", FlowActionId::CreateParameter, Param{"name", "big-delete"}},
+        std::tuple{"parameter-1-name-big-delete", FlowActionId::RenameParameter, Param{"name", "big-delete"}},
+        std::tuple{"parameter-1-delete", FlowActionId::DeleteParameter, Param{"parameterIndex", "1"}},
+        std::tuple{"parameter-1-minimum--2.5", FlowActionId::SetParameterRange, Param{"minimum", "-2.5"}},
+        std::tuple{"parameter-1-maximum-6", FlowActionId::SetParameterRange, Param{"maximum", "6"}}}) {
+        BoundAction input;
+        ASSERT_TRUE(store.TryGetForSelector(selector, input)) << selector;
+        EXPECT_EQ(input.action, action) << selector;
+        EXPECT_EQ(input.params.back(), param) << selector;
+    }
+
     // An empty slot is no selector at all: nothing dispatches.
     BoundAction empty;
     EXPECT_FALSE(store.TryGetForSelector("parameter-3-set-", empty));

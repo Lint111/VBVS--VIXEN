@@ -433,9 +433,14 @@ TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothing) {
 
     ASSERT_NO_FATAL_FAILURE(Dispatch("CreateParameter", {{"name", "tank_radius"}}));
     ASSERT_EQ(app_->DocumentModel().ParameterCount(), 2u) << app_->LastEditorError();
-    ASSERT_NO_FATAL_FAILURE(Dispatch("SetParameterRange", {{"parameterIndex", 1}, {"minimum", 0.0}, {"maximum", 6.0}}));
+    // What the panel's fields send for a typed maximum and a typed name.
+    for (const char* selector : {"parameter-1-maximum-6", "parameter-1-name-radius"}) {
+        const Json reply = Request("appflow.dispatch", {{"selector", selector}});
+        ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+        ASSERT_EQ(Ticks(2), TickStatus::Running);
+    }
+    EXPECT_FLOAT_EQ(app_->DocumentModel().ParameterMin(1u), 0.0f) << "a typed maximum leaves the minimum alone";
     EXPECT_FLOAT_EQ(app_->DocumentModel().ParameterMax(1u), 6.0f) << app_->LastEditorError();
-    ASSERT_NO_FATAL_FAILURE(Dispatch("RenameParameter", {{"parameterIndex", 1}, {"name", "radius"}}));
     EXPECT_EQ(app_->DocumentModel().ParameterName(1u), "radius") << app_->LastEditorError();
     for (const int layer : {0, 1})
         ASSERT_NO_FATAL_FAILURE(Dispatch("GrowNodeByInput", {{"layerIndex", layer}, {"afterNode", 0}, {"parameterIndex", 1}}));

@@ -246,6 +246,9 @@ body.picker {
 
 .input-row { display: flex; align-items: center; }
 .input-row ut-number-field { flex: 1 1 auto; }
+.input-details { margin-bottom: 4px; }
+.input-details ut-text-field.wide { width: 120px; }
+.input-details ut-number-field { flex: 1 1 0; }
 
 /* R765: pack recipe list -- one button per layered document; the open one is highlighted. */
 .recipe-row {

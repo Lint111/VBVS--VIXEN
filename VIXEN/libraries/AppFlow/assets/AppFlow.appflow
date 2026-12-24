@@ -1,6 +1,6 @@
 # appflow v1
 model appflow
-shape 0x3A282833
+shape 0x6D763FE9
 state Editing 0
 state Simulating 1
 state Paused 2
@@ -365,6 +365,9 @@ trigger CreatePrimitiveLayerTrigger primitive-{primitive}-add 42 primitive click
 trigger InsertRecipeReferenceTrigger recipe-ref-{recipe}-add 46 recipe click
 trigger SetLayerOpTrigger layer-{index}-op-{op} 43 layerIndex click
 trigger SetParameterTypedTrigger parameter-{index}-set-{value} 39 parameterIndex click
+trigger RenameParameterTypedTrigger parameter-{index}-name-{name} 71 parameterIndex click
+trigger SetParameterMinimumTypedTrigger parameter-{index}-minimum-{minimum} 72 parameterIndex click
+trigger SetParameterMaximumTypedTrigger parameter-{index}-maximum-{maximum} 72 parameterIndex click
 trigger SetLayerBlendTypedTrigger layer-{index}-blend-{radius} 24 layerIndex click
 trigger RenameLayerTypedTrigger layer-{index}-name-{name} 25 layerIndex click
 trigger SetLayerPrimitiveFieldXTrigger layer-{index}-field-{field}-x-{x} 44 layerIndex click

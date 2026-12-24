@@ -819,6 +819,31 @@ namespace Vixen.AppFlow.Reference
         public const string On = "click";
     }
 
+    [FlowElementTrigger(nameof(FlowAction.RenameParameter))]
+    public static class RenameParameterTypedTrigger
+    {
+        public const string Element = "parameter-{index}-name-{name}";
+        public const string ParamName = "parameterIndex";
+        public const string On = "click";
+    }
+
+    // One end of the range; the other end keeps its current value.
+    [FlowElementTrigger(nameof(FlowAction.SetParameterRange))]
+    public static class SetParameterMinimumTypedTrigger
+    {
+        public const string Element = "parameter-{index}-minimum-{minimum}";
+        public const string ParamName = "parameterIndex";
+        public const string On = "click";
+    }
+
+    [FlowElementTrigger(nameof(FlowAction.SetParameterRange))]
+    public static class SetParameterMaximumTypedTrigger
+    {
+        public const string Element = "parameter-{index}-maximum-{maximum}";
+        public const string ParamName = "parameterIndex";
+        public const string On = "click";
+    }
+
     [FlowElementTrigger(nameof(FlowAction.SetLayerBlend))]
     public static class SetLayerBlendTypedTrigger
     {

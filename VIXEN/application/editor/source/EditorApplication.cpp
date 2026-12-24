@@ -1758,15 +1758,18 @@ void EditorApplication::RegisterAppFlowHandlers() {
     rt_.RegisterHandler(FlowActionId::SetParameterRange, [changeInput](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
         changeInput(FlowActionId::SetParameterRange, "SetParameterRange", ParseParam(p, "parameterIndex"),
                     [&](Vixen::Editor::DocumentParameter& input, auto& d) {
-                        const auto minimum = ParseFloatParam(p, "minimum");
-                        const auto maximum = ParseFloatParam(p, "maximum");
-                        if (!minimum || !maximum) {
-                            d = {Vixen::Editor::DocumentDiagnosticCode::InvalidParameterValue,
-                                 "SetParameterRange: needs a numeric minimum and maximum"};
-                            return false;
+                        // An end that the call does not name keeps its value, so one typed field can set one end.
+                        for (const auto& [end, value] : {std::pair{"minimum", &input.header.minValue},
+                                                         std::pair{"maximum", &input.header.maxValue}}) {
+                            if (std::none_of(p.begin(), p.end(), [&](const auto& param) { return param.first == end; })) continue;
+                            const auto typed = ParseFloatParam(p, end);
+                            if (!typed) {
+                                d = {Vixen::Editor::DocumentDiagnosticCode::InvalidParameterValue,
+                                     std::string("the ") + end + " of an input must be a number"};
+                                return false;
+                            }
+                            *value = *typed;
                         }
-                        input.header.minValue = *minimum;
-                        input.header.maxValue = *maximum;
                         return true;
                     });
     });

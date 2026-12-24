@@ -295,6 +295,13 @@ TEST_F(UiInputForwarderTest, InspectorFieldCommitsASelectorAndARefusedValueSnaps
     Rml::Element* field = doc_->GetElementById("parameter-0-set-{value}");
     ASSERT_NE(field, nullptr) << "the parameter row's value is a text field named by the selector pattern";
     EXPECT_EQ(field->GetAttribute<Rml::String>("value", ""), "9.25");
+    for (const auto& [id, shown] : {std::pair{"parameter-0-name-{name}", "lump_radius"},
+                                    std::pair{"parameter-0-minimum-{minimum}", "4"},
+                                    std::pair{"parameter-0-maximum-{maximum}", "12"}}) {
+        Rml::Element* detail = doc_->GetElementById(id);
+        ASSERT_NE(detail, nullptr) << id;
+        EXPECT_EQ(detail->GetAttribute<Rml::String>("value", ""), shown) << id;
+    }
     const Rml::Vector2f at = field->GetAbsoluteOffset(Rml::BoxArea::Border) + Rml::Vector2f(8.0f, 6.0f);
 
     Run(Frame{}.Press(at.x, at.y));

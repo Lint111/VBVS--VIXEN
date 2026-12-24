@@ -7,7 +7,7 @@
 
 namespace Vixen::AppFlow::Generated {
 
-inline constexpr uint32_t kAppFlowShapeHash = 0x3A282833u;
+inline constexpr uint32_t kAppFlowShapeHash = 0x6D763FE9u;
 
 enum class FlowStateId : uint16_t { Editing=0, Simulating=1, Paused=2, Settings=3 };
 inline constexpr std::array<FlowStateId, 4> kStateIds = { FlowStateId::Editing, FlowStateId::Simulating, FlowStateId::Paused, FlowStateId::Settings };
@@ -74,6 +74,9 @@ namespace FlowElementTriggerId {
     inline constexpr const char* InsertRecipeReferenceTrigger = "InsertRecipeReferenceTrigger";
     inline constexpr const char* SetLayerOpTrigger = "SetLayerOpTrigger";
     inline constexpr const char* SetParameterTypedTrigger = "SetParameterTypedTrigger";
+    inline constexpr const char* RenameParameterTypedTrigger = "RenameParameterTypedTrigger";
+    inline constexpr const char* SetParameterMinimumTypedTrigger = "SetParameterMinimumTypedTrigger";
+    inline constexpr const char* SetParameterMaximumTypedTrigger = "SetParameterMaximumTypedTrigger";
     inline constexpr const char* SetLayerBlendTypedTrigger = "SetLayerBlendTypedTrigger";
     inline constexpr const char* RenameLayerTypedTrigger = "RenameLayerTypedTrigger";
     inline constexpr const char* SetLayerPrimitiveFieldXTrigger = "SetLayerPrimitiveFieldXTrigger";
@@ -312,6 +315,9 @@ inline constexpr AppFlowElementTrigger kElementTriggers[] = {
     { FlowElementTriggerId::InsertRecipeReferenceTrigger, "recipe-ref-{recipe}-add", FlowActionId::InsertRecipeReference, "recipe", "click" },
     { FlowElementTriggerId::SetLayerOpTrigger, "layer-{index}-op-{op}", FlowActionId::SetLayerOp, "layerIndex", "click" },
     { FlowElementTriggerId::SetParameterTypedTrigger, "parameter-{index}-set-{value}", FlowActionId::SetParameter, "parameterIndex", "click" },
+    { FlowElementTriggerId::RenameParameterTypedTrigger, "parameter-{index}-name-{name}", FlowActionId::RenameParameter, "parameterIndex", "click" },
+    { FlowElementTriggerId::SetParameterMinimumTypedTrigger, "parameter-{index}-minimum-{minimum}", FlowActionId::SetParameterRange, "parameterIndex", "click" },
+    { FlowElementTriggerId::SetParameterMaximumTypedTrigger, "parameter-{index}-maximum-{maximum}", FlowActionId::SetParameterRange, "parameterIndex", "click" },
     { FlowElementTriggerId::SetLayerBlendTypedTrigger, "layer-{index}-blend-{radius}", FlowActionId::SetLayerBlend, "layerIndex", "click" },
     { FlowElementTriggerId::RenameLayerTypedTrigger, "layer-{index}-name-{name}", FlowActionId::RenameLayer, "layerIndex", "click" },
     { FlowElementTriggerId::SetLayerPrimitiveFieldXTrigger, "layer-{index}-field-{field}-x-{x}", FlowActionId::SetLayerPrimitiveField, "layerIndex", "click" },

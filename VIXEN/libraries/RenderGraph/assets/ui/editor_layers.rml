@@ -21,12 +21,21 @@
         </ut-toolbar>
         <div class="inputs-pinned">
             <div class="section-summary">Inputs <span class="section-count">({{parameters.size}})</span></div>
-            <div class="input-row" data-for="param : parameters">
-                <ut-button class="layer-icon-button" data-attr-id="'parameter-' + it_index + '-delete'" icon="remove" data-attr-title="'remove input ' + param.name"> </ut-button>
-                <ut-number-field data-attr-label="param.name" data-attr-unit="param.unit"
-                                 data-attr-value="param.value" data-attr-value-id="param.setId"
-                                 data-attr-reset-id="'parameter-' + it_index + '-reset'"
-                                 data-attr-min="param.minimum" data-attr-max="param.maximum"> </ut-number-field>
+            <div class="input-entry" data-for="param : parameters">
+                <div class="input-row">
+                    <ut-button class="layer-icon-button" data-attr-id="'parameter-' + it_index + '-delete'" icon="remove" data-attr-title="'remove input ' + param.name"> </ut-button>
+                    <ut-number-field data-attr-label="param.name" data-attr-unit="param.unit"
+                                     data-attr-value="param.value" data-attr-value-id="param.setId"
+                                     data-attr-reset-id="'parameter-' + it_index + '-reset'"
+                                     data-attr-min="param.minimum" data-attr-max="param.maximum"> </ut-number-field>
+                </div>
+                <div class="input-row input-details">
+                    <ut-text-field class="wide" data-attr-id="'parameter-' + it_index + '-name-{name}'" data-attr-value="param.name" title="name of the input"/>
+                    <ut-number-field variant="axis" label="min" data-attr-value="param.minimum"
+                                     data-attr-value-id="'parameter-' + it_index + '-minimum-{minimum}'"> </ut-number-field>
+                    <ut-number-field variant="axis" label="max" data-attr-value="param.maximum"
+                                     data-attr-value-id="'parameter-' + it_index + '-maximum-{maximum}'"> </ut-number-field>
+                </div>
             </div>
             <div class="ut-row"><span class="ut-field-label">new input</span>
                 <ut-text-field class="wide" commit="enter" id="parameter-add-{name}"/></div>
