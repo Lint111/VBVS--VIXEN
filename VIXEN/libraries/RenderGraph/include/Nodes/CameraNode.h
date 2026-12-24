@@ -321,6 +321,13 @@ private:
     float lastParamOrbitDist_ = NAN;
     float lastParamLookX_ = NAN, lastParamLookY_ = NAN, lastParamLookZ_ = NAN;
 
+    // A pose that is set directly takes the place of the request for it, so that the next setup finds nothing older to
+    // apply. A request made after that still counts.
+    void ReplaceRequest(const char* name, float& lastApplied, float value) {
+        SetParameter(name, value);
+        lastApplied = value;
+    }
+
     // Last-seen pose_seq value (NaN = never seen). A change here (including the first sight)
     // forces every PRESENT pose param to reapply this SetupImpl regardless of lastApplied — see
     // CameraNodeConfig::PARAM_POSE_SEQ.

@@ -439,6 +439,10 @@ void CameraNode::SetOrbit(const glm::vec3& center, float distance) {
     EngageOrbit();
     orbitCenter = center;
     orbitDistance = glm::clamp(distance, kOrbitDistanceMin, orbitDistanceMax_);
+    ReplaceRequest(CameraNodeConfig::PARAM_ORBIT_CENTER_X, lastParamOrbitCX_, orbitCenter.x);
+    ReplaceRequest(CameraNodeConfig::PARAM_ORBIT_CENTER_Y, lastParamOrbitCY_, orbitCenter.y);
+    ReplaceRequest(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, lastParamOrbitCZ_, orbitCenter.z);
+    ReplaceRequest(CameraNodeConfig::PARAM_ORBIT_DISTANCE, lastParamOrbitDist_, orbitDistance);
     NotifyCameraCut();
 }
 
@@ -448,6 +452,8 @@ void CameraNode::SetOrbitAngles(float yawRadians, float pitchRadians) {
     const float maxPitch = glm::radians(89.0f);
     yaw = yawRadians;
     pitch = glm::clamp(pitchRadians, -maxPitch, maxPitch);
+    ReplaceRequest(CameraNodeConfig::PARAM_YAW, lastParamYaw_, yaw);
+    ReplaceRequest(CameraNodeConfig::PARAM_PITCH, lastParamPitch_, pitch);
     NotifyCameraCut();
 }
 
