@@ -165,6 +165,24 @@ TEST(RecipeOccupancy, NonPositiveBoundRadiusRefusesToGrid) {
 
 // Every stored value must be non-negative (this grid only ever claims a lower bound on
 // distance, never "inside the surface").
+// The copies that a set places are drawn with the recipe. When only they read a parameter, a grid or bound for one value
+// of it is wrong for the others.
+TEST(RecipeOccupancy, ACopyThatReadsAParameterKeepsTheSuppliedBoundAndGetsNoGrid) {
+    SdfInstruction size{};
+    size.opCode = static_cast<uint8_t>(SdfOpCode::ReadParam);
+    size.paramMask = 1u;
+    RecipeRegistry::RecipeEntry entry;
+    entry.bytecode = {sphere(glm::vec3(0.0f), 1.0f)};
+    entry.planProgram = {sphere(glm::vec3(3.0f, 0.0f, 0.0f), 1.0f), size, combine(SdfOpCode::MathSub)};
+    entry.parameterValues = {0.5f};
+    entry.boundRadius = 9.0f;
+
+    (void)AnalyzeRecipeRegistration(entry, 24.0f, 0.9f, 64u, 16u, RegistrationOptionsFor(entry, false));
+
+    EXPECT_EQ(entry.occupancyGridDim, 0u);
+    EXPECT_FLOAT_EQ(entry.boundRadius, 9.0f);
+}
+
 TEST(RecipeOccupancy, AllStoredValuesAreNonNegative) {
     std::vector<SdfInstruction> prog = { sphere({0.f, 0.f, 0.f}, 5.f) };
     auto grid = AnalyzeGrid(prog, {}, 5.0f, 32, 8);
