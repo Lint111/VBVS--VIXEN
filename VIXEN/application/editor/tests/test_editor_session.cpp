@@ -452,6 +452,23 @@ TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothing) {
     EXPECT_FALSE(app_->DocumentModel().HasUnsavedChanges());
 }
 
+TEST_F(EditorSession, AnIndexThatIsNoIndexDoesNotMeanTheFirstOne) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    const uint32_t layers = app_->DocumentModel().LayerCount();
+    const std::string input = app_->DocumentModel().ParameterName(0u);
+    for (const int64_t index : {int64_t{-1}, int64_t{1} << 32}) {
+        ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", index}}));
+        ASSERT_NO_FATAL_FAILURE(Dispatch("DuplicateLayer", {{"layerIndex", index}}));
+        EXPECT_EQ(app_->DocumentModel().LayerCount(), layers) << index;
+        ASSERT_NO_FATAL_FAILURE(Dispatch("RenameParameter", {{"parameterIndex", index}, {"name", "other"}}));
+        EXPECT_EQ(app_->DocumentModel().ParameterName(0u), input) << index;
+        EXPECT_FALSE(app_->LastEditorError().empty()) << index;
+    }
+    EXPECT_FALSE(app_->DocumentModel().HasUnsavedChanges());
+}
+
 // A refused close is an answer to that one request. It must not let the next action discard the changes unasked.
 TEST_F(EditorSession, ARefusedRequestDoesNotAllowADifferentOne) {
     ASSERT_NO_FATAL_FAILURE(OpenPack());
