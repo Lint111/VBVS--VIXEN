@@ -308,6 +308,8 @@ inline SdfInstruction materialRefOp(float material) {
     SdfInstruction in{}; in.opCode=(uint8_t)SdfOpCode::MaterialRef; in.data[0]=material; return in; }
 inline SdfInstruction attachOp() {
     SdfInstruction in{}; in.opCode=(uint8_t)SdfOpCode::Attach; return in; }
+inline SdfInstruction attachEmissionOp() {
+    SdfInstruction in{}; in.opCode=(uint8_t)SdfOpCode::AttachEmission; return in; }
 
 // ────────────────────────────────────────────────────────────────────────────
 // One function per TEST case, building the SAME prog[] sequence (verbatim
@@ -897,6 +899,18 @@ inline std::vector<SdfInstruction> Make_M5_MaterialRefAttach_MatchesField() {
     };
 }
 
+// Two spheres with an emission of their own: 3 + x/2 on the first, 7 on the second. The shared loop compares the distance
+// only; the RecipeEmission tests and the GPU test beside them compare the emission of this program.
+inline std::vector<SdfInstruction> Make_M5_AttachEmission_FollowsTheNearerSphere() {
+    return {
+        sphere(glm::vec3(-1.0f, 0.0f, 0.0f), 0.75f),
+        posChannelOp(0), pushParamOp(0.5f), mathMulOp(), pushParamOp(3.0f), mathAddOp(), attachEmissionOp(),
+        sphere(glm::vec3(1.0f, 0.0f, 0.0f), 0.5f),
+        pushParamOp(7.0f), attachEmissionOp(),
+        unionOp(),
+    };
+}
+
 // Typed recipe-value opcode coverage for the shared CPU/GLSL parity loop. The dedicated
 // TypedRecipeValueGoldenVectorsMatchCpuAndGpu test owns the per-op expected values and edge
 // cases; this stack program ensures every typed opcode also passes through the common corpus
@@ -1042,6 +1056,7 @@ inline std::vector<CorpusProgram> GetAll() {
         { "M2_ReadParam_MatchesIndexedRead", Make_M2_ReadParam_MatchesIndexedRead() },
         { "M2_ReadParamFloat3_MatchesIndexedRead", Make_M2_ReadParamFloat3_MatchesIndexedRead() },
         { "M5_MaterialRefAttach_MatchesField", Make_M5_MaterialRefAttach_MatchesField() },
+        { "M5_AttachEmission_FollowsTheNearerSphere", Make_M5_AttachEmission_FollowsTheNearerSphere() },
         { "TypedRecipeValues_OpcodeCoverage", Make_TypedRecipeValues_OpcodeCoverage() },
     };
 }

@@ -82,6 +82,7 @@
 #include "Recipe/RecipeRegistry.h"
 #include "Recipe/SdfInstruction.h"
 #include "Recipe/RecipeServices.h"
+#include "Recipe/generated/RecipeSimd.g.hpp"
 #include "Recipe/SdfRecipeEval.h"
 #include "ShaderCompiler.h"
 #include "ShaderPreprocessor.h"
@@ -228,6 +229,86 @@ std::vector<glm::vec3> BuildSamplePoints() {
 }
 
 // ---------------------------------------------------------------------------
+// Emission of Make_M5_AttachEmission_FollowsTheNearerSphere. The expected values are written out here by hand, so an
+// evaluator that drops or mixes up the emission cannot agree with them by making the same mistake twice.
+// ---------------------------------------------------------------------------
+struct FieldSamples {
+    std::vector<float> distances;
+    std::vector<float> emissions;
+};
+
+// The first point whose distance or emission is not the expected one, or an empty text.
+std::string FirstEmissionMismatch(const std::vector<glm::vec3>& points, const FieldSamples& actual) {
+    if (actual.distances.size() != points.size() || actual.emissions.size() != points.size())
+        return "sample count";
+    for (std::size_t i = 0; i < points.size(); ++i) {
+        const float first = glm::length(points[i] - glm::vec3(-1.0f, 0.0f, 0.0f)) - 0.75f;
+        const float second = glm::length(points[i] - glm::vec3(1.0f, 0.0f, 0.0f)) - 0.5f;
+        const float distance = std::min(first, second);
+        const float emission = second < first ? 7.0f : 3.0f + 0.5f * points[i].x;
+        std::ostringstream at;
+        at << " at (" << points[i].x << ", " << points[i].y << ", " << points[i].z << "): ";
+        if (!NearlyEqual(actual.distances[i], distance))
+            return "distance" + at.str() + std::to_string(actual.distances[i]) + ", expected " + std::to_string(distance);
+        if (!NearlyEqual(actual.emissions[i], emission))
+            return "emission" + at.str() + std::to_string(actual.emissions[i]) + ", expected " + std::to_string(emission);
+    }
+    return {};
+}
+
+// The evaluation that the bake uses for a recipe with emission.
+FieldSamples EvaluateWithEmission(const std::vector<SdfInstruction>& program, const std::vector<glm::vec3>& points) {
+    FieldSamples samples;
+    Vixen::SVO::Recipe::LoweredRecipeProgram lowered;
+    std::string error;
+    if (!lowered.Lower(program.data(), static_cast<std::uint32_t>(program.size()), {}, /*requestMaterial=*/false,
+                       /*requestEmission=*/true, /*materialDefault=*/0u, error)) {
+        ADD_FAILURE() << error;
+        return samples;
+    }
+    const std::size_t missing = lowered.OutputValueCount();
+    std::size_t distanceRow = missing, emissionRow = missing;
+    for (std::size_t index = 0; index < lowered.OutputCount(); ++index)
+        (lowered.OutputAt(index).emissionSidecar ? emissionRow : distanceRow) = lowered.OutputAt(index).valueOffset;
+    if (distanceRow == missing || emissionRow == missing) {
+        ADD_FAILURE() << "the lowered program has no emission output";
+        return samples;
+    }
+    std::vector<float> rows(lowered.OutputValueCount() * 4u);
+    for (std::size_t start = 0; start < points.size(); start += 4u) {
+        std::array<glm::vec3, 4> lanes{};
+        const std::size_t count = std::min<std::size_t>(4u, points.size() - start);
+        std::copy_n(points.begin() + static_cast<std::ptrdiff_t>(start), count, lanes.begin());
+        if (!lowered.EvaluateOutputSet4(lanes.data(), rows.data(), rows.size(), nullptr, &error)) {
+            ADD_FAILURE() << error;
+            return samples;
+        }
+        for (std::size_t lane = 0; lane < count; ++lane) {
+            samples.distances.push_back(rows[distanceRow * 4u + lane]);
+            samples.emissions.push_back(rows[emissionRow * 4u + lane]);
+        }
+    }
+    return samples;
+}
+
+// The GLSL field of a recipe with emission: `float sdfRecipe_0(vec3 p, float params[6], out float emission)`.
+std::string EmissionField(const std::vector<SdfInstruction>& program) {
+    return Vixen::SVO::Recipe::RecipeGpuField(program, /*recipeId=*/0u, /*declaredPositionOutParam=*/false, {},
+        /*glyphIndexBase=*/0u, /*boundedGlyph=*/false, /*readInstructionOperands=*/false, /*carryMaterialId=*/false,
+        /*materialDefault=*/0u, /*carryEmission=*/true);
+}
+
+// The program with the second sphere's emission left out, and with a wrong value: both keep the distance.
+std::vector<std::vector<SdfInstruction>> ProgramsWithABrokenEmission() {
+    using namespace Vixen::SVO::Recipe::ParityCorpus;
+    const std::vector<SdfInstruction> program = Make_M5_AttachEmission_FollowsTheNearerSphere();
+    std::vector<SdfInstruction> dropped = program, wrong = program;
+    dropped.erase(dropped.end() - 3, dropped.end() - 1);
+    wrong[wrong.size() - 3u].data[0] = 8.0f;
+    return {dropped, wrong};
+}
+
+// ---------------------------------------------------------------------------
 // Compose the full GLSL compute shader source for one corpus program:
 //   #version 450 + SdfCoreKernels.g.glsl + emitted sdfRecipe_0(vec3, float[6]) + wrapper main().
 //
@@ -308,11 +389,13 @@ void main() {
 // Same shape as ComposeComputeShader above, but the wrapper main() also reads back the
 // emitted function's `out vec3 declaredPos` into a 4th SSBO binding (3) — proving the
 // out-param convention actually threads a value out of the compute shader, not just that it
-// compiles. sdfRecipe_0 here is expected to have been emitted with
-// emitDeclaredPositionOutParam=true (3-arg signature with the trailing out-param).
+// compiles. sdfRecipe_0 here is expected to have been emitted with exactly one trailing
+// out-param: `vec3 declaredPos` (emitDeclaredPositionOutParam=true) or `float emission`
+// (carryEmission=true).
 // ---------------------------------------------------------------------------
-std::string ComposeComputeShaderWithDeclaredPosition(const std::string& sdfCoreGlsl,
-                                                      const std::string& emittedFieldFn) {
+std::string ComposeComputeShaderWithSecondOutput(const std::string& sdfCoreGlsl,
+                                                  const std::string& emittedFieldFn,
+                                                  const std::string& outputType) {
     std::ostringstream ss;
     ss << "#version 450\n";
     ss << ReadGlyphInstanceGlsl() << "\n";
@@ -331,16 +414,19 @@ layout(set = 0, binding = 1, std430) writeonly buffer OutValues {
 layout(set = 0, binding = 2, std430) readonly buffer InParams {
     float params[6];
 };
-layout(set = 0, binding = 3, std430) writeonly buffer OutDeclaredPos {
-    vec4 declaredPositions[];
+layout(set = 0, binding = 3, std430) writeonly buffer OutSecond {
+    vec4 secondValues[];
 };
+
+vec4 Padded(vec3 value) { return vec4(value, 0.0); }
+vec4 Padded(float value) { return vec4(value, 0.0, 0.0, 0.0); }
 
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) return;
     float p[6] = float[6](params[0], params[1], params[2], params[3], params[4], params[5]);
-    vec3 declaredPos;
-    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, p, declaredPos);
-    declaredPositions[gl_GlobalInvocationID.x] = vec4(declaredPos, 0.0);
+    )GLSL" << outputType << R"GLSL( second;
+    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, p, second);
+    secondValues[gl_GlobalInvocationID.x] = Padded(second);
 }
 )GLSL";
     return ss.str();
@@ -720,14 +806,14 @@ protected:
 
     // Recipe-Diversity-Stress-Scene-Inc6 M1 — spatial-contract meta/resolve prototype variant
     // of DispatchAndReadback above: same shape, plus a 4th SSBO (binding 3) that reads back
-    // the emitted function's `out vec3 declaredPos` per sample point. `spirv` must have been
-    // compiled from ComposeComputeShaderWithDeclaredPosition (a 4-binding pipeline layout),
+    // the emitted function's second output per sample point (a scalar comes back in x). `spirv` must
+    // have been compiled from ComposeComputeShaderWithSecondOutput (a 4-binding pipeline layout),
     // not the plain 3-binding ComposeComputeShader.
-    void DispatchAndReadbackWithDeclaredPosition(const std::vector<uint32_t>& spirv,
-                                                  const std::vector<glm::vec3>& points,
-                                                  std::vector<float>& outValues,
-                                                  std::vector<glm::vec3>& outDeclaredPositions,
-                                                  const std::array<float, 6>& params = {}) {
+    void DispatchAndReadbackWithSecondOutput(const std::vector<uint32_t>& spirv,
+                                              const std::vector<glm::vec3>& points,
+                                              std::vector<float>& outValues,
+                                              std::vector<glm::vec3>& outSecondValues,
+                                              const std::array<float, 6>& params = {}) {
         ASSERT_TRUE(realGpuConfirmed_) << "ABORT: not a confirmed real GPU; refusing vkQueueSubmit.";
         ASSERT_FALSE(spirv.empty());
 
@@ -900,9 +986,9 @@ protected:
         ASSERT_EQ(vkMapMemory(logicalDevice_, declPosMem, 0, declPosSize, 0, &mappedDecl), VK_SUCCESS);
         std::memcpy(paddedDeclPos.data(), mappedDecl, static_cast<size_t>(declPosSize));
         vkUnmapMemory(logicalDevice_, declPosMem);
-        outDeclaredPositions.resize(pointCount);
+        outSecondValues.resize(pointCount);
         for (uint32_t i = 0; i < pointCount; ++i)
-            outDeclaredPositions[i] = glm::vec3(paddedDeclPos[i]);
+            outSecondValues[i] = glm::vec3(paddedDeclPos[i]);
 
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyDescriptorPool(logicalDevice_, descPool, nullptr);
@@ -1551,7 +1637,7 @@ TEST_F(RecipeGlslNumericalParityTest, DeclaredPositionMatchesAcrossCpuAndGpu) {
     // Compile EXACTLY ONCE (claim (c) above) — emitted WITH the out-param (emitDeclaredPositionOutParam=true).
     const std::string fieldFn = RecipeGpuField(
         prog, kCount, /*recipeId=*/0, /*emitDeclaredPositionOutParam=*/true);
-    const std::string shaderSrc = ComposeComputeShaderWithDeclaredPosition(sdfCoreGlsl, fieldFn);
+    const std::string shaderSrc = ComposeComputeShaderWithSecondOutput(sdfCoreGlsl, fieldFn, "vec3");
 
     ShaderManagement::CompilationOptions opts;
     opts.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
@@ -1599,7 +1685,7 @@ TEST_F(RecipeGlslNumericalParityTest, DeclaredPositionMatchesAcrossCpuAndGpu) {
         // GPU dispatch: same already-compiled SPIR-V, different params each iteration (claim (c)).
         std::vector<float> gpuValues;
         std::vector<glm::vec3> gpuDeclaredPositions;
-        ASSERT_NO_FATAL_FAILURE(DispatchAndReadbackWithDeclaredPosition(
+        ASSERT_NO_FATAL_FAILURE(DispatchAndReadbackWithSecondOutput(
             compOut.spirv, samplePoints, gpuValues, gpuDeclaredPositions, params));
         ASSERT_EQ(gpuValues.size(), cpuRef.size());
         ASSERT_EQ(gpuDeclaredPositions.size(), cpuRef.size());
@@ -1629,6 +1715,52 @@ TEST_F(RecipeGlslNumericalParityTest, DeclaredPositionMatchesAcrossCpuAndGpu) {
                 << "CPU: expected fixedQueryPoint OUTSIDE the sphere's center when declared!=fixedQueryPoint";
         }
     }
+}
+
+// AttachEmission leaves the distance alone, so the corpus loop above cannot see a wrong emission. This test reads the
+// emission of the shipped GLSL field back and compares it, and the CPU evaluation, with values written out by hand.
+TEST_F(RecipeGlslNumericalParityTest, AttachedEmissionMatchesOnCpuAndGpu) {
+    const std::vector<glm::vec3> points = BuildSamplePoints();
+    std::ifstream kernelFile(SDF_CORE_KERNELS_GLSL_PATH);
+    ASSERT_TRUE(kernelFile.good()) << "Cannot open vendored GLSL: " << SDF_CORE_KERNELS_GLSL_PATH;
+    const std::string sdfCoreGlsl{std::istreambuf_iterator<char>(kernelFile), {}};
+    ShaderManagement::ShaderCompiler compiler;
+    const auto onGpu = [&](const std::vector<SdfInstruction>& program, FieldSamples& samples) {
+        ShaderManagement::CompilationOptions opts;
+        opts.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
+        const std::string field = EmissionField(program);
+        const auto compiled = compiler.Compile(ShaderManagement::ShaderStage::Compute,
+            ComposeComputeShaderWithSecondOutput(sdfCoreGlsl, field, "float"), "main", opts);
+        ASSERT_TRUE(compiled.success) << compiled.GetFullLog() << "\n" << field;
+        std::vector<glm::vec3> emissions;
+        ASSERT_NO_FATAL_FAILURE(
+            DispatchAndReadbackWithSecondOutput(compiled.spirv, points, samples.distances, emissions));
+        for (const glm::vec3& emission : emissions) samples.emissions.push_back(emission.x);
+    };
+
+    const auto program = Vixen::SVO::Recipe::ParityCorpus::Make_M5_AttachEmission_FollowsTheNearerSphere();
+    EXPECT_EQ(FirstEmissionMismatch(points, EvaluateWithEmission(program, points)), "") << "CPU";
+    FieldSamples gpu;
+    ASSERT_NO_FATAL_FAILURE(onGpu(program, gpu));
+    EXPECT_EQ(FirstEmissionMismatch(points, gpu), "") << "GPU";
+
+    for (const auto& broken : ProgramsWithABrokenEmission()) {
+        FieldSamples samples;
+        ASSERT_NO_FATAL_FAILURE(onGpu(broken, samples));
+        EXPECT_TRUE(FirstEmissionMismatch(points, samples).starts_with("emission"));
+    }
+}
+
+TEST(RecipeEmission, CpuEvaluationReturnsTheEmissionOfTheNearerSphere) {
+    const std::vector<glm::vec3> points = BuildSamplePoints();
+    const auto program = Vixen::SVO::Recipe::ParityCorpus::Make_M5_AttachEmission_FollowsTheNearerSphere();
+    EXPECT_EQ(FirstEmissionMismatch(points, EvaluateWithEmission(program, points)), "");
+}
+
+TEST(RecipeEmission, ADroppedOrWrongEmissionIsReported) {
+    const std::vector<glm::vec3> points = BuildSamplePoints();
+    for (const auto& program : ProgramsWithABrokenEmission())
+        EXPECT_TRUE(FirstEmissionMismatch(points, EvaluateWithEmission(program, points)).starts_with("emission"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1677,6 +1809,20 @@ TEST(RecipeGlslCompiles, EmittedGlslCompilesForEveryCorpusProgram) {
             << shaderSrc.substr(0, 3000);
         EXPECT_FALSE(compOut.spirv.empty());
     }
+}
+
+TEST(RecipeGlslCompiles, AFieldWithAnEmissionOutputCompiles) {
+    std::ifstream kernelFile(SDF_CORE_KERNELS_GLSL_PATH);
+    ASSERT_TRUE(kernelFile.good()) << "Cannot open vendored GLSL: " << SDF_CORE_KERNELS_GLSL_PATH;
+    const std::string sdfCoreGlsl{std::istreambuf_iterator<char>(kernelFile), {}};
+    const std::string field =
+        EmissionField(Vixen::SVO::Recipe::ParityCorpus::Make_M5_AttachEmission_FollowsTheNearerSphere());
+    ShaderManagement::CompilationOptions opts;
+    opts.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
+    ShaderManagement::ShaderCompiler compiler;
+    const auto compiled = compiler.Compile(ShaderManagement::ShaderStage::Compute,
+        ComposeComputeShaderWithSecondOutput(sdfCoreGlsl, field, "float"), "main", opts);
+    EXPECT_TRUE(compiled.success) << compiled.GetFullLog() << "\n" << field;
 }
 
 TEST(RecipeGlslCompiles, Hash32AndCombineEmissionCompiles) {
