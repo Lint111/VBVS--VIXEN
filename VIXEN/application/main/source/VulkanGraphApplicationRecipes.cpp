@@ -458,6 +458,7 @@ Vixen::SVO::Recipe::RecipeRegistrationAnalysis AnalyzeEntry(Vixen::SVO::RecipeRe
         auto shells = std::move(entry.derivedShells);
         const float shellBoundRadius = entry.derivedShellBoundRadius;
         entry.bytecode = shells[forced - 1u].bytecode;
+        entry.planProgram.clear();  // the shell already holds the copies
         options.shells = false;
         analysis = Vixen::SVO::Recipe::AnalyzeRecipeRegistration(
             entry, kDefaultProceduralBoundRadius, /*defaultStepRelaxation=*/0.9f, 64u, 16u, options);

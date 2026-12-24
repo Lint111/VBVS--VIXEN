@@ -633,11 +633,12 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
 
 // The recipe reads values that change after it is registered.
 [[nodiscard]] inline bool HasRuntimeParameters(const RecipeRegistry::RecipeEntry& entry) {
-    return std::any_of(entry.bytecode.begin(), entry.bytecode.end(), [](const auto& instruction) {
+    const auto readsParameter = [](const SdfInstruction& instruction) {
         const auto op = static_cast<SdfOpCode>(instruction.opCode);
-        return op == SdfOpCode::ReadParam ||
-               op == SdfOpCode::ReadParamFloat3;
-    });
+        return op == SdfOpCode::ReadParam || op == SdfOpCode::ReadParamFloat3;
+    };
+    return std::any_of(entry.bytecode.begin(), entry.bytecode.end(), readsParameter) ||
+           std::any_of(entry.planProgram.begin(), entry.planProgram.end(), readsParameter);
 }
 
 // A bound the kernel analysis derives replaces the authored one (R892.3: on by default, no
