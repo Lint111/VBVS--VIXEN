@@ -63,6 +63,13 @@ inline bool RequiresEmissionCarry(const RecipeRegistry::RecipeEntry& entry) {
     return false;
 }
 
+inline bool CallsRecipes(const RecipeRegistry::RecipeEntry& entry) {
+    for (const Recipe::SdfInstruction& instruction : entry.bytecode)
+        if (static_cast<Recipe::SdfOpCode>(instruction.opCode) == Recipe::SdfOpCode::InvokeRecipe)
+            return true;
+    return false;
+}
+
 }  // namespace detail
 
 // ---------------------------------------------------------------------------
@@ -138,6 +145,12 @@ inline RecipeBakeResult BakeRegistryToPool(RecipeRegistry& reg,
         const int      depth = (entry->brickDepth != 0)
                                ? static_cast<int>(entry->brickDepth)
                                : static_cast<int>(cfg.defaultBrickDepth);
+
+        if (detail::CallsRecipes(*entry)) {
+            res.ok = false;
+            res.err = "recipe " + std::to_string(id) + " still calls another recipe; write its calls out before the bake";
+            return res;
+        }
 
         SdfBakeResult baked;
         if (detail::HasNonDistanceRecipeOutput(*entry)) {
