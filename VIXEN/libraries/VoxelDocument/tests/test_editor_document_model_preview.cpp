@@ -2400,6 +2400,23 @@ TEST(EditorDocumentModelSets, ARecipeWithPlacedCopiesIsNotExported) {
     EXPECT_TRUE(model.Flatten(exported, diagnostic)) << diagnostic.message;
 }
 
+// A document without wires and Provide layers is written by the older flattener, which knows no copies either.
+TEST(EditorDocumentModelSets, AnUnlinkedSetLayerIsNotExported) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    const uint32_t studs = AddBarePrimitive(model, Vixen::SVO::Recipe::SdfOpCode::Sphere, "studs", diagnostic);
+    std::vector<uint8_t> exported;
+    ASSERT_TRUE(model.Flatten(exported, diagnostic)) << diagnostic.message;
+    Vixen::SVO::Recipe::SdfInstruction instance{};
+    instance.opCode = static_cast<uint8_t>(Vixen::SVO::Recipe::SdfOpCode::Instance);
+    instance.data[4] = 1.0f;
+    ASSERT_TRUE(model.SetLayerProgram(studs, {instance}, diagnostic)) << diagnostic.message;
+
+    EXPECT_FALSE(model.Flatten(exported, diagnostic)) << "the exported recipe has lost its copies";
+    EXPECT_NE(diagnostic.message.find("'studs'"), std::string::npos) << diagnostic.message;
+}
+
 TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     using Vixen::SVO::Recipe::SdfInstruction;
     using Vixen::SVO::Recipe::SdfOpCode;
