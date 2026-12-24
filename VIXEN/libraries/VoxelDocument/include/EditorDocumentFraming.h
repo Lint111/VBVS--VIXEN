@@ -96,7 +96,6 @@ inline EditorCameraFrame FitEditorCameraToWorldBounds(
 // rectangle at `freeMin` free, all in pixels.
 inline EditorViewWindow ViewWindow(float yaw, float pitch, const glm::vec2& windowSize, const glm::vec2& freeMin,
                                    const glm::vec2& freeSize, float verticalFovDegrees, float marginPixels) {
-    yaw = 0.65f, pitch = 0.55f;
     EditorViewWindow window;
     window.forward = {-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw)};
     window.right = glm::normalize(glm::cross(window.forward, glm::vec3(0.0f, 1.0f, 0.0f)));
@@ -108,7 +107,36 @@ inline EditorViewWindow ViewWindow(float yaw, float pitch, const glm::vec2& wind
 }
 
 // The view centre and the orbit distance at which the document fills its part of the window from this direction.
+// Without cells it is the bounding sphere that has to fit.
 inline EditorViewFit FitEditorView(const EditorCameraFrame& frame, const EditorViewWindow& window, float padding = 1.15f) {
+    if (!frame.cells.empty()) {
+        EditorViewFit fit{frame.center, 0.0f};
+        const auto along = [&](const glm::vec3& cell) {
+            return glm::vec2(glm::dot(cell - frame.center, window.right), glm::dot(cell - frame.center, window.up));
+        };
+        glm::vec2 low(std::numeric_limits<float>::max()), high(std::numeric_limits<float>::lowest());
+        for (const glm::vec3& cell : frame.cells) {
+            low = glm::min(low, along(cell));
+            high = glm::max(high, along(cell));
+        }
+        const glm::vec2 middle = (low + high) * 0.5f;
+        fit.center = frame.center + window.right * middle.x + window.up * middle.y;
+        // A point at depth z beyond the centre is seen at (x + centre * distance) / (distance + z), and that has to lie
+        // within centre - half and centre + half. The corner of a cell that reaches farthest decides.
+        for (const glm::vec3& cell : frame.cells) {
+            const glm::vec2 x = along(cell) - middle;
+            const float z = glm::dot(cell - fit.center, window.forward);
+            for (int axis = 0; axis < 2; ++axis)
+                for (const float side : {-1.0f, 1.0f}) {
+                    const float edge = side * window.centre[axis] + window.half[axis];
+                    const glm::vec3 outward = glm::abs(side * (axis == 0 ? window.right : window.up) - edge * window.forward);
+                    const float corner = 0.5f * frame.cellSize * (outward.x + outward.y + outward.z);
+                    fit.distance = std::max(fit.distance, (side * x[axis] - edge * z + corner) / std::max(1e-4f, window.half[axis]));
+                }
+        }
+        fit.distance = std::clamp(fit.distance, 0.1f, kEditorOrbitDistanceMax);
+        return fit;
+    }
     const float tangent = std::max(1e-4f, std::min(window.half.x, window.half.y));
     return {frame.center, std::clamp(frame.worldRadius * std::sqrt(1.0f + tangent * tangent) / tangent * std::max(padding, 1.0f),
                                      0.1f, kEditorOrbitDistanceMax)};

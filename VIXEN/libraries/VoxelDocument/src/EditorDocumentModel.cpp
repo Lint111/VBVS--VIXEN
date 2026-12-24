@@ -3484,6 +3484,17 @@ void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
     entry.bytecode.insert(entry.bytecode.begin() + at, {materialRef, attach});
 }
 
-void DeriveFilledCells(Vixen::SVO::RecipeRegistry::RecipeEntry, EditorCameraFrame& frame) { frame.cells.clear(); }
+void DeriveFilledCells(Vixen::SVO::RecipeRegistry::RecipeEntry entry, EditorCameraFrame& frame) {
+    constexpr uint32_t kCells = 32u;  // a thin document needs small cells to fill a wide window
+    frame.cells.clear();
+    entry.occupancyGridValues.clear();
+    static_cast<void>(Vixen::SVO::Recipe::AnalyzeRecipeRegistration(entry, entry.boundRadius, entry.stepRelaxation, kCells, kCells));
+    const uint32_t dim = entry.occupancyGridDim;
+    frame.cellSize = entry.occupancyGridCellSize;
+    const glm::vec3 first = frame.center - entry.boundCenter + entry.occupancyGridAabbMin + 0.5f * frame.cellSize;
+    for (uint32_t i = 0u; i < entry.occupancyGridValues.size(); ++i)
+        if (entry.occupancyGridValues[i] <= 0.0f)
+            frame.cells.push_back(first + frame.cellSize * glm::vec3(i % dim, i / dim % dim, i / dim / dim));
+}
 
 }  // namespace Vixen::Editor

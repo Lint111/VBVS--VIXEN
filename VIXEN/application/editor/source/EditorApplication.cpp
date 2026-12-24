@@ -485,9 +485,11 @@ bool HasDrawableEditorProgram(const Vixen::SVO::RecipeRegistry::RecipeEntry& ent
 }
 
 Vixen::Editor::EditorCameraFrame FrameEditorDocument(const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
-    return Vixen::Editor::FitEditorCameraToWorldBounds(entry.boundCenter + Vixen::App::Lookdev::kStageAnchor,
-                                                       entry.boundRadius, /*verticalFovDegrees=*/60.0f,
-                                                       /*padding=*/1.15f);
+    auto frame = Vixen::Editor::FitEditorCameraToWorldBounds(entry.boundCenter + Vixen::App::Lookdev::kStageAnchor,
+                                                             entry.boundRadius, /*verticalFovDegrees=*/60.0f,
+                                                             /*padding=*/1.15f);
+    Vixen::Editor::DeriveFilledCells(entry, frame);
+    return frame;
 }
 
 bool SameProgram(const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& a,
@@ -2728,6 +2730,7 @@ void EditorApplication::SetViewAngle(uint32_t index) {
     }
     if (auto* camera = EditorCamera()) camera->SetOrbitAngles(angles[index].yawRadians, camera->GetOrbitPitch());
     viewAngle_ = index;
+    if (!cameraPlacedByUser_) ApplyCameraFrame();  // the document has another outline from here
 }
 
 void EditorApplication::SetLookdevStateIndex(uint32_t index) {

@@ -444,8 +444,11 @@ void CameraNode::SetOrbit(const glm::vec3& center, float distance) {
 
 void CameraNode::SetOrbitAngles(float yawRadians, float pitchRadians) {
     if (!std::isfinite(yawRadians) || !std::isfinite(pitchRadians)) return;
-    SetParameter(CameraNodeConfig::PARAM_YAW, yawRadians);
-    SetParameter(CameraNodeConfig::PARAM_PITCH, pitchRadians);
+    EngageOrbit();
+    const float maxPitch = glm::radians(89.0f);
+    yaw = yawRadians;
+    pitch = glm::clamp(pitchRadians, -maxPitch, maxPitch);
+    NotifyCameraCut();
 }
 
 void CameraNode::EngageOrbit() {
