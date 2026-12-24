@@ -453,8 +453,9 @@ TEST_F(EditorSession, SavingUnderANewNameOpensTheCopyAndLeavesTheOriginalAlone) 
     EXPECT_EQ(app_->DocumentModel().EnabledMask(), original);
 }
 
-// The sample has one input, bulgeRadius, that its layer `bulge` reads.
-TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothing) {
+// The sample has one input, bulgeRadius, that its layer `bulge` reads. The value of an input is data for the live program.
+TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothingWhileEditing) {
+    app_->SetProceduralEditIdleSeconds(3600.0);   // no settled compile of the edits before the value in between
     ASSERT_NO_FATAL_FAILURE(OpenPack());
     ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
     ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
@@ -478,10 +479,16 @@ TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothing) {
     EXPECT_TRUE(app_->LastEditorError().empty()) << app_->LastEditorError();
 
     ASSERT_TRUE(TicksUntil([&] { return !app_->IsProceduralShaderSwapPending(); }));
+    ASSERT_EQ(app_->LiveProceduralEditRecipeCount(), 1u) << "the recipe is not in edit mode";
     const uint64_t revision = app_->DocumentModel().Revision();
+    app_->HoldProceduralShaderSwapForTest(true);   // a compile stays pending: one from the cache cannot come and go unseen
     ASSERT_NO_FATAL_FAILURE(Dispatch("SetParameter", {{"parameterIndex", 1}, {"value", 2.5}}));
     EXPECT_NE(app_->DocumentModel().Revision(), revision) << app_->LastEditorError();
-    EXPECT_FALSE(app_->IsProceduralShaderSwapPending()) << "a value is data, not a new program";
+    for (int i = 0; i < 30; ++i) {
+        ASSERT_FALSE(app_->IsProceduralShaderSwapPending()) << "a value is data, not a new program (tick " << i << ")";
+        ASSERT_EQ(Ticks(1), TickStatus::Running);
+    }
+    app_->HoldProceduralShaderSwapForTest(false);
 
     for (int i = 0; i < 6; ++i) ASSERT_NO_FATAL_FAILURE(Dispatch("Undo", Json::object()));
     EXPECT_EQ(app_->DocumentModel().ParameterCount(), 1u);
