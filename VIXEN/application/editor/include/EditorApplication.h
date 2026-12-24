@@ -217,10 +217,14 @@ private:
     bool FlattenOpenDocument(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
                              const Vixen::Editor::DocumentBakeSnapshot& snapshot,
                              Vixen::Editor::DocumentDiagnostic& diagnostic);
+    struct PackReferenceState {
+        uint8_t status = 0u;       // 1: being registered, 2: ready, 3: unavailable
+        uint32_t callDepth = 0u;   // the longest chain of calls, one inside another, that starts in this recipe
+    };
     bool RegisterPackRecipeReferences(Vixen::Editor::EditorDocumentModel& document);
     bool RegisterPackRecipeRecursive(const std::string& id,
-                                     std::unordered_map<std::string, uint8_t>& state,
-                                     std::string& diagnostic, uint32_t depth);
+                                     std::unordered_map<std::string, PackReferenceState>& state,
+                                     std::string& diagnostic);
     Vixen::Editor::EditorDocumentModel::RecipeReferenceResolver RecipeResolver() const;
     Vixen::Editor::EditorDocumentModel::MaterialReferenceResolver MaterialResolver() const;
     bool ConvertMaterialHandlesToRuntimeRows(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,

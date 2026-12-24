@@ -3539,41 +3539,45 @@ void EditorApplication::RefreshRecipesView() {
     Vixen::App::RefreshEditorRecipesView(*layersView_, recipes);
 }
 
+namespace {
+// The same limit as in the pack build, so that every recipe that opens can also be packed.
+bool CallsTooDeep(const std::string& recipe, uint32_t callDepth, std::string& diagnostic) {
+    constexpr uint32_t kMaximum = Vixen::SVO::RecipeRegistry::kMaxRecipeNestingDepth;
+    if (callDepth <= kMaximum) return false;
+    diagnostic = recipe + " has " + std::to_string(callDepth) + " calls, one inside another; at most " +
+                 std::to_string(kMaximum) + " are possible";
+    return true;
+}
+}  // namespace
+
 bool EditorApplication::RegisterPackRecipeRecursive(
-    const std::string& id, std::unordered_map<std::string, uint8_t>& state,
-    std::string& diagnostic, uint32_t depth) {
-    constexpr uint32_t kMaximumReferenceDepth = 4u;
-    if (depth > kMaximumReferenceDepth) {
-        diagnostic = "recipe reference depth exceeds 4 at '" + id + "'";
-        unavailablePackReferences_.insert(id);
-        state[id] = 3u;
-        return false;
-    }
+    const std::string& id, std::unordered_map<std::string, PackReferenceState>& state,
+    std::string& diagnostic) {
     const auto stateIt = state.find(id);
     if (stateIt != state.end()) {
-        if (stateIt->second == 2u) return true;
-        if (stateIt->second == 1u) {
+        if (stateIt->second.status == 2u) return true;
+        if (stateIt->second.status == 1u) {
             diagnostic = "recipe reference cycle at '" + id + "'";
             return false;
         }
         diagnostic = "recipe reference is unavailable: '" + id + "'";
         return false;
     }
-    state[id] = 1u;
+    state[id].status = 1u;
     uint32_t registryId = 0xC0000000u + static_cast<uint32_t>(packRecipeRegistryIds_.size());
     const auto idIt = packRecipeRegistryIds_.emplace(id, registryId).first;
     registryId = idIt->second;
 
     if (!pack_.Configured()) {
         diagnostic = "recipe '" + id + "' needs a pack";
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
     const auto* recipe = pack_.Find(id);
     if (recipe == nullptr) diagnostic = "pack has no recipe '" + id + "'";
     if (recipe == nullptr || !pack_.Ready(*recipe, diagnostic)) {
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
@@ -3581,21 +3585,25 @@ bool EditorApplication::RegisterPackRecipeRecursive(
     Vixen::Editor::DocumentDiagnostic childDiagnostic;
     if (!child.Load(recipe->document, childDiagnostic)) {
         diagnostic = childDiagnostic.message;
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
     bool dependenciesReady = true;
+    uint32_t callDepth = 0u;
     for (const auto& dependency : child.References()) {
         if (child.IsMaterialReference(dependency)) continue;
         std::string dependencyDiagnostic;
-        if (!RegisterPackRecipeRecursive(dependency, state, dependencyDiagnostic, depth + 1u)) {
+        if (!RegisterPackRecipeRecursive(dependency, state, dependencyDiagnostic)) {
             dependenciesReady = false;
             if (diagnostic.empty()) diagnostic = dependencyDiagnostic;
         }
+        callDepth = std::max(callDepth, state[dependency].callDepth + 1u);
     }
+    state[id].callDepth = callDepth;
+    if (dependenciesReady && CallsTooDeep("recipe '" + id + "'", callDepth, diagnostic)) dependenciesReady = false;
     if (!dependenciesReady) {
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
@@ -3605,19 +3613,19 @@ bool EditorApplication::RegisterPackRecipeRecursive(
         const auto found = packRecipeRegistryIds_.find(reference);
         if (found == packRecipeRegistryIds_.end()) return false;
         const auto status = state.find(reference);
-        if (status == state.end() || status->second != 2u) return false;
+        if (status == state.end() || status->second.status != 2u) return false;
         resolved = found->second;
         return true;
     };
     if (!child.FlattenToRecipeEntry(entry, child.CaptureBakeSnapshot(), resolver, MaterialResolver(), false, childDiagnostic)) {
         diagnostic = childDiagnostic.message;
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
     uint32_t childDefaultMaterial = entry.defaultMaterialId;
     if (!ConvertMaterialHandlesToRuntimeRows(entry, childDefaultMaterial, diagnostic)) {
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
@@ -3625,7 +3633,7 @@ bool EditorApplication::RegisterPackRecipeRecursive(
     if (!Vixen::Editor::WriteOutRecipeCalls(entry, packRecipes_, childDiagnostic) ||
         !Vixen::Editor::WriteOutParameterReads(entry, childDiagnostic)) {
         diagnostic = "recipe '" + id + "': " + childDiagnostic.message;
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
@@ -3634,11 +3642,11 @@ bool EditorApplication::RegisterPackRecipeRecursive(
     if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
         diagnostic = "could not register pack recipe '" + id + "' (code " +
                      std::to_string(static_cast<int>(result)) + ")";
-        state[id] = 3u;
+        state[id].status = 3u;
         unavailablePackReferences_.insert(id);
         return false;
     }
-    state[id] = 2u;
+    state[id].status = 2u;
     unavailablePackReferences_.erase(id);
     return true;
 }
@@ -3646,12 +3654,17 @@ bool EditorApplication::RegisterPackRecipeRecursive(
 bool EditorApplication::RegisterPackRecipeReferences(Vixen::Editor::EditorDocumentModel& document) {
     pendingReferenceDiagnostic_.clear();
     unavailablePackReferences_.clear();
-    std::unordered_map<std::string, uint8_t> state;
+    std::unordered_map<std::string, PackReferenceState> state;
     bool allReady = true;
     for (const auto& reference : document.References()) {
         if (document.IsMaterialReference(reference)) continue;
         std::string diagnostic;
-        if (!RegisterPackRecipeRecursive(reference, state, diagnostic, 0u)) {
+        bool ready = RegisterPackRecipeRecursive(reference, state, diagnostic);
+        if (ready && CallsTooDeep("the open recipe", state[reference].callDepth + 1u, diagnostic)) {
+            unavailablePackReferences_.insert(reference);
+            ready = false;
+        }
+        if (!ready) {
             allReady = false;
             for (uint32_t layerIndex = 0; layerIndex < document.LayerCount(); ++layerIndex) {
                 std::string layerReference;
