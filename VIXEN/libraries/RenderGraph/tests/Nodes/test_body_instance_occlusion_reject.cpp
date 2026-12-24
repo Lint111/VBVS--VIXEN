@@ -34,6 +34,7 @@
 
 #include "ShellOctreeGpu.h"   // Vixen::SVO::BodyInstanceGpu
 #include "InstanceSort.h"     // Vixen::SVO::SortInstancesFrontToBack
+#include "TestReflectedLayout.h"
 #include "TestVkValidation.h"
 #include "VulkanGlobalNames.h"  // VixenSelectWslGpuIcd
 
@@ -358,31 +359,8 @@ protected:
         VkShaderModule shaderModule = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smci, nullptr, &shaderModule), VK_SUCCESS);
 
-        auto bind = [](uint32_t b, VkDescriptorType t) {
-            VkDescriptorSetLayoutBinding lb{};
-            lb.binding = b; lb.descriptorType = t; lb.descriptorCount = 1;
-            lb.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-            return lb;
-        };
-        const std::array<VkDescriptorSetLayoutBinding, 17> bindings = {
-            bind(MarchBinding::outputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::RayTraceBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::OctreeConfigsSSBO,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ShaderCountersBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::idOutputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::BodyInstanceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ChannelPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::BrickLookupBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::MipPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::InstanceIterDebugBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc1 M4b: per-instance iteration debug
-            bind(MarchBinding::TierRefTableBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // TierRefTableBuffer (placeholder)
-            bind(MarchBinding::HitRecordBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // HitRecordBuffer (placeholder)
-            bind(MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1: InstanceSkipMaskBuffer
-            bind(MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // R424: hot instance transform stream
-        };
+        const auto marchLayout = ReflectComputeLayout(spirv);
+        const auto bindings = marchLayout.ToVulkanBindings();
         VkDescriptorSetLayoutCreateInfo dslci{};
         dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         dslci.bindingCount = static_cast<uint32_t>(bindings.size()); dslci.pBindings = bindings.data();
@@ -407,10 +385,7 @@ protected:
         VkPipeline pipeline = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline), VK_SUCCESS);
 
-        const std::array<VkDescriptorPoolSize, 2> poolSizes = {{
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  2},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 15},
-        }};
+        const auto poolSizes = PoolSizesFor(marchLayout);
         VkDescriptorPoolCreateInfo dpci{};
         dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         dpci.maxSets = 1; dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size()); dpci.pPoolSizes = poolSizes.data();
@@ -474,7 +449,9 @@ protected:
             wBuf(MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &skipMaskInfo),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1
             wBuf(MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &instTransformInfo), // R424 hot transform stream
         };
-        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        const auto declaredWrites = WritesForDeclaredBindings(marchLayout, writes.data(), writes.size());
+        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(declaredWrites.size()),
+                               declaredWrites.data(), 0, nullptr);
 
         VkCommandBufferAllocateInfo cbai{};
         cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;

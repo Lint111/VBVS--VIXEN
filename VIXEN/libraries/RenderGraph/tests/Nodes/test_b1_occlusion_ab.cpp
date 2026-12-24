@@ -51,6 +51,7 @@
 #include "Generated/OctreeConfig.g.h"          // Vixen::Gpu::OctreeConfig (432 B, static_asserted)
 #include "Nodes/InstanceOcclusionCullMirror.h" // CPU mirror under end-to-end parity check
 #include "Nodes/ProxyIntervalPrepassMirror.h"
+#include "TestReflectedLayout.h"
 #include "TestVkValidation.h"
 #include "VulkanGlobalNames.h"  // VixenSelectWslGpuIcd
 
@@ -489,41 +490,8 @@ protected:
         VkShaderModule shaderModule = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smci, nullptr, &shaderModule), VK_SUCCESS);
 
-        auto bind = [](uint32_t b, VkDescriptorType t) {
-            VkDescriptorSetLayoutBinding lb{};
-            lb.binding = b; lb.descriptorType = t; lb.descriptorCount = 1;
-            lb.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-            return lb;
-        };
-        std::vector<VkDescriptorSetLayoutBinding> bindings = {
-            bind(MarchBinding::outputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::RayTraceBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::OctreeConfigsSSBO,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ShaderCountersBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::idOutputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::BodyInstanceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ChannelPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::BrickLookupBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::MipPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::InstanceIterDebugBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::TierRefTableBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::LightingConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::HitRecordBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ShadowConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::AccumulationConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::historyImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::PrevCameraConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::depthDistanceImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-        };
-        if (b2Enabled) {
-            bindings.push_back(bind(MarchBinding::ProxyIntervalBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER));
-        }
+        const auto marchLayout = ReflectComputeLayout(spirv);
+        const auto bindings = marchLayout.ToVulkanBindings();
         VkDescriptorSetLayoutCreateInfo dslci{};
         dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         dslci.bindingCount = static_cast<uint32_t>(bindings.size()); dslci.pBindings = bindings.data();
@@ -549,10 +517,7 @@ protected:
         VkPipeline pipeline = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline), VK_SUCCESS);
 
-        const std::array<VkDescriptorPoolSize, 2> poolSizes = {{
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  4},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, b2Enabled ? 21u : 20u},
-        }};
+        const auto poolSizes = PoolSizesFor(marchLayout);
         VkDescriptorPoolCreateInfo dpci{};
         dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         dpci.maxSets = 1; dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size()); dpci.pPoolSizes = poolSizes.data();
@@ -635,8 +600,9 @@ protected:
             writes.push_back(wBuf(MarchBinding::ProxyIntervalBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER,
                                   &proxyIntervalInfo));
         }
-        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(writes.size()),
-                               writes.data(), 0, nullptr);
+        const auto declaredWrites = WritesForDeclaredBindings(marchLayout, writes.data(), writes.size());
+        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(declaredWrites.size()),
+                               declaredWrites.data(), 0, nullptr);
 
         VkCommandBuffer cmd = BeginOneShot();
 
