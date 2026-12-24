@@ -3645,7 +3645,9 @@ Vixen::Editor::EditorDocumentModel::MaterialReferenceResolver EditorApplication:
 bool EditorApplication::ConvertMaterialHandlesToRuntimeRows(
     Vixen::SVO::RecipeRegistry::RecipeEntry& entry, uint32_t& defaultMaterial,
     std::string& error) const {
-    return materialTable_.ConvertMaterialHandlesToRuntimeRows(entry.bytecode, defaultMaterial, error);
+    uint32_t copiesHaveNoDefault = Vixen::SVO::kMaterialRefNone;
+    return materialTable_.ConvertMaterialHandlesToRuntimeRows(entry.bytecode, defaultMaterial, error) &&
+           materialTable_.ConvertMaterialHandlesToRuntimeRows(entry.planProgram, copiesHaveNoDefault, error);
 }
 
 std::string EditorApplication::StatusMessage() const {

@@ -3033,6 +3033,57 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         return false;
     };
 
+    // Turns the document's reference indexes in one layer's program into the ids the resolvers give.
+    const auto resolveReferences = [&](uint32_t layerIndex, std::vector<SdfInstruction>& program,
+                                       bool& skipLayer) -> bool {
+        if (view_.header.formatVersion < kVdc1ReferenceVersion) return true;
+        for (uint32_t instructionIndex = 0; instructionIndex < program.size(); ++instructionIndex) {
+            auto& instruction = program[instructionIndex];
+            const SdfOpCode opcode = static_cast<SdfOpCode>(instruction.opCode);
+            if (opcode != SdfOpCode::InvokeRecipe && opcode != SdfOpCode::MaterialRef) continue;
+            const float rawIndex = instruction.data[0];
+            if (!std::isfinite(rawIndex) || rawIndex < 0.0f ||
+                rawIndex >= static_cast<float>(std::numeric_limits<uint32_t>::max()) ||
+                std::floor(rawIndex) != rawIndex ||
+                static_cast<uint32_t>(rawIndex) >= references_.size()) {
+                diagnostic = {DocumentDiagnosticCode::FlattenError,
+                              "layer " + std::to_string(layerIndex) + " instruction " +
+                                  std::to_string(instructionIndex) + ": invalid reference index"};
+                return false;
+            }
+            const std::string& reference = references_[static_cast<uint32_t>(rawIndex)];
+            uint32_t resolvedId = 0u;
+            const bool resolved = opcode == SdfOpCode::InvokeRecipe
+                ? (recipeResolver && recipeResolver(reference, resolvedId))
+                : (materialResolver && materialResolver(reference, resolvedId));
+            if (!resolved) {
+                uint32_t recipeTableIndex = 0u;
+                if (opcode == SdfOpCode::InvokeRecipe && skipUnresolvedReferences &&
+                    IsRecipeInstruction(program, recipeTableIndex)) {
+                    diagnostic = {DocumentDiagnosticCode::FlattenError,
+                                  "layer " + std::to_string(layerIndex) + ": recipe '" + reference +
+                                      "' is inert until its pack is available"};
+                    skipLayer = true;
+                    break;
+                }
+                diagnostic = {DocumentDiagnosticCode::FlattenError,
+                              "layer " + std::to_string(layerIndex) + " instruction " +
+                                  std::to_string(instructionIndex) + ": unknown " +
+                                  (opcode == SdfOpCode::MaterialRef ? "material '" : "recipe '") +
+                                  reference + "'"};
+                return false;
+            }
+            instruction.data[0] = static_cast<float>(resolvedId);
+            if (static_cast<double>(instruction.data[0]) != static_cast<double>(resolvedId)) {
+                diagnostic = {DocumentDiagnosticCode::FlattenError,
+                              "layer " + std::to_string(layerIndex) + ": '" + reference + "' has the number " +
+                                  std::to_string(resolvedId) + ", which a program cannot hold exactly"};
+                return false;
+            }
+        }
+        return true;
+    };
+
     // A set consumer is authored as a layer-port graph. Build the generated plan's consumer view
     // from its wired source/element layers and evaluate it into the workspace's generated set
     // layout. The expanded copies are retained separately on RecipeEntry; do not splice them into the
@@ -3084,6 +3135,8 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
                           "Instance element Provide layer has no field instructions"};
             return false;
         }
+        bool unresolvedRecipe = false;
+        if (!resolveReferences(elementIndex, elementProgram, unresolvedRecipe)) return false;
 
         SdfInstruction instance = consumerLayer.instructions[0];
         instance.data[2] = static_cast<float>(surfaceProgram.size() + 1u);
@@ -3185,52 +3238,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
             }
         }
         bool skipLayer = false;
-        if (view_.header.formatVersion >= kVdc1ReferenceVersion) {
-            for (uint32_t instructionIndex = 0; instructionIndex < layerProgram.size(); ++instructionIndex) {
-                auto& instruction = layerProgram[instructionIndex];
-                const SdfOpCode opcode = static_cast<SdfOpCode>(instruction.opCode);
-                if (opcode != SdfOpCode::InvokeRecipe && opcode != SdfOpCode::MaterialRef) continue;
-                const float rawIndex = instruction.data[0];
-                if (!std::isfinite(rawIndex) || rawIndex < 0.0f ||
-                    rawIndex >= static_cast<float>(std::numeric_limits<uint32_t>::max()) ||
-                    std::floor(rawIndex) != rawIndex ||
-                    static_cast<uint32_t>(rawIndex) >= references_.size()) {
-                    diagnostic = {DocumentDiagnosticCode::FlattenError,
-                                  "layer " + std::to_string(layerIndex) + " instruction " +
-                                      std::to_string(instructionIndex) + ": invalid reference index"};
-                    return false;
-                }
-                const std::string& reference = references_[static_cast<uint32_t>(rawIndex)];
-                uint32_t resolvedId = 0u;
-                const bool resolved = opcode == SdfOpCode::InvokeRecipe
-                    ? (recipeResolver && recipeResolver(reference, resolvedId))
-                    : (materialResolver && materialResolver(reference, resolvedId));
-                if (!resolved) {
-                    uint32_t recipeTableIndex = 0u;
-                    if (opcode == SdfOpCode::InvokeRecipe && skipUnresolvedReferences &&
-                        IsRecipeInstruction(layerProgram, recipeTableIndex)) {
-                        diagnostic = {DocumentDiagnosticCode::FlattenError,
-                                      "layer " + std::to_string(layerIndex) + ": recipe '" + reference +
-                                          "' is inert until its pack is available"};
-                        skipLayer = true;
-                        break;
-                    }
-                    diagnostic = {DocumentDiagnosticCode::FlattenError,
-                                  "layer " + std::to_string(layerIndex) + " instruction " +
-                                      std::to_string(instructionIndex) + ": unknown " +
-                                      (opcode == SdfOpCode::MaterialRef ? "material '" : "recipe '") +
-                                      reference + "'"};
-                    return false;
-                }
-                instruction.data[0] = static_cast<float>(resolvedId);
-                if (static_cast<double>(instruction.data[0]) != static_cast<double>(resolvedId)) {
-                    diagnostic = {DocumentDiagnosticCode::FlattenError,
-                                  "layer " + std::to_string(layerIndex) + ": '" + reference + "' has the number " +
-                                      std::to_string(resolvedId) + ", which a program cannot hold exactly"};
-                    return false;
-                }
-            }
-        }
+        if (!resolveReferences(layerIndex, layerProgram, skipLayer)) return false;
         if (skipLayer) continue;
         std::string error;
         if (!Vixen::SVO::GeneratedRecipePipelineDetail::ValidateProgram(
