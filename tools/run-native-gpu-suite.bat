@@ -26,6 +26,13 @@ if not exist "%BUILD_DIR%\CTestTestfile.cmake" (
     exit /b 2
 )
 
+REM VixenRunCTest.cmake runs CTest and fails when an enabled test has no result, which CTest itself does not report.
+for %%C in ("%CTEST_EXE%") do set "CMAKE_EXE=%%~dpCcmake.exe"
+if not exist "%CMAKE_EXE%" (
+    echo [native-gpu-suite] ERROR: cmake.exe not found next to ctest.exe: "%CMAKE_EXE%". Set VIXEN_NATIVE_CTEST to the ctest.exe of a CMake install.
+    exit /b 2
+)
+set RUN_CTEST=-DVIXEN_CTEST_COMMAND="%CTEST_EXE%" -P "%ROOT%\VIXEN\cmake\VixenRunCTest.cmake" --
 echo [native-gpu-suite] ctest=%CTEST_EXE%
 echo [native-gpu-suite] build=%BUILD_DIR%
 echo [native-gpu-suite] device test list: label gpu, excluding native and nightly
@@ -50,16 +57,16 @@ if not exist "%SPEC_FILE%" (
 echo [native-gpu-suite] test jobs: !TEST_JOBS! ^(GPU cases bounded by the slots in %SPEC_FILE%^)
 if /i "%~1"=="lookdev-hud" goto :lookdev_hud
 if defined VIXEN_NATIVE_ARGS (
-    set VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure !VIXEN_NATIVE_ARGS!
+    set VIXEN_PHASE_ARGS=!RUN_CTEST! --test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure !VIXEN_NATIVE_ARGS!
 ) else (
-    set VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure %*
+    set VIXEN_PHASE_ARGS=!RUN_CTEST! --test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native^|nightly)$" --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure %*
 )
 goto :run_phase
 :lookdev_hud
-set "VIXEN_PHASE_ARGS=--test-dir "%BUILD_DIR%" -L gpu --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure --tests-from-file "%ROOT%\tools\native-lookdev-hud.tests""
+set "VIXEN_PHASE_ARGS=!RUN_CTEST! --test-dir "%BUILD_DIR%" -L gpu --parallel !TEST_JOBS! --resource-spec-file "!SPEC_FILE!" --timeout %CASE_TIMEOUT% %STOP_ARG% --no-tests=error --output-on-failure --tests-from-file "%ROOT%\tools\native-lookdev-hud.tests""
 :run_phase
 REM The phase wrapper prints "[phase:native-gpu-suite] alive ..." while the ctest tree uses CPU, so the
 REM WSL queue watchdog does not mistake a long silent device test for a dead payload (and still
 REM sees a hung one: no CPU growth stops the heartbeat). Arguments travel in an env var, not quoting.
-powershell -ExecutionPolicy Bypass -File "%ROOT%\VIXEN\scripts\build\run_with_phase_progress.ps1" -Phase native-gpu-suite -Exe "%CTEST_EXE%" -ArgLineEnv VIXEN_PHASE_ARGS
+powershell -ExecutionPolicy Bypass -File "%ROOT%\VIXEN\scripts\build\run_with_phase_progress.ps1" -Phase native-gpu-suite -Exe "%CMAKE_EXE%" -ArgLineEnv VIXEN_PHASE_ARGS
 exit /b %errorlevel%
