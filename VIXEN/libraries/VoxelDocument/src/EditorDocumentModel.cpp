@@ -266,21 +266,7 @@ constexpr float kDegreesToRadians = 0.017453292519943295f;
 constexpr float kRadiansToDegrees = 57.29577951308232f;
 
 bool PushesPosition(uint8_t opCode) {
-    switch (static_cast<SdfOpCode>(opCode)) {
-        case SdfOpCode::Transform:
-        case SdfOpCode::Twist:
-        case SdfOpCode::Bend:
-        case SdfOpCode::Elongate:
-        case SdfOpCode::MirrorX:
-        case SdfOpCode::MirrorY:
-        case SdfOpCode::MirrorZ:
-        case SdfOpCode::RepeatInfinite:
-        case SdfOpCode::RepeatLimited:
-        case SdfOpCode::Revolution:
-            return true;
-        default:
-            return false;
-    }
+    return Vixen::SVO::Recipe::RecipeStackStaticArity(static_cast<SdfOpCode>(opCode)).pPush > 0;
 }
 
 // True when the program is exactly one Transform ... RestorePos pair around its whole body.

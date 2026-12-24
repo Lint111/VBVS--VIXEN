@@ -13,6 +13,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -280,6 +281,22 @@ TEST(GlyphBakeBand, TheNeedIsTheLargestOffsetInRowUnits) {
     EXPECT_NEAR(needs[0].offsetRowUnits, 12.0f + 0.5f / 0.004f, 1e-3f);
     EXPECT_EQ(needs[1].row, 5u);
     EXPECT_EQ(needs[1].offsetRowUnits, 0.0f);
+}
+
+// Every operation of the table, against the two lists that used to be written by hand. A new position operation
+// changes one of them on purpose: state here whether RestorePos multiplies by a number of its instruction.
+TEST(GlyphBakeBand, TheTableNamesThePositionOperationsAndTheOneWithADistanceScale) {
+    const std::vector<SdfOpCode> position = {
+        SdfOpCode::Transform, SdfOpCode::Twist, SdfOpCode::Bend, SdfOpCode::Elongate, SdfOpCode::MirrorX,
+        SdfOpCode::MirrorY, SdfOpCode::MirrorZ, SdfOpCode::RepeatInfinite, SdfOpCode::RepeatLimited, SdfOpCode::Revolution};
+    for (const SdfOpInfo& info : SdfOpInfoTable) {
+        const auto op = static_cast<SdfOpCode>(info.opcode);
+        SdfInstruction in{};
+        in.opCode = info.opcode;
+        for (std::size_t i = 0; i < std::size(in.data); ++i) in.data[i] = 2.0f + static_cast<float>(i);
+        EXPECT_EQ(RecipeStackStaticArity(op).pPush > 0, std::ranges::find(position, op) != position.end()) << info.name;
+        EXPECT_EQ(DistanceScaleOf(in), op == SdfOpCode::Transform ? in.data[11] : 1.0f) << info.name;
+    }
 }
 
 TEST(GlyphBakeBand, AnOnionAndASmoothUnionAddTheirWidth) {
