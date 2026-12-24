@@ -117,12 +117,15 @@ function Get-VisualStudioLookupNote {
     $installRoot = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio'
     $buildTools = Join-Path $installRoot '2022\BuildTools'
     $vswhere = Join-Path $installRoot 'Installer\vswhere.exe'
-    if (-not (Test-Path (Join-Path $buildTools 'VC\Auxiliary\Build\vcvars64.bat')) -or -not (Test-Path $vswhere)) { return $null }
-    if (& $vswhere -all -products * -property installationPath 2>$null) { return $null }
+    if (-not (Test-Path (Join-Path $buildTools 'VC\Auxiliary\Build\vcvars64.bat'))) { return $null }
+    $listed = if (Test-Path $vswhere) { @(& $vswhere -all -products * -property installationPath 2>$null) } else { @() }
+    if ($listed -contains $buildTools) { return $null }
     $note = "Build Tools are on disk at $buildTools, but vswhere does not list them. Repair the lookup; do not reinstall."
     # vswhere is a 32-bit program and reads the installed instances through this library.
     $library = Join-Path $env:ProgramData 'Microsoft\VisualStudio\Setup\x86\Microsoft.VisualStudio.Setup.Configuration.Native.dll'
-    if (-not (Test-Path $library)) { $note += " Missing file: $library" }
+    foreach ($file in $vswhere, $library) {
+        if (-not (Test-Path $file)) { $note += " Missing file: $file" }
+    }
     return $note
 }
 
