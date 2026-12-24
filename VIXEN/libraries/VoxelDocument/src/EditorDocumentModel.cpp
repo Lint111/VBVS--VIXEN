@@ -2874,6 +2874,14 @@ bool EditorDocumentModel::Flatten(
     diagnostic.Clear();
     std::vector<uint8_t> enabledOverride(LayerCount());
     if (!BuildEvaluationMask(enabledOverride, diagnostic)) return false;
+    // The container holds one program and no copies of a set, so writing it would lose them without a word.
+    for (uint32_t layerIndex = 0u; layerIndex < LayerCount(); ++layerIndex) {
+        if (enabledOverride[layerIndex] == 0u || !PlacesCopies(view_.layers[layerIndex])) continue;
+        diagnostic = {DocumentDiagnosticCode::FlattenError,
+                      "layer '" + LayerName(layerIndex) + "' places copies of another layer, and the game cannot "
+                      "show placed copies yet. Turn the layer off to export the recipe without them."};
+        return false;
+    }
 
     if (v5FeaturesUsed_) {
         const DocumentBakeSnapshot snapshot = CaptureBakeSnapshot();
@@ -2881,14 +2889,6 @@ bool EditorDocumentModel::Flatten(
         uint32_t ignoredDefaultMaterial = 0u;
         if (!FlattenToRecipeEntry(entry, snapshot, RecipeReferenceResolver{}, materialResolver,
                                   false, ignoredDefaultMaterial, diagnostic)) {
-            return false;
-        }
-        // The container holds one program and no copies of a set, so writing it would lose them without a word.
-        for (uint32_t layerIndex = 0u; layerIndex < LayerCount(); ++layerIndex) {
-            if (enabledOverride[layerIndex] == 0u || !PlacesCopies(view_.layers[layerIndex])) continue;
-            diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "layer '" + LayerName(layerIndex) + "' places copies of another layer, and the game cannot "
-                          "show placed copies yet. Turn the layer off to export the recipe without them."};
             return false;
         }
         // V5 document export is the persistence-side VRC1 bake face. The preview entry keeps
