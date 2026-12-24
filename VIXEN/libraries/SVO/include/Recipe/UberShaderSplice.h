@@ -20,7 +20,7 @@ static_assert(sizeof(SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
 // slot such as MaterialId's 8 is not itself a sidecar request.
 inline bool RecipeRequiresMaterialVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
     if (!entry) return false;
-    if (entry->planContextAvailable) return true;
+    if (!entry->planProgram.empty()) return true;
     if (entry->defaultMaterialId != 0u) return true;
     const auto materialSidecarChannel = static_cast<float>(
         RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID));
@@ -195,7 +195,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
             }
             tapeOffset += static_cast<uint32_t>(tape.instructions.size());
         }
-        if (entry != nullptr && editorTapeRoute && entry->planContextAvailable) {
+        if (entry != nullptr && editorTapeRoute && !entry->planProgram.empty()) {
             const auto planTape = RecipeGpuTape(*entry);
             if (planTape.status != YK_RECIPE_GPU_OK || planTape.instructions.empty()) {
                 throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
@@ -284,7 +284,7 @@ inline std::string SpliceProceduralRecipesIntoSource(
         const uint32_t tapeBase = tapeBases[index];
         const bool usesTape = editorTapeRoute && (materialVariant || buffered.count(id) != 0u);
         out << "    case " << id << "u: ";
-        if (editorTapeRoute && entry->planContextAvailable) {
+        if (editorTapeRoute && !entry->planProgram.empty()) {
             if (planTapeCounts[index] == 0u) {
                 throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
                     " has plan provenance but no lowered plan tape");

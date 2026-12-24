@@ -290,7 +290,7 @@ bool VulkanGraphApplication::Render() {
                         const glm::vec4 clip = viewProjection * glm::vec4(center, 1.0f);
                         const float forwardDepth = glm::dot(center - camera.cameraPos, camera.cameraDir);
                         const bool firstHit = discriminant >= 0.0f && tFar >= 0.0f;
-                        std::fprintf(stderr, "[MarchDiag] instance=%zu provider=%u recipe=%u registry=%d boundCenter=(%.6g,%.6g,%.6g) radius=%.6g centerRayDisc=%.6g tNear=%.6g tFar=%.6g firstHit=%d cameraDepth=%.6g clip=(%.6g,%.6g,%.6g,%.6g) ndc=(%.6g,%.6g,%.6g) bytecode=%zu plan=%zu planContext=%d\n",
+                        std::fprintf(stderr, "[MarchDiag] instance=%zu provider=%u recipe=%u registry=%d boundCenter=(%.6g,%.6g,%.6g) radius=%.6g centerRayDisc=%.6g tNear=%.6g tFar=%.6g firstHit=%d cameraDepth=%.6g clip=(%.6g,%.6g,%.6g,%.6g) ndc=(%.6g,%.6g,%.6g) bytecode=%zu plan=%zu\n",
                             i, instance.material.providerKind, instance.material.recipeId, found != nullptr,
                             center.x, center.y, center.z, bound.radius, discriminant,
                             tNear, tFar, firstHit, forwardDepth, clip.x, clip.y, clip.z, clip.w,
@@ -298,8 +298,7 @@ bool VulkanGraphApplication::Render() {
                             clip.w != 0.0f ? clip.y / clip.w : 0.0f,
                             clip.w != 0.0f ? clip.z / clip.w : 0.0f,
                             found ? found->bytecode.size() : 0u,
-                            found ? found->planInstructions.size() : 0u,
-                            found ? found->planContextAvailable : 0);
+                            found ? found->planProgram.size() : 0u);
                     }
                     const uint32_t centerTile = (imageHeight / 2u / tileSize) * tilesX + imageWidth / 2u / tileSize;
                     uint32_t centerCandidates = 0u;

@@ -2029,7 +2029,18 @@ TEST(EditorDocumentModelVdc1, UnresolvedReferencesAreLocatedAndCanBeSkippedForPr
     EXPECT_NE(diagnostic.message.find(recipeId), std::string::npos);
 }
 
-TEST(EditorDocumentModelPlan, RivetDocumentPreservesSampleAndElementForGeneratedLowering) {
+namespace {
+
+std::ptrdiff_t CountOpcode(const std::vector<Vixen::SVO::Recipe::SdfInstruction>& program,
+                           Vixen::SVO::Recipe::SdfOpCode opcode) {
+    return std::count_if(program.begin(), program.end(), [opcode](const auto& instruction) {
+        return static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) == opcode;
+    });
+}
+
+} // namespace
+
+TEST(EditorDocumentModelPlan, RivetDocumentKeepsTheExpandedCopiesBesideTheField) {
     using Vixen::SVO::Recipe::SdfOpCode;
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;
@@ -2037,19 +2048,13 @@ TEST(EditorDocumentModelPlan, RivetDocumentPreservesSampleAndElementForGenerated
 
     Vixen::SVO::RecipeRegistry::RecipeEntry entry;
     ASSERT_TRUE(model.FlattenToRecipeEntry(entry, diagnostic)) << diagnostic.message;
-    ASSERT_TRUE(entry.planContextAvailable);
-    EXPECT_EQ(entry.planLayerName, "rivets");
-    EXPECT_EQ(entry.planElementName, "rivet");
     EXPECT_EQ(entry.planLayerOp, 1u);
     ASSERT_EQ(entry.bytecode.size(), 1u);
     EXPECT_EQ(entry.bytecode.front().opCode, static_cast<uint8_t>(SdfOpCode::RoundedBox));
 
-    ASSERT_EQ(entry.planInstructions.size(), 3u);
-    EXPECT_EQ(entry.planInstructions[0].opCode, static_cast<uint8_t>(SdfOpCode::SampleSurface));
-    EXPECT_EQ(entry.planInstructions[1].opCode, static_cast<uint8_t>(SdfOpCode::Cylinder));
-    EXPECT_EQ(entry.planInstructions[2].opCode, static_cast<uint8_t>(SdfOpCode::Instance));
-    EXPECT_FLOAT_EQ(entry.planInstructions[2].data[2], 1.0f);
-    EXPECT_FLOAT_EQ(entry.planInstructions[2].data[3], 1.0f);
+    EXPECT_GT(CountOpcode(entry.planProgram, SdfOpCode::Cylinder), 0);
+    EXPECT_EQ(CountOpcode(entry.planProgram, SdfOpCode::SampleSurface), 0);
+    EXPECT_EQ(CountOpcode(entry.planProgram, SdfOpCode::Instance), 0);
 }
 
 TEST(EditorDocumentModelLayerPorts, LegacyBytesStayStableUntilAFeatureIsUsed) {
@@ -2447,15 +2452,11 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     EXPECT_EQ(state.requested, 12u);
     EXPECT_FALSE(state.stale);
 
-    ASSERT_TRUE(entry.planContextAvailable);
     ASSERT_EQ(entry.bytecode.size(), 1u);
     EXPECT_EQ(static_cast<SdfOpCode>(entry.bytecode.front().opCode), SdfOpCode::RoundedBox);
     EXPECT_EQ(entry.planLayerOp, 1u);
     EXPECT_FLOAT_EQ(entry.planBlendRadius, 0.5f);
-    ASSERT_EQ(entry.planInstructions.size(), 3u);
-    EXPECT_EQ(static_cast<SdfOpCode>(entry.planInstructions[0].opCode), SdfOpCode::SampleSurface);
-    EXPECT_EQ(static_cast<SdfOpCode>(entry.planInstructions[1].opCode), SdfOpCode::Cylinder);
-    EXPECT_EQ(static_cast<SdfOpCode>(entry.planInstructions[2].opCode), SdfOpCode::Instance);
+    EXPECT_EQ(CountOpcode(entry.planProgram, SdfOpCode::Cylinder), 12);
 
     const auto cylinderCount = std::count_if(entry.bytecode.begin(), entry.bytecode.end(),
         [](const auto& instruction) {
@@ -2484,10 +2485,7 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     EXPECT_EQ(count20.requested, 20u);
     EXPECT_EQ(count20.produced, 20u);
     EXPECT_FALSE(count20.stale);
-    EXPECT_EQ(std::count_if(count20Entry.planInstructions.begin(), count20Entry.planInstructions.end(),
-                            [](const auto& instruction) {
-                                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
-                            }), 1);
+    EXPECT_EQ(CountOpcode(count20Entry.planProgram, SdfOpCode::Cylinder), 20);
 
     ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "limit",
                                       {8.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
@@ -2497,10 +2495,7 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     EXPECT_EQ(limited.status, "8 of 20 points (limit)") << limited.status;
     EXPECT_EQ(limited.requested, 20u);
     EXPECT_EQ(limited.produced, 8u);
-    EXPECT_EQ(std::count_if(limitedEntry.planInstructions.begin(), limitedEntry.planInstructions.end(),
-                            [](const auto& instruction) {
-                                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Cylinder;
-                            }), 1);
+    EXPECT_EQ(CountOpcode(limitedEntry.planProgram, SdfOpCode::Cylinder), 8);
 
     ASSERT_TRUE(model.SetNodeArgument(spots, sampleNode, "count",
                                       {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic)) << diagnostic.message;
@@ -3239,8 +3234,7 @@ TEST(EditorRecipeCalls, CallsAndCopiesInOneRecipeAreRefused) {
     Entry plain, withCopies;
     plain.bytecode = {Instr(Sphere, {0.0f, 0.0f, 0.0f, 1.0f})};
     withCopies = plain;
-    withCopies.planContextAvailable = true;
-    withCopies.planInstructions = plain.bytecode;
+    withCopies.planProgram = plain.bytecode;
     Vixen::SVO::RecipeRegistry callees;
     ASSERT_EQ(callees.Register(10u, plain), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
     ASSERT_EQ(callees.Register(11u, withCopies), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
@@ -3250,7 +3244,7 @@ TEST(EditorRecipeCalls, CallsAndCopiesInOneRecipeAreRefused) {
     copiesNextToACall = withCopies;
     copiesNextToACall.bytecode = {Instr(InvokeRecipe, {10.0f})};
     copiesOfACall = withCopies;
-    copiesOfACall.planInstructions = {Instr(InvokeRecipe, {10.0f})};
+    copiesOfACall.planProgram = {Instr(InvokeRecipe, {10.0f})};
     for (Entry entry : {callsOneWithCopies, copiesNextToACall, copiesOfACall}) {
         const auto before = entry.bytecode;
         DocumentDiagnostic diagnostic;

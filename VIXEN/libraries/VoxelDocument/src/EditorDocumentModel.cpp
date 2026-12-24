@@ -3030,29 +3030,23 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
 
     // A set consumer is authored as a layer-port graph. Build the generated plan's consumer view
     // from its wired source/element layers and evaluate it into the workspace's generated set
-    // layout. The plan program is retained separately on RecipeEntry; do not splice its expanded
-    // tape into the ordinary field bytecode as well.
-    auto expandSetConsumer = [&](uint32_t layerIndex) -> bool {
-        if (layerIndex >= LayerCount()) return true;
+    // layout. The expanded copies are retained separately on RecipeEntry; do not splice them into the
+    // ordinary field bytecode as well.
+    auto expandSetConsumer = [&](uint32_t layerIndex, std::vector<SdfInstruction>& copies) -> bool {
         const auto& consumerLayer = view_.layers[layerIndex];
-        const std::span<const SdfInstruction> authored(
-            consumerLayer.instructions, consumerLayer.header->instructionCount);
-        auto instanceIt = std::find_if(authored.begin(), authored.end(), [](const auto& instruction) {
-            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Instance;
-        });
-        if (instanceIt == authored.end()) return true;
 
         uint32_t setIndex = 0u;
         uint32_t surfaceIndex = 0u;
         uint32_t elementIndex = 0u;
-        if (!findWireSource(LayerId(layerIndex), "at", setIndex)) {
+        if (!findWireSource(LayerId(layerIndex), "at", setIndex) || view_.layers[setIndex].header->op != 4u) {
             diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "Instance consumer has no enabled set source"};
+                          "an Instance consumer needs an enabled Provide set layer"};
             return false;
         }
-        if (!findWireSource(LayerId(layerIndex), "element", elementIndex)) {
+        if (!findWireSource(LayerId(layerIndex), "element", elementIndex) ||
+            view_.layers[elementIndex].header->op != 4u) {
             diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "Instance consumer has no enabled element source"};
+                          "Instance must reference an enabled Provide element layer by stable layer id"};
             return false;
         }
         if (!findWireSource(LayerId(setIndex), "surface", surfaceIndex)) {
@@ -3068,12 +3062,13 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         std::vector<uint32_t> samplePath;
         if (!expandLayer(setIndex, sampleProgram, samplePath)) return false;
 
-        const auto sampleIt = std::find_if(sampleProgram.begin(), sampleProgram.end(), [](const auto& instruction) {
+        const auto isSample = [](const auto& instruction) {
             return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
-        });
-        if (sampleIt == sampleProgram.end()) {
+        };
+        const auto sampleIt = std::find_if(sampleProgram.begin(), sampleProgram.end(), isSample);
+        if (std::count_if(sampleProgram.begin(), sampleProgram.end(), isSample) != 1) {
             diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "set consumer wire does not name a SampleSurface producer"};
+                          "the selected Provide plan source must contain exactly one SampleSurface"};
             return false;
         }
         std::vector<SdfInstruction> elementProgram;
@@ -3085,7 +3080,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
             return false;
         }
 
-        SdfInstruction instance = *instanceIt;
+        SdfInstruction instance = consumerLayer.instructions[0];
         instance.data[2] = static_cast<float>(surfaceProgram.size() + 1u);
         instance.data[3] = static_cast<float>(elementProgram.size());
         std::vector<SdfInstruction> consumer;
@@ -3111,7 +3106,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         if (!planWorkspace_) {
             planWorkspace_ = std::make_unique<Vixen::SVO::Recipe::RecipePlanWorkspace>(serviceApis_);
         }
-        const auto expanded = planWorkspace_->EvaluateAndExpand(
+        auto expanded = planWorkspace_->EvaluateAndExpand(
             consumer, LayerName(setIndex), LayerName(elementIndex), consumerLayer.header->op,
             consumerLayer.header->blendRadius, surfaceProgram,
             std::span<const float>(snapshot.parameterValues.data(), snapshot.parameterValues.size()),
@@ -3127,15 +3122,14 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         planPreviewStats_.recomputeMs = expanded.recomputeMs;
         planPreviewStats_.revision = snapshot.revision;
         planPreviewStats_.valid = true;
+        copies = std::move(expanded.tape);
         return true;
     };
 
     std::vector<SdfInstruction> instructions;
     std::vector<uint32_t> instructionLayers;
     uint32_t planConsumerLayer = std::numeric_limits<uint32_t>::max();
-    uint32_t planElementLayer = std::numeric_limits<uint32_t>::max();
-    uint32_t planSampleLayer = std::numeric_limits<uint32_t>::max();
-    std::vector<SdfInstruction> planInstructions;
+    std::vector<SdfInstruction> planProgram;
     for (uint32_t layerIndex = 0u; layerIndex < LayerCount(); ++layerIndex) {
         if (enabledOverride[layerIndex] == 0u) continue;
         const auto& layer = view_.layers[layerIndex];
@@ -3159,48 +3153,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
                           "an Instance consumer must be the only instruction on its layer"};
             return false;
         }
-        uint32_t planSetLayer = std::numeric_limits<uint32_t>::max();
-        if (!findWireSource(LayerId(planConsumerLayer), "at", planSetLayer) ||
-            view_.layers[planSetLayer].header->op != 4u) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "an Instance consumer needs an enabled Provide set layer"};
-            return false;
-        }
-        planSampleLayer = planSetLayer;
-        if (!findWireSource(LayerId(planConsumerLayer), "element", planElementLayer) ||
-            view_.layers[planElementLayer].header->op != 4u) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "Instance must reference an enabled Provide element layer by stable layer id"};
-            return false;
-        }
-        std::vector<SdfInstruction> sampleProgram;
-        std::vector<uint32_t> samplePath;
-        if (!expandLayer(planSampleLayer, sampleProgram, samplePath)) return false;
-        const auto sample = std::find_if(sampleProgram.begin(), sampleProgram.end(), [&](const auto& instruction) {
-            return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
-        });
-        if (sample == sampleProgram.end() || std::count_if(sampleProgram.begin(), sampleProgram.end(), [&](const auto& instruction) {
-                return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::SampleSurface;
-            }) != 1) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "the selected Provide plan source must contain exactly one SampleSurface"};
-            return false;
-        }
-        std::vector<SdfInstruction> elementProgram;
-        std::vector<uint32_t> elementPath;
-        if (!expandLayer(planElementLayer, elementProgram, elementPath)) return false;
-        if (elementProgram.empty()) {
-            diagnostic = {DocumentDiagnosticCode::FlattenError,
-                          "Instance element Provide layer has no field instructions"};
-            return false;
-        }
-        planInstructions.push_back(*sample);
-        const uint32_t elementOffset = static_cast<uint32_t>(planInstructions.size());
-        planInstructions.insert(planInstructions.end(), elementProgram.begin(), elementProgram.end());
-        SdfInstruction instance = consumer.instructions[0];
-        instance.data[2] = static_cast<float>(elementOffset);
-        instance.data[3] = static_cast<float>(elementProgram.size());
-        planInstructions.push_back(instance);
+        if (!expandSetConsumer(planConsumerLayer, planProgram)) return false;
     }
     int sp = 0;
     int psp = 0;
@@ -3215,7 +3168,6 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         std::vector<uint32_t> path;
         if (v5FeaturesUsed_ && !expandLayer(layerIndex, expandedProgram, path)) return false;
         if (v5FeaturesUsed_) layerProgram = std::move(expandedProgram);
-        if (v5FeaturesUsed_ && !expandSetConsumer(layerIndex)) return false;
         // The plan-aware shader combines the generated plan with the ordinary field result using
         // planLayerOp. Keeping the consumer out of bytecode avoids baking that same geometry twice.
         if (v5FeaturesUsed_ && layerIndex == planConsumerLayer) continue;
@@ -3322,25 +3274,12 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         return false;
     }
 
-    if (planConsumerLayer != std::numeric_limits<uint32_t>::max() && !planPreviewStats_.valid) {
-        diagnostic = {DocumentDiagnosticCode::FlattenError,
-                      "Instance consumer did not produce plan preview statistics"};
-        return false;
-    }
-
     outEntry = Vixen::SVO::RecipeRegistry::RecipeEntry{};
     outEntry.bytecode = std::move(instructions);
     if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
-        outEntry.planInstructions = std::move(planInstructions);
-        outEntry.planLayerName = LayerName(planConsumerLayer);
-        if (outEntry.planLayerName.empty())
-            outEntry.planLayerName = "layer-" + std::to_string(LayerId(planConsumerLayer));
-        outEntry.planElementName = LayerName(planElementLayer);
-        if (outEntry.planElementName.empty())
-            outEntry.planElementName = "element-" + std::to_string(LayerId(planElementLayer));
+        outEntry.planProgram = std::move(planProgram);
         outEntry.planLayerOp = view_.layers[planConsumerLayer].header->op;
         outEntry.planBlendRadius = view_.layers[planConsumerLayer].header->blendRadius;
-        outEntry.planContextAvailable = !outEntry.planInstructions.empty();
     }
     outEntry.parameterValues.assign(snapshot.parameterValues.begin(),
                                     snapshot.parameterValues.end());
@@ -3456,13 +3395,13 @@ bool EditorDocumentModel::Save(const std::string& outPath,
 bool WriteOutRecipeCalls(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, const Vixen::SVO::RecipeRegistry& callees,
                          DocumentDiagnostic& diagnostic) {
     bool calls = false;
-    bool placesCopies = entry.planContextAvailable;
-    for (const auto* program : {&entry.bytecode, &entry.planInstructions}) {
+    bool placesCopies = !entry.planProgram.empty();
+    for (const auto* program : {&entry.bytecode, &entry.planProgram}) {
         for (const auto& instruction : *program) {
             if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::InvokeRecipe) continue;
             calls = true;
             const auto* callee = callees.Get(static_cast<uint32_t>(instruction.data[0]));
-            if (callee != nullptr && callee->planContextAvailable) placesCopies = true;
+            if (callee != nullptr && !callee->planProgram.empty()) placesCopies = true;
         }
     }
     if (!calls) return true;

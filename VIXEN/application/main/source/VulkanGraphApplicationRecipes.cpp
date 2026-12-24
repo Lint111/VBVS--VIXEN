@@ -519,7 +519,7 @@ void VulkanGraphApplication::RegisterRecipeContent(
     >(cacherType);
     if (recipeCacher) {
         std::vector<Vixen::SVO::Recipe::SdfInstruction> contentProgram = entry.bytecode;
-        contentProgram.insert(contentProgram.end(), entry.planInstructions.begin(), entry.planInstructions.end());
+        contentProgram.insert(contentProgram.end(), entry.planProgram.begin(), entry.planProgram.end());
         recipeCacher->RegisterRecipe(recipeId, contentProgram, entry.pathInstances);
     } else if (mainLogger) {
         VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RegisterRecipeContent] recipeId=" +
@@ -784,7 +784,7 @@ void VulkanGraphApplication::PublishProceduralRecipeTables() {
             if (!appendTape(Vixen::SVO::Recipe::RecipeGpuTape(
                     std::span<const Vixen::SVO::Recipe::SdfInstruction>(entry->bytecode)), "field tape"))
                 return;
-            if (entry->planContextAvailable && !appendTape(
+            if (!entry->planProgram.empty() && !appendTape(
                     Vixen::SVO::Recipe::RecipeGpuTape(*entry), "plan tape"))
                 return;
         }

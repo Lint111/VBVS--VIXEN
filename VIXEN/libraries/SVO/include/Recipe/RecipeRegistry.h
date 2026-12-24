@@ -38,17 +38,11 @@ public:
 
     struct RecipeEntry {
         std::vector<Recipe::SdfInstruction> bytecode;
-        // Plan program retained by document flattening. Its Instance range addresses the element
-        // program inside this vector; bytecode remains the ordinary field program evaluated
-        // alongside the generated plan tape.
-        std::vector<Recipe::SdfInstruction> planInstructions;
-        // Plan provenance retained by document flattening so the generated kernel plan service
-        // can lower bounded set consumers without reconstructing authoring names or layer policy.
-        std::string planLayerName;
-        std::string planElementName;
+        // The copies that a set places, as one field program: document flattening evaluates the set on the surface it is
+        // linked to. bytecode leaves them out; planLayerOp combines the two fields. Empty: the recipe places nothing.
+        std::vector<Recipe::SdfInstruction> planProgram;
         uint8_t planLayerOp = 0u;
         float planBlendRadius = 0.0f;
-        bool planContextAvailable = false;
         // Typed document default for the material output. Zero means the neutral instance
         // colour; the editor fills this from EditorDocumentModel's generated flatten seam.
         uint32_t defaultMaterialId = 0;
