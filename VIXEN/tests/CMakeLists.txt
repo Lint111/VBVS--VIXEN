@@ -256,6 +256,11 @@ add_test(NAME Native.VixenTestClassApplyLoadContext
             -P "${VIXEN_ROOT}/cmake/tests/test_vixen_test_class_apply.cmake")
 set_tests_properties(Native.VixenTestClassApplyLoadContext PROPERTIES LABELS "cpu")
 
+add_test(NAME Native.GpuLauncherRunsCpuCases
+    COMMAND "${CMAKE_COMMAND}" "-DVIXEN_LAUNCHER_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/gpu-launcher-cpu-cases"
+            -P "${VIXEN_ROOT}/cmake/tests/test_gpu_launcher_cpu_cases.cmake")
+set_tests_properties(Native.GpuLauncherRunsCpuCases PROPERTIES LABELS "cpu")
+
 if(VIXEN_RENDERER_BYTE_IDENTITY_TEST)
     set(_renderer_identity_undertow_root "$ENV{UNDERTOW_ROOT}")
     add_test(NAME Native.RendererObjectByteIdentity
