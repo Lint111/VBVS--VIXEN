@@ -91,7 +91,8 @@ protected:
     }
 
     // A pack with two recipes that hold the same document, probe:first and probe:second. probe:boulder is a sphere of
-    // radius 14 around (32, 32, 32) and, away from it, a small box at the origin with copies of itself on its surface.
+    // radius 14 around (32, 32, 32) and, away from it, a small box at the origin with copies of itself on its surface;
+    // in probe:boulder3 the copies are three times as large.
     void OpenPack() {
         const auto root = directory_ / "pack";
         std::filesystem::create_directories(root / "recipes");
@@ -100,7 +101,7 @@ protected:
             << R"({ "render_recipe": { "assetFiles": { "directory": "recipes", "extension": ".vxdt" } } })";
         for (const char* name : {"first.vxdt", "second.vxdt"})
             std::filesystem::copy_file(VIXEN_EDITOR_SAMPLE_TEXT, root / "recipes" / name);
-        std::ofstream(root / "recipes" / "boulder.vxdt") << R"({
+        const std::string boulder = R"({
   format: 5,
   layer: { id: 1, name: body, kind: Graph, op: Union, enabled: true, blendRadius: 0,
     program: [ { Sphere: { center: [32, 32, 32], radius: 14 } } ] },
@@ -109,12 +110,16 @@ protected:
   layer: { id: 3, name: samples, kind: Graph, op: Provide, enabled: true, blendRadius: 0,
     program: [ { SampleSurface: { surface: profile.field, count: 12, seed: 0, spacing: 2, limit: 12 } } ] },
   layer: { id: 4, name: placed, kind: Graph, op: Union, enabled: true, blendRadius: 0,
-    program: [ { Instance: { at: samples.points, element: profile.field, size: 1, align: 0, spin: 0 } } ] },
+    program: [ { Instance: { at: samples.points, element: profile.field, size: 1.0, align: 0, spin: 0 } } ] },
   wire: { reader: samples, input: surface, source: profile, output: field, type: 0 },
   wire: { reader: placed, input: at, source: samples, output: points, type: 4 },
   wire: { reader: placed, input: element, source: profile, output: field, type: 0 },
 }
 )";
+        std::ofstream(root / "recipes" / "boulder.vxdt") << boulder;
+        std::string larger = boulder;
+        larger.replace(larger.find("size: 1.0"), 9, "size: 3.0");
+        std::ofstream(root / "recipes" / "boulder3.vxdt") << larger;
         ASSERT_TRUE(app_->ConfigurePack(root.string(), (root / "schemas.json").string())) << app_->LastEditorError();
     }
 
@@ -181,19 +186,25 @@ TEST_F(EditorSession, FramingShowsTheWholeDocumentAfterAnEdit) {
     EXPECT_GT(CameraDistance(), 2.0f * opened);
 }
 
-// Elements on a hull are framed by that hull. The rest of the document still has to be in view.
-TEST_F(EditorSession, FramingShowsTheLayersBesideASet) {
-    const glm::vec3 body = Vixen::App::Lookdev::kStageAnchor + glm::vec3(32.0f);
-    const auto bodyIsInView = [&] {
-        // The view is 60 degrees high, so it holds a sphere of half the camera's distance around the orbit centre.
-        return glm::length(Camera().GetOrbitCenterForTest() - body) + 14.0f <= 0.5f * CameraDistance();
+// A document with a set has two parts to frame: its own layers and the elements that the set places.
+TEST_F(EditorSession, FramingShowsTheLayersAndTheElementsOfASet) {
+    const glm::vec3 origin = Vixen::App::Lookdev::kStageAnchor;
+    // The view is 60 degrees high and 15% wider than what it frames.
+    const auto isInView = [&](const glm::vec3& center, float radius) {
+        return glm::length(Camera().GetOrbitCenterForTest() - center) + radius <= 0.5f * CameraDistance() / 1.15f + 0.01f;
     };
     ASSERT_NO_FATAL_FAILURE(OpenPack());
-    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:boulder"}}));
-    ASSERT_EQ(app_->OpenRecipeId(), "probe:boulder") << app_->LastEditorError();
-    EXPECT_TRUE(bodyIsInView()) << "after opening, the camera is " << CameraDistance() << " away";
-    ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
-    EXPECT_TRUE(bodyIsInView()) << "after F, the camera is " << CameraDistance() << " away";
+    for (const float size : {1.0f, 3.0f}) {
+        const std::string recipe = size == 1.0f ? "probe:boulder" : "probe:boulder3";
+        ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", recipe}}));
+        ASSERT_EQ(app_->OpenRecipeId(), recipe) << app_->LastEditorError();
+        for (const char* when : {"after opening", "after F"}) {
+            EXPECT_TRUE(isInView(origin + glm::vec3(32.0f), 14.0f)) << recipe << ": the body, " << when;
+            // Boxes of half extent 2 * size stand on a box of half extent 2.
+            EXPECT_TRUE(isInView(origin, 2.0f + 2.0f * size)) << recipe << ": the placed boxes, " << when;
+            ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+        }
+    }
 }
 
 // An edit compiles its pipelines on workers. Closing the editor must stop them before the device they use is gone.
