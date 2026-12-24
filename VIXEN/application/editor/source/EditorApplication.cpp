@@ -1260,6 +1260,8 @@ void EditorApplication::ReplaceDocument(Vixen::Editor::EditorDocumentModel candi
                                std::memory_order_release);
     materialCoverageGeneration_.fetch_add(1u, std::memory_order_release);
     discardWarning_.reset();   // it named a revision of the old document
+    // Every document counts its revisions from the start: the old document's picture is none of this one's.
+    previewRevisionRequested_ = previewRevisionPresented_ = previewRevisionSerial_ = 0;
 }
 
 bool EditorApplication::LoadDocument(const std::string& path) {
@@ -4639,7 +4641,7 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
             RecipePreviewSucceeded(previewRevisionSerial_) &&
             previewFrame != 0 && previewFrame <= channelPresentedFrame_;
         if (previewWasPresented) {
-            previewRevisionPresented_ = std::max(previewRevisionPresented_, previewRevisionRequested_);
+            previewRevisionPresented_ = previewRevisionRequested_;
         }
         return nlohmann::json{
             {"flowState", EnumRecord(rt_.Current())},
