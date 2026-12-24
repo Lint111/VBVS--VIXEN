@@ -315,14 +315,14 @@ run_gpu_shards() {
         bash "$queue_wrapper" --agent "${agent}-gpu${index}" --resource gpu \
           --label "$agent:split-gpu-$index" -- \
           env "${witness_env[@]}" "${shard_env[@]}" \
-          "${gpu_guard[@]}" ctest --test-dir "$build_dir" -L '^gpu$' "${exclude_args[@]}" \
+          "${gpu_guard[@]}" cmake -P "$root/VIXEN/cmake/VixenRunCTest.cmake" -- --test-dir "$build_dir" -L '^gpu$' "${exclude_args[@]}" \
             --timeout "$gpu_case_timeout" \
             --tests-from-file "$shard_tests" --no-tests=error --output-on-failure \
             --output-junit "$shard_dir/shard-$index.xml" "${extra[@]}" \
           >"$shard_dir/shard-$index.log" 2>&1
       else
         env "${witness_env[@]}" "${shard_env[@]}" \
-          "${gpu_guard[@]}" ctest --test-dir "$build_dir" -L '^gpu$' "${exclude_args[@]}" \
+          "${gpu_guard[@]}" cmake -P "$root/VIXEN/cmake/VixenRunCTest.cmake" -- --test-dir "$build_dir" -L '^gpu$' "${exclude_args[@]}" \
             --timeout "$gpu_case_timeout" \
             --tests-from-file "$shard_tests" --no-tests=error --output-on-failure \
             --output-junit "$shard_dir/shard-$index.xml" "${extra[@]}" \
@@ -377,7 +377,7 @@ run_part() {
   fi
   queue "$resource" "split-$part" "$cpu_tokens" \
     env "${witness_env[@]}" "$@" \
-    ${part_guard[@]+"${part_guard[@]}"} ctest --test-dir "$build_dir" -L "^${part}\$" "${select_args[@]}" \
+    ${part_guard[@]+"${part_guard[@]}"} cmake -P "$root/VIXEN/cmake/VixenRunCTest.cmake" -- --test-dir "$build_dir" -L "^${part}\$" "${select_args[@]}" \
           ${part_timeout[@]+"${part_timeout[@]}"} --no-tests=error --output-on-failure --output-junit "$out_dir/$part.xml" "${extra[@]}" \
     >"$out_dir/$part.log" 2>&1
   local status=$?

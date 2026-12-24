@@ -44,8 +44,10 @@ else()
 endif()
 file(REMOVE "${_results}")
 
-set(_listing "${_tree}/Testing/vixen-run-ctest.list")
-file(MAKE_DIRECTORY "${_tree}/Testing")
+# Beside the results, because runs with their own result files may use one tree at the same time.
+set(_listing "${_results}.list")
+get_filename_component(_directory "${_results}" DIRECTORY)
+file(MAKE_DIRECTORY "${_directory}")
 execute_process(COMMAND "${VIXEN_CTEST_COMMAND}" ${_arguments} -N
     RESULT_VARIABLE _result OUTPUT_FILE "${_listing}" ERROR_VARIABLE _error)
 if(NOT _result EQUAL 0)
@@ -77,8 +79,8 @@ endforeach()
 message(NOTICE "[run-ctest] ${_enabled_count} enabled and ${_disabled_count} disabled tests listed in ${_tree}")
 if(_disabled)
     list(JOIN _disabled "\n" _disabled_lines)
-    file(WRITE "${_tree}/Testing/vixen-run-ctest.disabled" "${_disabled_lines}\n")
-    list(APPEND _arguments --exclude-from-file "${_tree}/Testing/vixen-run-ctest.disabled")
+    file(WRITE "${_results}.disabled" "${_disabled_lines}\n")
+    list(APPEND _arguments --exclude-from-file "${_results}.disabled")
 endif()
 
 execute_process(COMMAND "${VIXEN_CTEST_COMMAND}" ${_arguments} RESULT_VARIABLE _result)
