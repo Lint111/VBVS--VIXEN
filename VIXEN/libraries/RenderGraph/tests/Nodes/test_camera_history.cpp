@@ -63,6 +63,25 @@ TEST(CameraHistory, PreviousOutputSurvivesCurrentCameraUpdate) {
     ExpectMatrixEqual(camera.Previous(), camera.GetCurrentViewProj());
 }
 
+// The editor places its camera while it builds the graph, before the node is set up.
+TEST(CameraHistory, AnOrbitPlacedBeforeTheFirstCompileIsTheOneAfterIt) {
+    CameraNodeType type;
+    CameraProbe camera(&type);
+    Vixen::Vulkan::Resources::RenderTargetData target;
+    target.extent = {500, 500};
+    auto resource = Resource::Create<Vixen::Vulkan::Resources::IRenderTarget*>(HandleDescriptor{"IRenderTarget*"});
+    resource.SetHandle<Vixen::Vulkan::Resources::IRenderTarget*>(&target);
+    camera.SetInput(CameraNodeConfig::SWAPCHAIN_PUBLIC.index, 0, &resource);
+    camera.SetOrbitAngles(0.3f, 1.45f);
+    camera.SetOrbit({1.0f, 2.0f, 3.0f}, 7.0f);
+    EXPECT_FLOAT_EQ(camera.GetOrbitYaw(), 0.3f);
+    EXPECT_FLOAT_EQ(camera.GetOrbitPitch(), 1.45f);
+    camera.CompileCamera();
+    EXPECT_FLOAT_EQ(camera.GetOrbitYaw(), 0.3f);
+    EXPECT_FLOAT_EQ(camera.GetOrbitPitch(), 1.45f);
+    EXPECT_EQ(camera.GetOrbitCenterForTest(), glm::vec3(1.0f, 2.0f, 3.0f));
+}
+
 TEST(CameraHistory, ContinuousPoseUpdatesKeepEpochAndExplicitCutsAdvanceIt) {
     CameraNodeType type;
     CameraProbe camera(&type);

@@ -442,11 +442,10 @@ void CameraNode::SetOrbit(const glm::vec3& center, float distance) {
     NotifyCameraCut();
 }
 
-void CameraNode::SetOrbitYaw(float yawRadians) {
-    if (!std::isfinite(yawRadians)) return;
-    EngageOrbit();
-    yaw = yawRadians;
-    NotifyCameraCut();
+void CameraNode::SetOrbitAngles(float yawRadians, float pitchRadians) {
+    if (!std::isfinite(yawRadians) || !std::isfinite(pitchRadians)) return;
+    SetParameter(CameraNodeConfig::PARAM_YAW, yawRadians);
+    SetParameter(CameraNodeConfig::PARAM_PITCH, pitchRadians);
 }
 
 void CameraNode::EngageOrbit() {

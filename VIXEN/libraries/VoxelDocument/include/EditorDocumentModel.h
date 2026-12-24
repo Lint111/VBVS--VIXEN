@@ -18,6 +18,7 @@
 #include "Recipe/SdfInstruction.h"
 #include "Recipe/RecipeRegistry.h"
 #include "Recipe/RecipeServices.h"
+#include "EditorDocumentFraming.h"
 
 namespace Vixen::Editor {
 
@@ -551,5 +552,9 @@ bool WriteOutParameterReads(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, Docu
 // Writes the entry's default material into its program when neither the program nor its placed copies have a material.
 // An exported or called recipe needs this: it is only a program, and a default beside it would be lost.
 void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry& entry);
+// Gives `frame`, whose centre is the centre of the entry's bound, the cells of a coarse grid around that bound that can
+// hold a surface. Costs about 10 ms for a large recipe, so it is for framing and not for every edit. The cells stay empty
+// when the kernel analysis has no grid for the recipe.
+void DeriveFilledCells(Vixen::SVO::RecipeRegistry::RecipeEntry entry, EditorCameraFrame& frame);
 
 }  // namespace Vixen::Editor

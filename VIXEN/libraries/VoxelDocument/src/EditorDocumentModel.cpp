@@ -3484,4 +3484,6 @@ void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
     entry.bytecode.insert(entry.bytecode.begin() + at, {materialRef, attach});
 }
 
+void DeriveFilledCells(Vixen::SVO::RecipeRegistry::RecipeEntry, EditorCameraFrame& frame) { frame.cells.clear(); }
+
 }  // namespace Vixen::Editor

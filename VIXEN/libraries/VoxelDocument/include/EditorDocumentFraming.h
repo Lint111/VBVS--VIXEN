@@ -2,6 +2,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <vector>
 #include <glm/glm.hpp>
 
 namespace Vixen::Editor {
@@ -13,6 +15,21 @@ struct EditorCameraFrame {
     glm::vec3 center{0.0f};
     float distance = 1.0f;
     float worldRadius = 0.0f;
+    // The filled cells of the document, as centres and one edge length. Empty when they could not be derived.
+    std::vector<glm::vec3> cells;
+    float cellSize = 0.0f;
+};
+
+// The part of the window that shows the document, as seen from the camera: the direction of its centre and half its
+// size, both as tangents.
+struct EditorViewWindow {
+    glm::vec3 forward, right, up;
+    glm::vec2 centre{0.0f}, half{1.0f};
+};
+
+struct EditorViewFit {
+    glm::vec3 center{0.0f};
+    float distance = 1.0f;
 };
 
 // The editor can preview the same document through either the procedural recipe or the
@@ -75,18 +92,26 @@ inline EditorCameraFrame FitEditorCameraToWorldBounds(
     return frame;
 }
 
-// The orbit distance at which a sphere fills the part of the window that the panels leave free. The projection spans
-// the whole window height, so the free rectangle covers only a fraction of the vertical field of view, and its shorter
-// side decides the fit.
-inline float EditorViewportFitDistance(float worldRadius, float windowHeight, float viewportWidth, float viewportHeight,
-                                       float verticalFovDegrees, float marginPixels, float padding = 1.15f) {
-    constexpr float kPi = 3.14159265358979323846f;
-    const float usablePixels = std::max(1.0f, std::min(viewportWidth, viewportHeight) - 2.0f * marginPixels);
-    const float usableTangent = std::tan(std::clamp(verticalFovDegrees, 1.0f, 179.0f) * (kPi / 360.0f)) *
-                                usablePixels / std::max(1.0f, windowHeight);
-    const float usableSine = usableTangent / std::sqrt(1.0f + usableTangent * usableTangent);
-    return std::clamp(std::max(0.01f, std::abs(worldRadius)) / usableSine * std::max(padding, 1.0f),
-                      0.1f, kEditorOrbitDistanceMax);
+// The view from an orbit at `yaw` and `pitch` (radians). The projection spans the whole window height; panels leave the
+// rectangle at `freeMin` free, all in pixels.
+inline EditorViewWindow ViewWindow(float yaw, float pitch, const glm::vec2& windowSize, const glm::vec2& freeMin,
+                                   const glm::vec2& freeSize, float verticalFovDegrees, float marginPixels) {
+    yaw = 0.65f, pitch = 0.55f;
+    EditorViewWindow window;
+    window.forward = {-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw)};
+    window.right = glm::normalize(glm::cross(window.forward, glm::vec3(0.0f, 1.0f, 0.0f)));
+    window.up = glm::cross(window.right, window.forward);
+    const float tangentPerPixel = 2.0f / windowSize.y * std::tan(verticalFovDegrees * (3.14159265358979323846f / 360.0f));
+    window.centre = (freeMin + (freeSize - windowSize) * 0.5f) * tangentPerPixel;
+    window.half = glm::max(freeSize * 0.5f - marginPixels, glm::vec2(0.5f)) * tangentPerPixel;
+    return window;
+}
+
+// The view centre and the orbit distance at which the document fills its part of the window from this direction.
+inline EditorViewFit FitEditorView(const EditorCameraFrame& frame, const EditorViewWindow& window, float padding = 1.15f) {
+    const float tangent = std::max(1e-4f, std::min(window.half.x, window.half.y));
+    return {frame.center, std::clamp(frame.worldRadius * std::sqrt(1.0f + tangent * tangent) / tangent * std::max(padding, 1.0f),
+                                     0.1f, kEditorOrbitDistanceMax)};
 }
 
 // Convert a conservative recipe-space sphere into the world frame used by the baked octree,

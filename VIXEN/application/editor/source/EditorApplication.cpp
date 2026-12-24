@@ -2582,11 +2582,9 @@ void EditorApplication::BuildRenderGraph() {
         // Interactive sessions use a stable three-quarter angle so depth and transforms read clearly.
         if (const char* captureCamera = std::getenv("VIXEN_EDITOR_TEST_CAMERA");
             captureCamera && std::string(captureCamera) == "top-down") {
-            cameraInst->SetParameter(CC::PARAM_YAW, 0.0f);
-            cameraInst->SetParameter(CC::PARAM_PITCH, 1.45f);
+            EditorCamera()->SetOrbitAngles(0.0f, 1.45f);
         } else {
-            cameraInst->SetParameter(CC::PARAM_YAW, 0.65f);
-            cameraInst->SetParameter(CC::PARAM_PITCH, Vixen::App::Lookdev::kReviewPitchRadians);
+            EditorCamera()->SetOrbitAngles(0.65f, Vixen::App::Lookdev::kReviewPitchRadians);
         }
     }
 
@@ -2624,8 +2622,7 @@ void EditorApplication::SetCameraFrame(const Vixen::Editor::EditorCameraFrame& f
         heldView_->camera = frame;
         return;
     }
-    framedBoundsCenter_ = frame.center;
-    framedBoundsRadius_ = frame.worldRadius;
+    frame_ = frame;
     framedCenter_ = frame.center;
     framedDistance_ = frame.distance;
     hasFrame_ = true;
@@ -2692,40 +2689,19 @@ void EditorApplication::ApplyCameraFrame() {
     const float viewportWidth = hasViewport ? viewport.width : windowWidth;
     const float viewportHeight = hasViewport ? viewport.height : windowHeight;
 
+    // Keeping the target offset in the camera's own basis moves the document into the viewport without moving its body.
     constexpr float kViewportMargin = 24.0f;
-    const float distance = Vixen::Editor::EditorViewportFitDistance(
-        framedBoundsRadius_, windowHeight, viewportWidth, viewportHeight,
-        Vixen::App::Lookdev::kReviewVerticalFovDegrees, kViewportMargin);
-
-    // CameraNode's orbit basis at the editor's default three-quarter view. Keeping the target
-    // offset in this basis moves the document into the viewport without moving the document body.
-    const auto& reviewAngles = Vixen::App::Lookdev::ReviewAngles();
-    const float kDefaultYaw = viewAngleSelected_
-        ? reviewAngles[std::min<std::size_t>(viewAngle_, reviewAngles.size() - 1)].yawRadians
-        : 0.65f;
-    constexpr float kDefaultPitch = 0.55f;
-    const glm::vec3 forward{
-        -std::cos(kDefaultPitch) * std::sin(kDefaultYaw),
-        -std::sin(kDefaultPitch),
-        -std::cos(kDefaultPitch) * std::cos(kDefaultYaw)};
-    const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
-    const glm::vec3 up = glm::normalize(glm::cross(right, forward));
-    const float kHalfFovRadians = Vixen::App::Lookdev::kReviewVerticalFovDegrees *
-        (3.14159265358979323846f / 360.0f);
-    const float aspect = windowWidth / windowHeight;
-    const float targetPixelX = viewportX + viewportWidth * 0.5f;
-    const float targetPixelY = viewportY + viewportHeight * 0.5f;
-    const float ndcX = 2.0f * (targetPixelX - windowWidth * 0.5f) / windowWidth;
-    const float ndcY = 2.0f * (targetPixelY - windowHeight * 0.5f) / windowHeight;
-    const float worldRight = ndcX * distance * std::tan(kHalfFovRadians) * aspect;
-    const float worldUp = ndcY * distance * std::tan(kHalfFovRadians);
-    framedCenter_ = framedBoundsCenter_ - right * worldRight - up * worldUp;
-    framedDistance_ = distance;
+    const auto window = Vixen::Editor::ViewWindow(camera->GetOrbitYaw(), camera->GetOrbitPitch(), {windowWidth, windowHeight},
+                                                  {viewportX, viewportY}, {viewportWidth, viewportHeight},
+                                                  Vixen::App::Lookdev::kReviewVerticalFovDegrees, kViewportMargin);
+    const auto fit = Vixen::Editor::FitEditorView(frame_, window);
+    framedDistance_ = fit.distance;
+    framedCenter_ = fit.center - (window.right * window.centre.x + window.up * window.centre.y) * fit.distance;
     if (std::getenv("VIXEN_EDITOR_MARCH_DIAGNOSTICS")) {
         std::fprintf(stderr,
             "[MarchDiag] frameInput window=%.6gx%.6g viewport=(%.6g,%.6g,%.6g,%.6g) hasViewport=%d boundsCenter=(%.6g,%.6g,%.6g) boundsRadius=%.6g center=(%.6g,%.6g,%.6g) distance=%.6g\n",
             windowWidth, windowHeight, viewport.x, viewport.y, viewport.width, viewport.height, hasViewport,
-            framedBoundsCenter_.x, framedBoundsCenter_.y, framedBoundsCenter_.z, framedBoundsRadius_,
+            frame_.center.x, frame_.center.y, frame_.center.z, frame_.worldRadius,
             framedCenter_.x, framedCenter_.y, framedCenter_.z, framedDistance_);
     }
     // Keep the declarative pose request in sync with the live orbit. CameraNode reapplies present
@@ -2750,9 +2726,8 @@ void EditorApplication::SetViewAngle(uint32_t index) {
                          " look-dev angles");
         return;
     }
-    if (auto* camera = EditorCamera()) camera->SetOrbitYaw(angles[index].yawRadians);
+    if (auto* camera = EditorCamera()) camera->SetOrbitAngles(angles[index].yawRadians, camera->GetOrbitPitch());
     viewAngle_ = index;
-    viewAngleSelected_ = true;
 }
 
 void EditorApplication::SetLookdevStateIndex(uint32_t index) {

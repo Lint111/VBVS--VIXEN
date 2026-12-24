@@ -185,8 +185,10 @@ public:
     void SetOrbit(const glm::vec3& center, float distance);
     /// Farthest orbit distance every zoom and framing path clamps to (default kOrbitDistanceMax, the game world's size).
     void SetOrbitDistanceMax(float distance) { orbitDistanceMax_ = glm::max(distance, kOrbitDistanceMin); }
-    /// Set the orbit yaw (radians) keeping pitch/centre/distance. Cuts temporal history.
-    void SetOrbitYaw(float yawRadians);
+    /// Set the orbit direction (radians) keeping centre/distance. Cuts temporal history.
+    void SetOrbitAngles(float yawRadians, float pitchRadians);
+    float GetOrbitYaw() const { return yaw; }
+    float GetOrbitPitch() const { return pitch; }
     float GetMouseSensitivity() const { return mouseSensitivity; }
     float GetMoveSpeed() const { return moveSpeed; }
 

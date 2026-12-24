@@ -365,7 +365,6 @@ private:
     void SetLookdevStateIndex(uint32_t index);
     uint32_t lookdevState_ = 0;
     uint32_t viewAngle_ = 0;
-    bool viewAngleSelected_ = false;
     // The one parameter-edit path: clamp to the declared range, one ActionStack entry (nothing when unchanged).
     void CommitParameter(Vixen::AppFlow::Generated::FlowActionId actionId, uint32_t index, float value);
     void SetCameraFrame(const Vixen::Editor::EditorCameraFrame& frame);   // frames new bounds, with a held view later
@@ -373,8 +372,7 @@ private:
     void StepParameterScrub();         // ScrubParameter drag: SetParameter per frame inside one undo group
     glm::vec3 framedCenter_{0.0f};
     float framedDistance_ = 0.0f;
-    glm::vec3 framedBoundsCenter_{0.0f};
-    float framedBoundsRadius_ = 0.0f;
+    Vixen::Editor::EditorCameraFrame frame_;
     bool hasFrame_ = false;
     bool cameraPlacedByUser_ = false;  // panned or zoomed since the last automatic frame
     Vixen::RenderGraph::PanelRect lastFramedViewport_{};

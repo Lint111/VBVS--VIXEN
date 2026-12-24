@@ -1111,8 +1111,12 @@ TEST(EditorDocumentFraming, FramedSphereFillsTheUncoveredViewportWithoutLeavingI
                                  Layout{"portrait", 1840.0f, 418.0f, 1812.0f},
                                  Layout{"wide", 1440.0f, 2700.0f, 1412.0f}}) {
         for (const float radius : {0.5f, 12.0f, 50.4f}) {  // 50.4 is core:wayfarer_tug_hull
-            const float distance = Vixen::Editor::EditorViewportFitDistance(
-                radius, layout.windowHeight, layout.viewportWidth, layout.viewportHeight, kFov, kMargin);
+            Vixen::Editor::EditorCameraFrame frame;
+            frame.worldRadius = radius;
+            Vixen::Editor::EditorViewWindow window;
+            window.half = halfFovTangent / layout.windowHeight *
+                          (glm::vec2(layout.viewportWidth, layout.viewportHeight) - 2.0f * kMargin);
+            const float distance = Vixen::Editor::FitEditorView(frame, window).distance;
             ASSERT_GT(distance, radius) << layout.name << " radius " << radius;
             const float silhouettePixels = std::tan(std::asin(radius / distance)) / halfFovTangent *
                                            layout.windowHeight * 0.5f;
@@ -1121,6 +1125,69 @@ TEST(EditorDocumentFraming, FramedSphereFillsTheUncoveredViewportWithoutLeavingI
             EXPECT_GE(silhouettePixels, usablePixels * 0.8f) << layout.name << " radius " << radius << " is tiny";
         }
     }
+}
+
+// A long ship in the sphere of its own length leaves most of the window empty. The same goes for a part of 0.2 units.
+TEST(EditorDocumentFraming, ALongDocumentFillsItsPartOfTheWindowFromEveryDirection) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    for (const float scale : {1.0f, 0.002f}) {
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        entry.bytecode.resize(1u);
+        entry.bytecode[0].opCode = static_cast<std::uint8_t>(Box);
+        const glm::vec3 halfExtents = scale * glm::vec3(50.0f, 12.0f, 12.0f);
+        std::copy_n(&halfExtents.x, 3, entry.bytecode[0].data);
+        std::array<float, 3> center{};
+        model.DeriveBoundsOf(entry, center, entry.boundRadius);
+        Vixen::Editor::EditorCameraFrame frame;
+        frame.worldRadius = entry.boundRadius;
+        entry.boundCenter = frame.center;
+        Vixen::Editor::DeriveFilledCells(entry, frame);
+
+        // The view the editor opens with, the capture test's view from above, and one from below and behind.
+        for (const auto [yaw, pitch] : {std::pair(0.65f, 0.55f), std::pair(0.0f, 1.45f), std::pair(2.6f, -0.4f)}) {
+            const glm::vec3 forward(-std::cos(pitch) * std::sin(yaw), -std::sin(pitch), -std::cos(pitch) * std::cos(yaw));
+            const glm::vec3 right = glm::normalize(glm::cross(forward, glm::vec3(0.0f, 1.0f, 0.0f)));
+            const glm::vec3 up = glm::cross(right, forward);
+            // Panels leave a tall, a wide and a square part of a 1920 x 1080 window free.
+            for (const glm::vec4 part : {glm::vec4(900, 20, 500, 1000), glm::vec4(300, 60, 1500, 500), glm::vec4(500, 40, 900, 900)}) {
+                constexpr float kMargin = 24.0f, kFov = 60.0f;
+                const glm::vec2 freeMin(part.x, part.y), freeSize(part.z, part.w);
+                const auto window = Vixen::Editor::ViewWindow(yaw, pitch, {1920, 1080}, freeMin, freeSize, kFov, kMargin);
+                const auto fit = Vixen::Editor::FitEditorView(frame, window);
+                const glm::vec3 eye = fit.center - (window.right * window.centre.x + window.up * window.centre.y) * fit.distance -
+                                      window.forward * fit.distance;
+                const float pixelsPerTangent = 540.0f / std::tan(glm::radians(kFov * 0.5f));
+                glm::vec2 reach(0.0f);  // 1 is the edge of the free part, without its margin
+                for (int corner = 0; corner < 8; ++corner) {
+                    const glm::vec3 p = halfExtents * glm::vec3(corner & 1 ? 1 : -1, corner & 2 ? 1 : -1, corner & 4 ? 1 : -1) - eye;
+                    const glm::vec2 pixel = glm::vec2(960, 540) + pixelsPerTangent *
+                        glm::vec2(glm::dot(p, right), glm::dot(p, up)) / glm::dot(p, forward);
+                    reach = glm::max(reach, glm::abs(pixel - freeMin - 0.5f * freeSize) / (0.5f * freeSize - kMargin));
+                }
+                EXPECT_LE(std::max(reach.x, reach.y), 1.0f) << "cropped: scale " << scale << " yaw " << yaw << " width " << part.z;
+                EXPECT_GE(std::max(reach.x, reach.y), 0.75f) << "tiny: scale " << scale << " yaw " << yaw << " width " << part.z;
+            }
+        }
+    }
+}
+
+// The copies that a set places can stand far outside the main shape, such as an antenna on a hull.
+TEST(EditorDocumentFraming, APlacedCopyIsPartOfWhatTheCameraFrames) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    entry.bytecode.resize(1u);
+    entry.bytecode[0].opCode = static_cast<std::uint8_t>(Sphere);
+    entry.bytecode[0].data[3] = 4.0f;
+    entry.planProgram = entry.bytecode;
+    entry.planProgram[0].data[1] = 20.0f;
+    entry.boundRadius = 30.0f;
+    Vixen::Editor::EditorCameraFrame frame;
+    Vixen::Editor::DeriveFilledCells(entry, frame);
+    float top = 0.0f;
+    for (const glm::vec3& cell : frame.cells) top = std::max(top, cell.y + 0.5f * frame.cellSize);
+    EXPECT_GE(top, 24.0f);
 }
 
 TEST(EditorDocumentFraming, SamplesTransformAndDomainWrapperBoundsInsideTheBakeDomain) {
