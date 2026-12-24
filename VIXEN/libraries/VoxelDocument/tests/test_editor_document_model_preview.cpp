@@ -645,6 +645,39 @@ std::vector<std::string> InstructionComments(const EditorDocumentModel& model, u
     return texts;
 }
 
+// A soloed layer that goes takes its solo with it: its row, with the button that turns solo off, is gone as well.
+TEST(EditorDocumentModelSolo, ADeletedLayerIsNotSoloedAnyMore) {
+    DocumentDiagnostic diagnostic;
+    for (const bool copied : {false, true}) {
+        SCOPED_TRACE(copied ? "undo of a duplicate" : "delete");
+        EditorDocumentModel model;
+        ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+        uint32_t gone = 0u;
+        if (copied) {
+            Vixen::Editor::LayerSnapshot copy;
+            ASSERT_TRUE(model.MakeDuplicate(0u, copy, diagnostic)) << diagnostic.message;
+            ASSERT_TRUE(model.InsertLayer(copy, diagnostic)) << diagnostic.message;
+            gone = copy.index;
+        }
+        ASSERT_TRUE(model.SetSoloLayer(model.LayerId(gone), diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.DeleteLayer(gone, nullptr, diagnostic)) << diagnostic.message;
+        std::vector<uint8_t> exported;
+        EXPECT_TRUE(model.Flatten(exported, diagnostic)) << diagnostic.message;
+        EXPECT_FALSE(model.SoloLayerId().has_value());
+    }
+}
+
+// Deleting another layer leaves the solo alone.
+TEST(EditorDocumentModelSolo, ASoloedLayerStaysSoloedWhenAnotherOneGoes) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    const uint32_t soloed = model.LayerId(0u);
+    ASSERT_TRUE(model.SetSoloLayer(soloed, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.DeleteLayer(1u, nullptr, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(model.SoloLayerId(), soloed);
+}
+
 TEST(EditorDocumentModelUnsaved, OnlyAChangeThatIsStillThereCounts) {
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;
