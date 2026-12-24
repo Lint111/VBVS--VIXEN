@@ -2270,6 +2270,85 @@ TEST(EditorDocumentModelServices, RivetPlateOpensWithMissingAnalysisAndPlanServi
               std::string::npos);
 }
 
+namespace {
+
+// A ball at the origin and, away from it, twelve small balls on a sphere of radius 2 around (10, 0, 0). The sphere only
+// gives the surface and is not drawn itself.
+void MakeSetBesideTheBody(EditorDocumentModel& model, DocumentDiagnostic& diagnostic) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    while (model.LayerCount() != 0u)
+        ASSERT_TRUE(model.DeleteLayer(model.LayerCount() - 1u, nullptr, diagnostic)) << diagnostic.message;
+    const auto addBall = [&](const char* name, const std::array<float, 4>& center, float radius) {
+        const uint32_t layer = AddBarePrimitive(model, SdfOpCode::Sphere, name, diagnostic);
+        EXPECT_TRUE(model.SetNodeArgument(layer, 0u, "center", center, diagnostic)) << diagnostic.message;
+        EXPECT_TRUE(model.SetNodeArgument(layer, 0u, "radius", {radius, 0.0f, 0.0f, 0.0f}, diagnostic))
+            << diagnostic.message;
+        return layer;
+    };
+    addBall("body", {0.0f, 0.0f, 0.0f, 0.0f}, 1.0f);
+    const uint32_t pad = addBall("pad", {10.0f, 0.0f, 0.0f, 0.0f}, 2.0f);
+    const uint32_t stud = addBall("stud", {0.0f, 0.0f, 0.0f, 0.0f}, 0.25f);
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(pad), true, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(stud), true, diagnostic)) << diagnostic.message;
+
+    const uint32_t spots = AddBarePrimitive(model, SdfOpCode::Sphere, "spots", diagnostic);
+    ASSERT_TRUE(model.InsertPortRead(model.LayerId(spots), 0u, "pad.field", diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.InsertNodeAfter(spots, 0u, "SampleSurface", diagnostic)) << diagnostic.message;
+    const uint32_t sample = FindGraphNode(model, spots, SdfOpCode::SampleSurface, diagnostic);
+    ASSERT_TRUE(model.SetNodeArgument(spots, sample, "count", {12.0f, 0.0f, 0.0f, 0.0f}, diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerProvide(model.LayerId(spots), true, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(spots), "surface", model.LayerId(pad), "field", diagnostic))
+        << diagnostic.message;
+
+    const uint32_t studs = AddBarePrimitive(model, SdfOpCode::Sphere, "studs", diagnostic);
+    Vixen::SVO::Recipe::SdfInstruction instance{};
+    instance.opCode = static_cast<uint8_t>(SdfOpCode::Instance);
+    instance.data[4] = 1.0f;
+    ASSERT_TRUE(model.SetLayerProgram(studs, {instance}, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(studs), "at", model.LayerId(spots), "points", diagnostic))
+        << diagnostic.message;
+    ASSERT_TRUE(model.AddWire(model.LayerId(studs), "element", model.LayerId(stud), "field", diagnostic))
+        << diagnostic.message;
+}
+
+// Where the renderer's tape puts the copies.
+std::vector<glm::vec3> DrawnCopies(const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
+    const auto tape = Vixen::SVO::Recipe::RecipeGpuTape(entry);
+    EXPECT_EQ(tape.status, YK_RECIPE_GPU_OK) << tape.diagnostic;
+    std::vector<glm::vec3> copies;
+    for (const auto& record : tape.instructions) {
+        Vixen::SVO::Recipe::SdfInstruction instruction{};
+        static_assert(sizeof(record) == sizeof(instruction));
+        std::memcpy(&instruction, &record, sizeof(instruction));
+        if (static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) != Vixen::SVO::Recipe::SdfOpCode::Transform)
+            continue;
+        copies.emplace_back(instruction.data[0], instruction.data[1], instruction.data[2]);
+    }
+    return copies;
+}
+
+} // namespace
+
+TEST(EditorDocumentModelSets, CopiesAreDrawnOnTheSurfaceTheSetIsLinkedTo) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeSetBesideTheBody(model, diagnostic));
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(entry, diagnostic)) << diagnostic.message;
+    std::array<float, 3> center{};
+    model.DeriveBoundsOf(entry, center, entry.boundRadius);
+    entry.boundCenter = {center[0], center[1], center[2]};
+
+    const auto copies = DrawnCopies(entry);
+
+    ASSERT_EQ(copies.size(), 12u);
+    for (const glm::vec3& copy : copies)
+        EXPECT_NEAR(glm::length(copy - glm::vec3(10.0f, 0.0f, 0.0f)), 2.0f, 1e-3f)
+            << copy.x << ", " << copy.y << ", " << copy.z;
+}
+
 TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     using Vixen::SVO::Recipe::SdfInstruction;
     using Vixen::SVO::Recipe::SdfOpCode;
