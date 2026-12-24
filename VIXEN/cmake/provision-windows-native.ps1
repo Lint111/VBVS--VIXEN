@@ -273,7 +273,10 @@ function Get-Inventory {
         $line = & $cmake --version 2>$null | Select-Object -First 1
         if ($line -match '^cmake version (.+)$') { $Matches[1] } else { '' }
     } else { '' }
-    $dotnetActual = if ($dotnet) { ((& $dotnet --version 2>&1) | Out-String).Trim() } else { '' }
+    # `dotnet --version` names only the newest SDK, which hides the pinned one when a newer SDK is installed.
+    $dotnetActual = if (-not $dotnet) { '' }
+        elseif (& $dotnet --list-sdks 2>$null | Where-Object { $_.StartsWith("$DotnetVersion ") }) { $DotnetVersion }
+        else { ((& $dotnet --version 2>&1) | Out-String).Trim() }
     $vulkanActual = if ($vulkanRoot) { Get-VulkanSdkVersion $vulkanRoot } else { '' }
     $vulkanPresent = $vulkanRoot -and (Test-VulkanSdkReleaseCompatible $vulkanActual $VulkanVersion)
     $vulkanStatus = if ($vulkanPresent) { 'present' } else { 'missing' }
