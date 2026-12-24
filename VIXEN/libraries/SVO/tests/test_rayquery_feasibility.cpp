@@ -22,6 +22,7 @@
 
 #include <gtest/gtest.h>
 
+#include "RepeatedMaximum.h"
 #include "ShaderCompiler.h"
 #include "VulkanGlobalNames.h"  // VixenSelectWslGpuIcd
 
@@ -1697,12 +1698,18 @@ TEST_F(RayQueryFeasibilityTest, ProductionRayGenerationTilesMatchFullLaunchBytes
         }
         aggregate.push_back(frameTime);
     }
-    EXPECT_EQ(readback(), reference); // all one million RGBA bytes, including clipped edge tiles
+    const auto tiled = readback(); // all one million RGBA bytes, including clipped edge tiles
+    const bool identical = tiled == reference;
+    EXPECT_TRUE(identical) << "the tiles do not give the image of the full launch";
+    const auto slowestTile = Vixen::SVO::Tests::SlowestPosition(timings, timings.size() / frames);
+    const auto slowestFrame = Vixen::SVO::Tests::SlowestPosition(aggregate, 1u);
     std::sort(timings.begin(), timings.end()); std::sort(aggregate.begin(), aggregate.end());
     const double p99 = timings[static_cast<size_t>(std::ceil(timings.size() * .99)) - 1];
-    std::printf("[R486_RT_TILES] samples=%zu full_ms=%.6f p99_ms=%.6f max_ms=%.6f aggregate_max_ms=%.6f bytes=%llu identical=1\n",
-        timings.size(), referenceTime, p99, timings.back(), aggregate.back(), static_cast<unsigned long long>(bytes));
-    EXPECT_LE(timings.back(), 2.0); EXPECT_LE(aggregate.back(), 6.0);
+    std::printf("[R486_RT_TILES] samples=%zu full_ms=%.6f p99_ms=%.6f max_ms=%.6f aggregate_max_ms=%.6f "
+        "slowest_tile=%zu slowest_tile_ms=%.6f slowest_frame_ms=%.6f bytes=%llu identical=%d\n",
+        timings.size(), referenceTime, p99, timings.back(), aggregate.back(),
+        slowestTile.position, slowestTile.value, slowestFrame.value, static_cast<unsigned long long>(bytes), identical ? 1 : 0);
+    EXPECT_LE(slowestTile.value, 2.0) << "tile " << slowestTile.position; EXPECT_LE(slowestFrame.value, 6.0);
     vkDestroyQueryPool(device_, queries, nullptr); vkDestroyPipeline(device_, pipeline, nullptr);
     for (auto module : modules) vkDestroyShaderModule(device_, module, nullptr);
     vkDestroyDescriptorPool(device_, pool, nullptr); vkDestroyPipelineLayout(device_, pipelineLayout, nullptr);

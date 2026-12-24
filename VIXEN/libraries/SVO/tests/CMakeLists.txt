@@ -782,6 +782,12 @@ set_target_properties(test_rayquery_feasibility PROPERTIES FOLDER "Tests/SVO Tes
 
 vixen_gtest_discover_tests(SVO test_rayquery_feasibility GPU)
 
+# The time rule of the tile test above, without a GPU.
+add_executable(test_repeated_maximum test_repeated_maximum.cpp)
+target_link_libraries(test_repeated_maximum PRIVATE GTest::gtest_main)
+set_target_properties(test_repeated_maximum PROPERTIES FOLDER "Tests/SVO Tests")
+vixen_gtest_discover_tests(SVO test_repeated_maximum)
+
 # ===========================================================================
 # Recipe-Diversity-Stress-Scene-Inc6 M1 — spatial-contract meta/resolve prototype's
 # live-render/visual gate (2D distance-field slice, not a full 3D ray-traced render — see
