@@ -146,17 +146,19 @@ std::vector<long> ParseCaptureFrames(const std::string& spec, Vixen::Log::Logger
 }  // namespace
 
 namespace {
-// Reads a named param out of a resolved BoundAction's {name,value} vector (BindingStore.h:21).
-// Returns 0 if absent or non-numeric -- ToggleLayer's only param is "layerIndex", extracted
-// as a string by BindingStore's pattern match (see AppFlowElementTrigger's paramName), so the
-// handler is the one place that parses it back to a uint32_t.
-uint32_t ParseParam(const Vixen::AppFlow::AppFlowRuntime::Params& params, const char* name) {
+bool ParseIndexParam(const Vixen::AppFlow::AppFlowRuntime::Params& params, const char* name, uint32_t& out) {
     for (const auto& [n, v] : params) {
-        if (n == name && !v.empty() && v.find_first_not_of("0123456789") == std::string::npos) {
-            return static_cast<uint32_t>(std::strtoul(v.c_str(), nullptr, 10));
-        }
+        if (n != name) continue;
+        const auto parsed = std::from_chars(v.data(), v.data() + v.size(), out);
+        return !v.empty() && parsed.ec == std::errc{} && parsed.ptr == v.data() + v.size();
     }
-    return 0;
+    return false;
+}
+
+// For a handler that checks the index against its range anyway: an absent or malformed index is outside every range.
+uint32_t ParseParam(const Vixen::AppFlow::AppFlowRuntime::Params& params, const char* name) {
+    uint32_t index = 0;
+    return ParseIndexParam(params, name, index) ? index : std::numeric_limits<uint32_t>::max();
 }
 
 // Float twin of ParseParam; a missing, malformed or non-finite value is rejected (nullopt), never defaulted.
@@ -176,17 +178,6 @@ std::string FloatParamText(float value) {
     char buffer[32];
     // The shortest text that reads back as the same float, so 24.8 is shown as 24.8 and not as 24.7999992.
     return {buffer, std::to_chars(buffer, buffer + sizeof(buffer), value).ptr};
-}
-
-// Typed-param readers for the E3 layer edits. Unlike ParseParam they report absence/garbage, so a
-// malformed dispatch is refused instead of becoming "layer 0" or "0.0".
-bool ParseIndexParam(const Vixen::AppFlow::AppFlowRuntime::Params& params, const char* name, uint32_t& out) {
-    for (const auto& [n, v] : params) {
-        if (n != name) continue;
-        const auto parsed = std::from_chars(v.data(), v.data() + v.size(), out);
-        return !v.empty() && parsed.ec == std::errc{} && parsed.ptr == v.data() + v.size();
-    }
-    return false;
 }
 
 bool ParseFloatParam(const Vixen::AppFlow::AppFlowRuntime::Params& params, const char* name, float& out) {
