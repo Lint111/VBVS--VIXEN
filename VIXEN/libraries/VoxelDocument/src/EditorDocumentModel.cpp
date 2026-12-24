@@ -2883,39 +2883,29 @@ bool EditorDocumentModel::Flatten(
         return false;
     }
 
-    if (v5FeaturesUsed_) {
-        const DocumentBakeSnapshot snapshot = CaptureBakeSnapshot();
-        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
-        uint32_t ignoredDefaultMaterial = 0u;
-        if (!FlattenToRecipeEntry(entry, snapshot, RecipeReferenceResolver{}, materialResolver,
-                                  false, ignoredDefaultMaterial, diagnostic)) {
-            return false;
-        }
-        // V5 document export is the persistence-side VRC1 bake face. The preview entry keeps
-        // ReadParam dynamic so a parameter edit can update the viewport without recompiling;
-        // the generated authoring flattener resolves the same scalar reads to PushParam bytes.
-        if (!WriteOutParameterReads(entry, diagnostic)) return false;
-        using namespace Yeroket::Sdf::Generated;
-        RecipeContainerHeader header{};
-        header.magic = kRecipeContainerMagic;
-        header.formatVersion = kRecipeContainerVersion;
-        header.instructionCount = static_cast<uint32_t>(entry.bytecode.size());
-        header.bakeResolution = entry.bakeResolution;
-        header.bandVoxels = entry.bandVoxels;
-        header.brickDepth = entry.brickDepth;
-        outVrc1Blob.resize(sizeof(header) + entry.bytecode.size() * sizeof(SdfInstruction));
-        std::memcpy(outVrc1Blob.data(), &header, sizeof(header));
-        if (!entry.bytecode.empty()) {
-            std::memcpy(outVrc1Blob.data() + sizeof(header), entry.bytecode.data(),
-                        entry.bytecode.size() * sizeof(SdfInstruction));
-        }
-        return true;
-    }
-
-    std::string error;
-    if (!Vixen::SVO::FlattenVoxelDocument(view_, &enabledOverride, outVrc1Blob, error)) {
-        diagnostic = {DocumentDiagnosticCode::FlattenError, std::move(error)};
+    const DocumentBakeSnapshot snapshot = CaptureBakeSnapshot();
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    uint32_t ignoredDefaultMaterial = 0u;
+    if (!FlattenToRecipeEntry(entry, snapshot, RecipeReferenceResolver{}, materialResolver,
+                              false, ignoredDefaultMaterial, diagnostic)) {
         return false;
+    }
+    // The preview entry keeps ReadParam dynamic so a parameter edit can update the viewport without
+    // recompiling; the generated authoring flattener resolves the same scalar reads to PushParam bytes.
+    if (!WriteOutParameterReads(entry, diagnostic)) return false;
+    using namespace Yeroket::Sdf::Generated;
+    RecipeContainerHeader header{};
+    header.magic = kRecipeContainerMagic;
+    header.formatVersion = kRecipeContainerVersion;
+    header.instructionCount = static_cast<uint32_t>(entry.bytecode.size());
+    header.bakeResolution = entry.bakeResolution;
+    header.bandVoxels = entry.bandVoxels;
+    header.brickDepth = entry.brickDepth;
+    outVrc1Blob.resize(sizeof(header) + entry.bytecode.size() * sizeof(SdfInstruction));
+    std::memcpy(outVrc1Blob.data(), &header, sizeof(header));
+    if (!entry.bytecode.empty()) {
+        std::memcpy(outVrc1Blob.data() + sizeof(header), entry.bytecode.data(),
+                    entry.bytecode.size() * sizeof(SdfInstruction));
     }
     return true;
 }

@@ -221,18 +221,31 @@ TEST(EditorDocumentModelPreview, DirectEntryMatchesVrc1FlattenAndExportBytes) {
     ASSERT_TRUE(Vixen::SVO::FlattenVoxelDocument(
         model.View(), &allEnabledOverride, canonical, error)) << error;
     ASSERT_EQ(exported.size(), canonical.size());
-    EXPECT_EQ(std::memcmp(exported.data(), canonical.data(), canonical.size()), 0)
-        << "VRC1 export path changed while preview bypass was introduced";
-
     Yeroket::Sdf::Generated::RecipeContainerView oldView{};
     ASSERT_TRUE(Yeroket::Sdf::Generated::ReadRecipeContainer(
-        exported.data(), exported.size(), oldView));
+        canonical.data(), canonical.size(), oldView));
 
+    // The preview keeps parameter reads live; an exported recipe has no parameters, so it holds their values.
     Vixen::SVO::RecipeRegistry::RecipeEntry previewEntry;
     ASSERT_TRUE(model.FlattenToRecipeEntry(previewEntry, diagnostic)) << diagnostic.message;
     ASSERT_EQ(previewEntry.bytecode.size(), oldView.header.instructionCount);
     EXPECT_EQ(std::memcmp(previewEntry.bytecode.data(), oldView.instructions,
                           previewEntry.bytecode.size() * sizeof(previewEntry.bytecode[0])), 0);
+    std::uint32_t resolvedReads = 0u;
+    for (std::uint32_t i = 0u; i < oldView.header.instructionCount; ++i) {
+        auto instruction = oldView.instructions[i];
+        if (instruction.opCode == static_cast<std::uint8_t>(Vixen::SVO::Recipe::SdfOpCode::ReadParam)) {
+            const float value = model.EffectiveParameterValues()[static_cast<std::size_t>(instruction.data[0])];
+            instruction = {};
+            instruction.opCode = static_cast<std::uint8_t>(Vixen::SVO::Recipe::SdfOpCode::PushParam);
+            instruction.data[0] = value;
+            ++resolvedReads;
+        }
+        std::memcpy(canonical.data() + sizeof(oldView.header) + i * sizeof(instruction), &instruction, sizeof(instruction));
+    }
+    EXPECT_GT(resolvedReads, 0u);
+    EXPECT_EQ(exported, canonical);
+
     EXPECT_EQ(previewEntry.bakeResolution, oldView.header.bakeResolution);
     EXPECT_FLOAT_EQ(previewEntry.bandVoxels, oldView.header.bandVoxels);
     EXPECT_EQ(previewEntry.brickDepth, oldView.header.brickDepth);
@@ -331,11 +344,11 @@ TEST(EditorDocumentModelBake, AnOlderDocumentIsFlattenedWithItsMaterials) {
         << diagnostic.message;
     Yeroket::Sdf::Generated::RecipeContainerView view{};
     ASSERT_TRUE(Yeroket::Sdf::Generated::ReadRecipeContainer(flattened.data(), flattened.size(), view));
-    std::vector<std::uint32_t> materials;
+    std::vector<float> materials;
     for (std::uint32_t i = 0u; i < view.header.instructionCount; ++i)
         if (view.instructions[i].opCode == static_cast<std::uint8_t>(Vixen::SVO::Recipe::SdfOpCode::MaterialRef))
-            std::memcpy(&materials.emplace_back(), &view.instructions[i].data[0], sizeof(std::uint32_t));
-    EXPECT_EQ(materials, std::vector<std::uint32_t>{7u});
+            materials.push_back(view.instructions[i].data[0]);
+    EXPECT_EQ(materials, std::vector<float>{7.0f});
 }
 
 TEST(EditorDocumentModelBake, FlattenVrc1MatchesAuthorBakeOutputs) {
