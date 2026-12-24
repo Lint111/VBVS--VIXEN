@@ -2383,6 +2383,23 @@ TEST(EditorDocumentModelSets, NoCopyIsOutsideWhatTheRendererMarches) {
     }
 }
 
+TEST(EditorDocumentModelSets, ARecipeWithPlacedCopiesIsNotExported) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeSetBesideTheBody(model, diagnostic));
+    std::vector<uint8_t> exported;
+
+    EXPECT_FALSE(model.Flatten(exported, diagnostic)) << "the exported recipe has lost its copies";
+    EXPECT_TRUE(exported.empty());
+    EXPECT_NE(diagnostic.message.find("'studs'"), std::string::npos) << diagnostic.message;
+    EXPECT_NE(diagnostic.message.find("the game cannot show"), std::string::npos) << diagnostic.message;
+
+    const uint32_t studs = model.LayerCount() - 1u;
+    ASSERT_EQ(model.LayerName(studs), "studs");
+    ASSERT_TRUE(model.SetLayerEnabled(studs, false, diagnostic)) << diagnostic.message;
+    EXPECT_TRUE(model.Flatten(exported, diagnostic)) << diagnostic.message;
+}
+
 TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     using Vixen::SVO::Recipe::SdfInstruction;
     using Vixen::SVO::Recipe::SdfOpCode;
@@ -2683,23 +2700,6 @@ TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
                                          << bestHullPoint.x << "," << bestHullPoint.y << ","
                                          << bestHullPoint.z;
 
-    const char* authorVxdPath = std::getenv("EDSETS3_AUTHOR_VXD");
-    const char* authorPackPath = std::getenv("EDSETS3_AUTHOR_PACK");
-    if (authorVxdPath != nullptr && *authorVxdPath != '\0' &&
-        authorPackPath != nullptr && *authorPackPath != '\0') {
-        EditorDocumentModel authorModel;
-        ASSERT_TRUE(authorModel.Load(authorVxdPath, diagnostic)) << diagnostic.message;
-        std::vector<uint8_t> editorVrc1;
-        ASSERT_TRUE(model.Flatten(editorVrc1, diagnostic)) << diagnostic.message;
-        std::vector<uint8_t> authorVrc1;
-        ASSERT_TRUE(authorModel.Flatten(authorVrc1, diagnostic)) << diagnostic.message;
-        EXPECT_EQ(editorVrc1, authorVrc1);
-        // The bake artifact is a KBTU content pack, not a concatenated VRC1 container. The
-        // imported author VDC1 is the byte-comparable recipe witness; retain the pack path as a
-        // produced-bake input for the external artifact/size check.
-        const auto authorPack = ReadFile(authorPackPath);
-        ASSERT_FALSE(authorPack.empty());
-    }
 }
 
 #if defined(VIXEN_LINUX_EVIDENCE_FIXTURE)
