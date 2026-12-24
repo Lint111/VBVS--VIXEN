@@ -42,7 +42,10 @@ foreach(step "init" "add;Directory.Build.props;Packages/com.yeroket.utility.kern
 endforeach()
 execute_process(COMMAND "${git}" -C "${repository}" rev-parse HEAD
     OUTPUT_VARIABLE sha OUTPUT_STRIP_TRAILING_WHITESPACE)
-set(snapshot "${cache}/sources/yeroket-${sha}")
+set(VIXEN_KERNEL_CACHE_DIR "${cache}")
+include("${vixen_root}/cmake/VixenKernelSnapshot.cmake")
+vixen_kernel_snapshot_name("${sha}" name)
+set(snapshot "${cache}/sources/${name}")
 
 if(UNIX)
     # On Linux, retain a witness for the pre-fix command so the bounded archive path is checked

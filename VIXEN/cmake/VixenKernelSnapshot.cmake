@@ -50,6 +50,15 @@ set(_vixen_kernel_codegen_paths
     Packages/com.yeroket.utility.kernel-framework/Runtime
     Packages/com.utility.sdf/Runtime/Kernels
     Packages/com.utility.graph-framework/Runtime/VM/SDFInstruction.cs)
+set(_vixen_kernel_codegen_excluded "(^|/)Tests(/|$)|\\.meta$")
+
+# Name of the snapshot of pin `sha`. The archived paths are part of it: checkouts whose lists differ
+# share the cache, and a complete entry made from a shorter list lacks files that the longer one needs.
+function(vixen_kernel_snapshot_name sha out_name)
+    string(SHA256 _paths "${_vixen_kernel_codegen_paths}|${_vixen_kernel_codegen_excluded}")
+    string(SUBSTRING "${_paths}" 0 8 _paths)
+    set(${out_name} "yeroket-${sha}-${_paths}" PARENT_SCOPE)
+endfunction()
 
 # Interface library `target` for the pinned kernel's native headers in `source`. A snapshot directory is named after
 # the kernel sha, so targets include a copy at a fixed path instead: a pin that leaves the headers alone then changes
@@ -100,7 +109,8 @@ function(vixen_kernel_cache_prune_sources selected_sha)
         get_filename_component(_name "${_entry}" NAME)
         set(_keep FALSE)
         foreach(_sha IN LISTS _keep_shas)
-            if(_name STREQUAL "yeroket-${_sha}")
+            # An entry named by the pin alone comes from a checkout before the path list was part of the name.
+            if(_name MATCHES "^yeroket-${_sha}(-[0-9a-f]+)?$")
                 set(_keep TRUE)
             endif()
         endforeach()
@@ -137,8 +147,9 @@ function(vixen_kernel_cache_prune_tools selected_key tracked_key)
 endfunction()
 
 function(vixen_kernel_codegen_tool_key sha host_name host_processor needs_wsl dotnet sdk_list tfm recipe out_key)
+    vixen_kernel_snapshot_name("${sha}" _snapshot)
     string(SHA256 _key
-        "${sha}|${host_name}|${host_processor}|${needs_wsl}|${dotnet}|${sdk_list}|${tfm}|Release|invariant|${recipe}|artifacts-v1${ARGN}")
+        "${_snapshot}|${host_name}|${host_processor}|${needs_wsl}|${dotnet}|${sdk_list}|${tfm}|Release|invariant|${recipe}|artifacts-v1${ARGN}")
     set(${out_key} "${_key}" PARENT_SCOPE)
 endfunction()
 
@@ -258,7 +269,8 @@ function(vixen_kernel_snapshot repository sha out_directory)
     if(NOT _length EQUAL 40 OR NOT sha MATCHES "^[0-9a-fA-F]+$")
         message(FATAL_ERROR "[codegen] YEROKET_KERNEL_SHA must be a full commit SHA: ${sha}")
     endif()
-    set(_directory "${VIXEN_KERNEL_CACHE_DIR}/sources/yeroket-${sha}")
+    vixen_kernel_snapshot_name("${sha}" _name)
+    set(_directory "${VIXEN_KERNEL_CACHE_DIR}/sources/${_name}")
     set(_stamp "${_directory}/.archive-complete")
     # Complete entries are immutable and atomically published, so neither readers nor writers take
     # a lock: Windows CMake's file(LOCK) blocks forever, ignoring TIMEOUT, on a WSL-backed path.
@@ -306,7 +318,7 @@ function(vixen_kernel_snapshot repository sha out_directory)
         endif()
         string(REPLACE "\n" ";" _path_files "${_path_files}")
         foreach(_file IN LISTS _path_files)
-            if(_file AND NOT _file MATCHES "(^|/)Tests(/|$)" AND NOT _file MATCHES "\\.meta$")
+            if(_file AND NOT _file MATCHES "${_vixen_kernel_codegen_excluded}")
                 list(APPEND _archive_paths "${_file}")
             endif()
         endforeach()
