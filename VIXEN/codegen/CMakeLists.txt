@@ -217,8 +217,7 @@ set(_schema_kernel_schema "${_schema_kernel_runtime}/Schema")
 # Native runtime headers of the pinned kernel (<yeroket/settings_record.h>), consumed by the
 # generated render settings store. Defined here because the snapshot path is resolved here;
 # libraries/ links it by name (resolved at generate time).
-add_library(vixen_kernel_native_headers INTERFACE)
-target_include_directories(vixen_kernel_native_headers SYSTEM INTERFACE "${_schema_kernel_runtime}/Native")
+vixen_add_kernel_native_headers(vixen_kernel_native_headers "${_schema_kernel_runtime}/Native")
 set(_undertow_core_src "")
 if(_undertow_root_cmake)
     set(_undertow_core_src "${_undertow_root_cmake}/core/src")

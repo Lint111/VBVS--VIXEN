@@ -133,6 +133,12 @@ add_test(NAME Native.KernelSnapshotPublish
             -P "${VIXEN_ROOT}/cmake/tests/test_kernel_snapshot_publish.cmake")
 set_tests_properties(Native.KernelSnapshotPublish PROPERTIES LABELS "cpu")
 
+add_test(NAME Native.KernelNativeHeaders
+    COMMAND "${CMAKE_COMMAND}" "-DVIXEN_NATIVE_HEADERS_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/kernel-native-headers"
+            "-DVIXEN_NATIVE_HEADERS_TEST_COMPILER=${CMAKE_CXX_COMPILER}"
+            -P "${VIXEN_ROOT}/cmake/tests/test_kernel_native_headers.cmake")
+set_tests_properties(Native.KernelNativeHeaders PROPERTIES LABELS "cpu")
+
 add_test(NAME Native.KernelCacheEnv
     COMMAND "${CMAKE_COMMAND}" -P "${VIXEN_ROOT}/cmake/tests/test_kernel_cache_env.cmake")
 set_tests_properties(Native.KernelCacheEnv PROPERTIES LABELS "cpu")

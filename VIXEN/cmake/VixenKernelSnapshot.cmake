@@ -49,6 +49,12 @@ set(_vixen_kernel_codegen_paths
     Packages/com.utility.sdf/Runtime/Kernels
     Packages/com.utility.graph-framework/Runtime/VM/SDFInstruction.cs)
 
+# Interface library `target` for the pinned kernel's native headers in `source`.
+function(vixen_add_kernel_native_headers target source)
+    add_library(${target} INTERFACE)
+    target_include_directories(${target} SYSTEM INTERFACE "${source}")
+endfunction()
+
 function(_vixen_cache_entry_is_old path out_old)
     string(TIMESTAMP _now "%s" UTC)
     file(TIMESTAMP "${path}" _last "%s" UTC)
