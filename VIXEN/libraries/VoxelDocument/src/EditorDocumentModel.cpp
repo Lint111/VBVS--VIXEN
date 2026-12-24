@@ -1967,6 +1967,7 @@ bool EditorDocumentModel::DeleteLayer(uint32_t index, EditableDocumentLayer* rem
         bindings_ = savedBindings;
         return false;
     }
+    if (soloLayerId_ == deleted.id) soloLayerId_.reset();
     if (removed) *removed = std::move(deleted);
     return true;
 }
