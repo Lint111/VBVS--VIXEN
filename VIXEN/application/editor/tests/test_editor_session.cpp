@@ -8,6 +8,7 @@
 #include "Core/RenderGraph.h"
 #include "Message.h"
 #include "MessageBus.h"
+#include "graph/LookdevSceneDefinition.h"
 #include "Nodes/CameraNode.h"
 
 #include <gtest/gtest.h>
@@ -89,7 +90,8 @@ protected:
         ASSERT_EQ(Ticks(2), TickStatus::Running);
     }
 
-    // A pack with two recipes that hold the same document, probe:first and probe:second.
+    // A pack with two recipes that hold the same document, probe:first and probe:second. probe:boulder is a sphere of
+    // radius 14 around (32, 32, 32) and, away from it, a small box at the origin with copies of itself on its surface.
     void OpenPack() {
         const auto root = directory_ / "pack";
         std::filesystem::create_directories(root / "recipes");
@@ -98,6 +100,21 @@ protected:
             << R"({ "render_recipe": { "assetFiles": { "directory": "recipes", "extension": ".vxdt" } } })";
         for (const char* name : {"first.vxdt", "second.vxdt"})
             std::filesystem::copy_file(VIXEN_EDITOR_SAMPLE_TEXT, root / "recipes" / name);
+        std::ofstream(root / "recipes" / "boulder.vxdt") << R"({
+  format: 5,
+  layer: { id: 1, name: body, kind: Graph, op: Union, enabled: true, blendRadius: 0,
+    program: [ { Sphere: { center: [32, 32, 32], radius: 14 } } ] },
+  layer: { id: 2, name: profile, kind: Graph, op: Provide, enabled: true, blendRadius: 0,
+    program: [ { RoundedBox: { halfExtents: [2, 2, 2], roundRadius: 0.25 } } ] },
+  layer: { id: 3, name: samples, kind: Graph, op: Provide, enabled: true, blendRadius: 0,
+    program: [ { SampleSurface: { surface: profile.field, count: 12, seed: 0, spacing: 2, limit: 12 } } ] },
+  layer: { id: 4, name: placed, kind: Graph, op: Union, enabled: true, blendRadius: 0,
+    program: [ { Instance: { at: samples.points, element: profile.field, size: 1, align: 0, spin: 0 } } ] },
+  wire: { reader: samples, input: surface, source: profile, output: field, type: 0 },
+  wire: { reader: placed, input: at, source: samples, output: points, type: 4 },
+  wire: { reader: placed, input: element, source: profile, output: field, type: 0 },
+}
+)";
         ASSERT_TRUE(app_->ConfigurePack(root.string(), (root / "schemas.json").string())) << app_->LastEditorError();
     }
 
@@ -160,6 +177,21 @@ TEST_F(EditorSession, FramingShowsTheWholeDocumentAfterAnEdit) {
     ASSERT_NO_FATAL_FAILURE(Dispatch("SetLayerTransform", {{"layerIndex", 0}, {"sx", 4}, {"sy", 4}, {"sz", 4}}));
     ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
     EXPECT_GT(CameraDistance(), 2.0f * opened);
+}
+
+// Elements on a hull are framed by that hull. The rest of the document still has to be in view.
+TEST_F(EditorSession, FramingShowsTheLayersBesideASet) {
+    const glm::vec3 body = Vixen::App::Lookdev::kStageAnchor + glm::vec3(32.0f);
+    const auto bodyIsInView = [&] {
+        // The view is 60 degrees high, so it holds a sphere of half the camera's distance around the orbit centre.
+        return glm::length(Camera().GetOrbitCenterForTest() - body) + 14.0f <= 0.5f * CameraDistance();
+    };
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:boulder"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:boulder") << app_->LastEditorError();
+    EXPECT_TRUE(bodyIsInView()) << "after opening, the camera is " << CameraDistance() << " away";
+    ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+    EXPECT_TRUE(bodyIsInView()) << "after F, the camera is " << CameraDistance() << " away";
 }
 
 // An edit compiles its pipelines on workers. Closing the editor must stop them before the device they use is gone.
