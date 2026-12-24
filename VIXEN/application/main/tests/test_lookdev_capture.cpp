@@ -3573,8 +3573,9 @@ TEST(LookdevCapture, RendersNamedRecipe) {
     const char* schemaEnv = std::getenv("VIXEN_LOOKDEV_PACK_SCHEMA");
     const std::filesystem::path schema = schemaEnv && *schemaEnv ? std::filesystem::path(schemaEnv)
                                                                   : root / "schemas.json";
+    const char* authorTool = std::getenv("VIXEN_EDITOR_AUTHOR");
     Vixen::Editor::PackRecipeSource packSource;
-    ASSERT_TRUE(packSource.Configure(root.string(), schema.string(), error))
+    ASSERT_TRUE(packSource.Configure(root.string(), schema.string(), authorTool ? authorTool : "", error))
         << "R796 recipe preview failed for pack '" << root.string() << "': " << error;
     const std::vector<Vixen::Editor::PackRecipe> recipes = packSource.Recipes();
     ASSERT_FALSE(recipes.empty()) << "R796 recipe preview failed: pack '" << root.string()
