@@ -174,7 +174,9 @@ TEST_F(EditorSession, OpeningAPanelKeepsTheCameraWhereTheUserPutIt) {
 TEST_F(EditorSession, FramingShowsTheWholeDocumentAfterAnEdit) {
     ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
     const float opened = CameraDistance();
-    ASSERT_NO_FATAL_FAILURE(Dispatch("SetLayerTransform", {{"layerIndex", 0}, {"sx", 4}, {"sy", 4}, {"sz", 4}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SetLayerTransform", {{"layerIndex", 0}, {"px", 0}, {"py", 0}, {"pz", 0},
+                                                           {"rx", 0}, {"ry", 0}, {"rz", 0},
+                                                           {"sx", 4}, {"sy", 4}, {"sz", 4}}));
     ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
     EXPECT_GT(CameraDistance(), 2.0f * opened);
 }
