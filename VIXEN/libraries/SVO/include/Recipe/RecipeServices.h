@@ -617,6 +617,20 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
     return stamped;
 }
 
+// Everything that is drawn for the entry as one field program: its bytecode combined with the copies that its set places.
+[[nodiscard]] inline std::vector<SdfInstruction> DrawnProgram(const RecipeRegistry::RecipeEntry& entry) {
+    std::vector<SdfInstruction> program = entry.bytecode;
+    const SdfLayerOp* layerOp = entry.planProgram.empty() ? nullptr : FindSdfLayerOp(entry.planLayerOp);
+    if (layerOp == nullptr) return program;
+    program.insert(program.end(), entry.planProgram.begin(), entry.planProgram.end());
+    SdfInstruction combine{};
+    combine.opCode = static_cast<std::uint8_t>(layerOp->opcode);
+    combine.inputMask = 3u;
+    combine.data[2] = entry.planBlendRadius;
+    program.push_back(combine);
+    return program;
+}
+
 // Registration is intentionally one service call for the whole family.  In particular, the
 // authored sphere is supplied to the kernel as boundSupplied, so a service-side conservative
 // derivation can never replace an authored bound.
@@ -641,6 +655,7 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
         return summary;
     }
 
+    const std::vector<SdfInstruction> program = DrawnProgram(entry);
     bool derivedOverAuthored = false;
     if (options.preferDerivedBound && entry.boundRadius > 0.0f) {
         YkRecipeAnalysisRequest boundOnly{};
@@ -652,8 +667,8 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
         YkRecipeAnalysisResult* boundResult = nullptr;
         YkRecipeAnalysisDiagnostic boundDiagnostic{};
         if (services.analysis.analyze(
-                &boundOnly, reinterpret_cast<const YkRecipeAnalysisInstruction*>(entry.bytecode.data()),
-                static_cast<std::uint32_t>(entry.bytecode.size()), &boundResult, &boundDiagnostic) ==
+                &boundOnly, reinterpret_cast<const YkRecipeAnalysisInstruction*>(program.data()),
+                static_cast<std::uint32_t>(program.size()), &boundResult, &boundDiagnostic) ==
                 YK_RECIPE_ANALYSIS_OK && boundResult != nullptr) {
             YkRecipeAnalysisBound derived{};
             derived.structSize = sizeof(derived);
@@ -688,8 +703,8 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
     YkRecipeAnalysisDiagnostic diagnostic{};
     summary.status = services.analysis.analyze(
         &request,
-        reinterpret_cast<const YkRecipeAnalysisInstruction*>(entry.bytecode.data()),
-        static_cast<std::uint32_t>(entry.bytecode.size()), &result, &diagnostic);
+        reinterpret_cast<const YkRecipeAnalysisInstruction*>(program.data()),
+        static_cast<std::uint32_t>(program.size()), &result, &diagnostic);
     if (summary.status != YK_RECIPE_ANALYSIS_OK || result == nullptr) {
         summary.diagnostic = diagnostic.message;
         entry.boundCenter = glm::vec3(0.0f);

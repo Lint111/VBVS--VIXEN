@@ -469,8 +469,7 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
     // counterpart receives the tight primitive bounds. The same filtered program therefore
     // drives both stored placement and procedural framing.
     std::vector<SdfInstruction> geometryProgram;
-    geometryProgram.reserve(entry.bytecode.size());
-    for (const auto& instruction : entry.bytecode) {
+    for (const auto& instruction : Vixen::SVO::Recipe::DrawnProgram(entry)) {
         const auto opcode = static_cast<SdfOpCode>(instruction.opCode);
         if (opcode == SdfOpCode::MaterialRef || opcode == SdfOpCode::Attach) continue;
         geometryProgram.push_back(instruction);
