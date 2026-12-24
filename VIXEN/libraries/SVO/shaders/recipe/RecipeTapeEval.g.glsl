@@ -2055,7 +2055,7 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
         uint valueBase = (encoded >> 8u) & 255u;
         uint positionBase = (encoded >> 16u) & 255u;
         uint opcode = encoded & 255u;
-        if (opcode < 77u) {
+        if (opcode < 78u) {
         if (opcode < 35u) {
         if (opcode < 17u) {
         if (opcode < 8u) {
@@ -2288,7 +2288,7 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
         }
         }
         } else {
-        if (opcode < 60u) {
+        if (opcode < 61u) {
         if (opcode < 43u) {
         switch (opcode) {
             case 35u: { // Round
@@ -2349,6 +2349,7 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
             default: valid = false; break;
         }
         } else {
+        if (opcode < 56u) {
         switch (opcode) {
             case 43u: { // MirrorZ
                 if (positionBase + 1u > uint(RECIPE_TAPE_POSITION_COUNT)) { valid = false; break; }
@@ -2378,6 +2379,11 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 p = positionResult;
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 56u: { // MathSin
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathSin(RecipeTapeValuesGet(values, valueBase + 0u), YK_TAPE_DATA(instructionIndex, 0), YK_TAPE_DATA(instructionIndex, 1), YK_TAPE_DATA(instructionIndex, 2));
@@ -2402,19 +2408,20 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        }
-        } else {
-        if (opcode < 68u) {
-        switch (opcode) {
             case 60u: { // MathAdd
                 if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathAdd(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u));
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        }
+        }
+        } else {
+        if (opcode < 69u) {
+        switch (opcode) {
             case 61u: { // MathSub
                 if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathSub(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u));
@@ -2457,18 +2464,18 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        if (opcode < 72u) {
-        switch (opcode) {
             case 68u: { // MathFrac
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathFrac(RecipeTapeValuesGet(values, valueBase + 0u));
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        if (opcode < 73u) {
+        switch (opcode) {
             case 69u: { // MathPow
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathPow(RecipeTapeValuesGet(values, valueBase + 0u), YK_TAPE_DATA(instructionIndex, 0));
@@ -2487,17 +2494,17 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        switch (opcode) {
             case 72u: { // MathNegate
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathNegate(RecipeTapeValuesGet(values, valueBase + 0u));
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 73u: { // PositionChannel
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 int channel = int(YK_TAPE_DATA(instructionIndex, 0));
@@ -2523,6 +2530,12 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
+            case 77u: { // MathSaturate
+                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
+                precise float result = SdfCore_MathSaturate(RecipeTapeValuesGet(values, valueBase + 0u));
+                RecipeTapeValuesSet(values, valueBase + 0u, result);
+                ++executedClauses;
+            } break;
             // default: return false; invalid opcodes take the coherent validation path below.
             default: valid = false; break;
         }
@@ -2531,16 +2544,10 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
         }
         }
         } else {
-        if (opcode < 122u) {
-        if (opcode < 104u) {
-        if (opcode < 96u) {
+        if (opcode < 123u) {
+        if (opcode < 105u) {
+        if (opcode < 97u) {
         switch (opcode) {
-            case 77u: { // MathSaturate
-                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
-                precise float result = SdfCore_MathSaturate(RecipeTapeValuesGet(values, valueBase + 0u));
-                RecipeTapeValuesSet(values, valueBase + 0u, result);
-                ++executedClauses;
-            } break;
             case 78u: { // MathExp
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathExp(RecipeTapeValuesGet(values, valueBase + 0u));
@@ -2588,11 +2595,6 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(uint(YK_TAPE_DATA(instructionIndex, 0)))) : YK_TAPE_DATA(instructionIndex, 0)));
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        switch (opcode) {
             case 96u: { // ReadParam
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
@@ -2600,6 +2602,11 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase)) : (parameterBase < 6u ? params[parameterBase] : 0.0)));
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 97u: { // RestorePos
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if (positionBase + 1u > uint(RECIPE_TAPE_POSITION_COUNT)) { valid = false; break; }
@@ -2647,13 +2654,6 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 2u, result.z);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        }
-        } else {
-        if (opcode < 113u) {
-        switch (opcode) {
             case 104u: { // Float3MulComponentWise
                 if (valueBase + 6u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise vec3 result = SdfCore_Float3MulComponentWise(vec3(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u), RecipeTapeValuesGet(values, valueBase + 2u)), vec3(RecipeTapeValuesGet(values, valueBase + 3u), RecipeTapeValuesGet(values, valueBase + 4u), RecipeTapeValuesGet(values, valueBase + 5u)));
@@ -2662,6 +2662,13 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 RecipeTapeValuesSet(values, valueBase + 2u, result.z);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        }
+        } else {
+        if (opcode < 114u) {
+        switch (opcode) {
             case 105u: { // Float3Min
                 if (valueBase + 6u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise vec3 result = SdfCore_Float3Min(vec3(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u), RecipeTapeValuesGet(values, valueBase + 2u)), vec3(RecipeTapeValuesGet(values, valueBase + 3u), RecipeTapeValuesGet(values, valueBase + 4u), RecipeTapeValuesGet(values, valueBase + 5u)));
@@ -2716,17 +2723,17 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 p = declaredPositionResult;
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        if (opcode < 117u) {
-        switch (opcode) {
             case 113u: { // InvokeRecipe
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 valid = false; // Use existing UnrollRecipeInstructions closure before allocation.
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        if (opcode < 118u) {
+        switch (opcode) {
             case 114u: { // ReadPort
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 valid = false; // ReadPort must be flattened before tape dispatch.
@@ -2741,16 +2748,16 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 valid = false; // Set operations must be expanded by native recipe lowering.
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        switch (opcode) {
             case 117u: { // MaterialRef
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 RecipeTapeValuesSet(values, valueBase + 0u, YK_TAPE_DATA(instructionIndex, 0));
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 118u: { // Attach
                 if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 ++executedClauses;
@@ -2768,6 +2775,11 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
                 valid = false; // Set operations must be expanded by native recipe lowering.
                 ++executedClauses;
             } break;
+            case 122u: { // ReadElement
+                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
+                valid = false; // ReadElement is lowered inside an element-domain predicate.
+                ++executedClauses;
+            } break;
             // default: return false; invalid opcodes take the coherent validation path below.
             default: valid = false; break;
         }
@@ -2778,9 +2790,8 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
         if (opcode < 167u) {
         if (opcode < 158u) {
         switch (opcode) {
-            case 122u: { // ReadElement
-                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
-                valid = false; // ReadElement is lowered inside an element-domain predicate.
+            case 123u: { // AttachEmission
+                if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 ++executedClauses;
             } break;
             case 151u: { // Hash32
@@ -3085,7 +3096,7 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
         uint valueBase = (encoded >> 8u) & 255u;
         uint positionBase = (encoded >> 16u) & 255u;
         uint opcode = encoded & 255u;
-        if (opcode < 77u) {
+        if (opcode < 78u) {
         if (opcode < 35u) {
         if (opcode < 17u) {
         if (opcode < 8u) {
@@ -3439,7 +3450,7 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
         }
         }
         } else {
-        if (opcode < 60u) {
+        if (opcode < 61u) {
         if (opcode < 43u) {
         switch (opcode) {
             case 35u: { // Round
@@ -3500,6 +3511,7 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
             default: valid = false; break;
         }
         } else {
+        if (opcode < 56u) {
         switch (opcode) {
             case 43u: { // MirrorZ
                 if (positionBase + 1u > uint(RECIPE_TAPE_POSITION_COUNT)) { valid = false; break; }
@@ -3529,6 +3541,11 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 p = positionResult;
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 56u: { // MathSin
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathSin(RecipeTapeValuesGet(values, valueBase + 0u), YK_TAPE_DATA(instructionIndex, 0), YK_TAPE_DATA(instructionIndex, 1), YK_TAPE_DATA(instructionIndex, 2));
@@ -3553,13 +3570,6 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        }
-        } else {
-        if (opcode < 68u) {
-        switch (opcode) {
             case 60u: { // MathAdd
                 if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathAdd(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u));
@@ -3568,6 +3578,14 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        }
+        }
+        } else {
+        if (opcode < 69u) {
+        switch (opcode) {
             case 61u: { // MathSub
                 if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathSub(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u));
@@ -3620,18 +3638,18 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        if (opcode < 72u) {
-        switch (opcode) {
             case 68u: { // MathFrac
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathFrac(RecipeTapeValuesGet(values, valueBase + 0u));
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        if (opcode < 73u) {
+        switch (opcode) {
             case 69u: { // MathPow
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathPow(RecipeTapeValuesGet(values, valueBase + 0u), YK_TAPE_DATA(instructionIndex, 0));
@@ -3652,17 +3670,17 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        switch (opcode) {
             case 72u: { // MathNegate
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathNegate(RecipeTapeValuesGet(values, valueBase + 0u));
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 73u: { // PositionChannel
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 int channel = int(YK_TAPE_DATA(instructionIndex, 0));
@@ -3692,6 +3710,12 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeValuesSet(values, valueBase + 0u, result);
                 ++executedClauses;
             } break;
+            case 77u: { // MathSaturate
+                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
+                precise float result = SdfCore_MathSaturate(RecipeTapeValuesGet(values, valueBase + 0u));
+                RecipeTapeValuesSet(values, valueBase + 0u, result);
+                ++executedClauses;
+            } break;
             // default: return false; invalid opcodes take the coherent validation path below.
             default: valid = false; break;
         }
@@ -3700,16 +3724,10 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
         }
         }
         } else {
-        if (opcode < 122u) {
-        if (opcode < 104u) {
-        if (opcode < 96u) {
+        if (opcode < 123u) {
+        if (opcode < 105u) {
+        if (opcode < 97u) {
         switch (opcode) {
-            case 77u: { // MathSaturate
-                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
-                precise float result = SdfCore_MathSaturate(RecipeTapeValuesGet(values, valueBase + 0u));
-                RecipeTapeValuesSet(values, valueBase + 0u, result);
-                ++executedClauses;
-            } break;
             case 78u: { // MathExp
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise float result = SdfCore_MathExp(RecipeTapeValuesGet(values, valueBase + 0u));
@@ -3768,11 +3786,6 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        switch (opcode) {
             case 96u: { // ReadParam
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
@@ -3782,6 +3795,11 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 97u: { // RestorePos
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if (positionBase + 1u > uint(RECIPE_TAPE_POSITION_COUNT)) { valid = false; break; }
@@ -3849,13 +3867,6 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 2u, 0u);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        }
-        } else {
-        if (opcode < 113u) {
-        switch (opcode) {
             case 104u: { // Float3MulComponentWise
                 if (valueBase + 6u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise vec3 result = SdfCore_Float3MulComponentWise(vec3(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u), RecipeTapeValuesGet(values, valueBase + 2u)), vec3(RecipeTapeValuesGet(values, valueBase + 3u), RecipeTapeValuesGet(values, valueBase + 4u), RecipeTapeValuesGet(values, valueBase + 5u)));
@@ -3870,6 +3881,13 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 2u, 0u);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        }
+        } else {
+        if (opcode < 114u) {
+        switch (opcode) {
             case 105u: { // Float3Min
                 if (valueBase + 6u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 precise vec3 result = SdfCore_Float3Min(vec3(RecipeTapeValuesGet(values, valueBase + 0u), RecipeTapeValuesGet(values, valueBase + 1u), RecipeTapeValuesGet(values, valueBase + 2u)), vec3(RecipeTapeValuesGet(values, valueBase + 3u), RecipeTapeValuesGet(values, valueBase + 4u), RecipeTapeValuesGet(values, valueBase + 5u)));
@@ -3950,12 +3968,6 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 p = declaredPositionResult;
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        if (opcode < 117u) {
-        switch (opcode) {
             case 113u: { // InvokeRecipe
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 valid = false; // Use existing UnrollRecipeInstructions closure before allocation.
@@ -3963,6 +3975,12 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        if (opcode < 118u) {
+        switch (opcode) {
             case 114u: { // ReadPort
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 valid = false; // ReadPort must be flattened before tape dispatch.
@@ -3981,11 +3999,6 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
             } break;
-            // default: return false; invalid opcodes take the coherent validation path below.
-            default: valid = false; break;
-        }
-        } else {
-        switch (opcode) {
             case 117u: { // MaterialRef
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 RecipeTapeValuesSet(values, valueBase + 0u, YK_TAPE_DATA(instructionIndex, 0));
@@ -3993,6 +4006,11 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 1u);
                 ++executedClauses;
             } break;
+            // default: return false; invalid opcodes take the coherent validation path below.
+            default: valid = false; break;
+        }
+        } else {
+        switch (opcode) {
             case 118u: { // Attach
                 if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 uint recipeAttachedPresent = RecipeTapeMaterialPresentGet(materialPresent, valueBase + 1u);
@@ -4015,6 +4033,13 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
             } break;
+            case 122u: { // ReadElement
+                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
+                valid = false; // ReadElement is lowered inside an element-domain predicate.
+                RecipeTapeMaterialsSet(materials, valueBase + 0u, 0u);
+                RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
+                ++executedClauses;
+            } break;
             // default: return false; invalid opcodes take the coherent validation path below.
             default: valid = false; break;
         }
@@ -4025,11 +4050,8 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
         if (opcode < 167u) {
         if (opcode < 158u) {
         switch (opcode) {
-            case 122u: { // ReadElement
-                if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
-                valid = false; // ReadElement is lowered inside an element-domain predicate.
-                RecipeTapeMaterialsSet(materials, valueBase + 0u, 0u);
-                RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
+            case 123u: { // AttachEmission
+                if (valueBase + 2u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 ++executedClauses;
             } break;
             case 151u: { // Hash32

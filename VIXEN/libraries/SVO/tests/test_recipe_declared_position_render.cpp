@@ -44,6 +44,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <bit>
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
@@ -2016,6 +2017,65 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
     EXPECT_EQ(tapeExact, tapeSupportedCount) << "tape evaluator differs from runtime-operand field";
     if (std::getenv("VIXEN_RECIPE_CORPUS_REQUIRE_INLINE_EXACT"))
         EXPECT_EQ(inlineExact, results.size()) << "inline literals differ from runtime operands";
+}
+
+// The corpus test above gives the tape evaluator five opcodes only, so an evaluator that does not know AttachEmission
+// passes it. The evaluator has to take that opcode's operands off the stack and leave the distance alone. An opcode it
+// does not know stops the tape, and EvalRecipeTape returns false.
+TEST_F(DeclaredPositionRenderTest, TapeEvaluatorRunsAttachEmission) {
+    const auto program = ParityCorpus::Make_M5_AttachEmission_FollowsTheNearerSphere();
+    const std::string sdfCoreGlsl = WithPathInstanceBuffer(
+        WithGlyphOutlineBuffer(ReadWholeFile(SDF_CORE_KERNELS_GLSL_PATH), 31), 32);
+    const std::string tapeGlsl = ReadWholeFile(SDF_RECIPE_TAPE_GLSL_PATH);
+    ASSERT_FALSE(sdfCoreGlsl.empty());
+    ASSERT_FALSE(tapeGlsl.empty());
+
+    TapeStorageCounts counts;
+    const std::vector<GpuRecipeTapeInstruction> tape = PackAllocatedGpuTape(program, counts);
+    std::array<TileTapeRange, 64> ranges{};
+    ranges[0] = {0u, static_cast<std::uint32_t>(tape.size())};
+
+    std::ostringstream shader;
+    shader << "#version 450\n" << sdfCoreGlsl << "\n"
+        << "struct RecipeTapeInstruction { uint opCode; float data[32]; };\n"
+        << "layout(set=0,binding=0,rgba32f) uniform image2D outImage;\n"
+        << "layout(set=0,binding=1,std430) readonly buffer InRecipeTape { RecipeTapeInstruction recipeTape[]; };\n"
+        << "layout(set=0,binding=2,std430) readonly buffer InTileRanges { uvec2 tileRanges[]; };\n"
+        << "layout(set=0,binding=3,std430) writeonly buffer OutClauseCounts { uint clauseCounts[]; };\n"
+        << "layout(local_size_x=8,local_size_y=8) in;\n"
+        << TapeStorageDefines(counts) << tapeGlsl << "\n"
+        << RecipeGpuField(program.data(), static_cast<std::uint32_t>(program.size()), 0u, false) << "\n"
+        << "void main() {\n"
+        << "vec3 p = vec3((vec2(gl_LocalInvocationID.xy) - 3.5) * 0.5, 0.25);\n"
+        << "float distanceValue = 0.0; uint clauses = 0u;\n"
+        << "bool evaluated = EvalRecipeTape(tileRanges[0].x, tileRanges[0].y, p, distanceValue, clauses);\n"
+        << "float inlineDistance = sdfRecipe_0(p, float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0));\n"
+        << "imageStore(outImage, ivec2(gl_LocalInvocationID.xy), vec4(distanceValue, evaluated ? 1.0 : 0.0, inlineDistance, 0.0));\n"
+        << "clauseCounts[gl_LocalInvocationIndex] = clauses;\n}\n";
+
+    ShaderManagement::ShaderCompiler compiler;
+    ShaderManagement::CompilationOptions options;
+    options.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
+    const auto compiled = compiler.Compile(ShaderManagement::ShaderStage::Compute, shader.str(), "main", options);
+    ASSERT_TRUE(compiled.success) << compiled.GetFullLog();
+
+    std::vector<float> pixels;
+    std::vector<std::uint32_t> clauses;
+    double gpuMilliseconds = 0.0;
+    ASSERT_NO_FATAL_FAILURE(RenderRecipeTape(compiled.spirv, tape, ranges, 8, 8, pixels, clauses, gpuMilliseconds));
+    for (std::size_t y = 0; y < 8u; ++y) {
+        for (std::size_t x = 0; x < 8u; ++x) {
+            SCOPED_TRACE("sample " + std::to_string(x) + "," + std::to_string(y));
+            const glm::vec3 p((static_cast<float>(x) - 3.5f) * 0.5f, (static_cast<float>(y) - 3.5f) * 0.5f, 0.25f);
+            const float expected = std::min(glm::length(p - glm::vec3(-1.0f, 0.0f, 0.0f)) - 0.75f,
+                                            glm::length(p - glm::vec3(1.0f, 0.0f, 0.0f)) - 0.5f);
+            const float* sample = &pixels[(y * 8u + x) * 4u];
+            ASSERT_EQ(sample[1], 1.0f) << "EvalRecipeTape returned false: the tape evaluator does not know an opcode of this program";
+            EXPECT_EQ(std::bit_cast<std::uint32_t>(sample[0]), std::bit_cast<std::uint32_t>(sample[2]))
+                << "tape " << sample[0] << ", inline field " << sample[2];
+            EXPECT_NEAR(sample[0], expected, 1e-5f);
+        }
+    }
 }
 
 // Opt-in diagnostic for the native-driver compiler regression. The generated evaluator should

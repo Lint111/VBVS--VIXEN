@@ -198,6 +198,9 @@ set(_out_channel_vocabulary_cpp "${VIXEN_ROOT}/libraries/SVO/include/Generated/V
 set(_out_channel_vocabulary_glsl "${VIXEN_ROOT}/shaders/Generated/VoxelChannelVocabulary.glsl")
 set(_recipe_simd_build_output
     "${CMAKE_BINARY_DIR}/generated/include/Recipe/generated/RecipeSimd.g.hpp")
+set(_recipe_tape_committed "${VIXEN_ROOT}/libraries/SVO/shaders/recipe/RecipeTapeEval.g.glsl")
+set(_recipe_tape_build_dir "${CMAKE_CURRENT_BINARY_DIR}/recipe-tape")
+set(_recipe_tape_build_output "${_recipe_tape_build_dir}/RecipeTapeEval.g.glsl")
 set(_recipe_simd_input_files
     "${_yk_root}/Packages/com.utility.graph-framework/Runtime/VM/SDFInstruction.cs"
     "${_yk_root}/Packages/com.utility.sdf/Runtime/Kernels/SdfCoreKernels.cs"
@@ -512,7 +515,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_recipe_simd_build_output}" _out_recipe_simd_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeEvalDispatch.g.inc" _out_recipe_eval_dispatch_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeCodegenGlslDispatch.g.inc" _out_recipe_glsl_dispatch_run)
-        _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/shaders/recipe/RecipeTapeEval.g.glsl" _out_recipe_tape_glsl_run)
+        _codegen_to_wsl_path("${_recipe_tape_build_output}" _out_recipe_tape_glsl_run)
+        _codegen_to_wsl_path("${_recipe_tape_build_dir}/RecipeSimd.g.hpp" _out_recipe_tape_simd_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/RecipeGlslLiterals.g.h" _out_recipe_glsl_literals_run)
         _codegen_to_wsl_path("${CMAKE_CURRENT_BINARY_DIR}/recipe-services" _recipe_services_dir_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/RecipeContainer.g.h" _recipe_container_run)
@@ -635,7 +639,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_out_recipe_simd_run "${_recipe_simd_build_output}")
         set(_out_recipe_eval_dispatch_run "${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeEvalDispatch.g.inc")
         set(_out_recipe_glsl_dispatch_run "${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeCodegenGlslDispatch.g.inc")
-        set(_out_recipe_tape_glsl_run "${VIXEN_ROOT}/libraries/SVO/shaders/recipe/RecipeTapeEval.g.glsl")
+        set(_out_recipe_tape_glsl_run "${_recipe_tape_build_output}")
+        set(_out_recipe_tape_simd_run "${_recipe_tape_build_dir}/RecipeSimd.g.hpp")
         set(_out_recipe_glsl_literals_run "${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/RecipeGlslLiterals.g.h")
         set(_recipe_services_dir_run "${CMAKE_CURRENT_BINARY_DIR}/recipe-services")
         set(_recipe_container_run "${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/RecipeContainer.g.h")
@@ -1192,6 +1197,43 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         add_dependencies(SVO recipe_simd_codegen)
     endif()
     add_custom_target(recipe_simd_regen DEPENDS recipe_simd_codegen)
+
+    # The GPU tape evaluator is committed, because UberShaderSplice includes it as a shader source. It carries MaterialId
+    # but not Emission: no VIXEN shader calls the emission functions, and they make the file 1.7 times as long. The tool
+    # always writes a SIMD header too. That header has no emission, so it stays in this directory and nothing includes it.
+    add_custom_command(
+        OUTPUT "${_recipe_tape_build_output}"
+        COMMAND "${CMAKE_COMMAND}" -E make_directory "${_recipe_tape_build_dir}"
+        COMMAND ${_CODEGEN_RUNNER} "${_yk_dll_run}"
+            --recipe-simd-cpp
+            --carry-output MaterialId
+            --namespace Vixen::SVO::Recipe
+            --recipe-opcodes "${_recipe_opcode_source_run}"
+            --recipe-kernels "${_recipe_kernel_source_run}"
+            --recipe-kernels-extra "${_recipe_kernel_extra_source_run}"
+            --recipe-kernels-extra "${_recipe_glyph_outline_source_run}"
+            --recipe-kernels-extra "${_recipe_value_kernel_source_run}"
+            --out-header "${_out_recipe_tape_simd_run}"
+            --out-tape-glsl "${_out_recipe_tape_glsl_run}"
+        COMMAND "${CMAKE_COMMAND}" -E touch "${_recipe_tape_build_output}"
+        DEPENDS engine_codegen_tool
+            "${_yk_root}/.archive-complete"
+            ${_recipe_simd_input_files}
+        COMMENT "[codegen] generate RecipeTapeEval.g.glsl from pinned kernel"
+        JOB_POOL vixen_codegen
+        VERBATIM)
+    vixen_add_checked_target(recipe_tape_eval_check ALL
+        COMMAND "${CMAKE_COMMAND}" -E compare_files
+            "${_recipe_tape_build_output}" "${_recipe_tape_committed}"
+        DEPENDS "${_recipe_tape_build_output}" "${_recipe_tape_committed}"
+        COMMENT "[codegen] golden check: RecipeTapeEval.g.glsl matches the pinned kernel (if not: build recipe_tape_eval_regen)"
+        VERBATIM)
+    add_custom_target(recipe_tape_eval_regen
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different
+            "${_recipe_tape_build_output}" "${_recipe_tape_committed}"
+        DEPENDS "${_recipe_tape_build_output}"
+        COMMENT "[codegen] regenerate RecipeTapeEval.g.glsl from pinned kernel"
+        VERBATIM)
 
     set(_sdf_core_kernel_args
         "${_yk_dll_run}"
