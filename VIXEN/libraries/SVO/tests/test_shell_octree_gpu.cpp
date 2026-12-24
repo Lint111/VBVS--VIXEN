@@ -227,7 +227,7 @@ TEST(ShellOctreeGpu, InstanceStreamsHaveStableRecords) {
     EXPECT_EQ(sizeof(Affine3x4Gpu), 48u);
     EXPECT_EQ(sizeof(BodyInstanceTransformGpu), 96u);
     EXPECT_EQ(sizeof(BodyInstanceMaterialGpu), 64u);
-    EXPECT_EQ(sizeof(BodyInstanceGpu), 224u);
+    EXPECT_EQ(sizeof(BodyInstanceGpu), 240u);
 }
 
 TEST(ShellOctreeGpu, InstanceStreamsPackContiguousRecords) {
