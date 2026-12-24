@@ -146,6 +146,45 @@ protected:
         return true;
     }
 
+    Json EditorState() { return Request("appflow.read", Json::object()).at("result").at("editor"); }
+
+    // Ticks until the picture of the latest edit is on the screen.
+    bool PictureIsLive() {
+        return TicksUntil([this] {
+            const Json state = EditorState();
+            return state.at("previewRevisionPresented") == state.at("previewRevisionRequested");
+        });
+    }
+
+    // Opens a recipe that needs a new shader. The view shows the previous picture until ShowNextPicture.
+    void OpenRecipeBehindTheView(const std::string& recipe) {
+        app_->HoldProceduralShaderSwapForTest(true);
+        for (int i = 0; i < 2 && app_->OpenRecipeId() != recipe; ++i)   // the second request discards changes
+            Request("appflow.dispatch", {{"actionId", "OpenRecipe"}, {"params", {{"recipeId", recipe}}}});
+        ASSERT_EQ(app_->OpenRecipeId(), recipe) << app_->LastEditorError();
+        ASSERT_TRUE(app_->IsProceduralShaderSwapPending()) << "opening " << recipe << " started no compile";
+    }
+    // Ticks up to the first frame that shows the recipe.
+    bool ShowNextPicture() {
+        app_->HoldProceduralShaderSwapForTest(false);
+        return TicksUntil([this] { return !app_->IsProceduralShaderSwapPending(); });
+    }
+
+    // Where the document's body is in the picture: x, y, width, height.
+    Json BodyRectangle() {
+        const Sock s = client_.Send("appflow.readback", {{"format", "raw"}, {"selection",
+            {{"type", "sceneInstance"}, {"reference", {{"type", "bodyInstance"}, {"index", 0}}}}}});
+        EXPECT_NE(s, kBadSock);
+        EXPECT_EQ(Ticks(30), TickStatus::Running);
+        const Json reply = client_.Receive(s);
+        if (!reply.value("ok", false)) {
+            ADD_FAILURE() << reply.dump().substr(0, 400);
+            return {};
+        }
+        const Json& picture = reply.at("result");
+        return {picture.at("x"), picture.at("y"), picture.at("width"), picture.at("height")};
+    }
+
     // A readback allocates the channel's staging buffers and command pools on the graph's device.
     void ReadBackOneFrame() {
         const Sock s = client_.Send("appflow.readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "raw"}});
@@ -469,6 +508,61 @@ TEST_F(EditorSession, ABrokenReferenceDoesNotHideTheOpenRecipesChange) {
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("second", "name: ,", "name: bulge,"));
     ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().empty(); })) << app_->LastEditorError();
     EXPECT_EQ(app_->DocumentModel().LayerName(1), "knob");
+}
+
+// Every document counts its revisions from the start. The picture of an edited recipe has a higher number than the
+// recipe that is opened next, and must not pass for its picture.
+TEST_F(EditorSession, ThePictureOfOneRecipeDoesNotCountForTheNext) {
+    app_->SetProceduralEditIdleSeconds(3600.0);   // no settled compile of the first recipe in between
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+    ASSERT_TRUE(PictureIsLive());
+    ASSERT_NO_FATAL_FAILURE(OpenRecipeBehindTheView("probe:boulder"));
+    const Json state = EditorState();
+    ASSERT_LT(state.at("previewRevisionPresented").get<uint64_t>(), state.at("previewRevisionRequested").get<uint64_t>())
+        << "the picture of probe:first is reported as the picture of probe:boulder";
+    ASSERT_TRUE(ShowNextPicture());
+    EXPECT_TRUE(PictureIsLive());
+}
+
+// The shader of a new recipe can compile for a long time. Until it is live the view shows the previous recipe, so the
+// previous bounds and camera have to stay, and the status line says so.
+TEST_F(EditorSession, ThePreviousRecipeKeepsItsBoundsAndCameraUntilTheNextIsLive) {
+    app_->SetProceduralEditIdleSeconds(3600.0);
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_TRUE(PictureIsLive());
+    const uint64_t body = app_->BodyInstanceEpoch();
+    const glm::vec3 camera = CameraPosition();
+
+    ASSERT_NO_FATAL_FAILURE(OpenRecipeBehindTheView("probe:boulder"));
+    // F asks for the new recipe, so it has to wait for the picture as well.
+    ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+    EXPECT_EQ(app_->BodyInstanceEpoch(), body) << "the previous recipe is drawn in the bounds of the next one";
+    EXPECT_LT(glm::length(CameraPosition() - camera), 1e-3f) << "the camera frames a recipe that is not shown";
+    EXPECT_NE(EditorState().value("statusLine", "").find("previous picture"), std::string::npos)
+        << "the status line does not say that the view shows the previous recipe";
+
+    ASSERT_TRUE(ShowNextPicture());
+    EXPECT_NE(app_->BodyInstanceEpoch(), body);
+    EXPECT_GT(glm::length(CameraPosition() - camera), 1.0f);
+    ASSERT_TRUE(PictureIsLive());
+    EXPECT_EQ(EditorState().value("statusLine", "").find("previous picture"), std::string::npos);
+}
+
+// A cut-out of the body has to fit the body in the picture, not the document that is still compiling.
+TEST_F(EditorSession, ACutOutOfTheBodyFitsTheRecipeThatIsShown) {
+    app_->SetProceduralEditIdleSeconds(3600.0);
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_TRUE(PictureIsLive());
+    const Json shown = BodyRectangle();
+    ASSERT_FALSE(shown.is_null());
+    ASSERT_NO_FATAL_FAILURE(OpenRecipeBehindTheView("probe:boulder"));
+    EXPECT_EQ(BodyRectangle(), shown);
+    ASSERT_TRUE(ShowNextPicture());
 }
 
 }  // namespace

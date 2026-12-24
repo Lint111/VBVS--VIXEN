@@ -914,7 +914,7 @@ void VulkanGraphApplication::PollProceduralShaderSwap() {
         recompileAfterAnalysis_ = false;
         StartProceduralPrecompile();
     }
-    if (!proceduralSwapPending_) return;
+    if (!proceduralSwapPending_ || holdProceduralSwap_) return;
     for (const auto handle : proceduralShaderLibNodes_) {
         auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
         if (lib && !lib->IsPrecompileReady()) return;

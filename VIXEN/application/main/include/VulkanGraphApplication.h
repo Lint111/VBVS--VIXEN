@@ -552,6 +552,7 @@ private:
     bool proceduralShaderPrecompileBuilding_ = false;
     bool proceduralShapeDirty_ = false;
     bool refreshRecipeTablesAfterAnalysis_ = false;
+    bool holdProceduralSwap_ = false;   // tests only
     bool deferProceduralRecipeTables_ = false;
     Vixen::SVO::Recipe::RecipeEditSet proceduralEditMode_;
     std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> proceduralLastEdit_;
@@ -853,6 +854,8 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    // Keeps a finished compile from being swapped in, so a test can look at the frames before the swap.
+    void HoldProceduralShaderSwapForTest(bool hold) { holdProceduralSwap_ = hold; }
     // What the latest recipe swap left for the frame thread to compile; empty when the workers did it all.
     [[nodiscard]] const std::vector<std::string>& RecipeSwapBlockers() const { return recipeSwapBlockers_; }
     [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
