@@ -7,7 +7,7 @@
 
 namespace Vixen::AppFlow::Generated {
 
-inline constexpr uint32_t kAppFlowShapeHash = 0xF25697F0u;
+inline constexpr uint32_t kAppFlowShapeHash = 0xA379C7C9u;
 
 enum class FlowStateId : uint16_t { Editing=0, Simulating=1, Paused=2, Settings=3 };
 inline constexpr std::array<FlowStateId, 4> kStateIds = { FlowStateId::Editing, FlowStateId::Simulating, FlowStateId::Paused, FlowStateId::Settings };
@@ -16,7 +16,7 @@ inline constexpr std::array<FlowStateId, 0> kTerminalStateIds = {  };
 
 enum class FlowGuardId : uint16_t { DocumentValid=0 };
 
-enum class FlowActionId : uint16_t { ToggleLayer=0, Undo=1, Redo=2, Save=3, UndoSettingChange=4, Return=5, Data=6, CreateLayer=7, DeleteLayer=8, MoveLayerUp=9, MoveLayerDown=10, EditProgramFieldUp=11, EditProgramFieldDown=12, AdjustParameterUp=13, AdjustParameterDown=14, OpenRecipe=15, OpenPanel=16, ClosePanel=17, FocusPanel=18, MovePanel=19, SplitPanel=20, FloatPanel=21, ResizeRegion=22, ResetLayout=23, SetLayerBlend=24, RenameLayer=25, SetLayerTransform=26, ReopenSaved=27, SelectLayer=28, NudgeLayerField=29, OrbitCamera=30, PanCamera=31, ZoomCamera=32, FrameAsset=33, SetViewAngle=34, SelectViewAngle0=35, SelectViewAngle1=36, SelectViewAngle2=37, SelectViewAngle3=38, SetParameter=39, ResetParameter=40, ScrubParameter=41, CreatePrimitiveLayer=42, SetLayerOp=43, SetLayerPrimitiveField=44, ChoosePrimitive=45, InsertRecipeReference=46, SetDocumentMaterials=47, SetNodeArgument=48, InsertNodeAfter=49, RemoveNode=50, WrapNodes=51, ExpandNode=52, SetLayerProvide=53, AddWire=54, RemoveWire=55, InsertPortRead=56, SoloLayer=57, SetLayerMaterial=58, ClearLayerMaterial=59, SetLayerMaterialFromInput=60, SetDocumentDefaultMaterial=61, SelectLookdevState0=62, SelectLookdevState1=63, SelectLookdevState2=64, SelectLookdevState3=65, DuplicateLayer=66, DuplicateSelectedLayer=67 };
+enum class FlowActionId : uint16_t { ToggleLayer=0, Undo=1, Redo=2, Save=3, UndoSettingChange=4, Return=5, Data=6, CreateLayer=7, DeleteLayer=8, MoveLayerUp=9, MoveLayerDown=10, EditProgramFieldUp=11, EditProgramFieldDown=12, AdjustParameterUp=13, AdjustParameterDown=14, OpenRecipe=15, OpenPanel=16, ClosePanel=17, FocusPanel=18, MovePanel=19, SplitPanel=20, FloatPanel=21, ResizeRegion=22, ResetLayout=23, SetLayerBlend=24, RenameLayer=25, SetLayerTransform=26, ReopenSaved=27, SelectLayer=28, NudgeLayerField=29, OrbitCamera=30, PanCamera=31, ZoomCamera=32, FrameAsset=33, SetViewAngle=34, SelectViewAngle0=35, SelectViewAngle1=36, SelectViewAngle2=37, SelectViewAngle3=38, SetParameter=39, ResetParameter=40, ScrubParameter=41, CreatePrimitiveLayer=42, SetLayerOp=43, SetLayerPrimitiveField=44, ChoosePrimitive=45, InsertRecipeReference=46, SetDocumentMaterials=47, SetNodeArgument=48, InsertNodeAfter=49, RemoveNode=50, WrapNodes=51, ExpandNode=52, SetLayerProvide=53, AddWire=54, RemoveWire=55, InsertPortRead=56, SoloLayer=57, SetLayerMaterial=58, ClearLayerMaterial=59, SetLayerMaterialFromInput=60, SetDocumentDefaultMaterial=61, SelectLookdevState0=62, SelectLookdevState1=63, SelectLookdevState2=64, SelectLookdevState3=65, DuplicateLayer=66, DuplicateSelectedLayer=67, SaveRecipeAs=68 };
 
 // Mirrors undertow's UiParamType (String/Int/Float/EntityRef) — design §7c.
 enum class FlowParamType : uint8_t { String=0, Int=1, Float=2, EntityRef=3 };
@@ -64,6 +64,7 @@ namespace FlowElementTriggerId {
     inline constexpr const char* ScrubParameterTrigger = "ScrubParameterTrigger";
     inline constexpr const char* ResetParameterTrigger = "ResetParameterTrigger";
     inline constexpr const char* OpenRecipeTrigger = "OpenRecipeTrigger";
+    inline constexpr const char* SaveRecipeAsTrigger = "SaveRecipeAsTrigger";
     inline constexpr const char* SelectLayerTrigger = "SelectLayerTrigger";
     inline constexpr const char* NudgeLayerFieldTrigger = "NudgeLayerFieldTrigger";
     inline constexpr const char* CreatePrimitiveLayerTrigger = "CreatePrimitiveLayerTrigger";
@@ -155,6 +156,7 @@ inline constexpr FlowParamSchema kEditProgramFieldDownParams[] = { {"layerIndex"
 inline constexpr FlowParamSchema kAdjustParameterUpParams[] = { {"parameterIndex", FlowParamType::Int} };
 inline constexpr FlowParamSchema kAdjustParameterDownParams[] = { {"parameterIndex", FlowParamType::Int} };
 inline constexpr FlowParamSchema kOpenRecipeParams[] = { {"recipeId", FlowParamType::String} };
+inline constexpr FlowParamSchema kSaveRecipeAsParams[] = { {"name", FlowParamType::String} };
 inline constexpr FlowParamSchema kSetLayerBlendParams[] = { {"layerIndex", FlowParamType::Int}, {"radius", FlowParamType::Float} };
 inline constexpr FlowParamSchema kRenameLayerParams[] = { {"layerIndex", FlowParamType::Int}, {"name", FlowParamType::String} };
 inline constexpr FlowParamSchema kSetLayerTransformParams[] = { {"layerIndex", FlowParamType::Int}, {"px", FlowParamType::Float}, {"py", FlowParamType::Float}, {"pz", FlowParamType::Float}, {"rx", FlowParamType::Float}, {"ry", FlowParamType::Float}, {"rz", FlowParamType::Float}, {"sx", FlowParamType::Float}, {"sy", FlowParamType::Float}, {"sz", FlowParamType::Float} };
@@ -263,7 +265,8 @@ inline constexpr AppFlowActionDecl kActionDecls[] = {
     { FlowActionId::SelectLookdevState2, sizeof(LayerState), true, nullptr, 0 },
     { FlowActionId::SelectLookdevState3, sizeof(LayerState), true, nullptr, 0 },
     { FlowActionId::DuplicateLayer, sizeof(LayerState), true, kDuplicateLayerParams, 1 },
-    { FlowActionId::DuplicateSelectedLayer, sizeof(LayerState), true, nullptr, 0 }
+    { FlowActionId::DuplicateSelectedLayer, sizeof(LayerState), true, nullptr, 0 },
+    { FlowActionId::SaveRecipeAs, sizeof(LayerState), true, kSaveRecipeAsParams, 1 }
 };
 
 inline constexpr AppFlowTransition kTransitions[] = {
@@ -286,6 +289,7 @@ inline constexpr AppFlowElementTrigger kElementTriggers[] = {
     { FlowElementTriggerId::ScrubParameterTrigger, "parameter-{index}-value", FlowActionId::ScrubParameter, "parameterIndex", "click" },
     { FlowElementTriggerId::ResetParameterTrigger, "parameter-{index}-reset", FlowActionId::ResetParameter, "parameterIndex", "click" },
     { FlowElementTriggerId::OpenRecipeTrigger, "recipe-{recipeId}-open", FlowActionId::OpenRecipe, "recipeId", "click" },
+    { FlowElementTriggerId::SaveRecipeAsTrigger, "save-recipe-as-{name}", FlowActionId::SaveRecipeAs, "name", "click" },
     { FlowElementTriggerId::SelectLayerTrigger, "layer-{index}-select", FlowActionId::SelectLayer, "layerIndex", "click" },
     { FlowElementTriggerId::NudgeLayerFieldTrigger, "layer-{index}-nudge-{field}", FlowActionId::NudgeLayerField, "layerIndex", "click" },
     { FlowElementTriggerId::CreatePrimitiveLayerTrigger, "primitive-{primitive}-add", FlowActionId::CreatePrimitiveLayer, "primitive", "click" },

@@ -402,6 +402,26 @@ TEST_F(EditorSession, SavingALooseDocumentSavesItsChanges) {
     EXPECT_FALSE(app_->MayCloseWindow()) << "the copy does not have this change";
 }
 
+TEST_F(EditorSession, SavingUnderANewNameOpensTheCopyAndLeavesTheOriginalAlone) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    const uint32_t original = app_->DocumentModel().EnabledMask();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
+
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SaveRecipeAs", {{"name", "second"}}));
+    EXPECT_NE(app_->LastEditorError().find("already has a recipe"), std::string::npos) << app_->LastEditorError();
+    EXPECT_EQ(app_->OpenRecipeId(), "probe:first");
+
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SaveRecipeAs", {{"name", "third"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:third") << app_->LastEditorError();
+    EXPECT_NE(app_->DocumentModel().EnabledMask(), original);
+    EXPECT_TRUE(app_->MayCloseWindow()) << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    EXPECT_EQ(app_->DocumentModel().EnabledMask(), original);
+}
+
 // A refused close is an answer to that one request. It must not let the next action discard the changes unasked.
 TEST_F(EditorSession, ARefusedRequestDoesNotAllowADifferentOne) {
     ASSERT_NO_FATAL_FAILURE(OpenPack());

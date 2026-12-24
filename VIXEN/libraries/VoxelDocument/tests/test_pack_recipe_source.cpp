@@ -29,6 +29,7 @@ namespace {
 
 using Vixen::Editor::DocumentDiagnostic;
 using Vixen::Editor::EditorDocumentModel;
+using Vixen::Editor::PackRecipe;
 using Vixen::Editor::PackRecipeSource;
 
 constexpr const char* kSchema = R"({
@@ -139,6 +140,54 @@ TEST(PackRecipeSource, ASavedTextReopensWithItsLayersEditsAndComments) {
     // The pack holds texts only: no compiled document and no flattened container.
     for (const auto& entry : std::filesystem::directory_iterator(pack.root / "recipes"))
         EXPECT_TRUE(entry.path().extension() == ".vxdt" || entry.path().extension() == ".utdl") << entry.path();
+}
+
+// Saving under a new name writes a second text and leaves the first one alone.
+TEST(PackRecipeSource, ADocumentSavedUnderANewNameIsASecondRecipe) {
+    ScopedPack pack;
+    PackRecipeSource source;
+    std::string error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), RECIPE_TOOL_PATH, error)) << error;
+    const PackRecipe boulder = *source.Find("probe:boulder");
+    const std::string before = ReadText(boulder.path);
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(boulder.document, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerEnabled(model.LayerCount() - 1u, false, diagnostic)) << diagnostic.message;
+    std::vector<uint8_t> bytes;
+    ASSERT_TRUE(model.Serialize(bytes, diagnostic)) << diagnostic.message;
+
+    PackRecipe copy;
+    ASSERT_TRUE(source.NewRecipe("pebble", copy, error)) << error;
+    ASSERT_TRUE(PackRecipeSource::SaveText(RECIPE_TOOL_PATH, copy, bytes, error)) << error;
+    EXPECT_TRUE(source.Changed().texts.empty()) << "the saved document is the compiled one";
+
+    ASSERT_NE(source.Find("probe:pebble"), nullptr);
+    EXPECT_EQ(source.Find("probe:pebble")->path, copy.path);
+    ASSERT_TRUE(source.Ready(copy, error)) << error;
+    EditorDocumentModel reopened;
+    ASSERT_TRUE(reopened.Load(copy.document, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(reopened.EnabledMask(), model.EnabledMask());
+    EXPECT_EQ(ReadText(boulder.path), before);
+}
+
+TEST(PackRecipeSource, ANewRecipeNeedsAFreeNameThatFitsAContentId) {
+    ScopedPack pack;
+    PackRecipeSource source;
+    PackRecipe recipe;
+    std::string error;
+    EXPECT_FALSE(source.NewRecipe("pebble", recipe, error)) << "no pack is open";
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), RECIPE_TOOL_PATH, error)) << error;
+    for (const char* name : {"", "Pebble", "2pebbles", "_pebble", "a pebble", "../pebble", "pebble.vxdt", "core:pebble"}) {
+        error.clear();
+        EXPECT_FALSE(source.NewRecipe(name, recipe, error)) << name;
+        EXPECT_NE(error.find("is not a recipe name"), std::string::npos) << error;
+    }
+    EXPECT_FALSE(source.NewRecipe("boulder", recipe, error));
+    EXPECT_NE(error.find("already has a recipe 'probe:boulder'"), std::string::npos) << error;
+    WriteText(pack.root / "recipes" / "fresh.vxdt", "{}");
+    EXPECT_FALSE(source.NewRecipe("fresh", recipe, error)) << "another program wrote it after the list was made";
+    EXPECT_TRUE(source.NewRecipe("pebble_2", recipe, error)) << error;
 }
 
 // The text changes in another program between open and save.

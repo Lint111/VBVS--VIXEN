@@ -139,6 +139,33 @@ bool PackRecipeSource::Configure(const std::string& packRoot, const std::string&
     return true;
 }
 
+PackRecipe PackRecipeSource::FilesOf(const std::string& stem) const {
+    return {packId_ + ":" + stem,
+            (std::filesystem::path(packRoot_) / assetDirectory_ / (stem + kTextExtension)).string(),
+            (std::filesystem::path(compiledDirectory_) / (stem + ".vxd")).string()};
+}
+
+bool PackRecipeSource::NewRecipe(const std::string& name, PackRecipe& recipe, std::string& error) const {
+    if (!configured_) {
+        error = "no pack is open";
+        return false;
+    }
+    const auto lower = [](char c) { return c >= 'a' && c <= 'z'; };
+    if (name.empty() || !lower(name.front()) || !std::all_of(name.begin(), name.end(), [&](char c) {
+            return lower(c) || (c >= '0' && c <= '9') || c == '_';
+        })) {
+        error = "'" + name + "' is not a recipe name: use lower-case letters, digits and _, and start with a letter";
+        return false;
+    }
+    recipe = FilesOf(name);
+    std::error_code ec;
+    if (std::filesystem::exists(recipe.path, ec) || ec) {
+        error = "the pack already has a recipe '" + recipe.id + "'. Choose another name";
+        return false;
+    }
+    return true;
+}
+
 void PackRecipeSource::Refresh() {
     tried_.clear();   // the program itself may have been the problem
     Compile compile = Changed();
@@ -158,9 +185,7 @@ PackRecipeSource::Compile PackRecipeSource::Changed() {
         if (!entry->is_regular_file(gone) || entry->path().extension() != kTextExtension) continue;
         const auto time = entry->last_write_time(gone);
         if (gone) continue;
-        const std::string stem = entry->path().stem().string();
-        all.push_back({{packId_ + ":" + stem, entry->path().string(),
-                        (std::filesystem::path(compiledDirectory_) / (stem + ".vxd")).string()}, time});
+        all.push_back({FilesOf(entry->path().stem().string()), time});
     }
     std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.recipe.id < b.recipe.id; });
 

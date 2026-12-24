@@ -2333,6 +2333,12 @@ void EditorApplication::RegisterAppFlowHandlers() {
         if (MayDiscardChanges("open the recipe '" + recipeId + "'")) pendingOpenRecipe_ = recipeId;
     });
 
+    rt_.RegisterHandler(FlowActionId::SaveRecipeAs, [this, refuse](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
+        std::string name;
+        if (!ParseTextParam(p, "name", name)) { refuse("SaveRecipeAs", "needs a name"); return; }
+        pendingSaveRecipeAs_ = name;
+    });
+
     rt_.RegisterHandler(FlowActionId::Undo, [this](const Vixen::AppFlow::AppFlowRuntime::Params&) {
         if (channelGroupOpen_) {
             ReportEditorError("Undo: refused while the undo group '" + channelGroupLabel_ + "' is open", "GroupOpen");
@@ -3395,6 +3401,29 @@ bool EditorApplication::AdoptPackRecipe(const Vixen::Editor::PackRecipe& recipe)
     return true;
 }
 
+bool EditorApplication::SaveRecipeAs(const std::string& name) {
+    if (!FinishTextSave(/*wait=*/true)) return false;
+    FinishTextCompile(/*wait=*/true);
+    Vixen::Editor::PackRecipe recipe;
+    std::string error;
+    if (!pack_.NewRecipe(name, recipe, error)) {
+        ReportEditorError("SaveRecipeAs: " + error);
+        return false;
+    }
+    std::vector<uint8_t> bytes;
+    Vixen::Editor::DocumentDiagnostic diagnostic;
+    if (!doc_.Serialize(bytes, diagnostic)) {
+        ReportEditorDiagnostic(diagnostic);
+        return false;
+    }
+    if (!Vixen::Editor::PackRecipeSource::SaveText(pack_.Tool(), recipe, bytes, error)) {
+        ReportEditorError("SaveRecipeAs: " + error);
+        return false;
+    }
+    pack_.Refresh();
+    return OpenPackRecipe(recipe.id);
+}
+
 bool EditorApplication::ReopenSavedDocument() {
     if (lastSavedPath_.empty()) {
         ReportEditorError("ReopenSavedDocument requires a successful save first");
@@ -3954,6 +3983,11 @@ void EditorApplication::Update() {
         if (!ReopenSavedDocument()) {
             VIXEN_LOG_ERROR(logger_, "[EditorApplication] ReopenSaved failed: " + lastEditorError_);
         }
+    }
+    if (pendingSaveRecipeAs_.has_value()) {
+        const std::string name = std::move(*pendingSaveRecipeAs_);
+        pendingSaveRecipeAs_.reset();
+        if (!SaveRecipeAs(name)) VIXEN_LOG_WARNING(logger_, "[EditorApplication] " + lastEditorError_);
     }
     if (pendingOpenRecipe_.has_value()) {
         const std::string recipeId = std::move(*pendingOpenRecipe_);

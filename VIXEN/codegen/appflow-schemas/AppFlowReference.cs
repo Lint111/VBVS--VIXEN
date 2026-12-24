@@ -53,6 +53,8 @@ namespace Vixen.AppFlow.Reference
         SelectLookdevState0, SelectLookdevState1, SelectLookdevState2, SelectLookdevState3,
         // A copy of one layer directly above it. DuplicateSelectedLayer is the same edit for the key.
         DuplicateLayer, DuplicateSelectedLayer,
+        // Saves the open document as a new recipe of the open pack and opens that recipe. Not a document edit.
+        SaveRecipeAs,
     }
 
     // Typed key vocabulary (design §3.1/§5.2) — KeyChord{KeyId,KeyMod} is the ONLY boundary;
@@ -149,6 +151,14 @@ namespace Vixen.AppFlow.Reference
     public static class OpenRecipeParams
     {
         public const string Param0Name = "recipeId";
+        public const int Param0Type = (int)FlowParamType.String;
+    }
+
+    // The new recipe's file name in the pack, without extension; its content id is `<pack id>:<name>`.
+    [FlowActionParams(nameof(FlowAction.SaveRecipeAs))]
+    public static class SaveRecipeAsParams
+    {
+        public const string Param0Name = "name";
         public const int Param0Type = (int)FlowParamType.String;
     }
 
@@ -668,6 +678,15 @@ namespace Vixen.AppFlow.Reference
     {
         public const string Element = "recipe-{recipeId}-open";
         public const string ParamName = "recipeId";
+        public const string On = "click";
+    }
+
+    // The field's typed text takes the place of {name}.
+    [FlowElementTrigger(nameof(FlowAction.SaveRecipeAs))]
+    public static class SaveRecipeAsTrigger
+    {
+        public const string Element = "save-recipe-as-{name}";
+        public const string ParamName = "name";
         public const string On = "click";
     }
 

@@ -1,6 +1,6 @@
 # appflow v1
 model appflow
-shape 0xF25697F0
+shape 0xA379C7C9
 state Editing 0
 state Simulating 1
 state Paused 2
@@ -75,6 +75,7 @@ action SelectLookdevState2 64
 action SelectLookdevState3 65
 action DuplicateLayer 66
 action DuplicateSelectedLayer 67
+action SaveRecipeAs 68
 paramtype String 0
 paramtype Int 1
 paramtype Float 2
@@ -215,6 +216,7 @@ decl 64 sizeof(LayerState) 1
 decl 65 sizeof(LayerState) 1
 decl 66 sizeof(LayerState) 1
 decl 67 sizeof(LayerState) 1
+decl 68 sizeof(LayerState) 1
 param 0 layerIndex 1
 param 8 layerIndex 1
 param 66 layerIndex 1
@@ -225,6 +227,7 @@ param 12 layerIndex 1
 param 13 parameterIndex 1
 param 14 parameterIndex 1
 param 15 recipeId 0
+param 68 name 0
 param 24 layerIndex 1
 param 24 radius 2
 param 25 layerIndex 1
@@ -332,6 +335,7 @@ trigger AdjustParameterDownTrigger parameter-{index}-down 14 parameterIndex clic
 trigger ScrubParameterTrigger parameter-{index}-value 41 parameterIndex click
 trigger ResetParameterTrigger parameter-{index}-reset 40 parameterIndex click
 trigger OpenRecipeTrigger recipe-{recipeId}-open 15 recipeId click
+trigger SaveRecipeAsTrigger save-recipe-as-{name} 68 name click
 trigger SelectLayerTrigger layer-{index}-select 28 layerIndex click
 trigger NudgeLayerFieldTrigger layer-{index}-nudge-{field} 29 layerIndex click
 trigger CreatePrimitiveLayerTrigger primitive-{primitive}-add 42 primitive click

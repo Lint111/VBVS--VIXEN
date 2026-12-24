@@ -57,6 +57,10 @@ public:
     static void Run(Compile& compile);
     void Finish(const Compile& compile);
 
+    // The files of a recipe that the pack does not have yet, for a document to be saved under a new name. Refuses a
+    // name that cannot be part of a content id and one whose text exists, also a text that is not listed yet.
+    bool NewRecipe(const std::string& name, PackRecipe& recipe, std::string& error) const;
+
     // Whether the recipe's document can be loaded; if not, the program's reason (file, line, message).
     bool Ready(const PackRecipe& recipe, std::string& error) const;
 
@@ -90,6 +94,8 @@ public:
     static bool ParseManifestId(const std::string& manifestText, std::string& packId, std::string& error);
 
 private:
+    PackRecipe FilesOf(const std::string& stem) const;
+
     bool configured_ = false;
     std::string packRoot_;
     std::string packId_;

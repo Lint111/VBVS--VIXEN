@@ -104,6 +104,9 @@ public:
     // into the pack (its layered document, replaced atomically); a loose file is written to
     // "<input-path-without-extension>.edited.vxd". Returns false (see LastEditorError()) on failure.
     bool SaveDocument();
+    // Saves the open document as a new recipe of the open pack, and opens that recipe. The recipe that was open keeps
+    // its last saved text.
+    bool SaveRecipeAs(const std::string& name);
     bool ReopenSavedDocument();
 
     const Vixen::Editor::EditorDocumentModel& DocumentModel() const { return doc_; }
@@ -237,6 +240,7 @@ private:
     Vixen::Editor::PackRecipeSource pack_;
     std::string openRecipeId_;
     std::optional<std::string> pendingOpenRecipe_;  // OpenRecipe request, applied in Update()
+    std::optional<std::string> pendingSaveRecipeAs_;  // SaveRecipeAs request, applied in Update()
     bool pendingReopenSaved_ = false;               // ReopenSaved request, applied in Update() (reloads the runtime)
     uint32_t selectedLayer_ = 0;                    // SelectLayer: whose placement the inspector shows (view state)
     uint32_t expandedNode_ = 0;                     // ExpandNode: the one visible graph row body (view state)
