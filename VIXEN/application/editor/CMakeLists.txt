@@ -349,7 +349,10 @@ if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGE
         add_test(NAME vixen_windowed_captures_tests
             COMMAND "${VIXEN_DOTNET}" test "${VIXEN_ROOT}/../tools/windowed-captures.tests/WindowedCaptures.Tests.csproj"
                 -c Release --nologo)
-        set_tests_properties(vixen_windowed_captures_tests PROPERTIES TIMEOUT 600 LABELS "WSL")
+        set_tests_properties(vixen_windowed_captures_tests PROPERTIES
+            TIMEOUT 600
+            LABELS "WSL"
+            ENVIRONMENT "VIXEN_DOTNET=${VIXEN_DOTNET}")
         add_test(NAME vixen_wsl_capture_witness
             COMMAND bash "${VIXEN_WINDOWED_CAPTURE_HELPER}"
                 "$<TARGET_FILE_DIR:VIXEN>" "$<TARGET_FILE_NAME:VIXEN>"
@@ -361,6 +364,9 @@ if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGE
             LABELS "VIXENCapture;WSL"
             ENVIRONMENT "DISPLAY=:0;VIXEN_DOTNET=${VIXEN_DOTNET};${VIXEN_CTEST_GPU_ENVIRONMENT}")
         vixen_lock_gpu_tests(TESTS vixen_wsl_capture_witness)
+        # Both build tools/windowed-captures in place.
+        set_property(TEST vixen_windowed_captures_tests vixen_wsl_capture_witness
+            APPEND PROPERTY RESOURCE_LOCK vixen_windowed_captures_build)
 
         # The instancing demo renders straight to a window swapchain (no offscreen path), so its
         # producer shares this block's WSLg requirement. Capture root follows the same
