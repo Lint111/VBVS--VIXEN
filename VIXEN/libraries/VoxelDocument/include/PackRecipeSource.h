@@ -51,6 +51,9 @@ public:
     const std::string& Tool() const { return tool_; }
     const std::vector<PackRecipe>& Recipes() const { return recipes_; }
 
+    // File names of compiled documents (.vxd) in the asset directory. A pack holds texts, so these are not listed.
+    std::vector<std::string> IgnoredDocuments() const;
+
     // The listed recipe with this id, or null.
     const PackRecipe* Find(const std::string& id) const;
 

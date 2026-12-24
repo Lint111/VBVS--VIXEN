@@ -92,6 +92,7 @@ TEST(PackRecipeSource, ListsThePacksTextsByContentIdInOrdinalOrder) {
     ASSERT_NE(source.Find("probe:boulder"), nullptr);
     EXPECT_EQ(std::filesystem::path(source.Find("probe:boulder")->path).filename(), "boulder.vxdt");
     EXPECT_TRUE(source.Ready(*source.Find("probe:boulder"), error)) << error;
+    EXPECT_EQ(source.IgnoredDocuments(), std::vector<std::string>{"compiled.vxd"});
     EXPECT_EQ(source.Find("probe:recipes"), nullptr);
     EXPECT_EQ(source.Find("core:boulder"), nullptr);
 }

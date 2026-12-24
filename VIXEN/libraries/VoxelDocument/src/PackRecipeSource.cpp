@@ -164,6 +164,16 @@ void PackRecipeSource::Refresh() {
     for (const auto& [document, text] : compiled) std::filesystem::last_write_time(document, text, ec);
 }
 
+std::vector<std::string> PackRecipeSource::IgnoredDocuments() const {
+    std::vector<std::string> names;
+    std::error_code ec;
+    const std::filesystem::path directory = std::filesystem::path(packRoot_) / assetDirectory_;
+    for (const auto& entry : std::filesystem::directory_iterator(directory, ec))
+        if (entry.path().extension() == ".vxd") names.push_back(entry.path().filename().string());
+    std::sort(names.begin(), names.end());
+    return names;
+}
+
 const PackRecipe* PackRecipeSource::Find(const std::string& id) const {
     const auto found = std::find_if(recipes_.begin(), recipes_.end(),
                                     [&](const PackRecipe& recipe) { return recipe.id == id; });

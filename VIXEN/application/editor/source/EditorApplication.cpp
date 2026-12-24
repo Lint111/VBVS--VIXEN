@@ -3740,6 +3740,12 @@ bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::st
     VIXEN_LOG_INFO(logger_, "[EDITOR/state] pack root=" + pack_.PackRoot() + " id=" + pack_.PackId() +
                   " assets=" + pack_.AssetDirectory() +
                   " recipes=" + std::to_string(pack_.Recipes().size()));
+    if (const auto ignored = pack_.IgnoredDocuments(); !ignored.empty()) {
+        std::string names;
+        for (const auto& name : ignored) names += (names.empty() ? "" : ", ") + name;
+        ReportEditorError("The pack's " + pack_.AssetDirectory() + " folder has compiled recipes that the editor does "
+                          "not open: " + names + ". Export them to .vxdt with yeroket-recipe.");
+    }
     materialTable_ = Vixen::SVO::RuntimeMaterialTable::LoadFromPackRoot(packRoot);
     if (!materialTable_.Loaded()) {
         VIXEN_LOG_WARNING(logger_, "[EDITOR/materials] " + materialTable_.Diagnostic());
