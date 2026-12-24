@@ -225,6 +225,24 @@ TEST_F(UiInputForwarderTest, BlurAfterAnEditCommitsAndAnUneditedBlurDoesNot) {
     EXPECT_EQ(commits[0].selector, "parameter-0-set-4");
 }
 
+// A field whose value creates something, such as the name of a new file, must not commit because the user clicked away.
+TEST_F(UiInputForwarderTest, AFieldThatCommitsOnEnterKeepsItsTextOnBlur) {
+    LoadInline()->GetElementById("parameter-0-set-{value}")->SetAttribute("commit", "enter");
+    FocusField();
+    Run(Frame{}.Key(GLFW_KEY_A, GLFW_PRESS, GLFW_MOD_CONTROL));
+    Run(Frame{}.Type(U"4"));
+    Run(Frame{}.Press(300, 250));
+    Run(Frame{}.Release(300, 250));
+    EXPECT_TRUE(forwarder_.DrainCommits().empty()) << "leaving the field is not a commit";
+    EXPECT_EQ(Value(), "4");
+
+    FocusField();
+    Run(Frame{}.Key(GLFW_KEY_ENTER));
+    const auto commits = forwarder_.DrainCommits();
+    ASSERT_EQ(commits.size(), 1u);
+    EXPECT_EQ(commits[0].selector, "parameter-0-set-4");
+}
+
 TEST_F(UiInputForwarderTest, ThePointerBelongsToWhoeverPressedFirst) {
     LoadInline();
     Run(Frame{}.MoveTo(900, 600));
