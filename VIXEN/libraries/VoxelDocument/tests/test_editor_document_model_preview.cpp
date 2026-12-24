@@ -2448,6 +2448,34 @@ TEST(EditorDocumentModelParameters, OneInputDrivesTheSizeOfSeveralLayers) {
     EXPECT_FLOAT_EQ(after.parameterValues[model.ParameterSlot(1u)], 4.0f);
 }
 
+// A distance and a plain number have the same type, so the type of a value does not say whether it can grow.
+TEST(EditorDocumentModelParameters, OnlyANodeWithAShapeCanGrowByAnInput) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    const uint32_t layer = AddBarePrimitive(model, SdfOpCode::Sphere, "tank", diagnostic);
+    using Nodes = std::vector<std::pair<SdfOpCode, bool>>;
+    for (const Nodes& nodes : {
+             Nodes{{SdfOpCode::Sphere, true}, {SdfOpCode::Elongate, false}, {SdfOpCode::Sphere, true},
+                   {SdfOpCode::RestorePos, true}, {SdfOpCode::Union, true}},
+             Nodes{{SdfOpCode::Sphere, true}, {SdfOpCode::ReadParam, false}, {SdfOpCode::MathSub, true}},
+             Nodes{{SdfOpCode::Sphere, true}, {SdfOpCode::ReadParam, false}, {SdfOpCode::ReadParam, false},
+                   {SdfOpCode::MathMul, false}, {SdfOpCode::MathSub, true}}}) {
+        std::vector<Vixen::SVO::Recipe::SdfInstruction> program(nodes.size()), grown;
+        for (size_t node = 0; node < nodes.size(); ++node) {
+            Vixen::SVO::Recipe::SdfGraphDefaultInstruction(static_cast<uint8_t>(nodes[node].first), program[node]);
+            if (nodes[node].first != SdfOpCode::ReadParam) continue;
+            program[node].paramMask = 1u;
+            program[node].data[0] = static_cast<float>(model.ParameterSlot(0u));
+        }
+        ASSERT_TRUE(model.SetLayerProgram(layer, program, diagnostic)) << diagnostic.message;
+        for (uint32_t node = 0; node < nodes.size(); ++node)
+            EXPECT_EQ(model.MakeGrownProgram(layer, node, 0u, grown, diagnostic), nodes[node].second)
+                << "node " << node << " of " << nodes.size() << ", op " << static_cast<int>(nodes[node].first);
+    }
+}
+
 uint32_t FindGraphNode(const EditorDocumentModel& model, uint32_t layerIndex,
                        Vixen::SVO::Recipe::SdfOpCode opcode,
                        DocumentDiagnostic& diagnostic) {
