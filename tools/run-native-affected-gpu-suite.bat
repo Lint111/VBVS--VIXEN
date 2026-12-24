@@ -1,7 +1,7 @@
 @echo off
 setlocal EnableExtensions EnableDelayedExpansion
 REM The affected correctness set from rt6's native GPU witness. CTest owns per-test GPU
-REM reservations through the checked-in resource spec; this tracked tool starts CTest directly.
+REM reservations through the checked-in resource spec; this tracked tool starts CTest through VixenRunCTest.cmake.
 
 set "ROOT=%~dp0.."
 if defined VIXEN_NATIVE_BUILD_DIR (
@@ -39,11 +39,17 @@ if %VIXEN_GPU_TEST_SLOTS% LEQ 0 (
     exit /b 2
 )
 
+REM VixenRunCTest.cmake runs CTest and fails when an enabled test has no result, which CTest itself does not report.
+for %%C in ("%CTEST_EXE%") do set "CMAKE_EXE=%%~dpCcmake.exe"
+if not exist "%CMAKE_EXE%" (
+    echo [native-affected-gpu] ERROR: cmake.exe not found next to ctest.exe: "%CMAKE_EXE%". Set VIXEN_NATIVE_CTEST to the ctest.exe of a CMake install.
+    exit /b 2
+)
 set "AFFECTED_INCLUDE=LookdevCapture|Recipe|UberShader|Glyph|SwitchCost|DeclaredPosition|NestedInvocation"
 set "AFFECTED_EXCLUDE=HeadlessStarfieldGraph\.CompareIndependentCaptures|TextShapingFixture|SdiVariantMerge\.(PushConstantMemberGating|PushMemberOffsetConflictFails|MergedEmissionUsesTypedIntegerVectorsInPushBlock)|UiInputForwarder\.(InspectorFieldCommitsASelectorAndARefusedValueSnapsBack|KitNudgeAndScrubCommitTheSameSelectorPathAsTyping)|UiDocumentReloaderTest\.KitFragmentsAreDependenciesOfEveryDocumentAndABrokenOneIsLocated|editor_capture|CacheEnvelope\.ConcurrentWritersOnlyPublishCompletePayloads|RecipeGlslOpcodeCoverage\.CorpusCoversEveryValidOpcode|DeclaredPositionRenderTest\.CorpusInlineLiteralsMatchRuntimeOperandsAndTape|ShaderReflectionCacheTest\.(WarmBuildRestoresReflectionAndRegeneratesIdenticalSdi|CorruptOrTruncatedPayloadIsRejected)|BulkMaterializationIntegrationTest\.CpuRecipeOneVsNWorkerCanonicalHashParity|Provision\.(GdbDependencyPackages|GpuEnvironmentScript|WindowingFailure)|Native\.VixenTestClassApplyLoadContext"
 echo [native-affected-gpu] ctest=%CTEST_EXE%
 echo [native-affected-gpu] build=%BUILD_DIR%
 echo [native-affected-gpu] resource-spec=%RESOURCE_SPEC% gpu-slots=%VIXEN_GPU_TEST_SLOTS%
 echo [native-affected-gpu] selection: label gpu, excluding native/nightly; same include/exclude set as rt6-scratch suite
-"%CTEST_EXE%" --test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native|nightly)$" -R "!AFFECTED_INCLUDE!" -E "!AFFECTED_EXCLUDE!" --timeout 600 --no-tests=error --output-on-failure -j%VIXEN_GPU_TEST_SLOTS% --resource-spec-file "%RESOURCE_SPEC%"
+"%CMAKE_EXE%" -DVIXEN_CTEST_COMMAND="%CTEST_EXE%" -P "%ROOT%\VIXEN\cmake\VixenRunCTest.cmake" -- --test-dir "%BUILD_DIR%" -L "^gpu$" -LE "^(native|nightly)$" -R "!AFFECTED_INCLUDE!" -E "!AFFECTED_EXCLUDE!" --timeout 600 --no-tests=error --output-on-failure -j%VIXEN_GPU_TEST_SLOTS% --resource-spec-file "%RESOURCE_SPEC%"
 exit /b %errorlevel%
