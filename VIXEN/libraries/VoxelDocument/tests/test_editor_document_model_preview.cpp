@@ -2354,6 +2354,35 @@ TEST(EditorDocumentModelSets, CopiesAreDrawnOnTheSurfaceTheSetIsLinkedTo) {
             << copy.x << ", " << copy.y << ", " << copy.z;
 }
 
+TEST(EditorDocumentModelSets, NoCopyIsOutsideWhatTheRendererMarches) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeSetBesideTheBody(model, diagnostic));
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(entry, diagnostic)) << diagnostic.message;
+    const auto copies = DrawnCopies(entry);
+    ASSERT_EQ(copies.size(), 12u);
+
+    Vixen::SVO::Recipe::RecipeRegistrationOptions options;
+    options.preferDerivedBound = true;
+    const auto analysis = Vixen::SVO::Recipe::AnalyzeRecipeRegistration(entry, 64.0f, 0.9f, 64u, 16u, options);
+
+    ASSERT_EQ(analysis.status, YK_RECIPE_ANALYSIS_OK) << analysis.diagnostic;
+    for (const glm::vec3& copy : copies) {
+        EXPECT_LE(glm::length(copy - entry.boundCenter) + 0.25f, entry.boundRadius + 1e-3f)
+            << copy.x << ", " << copy.y << ", " << copy.z << " is outside the bound";
+        if (entry.occupancyGridDim == 0u) continue;
+        // A cell holds how far every point in it is from the shape at least; the march steps over that distance.
+        const glm::ivec3 cell = glm::clamp(
+            glm::ivec3(glm::floor((copy - entry.occupancyGridAabbMin) / entry.occupancyGridCellSize)), glm::ivec3(0),
+            glm::ivec3(static_cast<int>(entry.occupancyGridDim) - 1));
+        const uint32_t dim = entry.occupancyGridDim;
+        EXPECT_LE(entry.occupancyGridValues[(static_cast<uint32_t>(cell.z) * dim + static_cast<uint32_t>(cell.y)) * dim +
+                                            static_cast<uint32_t>(cell.x)], 0.25f + 1e-3f)
+            << copy.x << ", " << copy.y << ", " << copy.z << " is stepped over";
+    }
+}
+
 TEST(EditorDocumentModelGraph, RivetPlateGraphRouteExpandsTwelvePointsOnCpu) {
     using Vixen::SVO::Recipe::SdfInstruction;
     using Vixen::SVO::Recipe::SdfOpCode;
