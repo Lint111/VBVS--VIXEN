@@ -535,8 +535,9 @@ private:
     mutable PlanPreviewStats planPreviewStats_;
 };
 
-// The registry number of the first pack recipe that a document calls; the others count on from it.
-inline constexpr uint32_t kFirstPackRecipeNumber = 0xC0000000u;
+// The registry number of the first pack recipe that a document calls; the others count on from it. A program holds the
+// number as a float, so it has to stay below 2^24.
+inline constexpr uint32_t kFirstPackRecipeNumber = 1u;
 
 // Replaces every recipe call in `entry` with the program of the recipe it names, so that analysis, preview shader and
 // bake all read one program without calls. `callees` holds entries that are themselves ready to be called.

@@ -3271,6 +3271,12 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
                     return false;
                 }
                 instruction.data[0] = static_cast<float>(resolvedId);
+                if (static_cast<double>(instruction.data[0]) != static_cast<double>(resolvedId)) {
+                    diagnostic = {DocumentDiagnosticCode::FlattenError,
+                                  "layer " + std::to_string(layerIndex) + ": '" + reference + "' has the number " +
+                                      std::to_string(resolvedId) + ", which a program cannot hold exactly"};
+                    return false;
+                }
             }
         }
         if (skipLayer) continue;
