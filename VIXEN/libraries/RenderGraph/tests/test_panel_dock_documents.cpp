@@ -306,10 +306,10 @@ TEST_F(PanelDockDocumentsTest, InspectorNodesHeaderPutsWrapPickerBelowTitle) {
 
 // sn-editorpicker1: the Layers toolbar (Add, Undo, Redo, Save, Reopen saved) stays inside the panel and pinned above the
 // rows however many layers there are, at the default size and at the panel's minimum width; the rows scroll within the panel.
-TEST_F(PanelDockDocumentsTest, LayersToolbarStaysPinnedInsideThePanelWithEightLayers) {
+TEST_F(PanelDockDocumentsTest, LayersToolbarStaysPinnedInsideThePanelWithTwelveLayers) {
     std::vector<Vixen::App::EditorLayerData> rows;
-    for (int i = 0; i < 8; ++i) rows.push_back({"layer" + std::to_string(i), "Union", true, 0.5f});
-    layers_.PopulateFromDocument(0xFFu, rows, {});
+    for (int i = 0; i < 12; ++i) rows.push_back({"layer" + std::to_string(i), "Union", true, 0.5f});
+    layers_.PopulateFromDocument(0xFFFu, rows, {});
     Rml::ElementDocument* doc = panelDocs_.at("layers");
     for (const float width : {340.0f, 220.0f}) {
         ASSERT_EQ(dock_.Resize(DockRegion::Left, width), DockResult::Ok);
@@ -335,13 +335,13 @@ TEST_F(PanelDockDocumentsTest, LayersToolbarStaysPinnedInsideThePanelWithEightLa
             EXPECT_LE(at.y + size.y, content.y + content.height) << id << " at width " << width;
             lowest = std::max(lowest, at.y + size.y);
         }
-        // The rows are below the toolbar, inside the panel, and scroll (8 two-line rows outgrow a ~346 px panel).
+        // The rows are below the toolbar, inside the panel, and scroll.
         Rml::Element* rowsBox = doc->QuerySelector("ut-list");  // the kit list element (was .layer-rows)
         ASSERT_NE(rowsBox, nullptr);
         const Rml::Vector2f rowsAt = rowsBox->GetAbsoluteOffset(Rml::BoxArea::Border);
         EXPECT_GE(rowsAt.y, lowest) << "the rows start below the toolbar at width " << width;
         EXPECT_LE(rowsAt.y + rowsBox->GetClientHeight(), content.y + content.height + 0.5f) << "rows end inside the panel at width " << width;
-        EXPECT_GT(rowsBox->GetScrollHeight(), rowsBox->GetClientHeight()) << "8 layers overflow the rows box, which scrolls";
+        EXPECT_GT(rowsBox->GetScrollHeight(), rowsBox->GetClientHeight()) << "12 layers overflow the rows box, which scrolls";
         EXPECT_GT(rowsBox->GetClientWidth(), 100.0f) << "the scrollbar leaves the rows their width";
         // The document itself does not scroll: nothing hides the toolbar by moving it.
         EXPECT_FLOAT_EQ(doc->GetScrollTop(), 0.0f);
