@@ -352,6 +352,11 @@ if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGE
                 "This tree does not contain the repository-root tools/ directory (a VIXEN-only archive?). "
                 "Archive the repository root, or restore tools/ from the same commit, before running the witness.")
         endif()
+        # The runner's own rules, with stand-in programs: no window and no GPU.
+        add_test(NAME vixen_windowed_captures_tests
+            COMMAND "${VIXEN_DOTNET}" test "${VIXEN_ROOT}/../tools/windowed-captures.tests/WindowedCaptures.Tests.csproj"
+                -c Release --nologo)
+        set_tests_properties(vixen_windowed_captures_tests PROPERTIES TIMEOUT 600 LABELS "WSL")
         add_test(NAME vixen_wsl_capture_witness
             COMMAND bash "${VIXEN_WINDOWED_CAPTURE_HELPER}"
                 "$<TARGET_FILE_DIR:VIXEN>" "$<TARGET_FILE_NAME:VIXEN>"
@@ -361,7 +366,7 @@ if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGE
             WORKING_DIRECTORY "$<TARGET_FILE_DIR:VIXEN>"
             TIMEOUT 600
             LABELS "VIXENCapture;WSL"
-            ENVIRONMENT "DISPLAY=:0;${VIXEN_CTEST_GPU_ENVIRONMENT}")
+            ENVIRONMENT "DISPLAY=:0;VIXEN_DOTNET=${VIXEN_DOTNET};${VIXEN_CTEST_GPU_ENVIRONMENT}")
         vixen_lock_gpu_tests(TESTS vixen_wsl_capture_witness)
 
         # The instancing demo renders straight to a window swapchain (no offscreen path), so its
