@@ -23,7 +23,7 @@ struct RecipeContainerView {
     RecipeContainerHeader header;
     const SdfInstruction* instructions;
 };
-inline bool ReadRecipeContainer(const uint8_t* blob, size_t len, RecipeContainerView& out) {
+inline bool ReadRecipeContainer(const uint8_t* blob, size_t len, RecipeContainerView& out) noexcept {
     if (!blob || len < sizeof(RecipeContainerHeader)) return false;
     RecipeContainerHeader h{};
     for (size_t i = 0; i < sizeof(RecipeContainerHeader); ++i)

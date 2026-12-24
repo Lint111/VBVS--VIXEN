@@ -26,6 +26,10 @@ namespace Vixen.Codegen.Gpu
     {
         public const string SchemaKind = "frame_targets";
         public static implicit operator FrameTargetsRef(global::Undertow.Modding.KindRef<FrameTargetsRef> _) => default;
+        public static bool operator ==(FrameTargetsRef path, FrameTargetsRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static bool operator !=(FrameTargetsRef path, FrameTargetsRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override bool Equals(object obj) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override int GetHashCode() => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         public global::Undertow.Modding.Schema.Texture2D<global::Undertow.Modding.Schema.Rgba16f> SceneRadianceHistoryOutput => throw new System.InvalidOperationException("Texture members are compile-time syntax only.");
         public global::Undertow.Modding.Schema.Texture2D<global::Undertow.Modding.Schema.Rg32f> MotionVectors => throw new System.InvalidOperationException("Texture members are compile-time syntax only.");
         public global::Undertow.Modding.Schema.Texture2D<global::Undertow.Modding.Schema.R32f> ViewDepth => throw new System.InvalidOperationException("Texture members are compile-time syntax only.");
@@ -44,6 +48,10 @@ namespace Vixen.Codegen.Gpu
     {
         public const string SchemaKind = "instance_band";
         public static implicit operator InstanceBandRef(global::Undertow.Modding.KindRef<InstanceBandRef> _) => default;
+        public static bool operator ==(InstanceBandRef path, InstanceBandRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static bool operator !=(InstanceBandRef path, InstanceBandRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override bool Equals(object obj) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override int GetHashCode() => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         public uint VariantRecipeId
         {
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
@@ -61,6 +69,10 @@ namespace Vixen.Codegen.Gpu
     {
         public const string SchemaKind = "instance_recipe";
         public static implicit operator InstanceRecipeRef(global::Undertow.Modding.KindRef<InstanceRecipeRef> _) => default;
+        public static bool operator ==(InstanceRecipeRef path, InstanceRecipeRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static bool operator !=(InstanceRecipeRef path, InstanceRecipeRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override bool Equals(object obj) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override int GetHashCode() => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         public uint RecipeId
         {
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
@@ -78,6 +90,10 @@ namespace Vixen.Codegen.Gpu
     {
         public const string SchemaKind = "recipe_lod_band";
         public static implicit operator RecipeLodBandRef(global::Undertow.Modding.KindRef<RecipeLodBandRef> _) => default;
+        public static bool operator ==(RecipeLodBandRef path, RecipeLodBandRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static bool operator !=(RecipeLodBandRef path, RecipeLodBandRef target) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override bool Equals(object obj) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public override int GetHashCode() => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         public float MaxQ
         {
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
@@ -100,24 +116,32 @@ namespace Vixen.Codegen.Gpu
     public struct FrameTargets
     {
         public uint presentationMode;
+        public static implicit operator FrameTargetsRef(FrameTargets _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static implicit operator global::Undertow.Modding.KindRef<FrameTargetsRef>(FrameTargets _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
     }
 
     public struct InstanceBand
     {
         public uint variantRecipeId;
         public uint band;
+        public static implicit operator InstanceBandRef(InstanceBand _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static implicit operator global::Undertow.Modding.KindRef<InstanceBandRef>(InstanceBand _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
     }
 
     public struct InstanceRecipe
     {
         public uint recipeId;
         public uint lodSlot;
+        public static implicit operator InstanceRecipeRef(InstanceRecipe _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static implicit operator global::Undertow.Modding.KindRef<InstanceRecipeRef>(InstanceRecipe _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
     }
 
     public struct RecipeLodBand
     {
         public float maxQ;
         public uint variantRecipeId;
+        public static implicit operator RecipeLodBandRef(RecipeLodBand _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        public static implicit operator global::Undertow.Modding.KindRef<RecipeLodBandRef>(RecipeLodBand _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
     }
 }
 namespace Undertow.Modding
