@@ -171,6 +171,10 @@ if(UNIX)
     add_test(NAME Native.JobCount
         COMMAND bash "${VIXEN_ROOT}/../tools/tests/test-vixen-native-jobs.sh")
     set_tests_properties(Native.JobCount PROPERTIES LABELS "cpu")
+    add_test(NAME Native.RunTestsSplitCompleteness
+        COMMAND "${CMAKE_COMMAND}" "-DVIXEN_SPLIT_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/run-tests-split-completeness"
+                -P "${VIXEN_ROOT}/cmake/tests/test_run_tests_split_completeness.cmake")
+    set_tests_properties(Native.RunTestsSplitCompleteness PROPERTIES LABELS "cpu")
 endif()
 
 # Common test compile options

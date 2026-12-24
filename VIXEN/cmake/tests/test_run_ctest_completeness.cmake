@@ -53,6 +53,9 @@ expect("no lost test to be claimed" NOT text MATCHES "No result:")
 run(selected "add_test(broken \"${CMAKE_COMMAND}\" -E false)\n" result text -R "^ok1$" --output-junit "${root}/chosen.xml")
 expect("the caller's selection to be used" result EQUAL 0)
 expect("the caller's result file to be written" EXISTS "${root}/chosen.xml")
+# Two runs with their own result files may use one tree at the same time (the parts of tools/run-tests-split.sh do).
+file(GLOB_RECURSE shared "${root}/selected/Testing/vixen-run-ctest*")
+expect("no list in the tree that a second run would overwrite, found: ${shared}" NOT shared)
 
 run(stopped "add_test(broken \"${CMAKE_COMMAND}\" -E false)
 add_test(after \"${CMAKE_COMMAND}\" -E true)
