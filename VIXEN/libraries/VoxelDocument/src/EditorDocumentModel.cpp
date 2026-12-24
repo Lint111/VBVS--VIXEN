@@ -256,6 +256,14 @@ bool HasTransformWrapper(const std::vector<SdfInstruction>& program) {
     return depth == 0;
 }
 
+// A Provide layer is only read by others, so it draws no copies itself.
+bool PlacesCopies(const Yeroket::Sdf::Generated::VoxelDocLayerView& layer) {
+    return layer.header->op != 4u &&
+           std::any_of(layer.instructions, layer.instructions + layer.header->instructionCount, [](const auto& instruction) {
+               return static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::Instance;
+           });
+}
+
 bool AllFinite(const std::array<float, 3>& values) {
     return std::isfinite(values[0]) && std::isfinite(values[1]) && std::isfinite(values[2]);
 }
@@ -2875,6 +2883,14 @@ bool EditorDocumentModel::Flatten(
                                   false, ignoredDefaultMaterial, diagnostic)) {
             return false;
         }
+        // The container holds one program and no copies of a set, so writing it would lose them without a word.
+        for (uint32_t layerIndex = 0u; layerIndex < LayerCount(); ++layerIndex) {
+            if (enabledOverride[layerIndex] == 0u || !PlacesCopies(view_.layers[layerIndex])) continue;
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "layer '" + LayerName(layerIndex) + "' places copies of another layer, and the game cannot "
+                          "show placed copies yet. Turn the layer off to export the recipe without them."};
+            return false;
+        }
         // V5 document export is the persistence-side VRC1 bake face. The preview entry keeps
         // ReadParam dynamic so a parameter edit can update the viewport without recompiling;
         // the generated authoring flattener resolves the same scalar reads to PushParam bytes.
@@ -3131,18 +3147,13 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
     std::vector<SdfInstruction> planProgram;
     for (uint32_t layerIndex = 0u; layerIndex < LayerCount(); ++layerIndex) {
         if (enabledOverride[layerIndex] == 0u) continue;
-        const auto& layer = view_.layers[layerIndex];
-        for (uint32_t instructionIndex = 0u; instructionIndex < layer.header->instructionCount; ++instructionIndex) {
-            const auto opcode = static_cast<SdfOpCode>(layer.instructions[instructionIndex].opCode);
-            if (layer.header->op != 4u && opcode == SdfOpCode::Instance) {
-                if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
-                    diagnostic = {DocumentDiagnosticCode::FlattenError,
-                                  "multiple Instance consumers cannot be lowered into one recipe plan"};
-                    return false;
-                }
-                planConsumerLayer = layerIndex;
-            }
+        if (!PlacesCopies(view_.layers[layerIndex])) continue;
+        if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
+            diagnostic = {DocumentDiagnosticCode::FlattenError,
+                          "multiple Instance consumers cannot be lowered into one recipe plan"};
+            return false;
         }
+        planConsumerLayer = layerIndex;
     }
     if (planConsumerLayer != std::numeric_limits<uint32_t>::max()) {
         const auto& consumer = view_.layers[planConsumerLayer];
