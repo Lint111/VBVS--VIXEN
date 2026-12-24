@@ -6,6 +6,7 @@
 # disabled test finishes while CTest is still handing out its own first slot, CTest counts a waiting test as started
 # without starting it. That test keeps its processors, tests with a larger PROCESSORS value never fit again, and CTest
 # ends with "100% tests passed" (CTest 3.31 to 4.2, cmUVJobServerClient.cxx).
+# CTest still takes a disabled fixture setup back when an enabled test needs that fixture; the check below then remains.
 cmake_minimum_required(VERSION 3.29)
 
 set(_arguments)
