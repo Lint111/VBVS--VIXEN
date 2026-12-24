@@ -2893,6 +2893,7 @@ bool EditorDocumentModel::Flatten(
     // The preview entry keeps ReadParam dynamic so a parameter edit can update the viewport without
     // recompiling; the generated authoring flattener resolves the same scalar reads to PushParam bytes.
     if (!WriteOutParameterReads(entry, diagnostic)) return false;
+    WriteDefaultMaterial(entry);
     using namespace Yeroket::Sdf::Generated;
     RecipeContainerHeader header{};
     header.magic = kRecipeContainerMagic;
@@ -3455,6 +3456,32 @@ bool WriteOutParameterReads(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, Docu
     return true;
 }
 
-void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry&) {}
+void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
+    const auto find = [](const std::vector<SdfInstruction>& program, SdfOpCode op) {
+        return std::find_if(program.begin(), program.end(), [op](const SdfInstruction& instruction) {
+            return static_cast<SdfOpCode>(instruction.opCode) == op;
+        }) - program.begin();
+    };
+    const auto missing = [&](const std::vector<SdfInstruction>& program) {
+        return find(program, SdfOpCode::Attach) == static_cast<std::ptrdiff_t>(program.size());
+    };
+    if (entry.defaultMaterialId == Vixen::SVO::kMaterialRefNone || !missing(entry.bytecode) || !missing(entry.planProgram))
+        return;
+    // One material reaches every shape, because a shape without one takes its neighbour's. It goes in front of the
+    // first glow value: attaching a material takes away the glow that a shape already has.
+    auto at = find(entry.bytecode, SdfOpCode::AttachEmission);
+    if (at < static_cast<std::ptrdiff_t>(entry.bytecode.size())) {
+        for (int values = 1; values > 0 && at > 0;) {
+            const auto* info = Vixen::SVO::Recipe::FindSdfOpInfo(
+                static_cast<SdfOpCode>(entry.bytecode[static_cast<size_t>(--at)].opCode));
+            if (info != nullptr) values += info->valuePop - info->valuePush;
+        }
+    }
+    SdfInstruction materialRef{}, attach{};
+    materialRef.opCode = static_cast<uint8_t>(SdfOpCode::MaterialRef);
+    materialRef.data[0] = static_cast<float>(entry.defaultMaterialId);
+    attach.opCode = static_cast<uint8_t>(SdfOpCode::Attach);
+    entry.bytecode.insert(entry.bytecode.begin() + at, {materialRef, attach});
+}
 
 }  // namespace Vixen::Editor

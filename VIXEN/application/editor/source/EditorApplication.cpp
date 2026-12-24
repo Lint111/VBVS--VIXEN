@@ -3579,6 +3579,7 @@ bool EditorApplication::RegisterPackRecipeRecursive(
         unavailablePackReferences_.insert(id);
         return false;
     }
+    Vixen::Editor::WriteDefaultMaterial(entry);
     const auto result = packRecipes_.Get(registryId) == nullptr ? packRecipes_.Register(registryId, entry)
                                                                 : packRecipes_.Replace(registryId, entry);
     if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
