@@ -82,6 +82,55 @@ TEST(CameraHistory, AnOrbitPlacedBeforeTheFirstCompileIsTheOneAfterIt) {
     EXPECT_EQ(camera.GetOrbitCenterForTest(), glm::vec3(1.0f, 2.0f, 3.0f));
 }
 
+// The graph builder requests a pose for every scene; the editor then places the camera before the first compile.
+TEST(CameraHistory, APlacedOrbitReplacesEarlierRequestsAndALaterRequestReplacesIt) {
+    // The editor's three-quarter view and the view from above that its capture tests use.
+    for (const glm::vec2 placed : {glm::vec2(0.65f, 0.55f), glm::vec2(0.0f, 1.45f)}) {
+        CameraNodeType type;
+        CameraProbe camera(&type);
+        Vixen::Vulkan::Resources::RenderTargetData target;
+        target.extent = {500, 500};
+        auto resource = Resource::Create<Vixen::Vulkan::Resources::IRenderTarget*>(HandleDescriptor{"IRenderTarget*"});
+        resource.SetHandle<Vixen::Vulkan::Resources::IRenderTarget*>(&target);
+        camera.SetInput(CameraNodeConfig::SWAPCHAIN_PUBLIC.index, 0, &resource);
+        camera.SetParameter(CameraNodeConfig::PARAM_YAW, 0.0f);
+        camera.SetParameter(CameraNodeConfig::PARAM_PITCH, 0.0f);
+        camera.SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_X, 64.0f);
+        camera.SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Y, 64.0f);
+        camera.SetParameter(CameraNodeConfig::PARAM_ORBIT_CENTER_Z, 64.0f);
+        camera.SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, 50.0f);
+
+        camera.SetOrbitAngles(placed.x, placed.y);
+        camera.SetOrbit({1.0f, 2.0f, 3.0f}, 7.0f);
+        for (int compile = 1; compile <= 2; ++compile) {
+            camera.CompileCamera();
+            EXPECT_FLOAT_EQ(camera.GetOrbitYaw(), placed.x) << "after compile " << compile;
+            EXPECT_FLOAT_EQ(camera.GetOrbitPitch(), placed.y) << "after compile " << compile;
+            EXPECT_EQ(camera.GetOrbitCenterForTest(), glm::vec3(1.0f, 2.0f, 3.0f)) << "after compile " << compile;
+        }
+        camera.ExecuteCamera();
+        EXPECT_NEAR(glm::length(camera.GetCameraPositionForTest() - camera.GetOrbitCenterForTest()), 7.0f, 1e-4f);
+
+        // Every recompile runs the setup again; what a person has turned to stays.
+        camera.OrbitBy(1.0f, -0.1f);
+        camera.CompileCamera();
+        EXPECT_FLOAT_EQ(camera.GetOrbitYaw(), placed.x + 1.0f);
+        EXPECT_FLOAT_EQ(camera.GetOrbitPitch(), placed.y - 0.1f);
+
+        // A request made after that counts, also one for the value that the graph builder had asked for.
+        camera.SetParameter(CameraNodeConfig::PARAM_PITCH, 0.0f);
+        camera.CompileCamera();
+        EXPECT_FLOAT_EQ(camera.GetOrbitPitch(), 0.0f);
+        camera.SetParameter(CameraNodeConfig::PARAM_YAW, 1.5f);
+        camera.SetParameter(CameraNodeConfig::PARAM_ORBIT_DISTANCE, 9.0f);
+        camera.CompileCamera();
+        EXPECT_FLOAT_EQ(camera.GetOrbitYaw(), 1.5f);
+        EXPECT_FLOAT_EQ(camera.GetOrbitPitch(), 0.0f);
+        camera.ExecuteCamera();
+        EXPECT_NEAR(glm::length(camera.GetCameraPositionForTest() - camera.GetOrbitCenterForTest()), 9.0f, 1e-4f);
+    }
+}
+
 TEST(CameraHistory, ContinuousPoseUpdatesKeepEpochAndExplicitCutsAdvanceIt) {
     CameraNodeType type;
     CameraProbe camera(&type);

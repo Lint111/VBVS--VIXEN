@@ -237,6 +237,37 @@ TEST_F(EditorSession, OpeningAPanelKeepsTheCameraWhereTheUserPutIt) {
     EXPECT_LT(glm::length(CameraPosition() - placed), 1e-3f);
 }
 
+// A document opens in the three-quarter view. Another recipe is shown from the direction that is there then.
+TEST_F(EditorSession, ARecipeOpensInTheThreeQuarterViewAndTheNextOneKeepsTheDirection) {
+    ASSERT_TRUE(PictureIsLive());
+    EXPECT_FLOAT_EQ(Camera().GetOrbitYaw(), 0.65f);
+    EXPECT_FLOAT_EQ(Camera().GetOrbitPitch(), Vixen::App::Lookdev::kReviewPitchRadians);
+
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_TRUE(PictureIsLive());
+    EXPECT_FLOAT_EQ(Camera().GetOrbitYaw(), 0.65f);
+    EXPECT_FLOAT_EQ(Camera().GetOrbitPitch(), Vixen::App::Lookdev::kReviewPitchRadians);
+
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OrbitCamera", {{"dYaw", 1.0}, {"dPitch", 0.1}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:boulder"}}));
+    ASSERT_TRUE(PictureIsLive());
+    EXPECT_FLOAT_EQ(Camera().GetOrbitYaw(), 1.65f);
+    EXPECT_FLOAT_EQ(Camera().GetOrbitPitch(), Vixen::App::Lookdev::kReviewPitchRadians + 0.1f);
+}
+
+// The capture tests ask for a view from above, where switching a layer changes the most pixels.
+TEST_F(EditorSession, TheCaptureViewLooksFromAbove) {
+    TearDown();
+    SetEnv("VIXEN_EDITOR_TEST_CAMERA", "top-down");
+    SetUp();
+    SetEnv("VIXEN_EDITOR_TEST_CAMERA", "");
+    ASSERT_FALSE(HasFatalFailure());
+    ASSERT_TRUE(PictureIsLive());
+    EXPECT_FLOAT_EQ(Camera().GetOrbitYaw(), 0.0f);
+    EXPECT_FLOAT_EQ(Camera().GetOrbitPitch(), 1.45f);
+}
+
 // Opening a document frames it. After an edit made it larger, F has to frame what is there now.
 TEST_F(EditorSession, FramingShowsTheWholeDocumentAfterAnEdit) {
     ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
