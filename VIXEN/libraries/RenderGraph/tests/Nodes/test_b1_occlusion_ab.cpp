@@ -968,17 +968,18 @@ protected:
                          resultBuf, resultMem, true);
         UploadBuffer(requestMem, &request, sizeof(request));
 
-        auto bind = [](uint32_t binding) {
-            VkDescriptorSetLayoutBinding out{};
-            out.binding = binding;
-            out.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
-            out.descriptorCount = 1;
-            out.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-            return out;
-        };
-        const std::array<VkDescriptorSetLayoutBinding, 17> bindings = {{
-            bind(ShadowTraceBinding::ESVOBuffer), bind(ShadowTraceBinding::BrickBuffer), bind(ShadowTraceBinding::MaterialBuffer), bind(ShadowTraceBinding::RayTraceBuffer), bind(ShadowTraceBinding::OctreeConfigsSSBO), bind(ShadowTraceBinding::BodyInstanceBuffer), bind(ShadowTraceBinding::ChannelPoolBuffer),
-            bind(ShadowTraceBinding::BrickLookupBuffer), bind(ShadowTraceBinding::MipPoolBuffer), bind(ShadowTraceBinding::TierRefTableBuffer), bind(ShadowTraceBinding::InstanceSkipMaskBuffer), bind(ShadowTraceBinding::ShadowRayRequestBuffer), bind(ShadowTraceBinding::ShadowRayResultBuffer), bind(ShadowTraceBinding::BodyInstanceTransformBuffer), bind(ShadowTraceBinding::OccupancyGridBuffer), bind(ShadowTraceBinding::GlyphOutlineBuffer), bind(ShadowTraceBinding::GlyphOutlineFlatBuffer),
+        const auto traceLayout = ReflectComputeLayout(code);
+        const auto bindings = traceLayout.ToVulkanBindings();
+        // The buffers this dispatch binds, in the order of `infos` below.
+        const std::array<uint32_t, 17> boundBindings = {{
+            ShadowTraceBinding::ESVOBuffer, ShadowTraceBinding::BrickBuffer, ShadowTraceBinding::MaterialBuffer,
+            ShadowTraceBinding::RayTraceBuffer, ShadowTraceBinding::OctreeConfigsSSBO,
+            ShadowTraceBinding::BodyInstanceBuffer, ShadowTraceBinding::ChannelPoolBuffer,
+            ShadowTraceBinding::BrickLookupBuffer, ShadowTraceBinding::MipPoolBuffer,
+            ShadowTraceBinding::TierRefTableBuffer, ShadowTraceBinding::InstanceSkipMaskBuffer,
+            ShadowTraceBinding::ShadowRayRequestBuffer, ShadowTraceBinding::ShadowRayResultBuffer,
+            ShadowTraceBinding::BodyInstanceTransformBuffer, ShadowTraceBinding::OccupancyGridBuffer,
+            ShadowTraceBinding::GlyphOutlineBuffer, ShadowTraceBinding::GlyphOutlineFlatBuffer,
         }};
         VkDescriptorSetLayoutCreateInfo dslci{};
         dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
@@ -1007,12 +1008,10 @@ protected:
         ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &cpci,
                                            nullptr, &pipeline), VK_SUCCESS);
 
-        const std::array<VkDescriptorPoolSize, 1> poolSizes = {{
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, static_cast<uint32_t>(bindings.size())},
-        }};
+        const auto poolSizes = PoolSizesFor(traceLayout);
         VkDescriptorPoolCreateInfo dpci{};
         dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
-        dpci.maxSets = 1; dpci.poolSizeCount = 1; dpci.pPoolSizes = poolSizes.data();
+        dpci.maxSets = 1; dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size()); dpci.pPoolSizes = poolSizes.data();
         VkDescriptorPool pool = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateDescriptorPool(logicalDevice_, &dpci, nullptr, &pool), VK_SUCCESS);
         VkDescriptorSetAllocateInfo dsai{};
@@ -1044,13 +1043,14 @@ protected:
         for (size_t i = 0; i < writes.size(); ++i) {
             writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             writes[i].dstSet = set;
-            writes[i].dstBinding = bindings[i].binding;
+            writes[i].dstBinding = boundBindings[i];
             writes[i].descriptorCount = 1;
             writes[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_BUFFER;
             writes[i].pBufferInfo = &infos[i];
         }
-        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(writes.size()),
-                               writes.data(), 0, nullptr);
+        const auto declaredWrites = WritesForDeclaredBindings(traceLayout, writes.data(), writes.size());
+        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(declaredWrites.size()),
+                               declaredWrites.data(), 0, nullptr);
 
         VkCommandBuffer cmd = BeginOneShot();
         VkMemoryBarrier requestReady{};
