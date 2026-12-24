@@ -535,6 +535,9 @@ private:
     mutable PlanPreviewStats planPreviewStats_;
 };
 
+// The registry number of the first pack recipe that a document calls; the others count on from it.
+inline constexpr uint32_t kFirstPackRecipeNumber = 0xC0000000u;
+
 // Replaces every recipe call in `entry` with the program of the recipe it names, so that analysis, preview shader and
 // bake all read one program without calls. `callees` holds entries that are themselves ready to be called.
 bool WriteOutRecipeCalls(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, const Vixen::SVO::RecipeRegistry& callees,

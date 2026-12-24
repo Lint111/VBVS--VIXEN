@@ -3564,7 +3564,7 @@ bool EditorApplication::RegisterPackRecipeRecursive(
         return false;
     }
     state[id].status = 1u;
-    uint32_t registryId = 0xC0000000u + static_cast<uint32_t>(packRecipeRegistryIds_.size());
+    uint32_t registryId = Vixen::Editor::kFirstPackRecipeNumber + static_cast<uint32_t>(packRecipeRegistryIds_.size());
     const auto idIt = packRecipeRegistryIds_.emplace(id, registryId).first;
     registryId = idIt->second;
 

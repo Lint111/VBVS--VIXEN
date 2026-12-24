@@ -3095,6 +3095,53 @@ TEST(EditorRecipeCalls, ACalledRecipeIsWrittenIntoItsCallerWithItsOwnMaterialsAn
         static_cast<uint32_t>(caller.bytecode.size()), 1u).empty());
 }
 
+namespace {
+// A document with one layer for each name, which calls the recipe of that name.
+void MakeCaller(EditorDocumentModel& model, std::initializer_list<std::string> names) {
+    DocumentDiagnostic diagnostic;
+    for (const std::string& name : names) {
+        Vixen::Editor::EditableDocumentLayer layer;
+        ASSERT_TRUE(model.AddReference(name, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.MakeRecipeReferenceLayer(name, name, layer, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.InsertLayer(model.LayerCount(), layer, diagnostic)) << diagnostic.message;
+    }
+}
+}  // namespace
+
+TEST(EditorRecipeCalls, TwoCalledRecipesAreBothDrawn) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    MakeCaller(model, {"core:small", "core:large"});
+    Vixen::SVO::RecipeRegistry callees;
+    Vixen::SVO::RecipeRegistry::RecipeEntry small, large, drawn;
+    small.bytecode = {Instr(Sphere, {0.0f, 0.0f, 0.0f, 1.0f})};
+    large.bytecode = {Instr(Sphere, {0.0f, 0.0f, 0.0f, 2.0f})};
+    constexpr uint32_t kFirst = Vixen::Editor::kFirstPackRecipeNumber;
+    ASSERT_EQ(callees.Register(kFirst, small), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+    ASSERT_EQ(callees.Register(kFirst + 1u, large), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+    const auto number = [](const std::string& name, uint32_t& id) { id = kFirst + (name == "core:large" ? 1u : 0u); return true; };
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(drawn, model.CaptureBakeSnapshot(), number, false, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(Vixen::Editor::WriteOutRecipeCalls(drawn, callees, diagnostic)) << diagnostic.message;
+    std::vector<float> radii;
+    for (const auto& instruction : drawn.bytecode)
+        if (instruction.opCode == static_cast<uint8_t>(Sphere)) radii.push_back(instruction.data[3]);
+    EXPECT_EQ(radii, (std::vector<float>{1.0f, 2.0f}));
+}
+
+// A program holds a number as a float, which has a gap after every whole number above 2^24.
+TEST(EditorRecipeCalls, ANumberThatAProgramCannotHoldIsRefused) {
+    EditorDocumentModel model;
+    MakeCaller(model, {"core:large"});
+    for (const uint32_t id : {(1u << 24) + 1u, 0xC0000001u, 0xFFFFFFFFu}) {
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        DocumentDiagnostic diagnostic;
+        const auto number = [id](const std::string&, uint32_t& out) { out = id; return true; };
+        EXPECT_FALSE(model.FlattenToRecipeEntry(entry, model.CaptureBakeSnapshot(), number, false, diagnostic)) << id;
+        EXPECT_NE(diagnostic.message.find("core:large"), std::string::npos) << diagnostic.message;
+    }
+}
+
 TEST(EditorRecipeCalls, ACalledRecipeThatReadsAVectorParameterIsRefused) {
     using enum Vixen::SVO::Recipe::SdfOpCode;
     for (const auto op : {ReadParamFloat3, ReadParamU32, ReadParamQ16}) {
