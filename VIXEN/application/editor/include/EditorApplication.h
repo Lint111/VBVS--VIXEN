@@ -318,6 +318,23 @@ private:
     uint64_t previewRevisionRequested_ = 0;
     uint64_t previewRevisionSerial_ = 0;
     uint64_t previewRevisionPresented_ = 0;
+    // The document's body as the renderer gets it: no instance when nothing is drawable, and the bounds of its field.
+    struct BodyView {
+        std::vector<Vixen::SVO::BodyInstanceGpu> instances;
+        glm::vec3 boundCenter{0.0f};
+        float boundRadius = 0.0f;
+    };
+    // The body and the camera of a recipe whose picture is not live yet. Until then the view shows the previous
+    // recipe, which keeps its own.
+    struct HeldView {
+        BodyView body;
+        std::optional<Vixen::Editor::EditorCameraFrame> camera;
+    };
+    BodyView shownBody_;
+    std::optional<HeldView> heldView_;
+    void ShowBody(BodyView body);
+    void ShowHeldView();   // once the picture is live
+    std::string StatusMessage() const;
     struct MaterialRow {
         uint32_t slot = 0;
         std::string name;
@@ -351,7 +368,7 @@ private:
     bool viewAngleSelected_ = false;
     // The one parameter-edit path: clamp to the declared range, one ActionStack entry (nothing when unchanged).
     void CommitParameter(Vixen::AppFlow::Generated::FlowActionId actionId, uint32_t index, float value);
-    void SetCameraFrame(const Vixen::Editor::EditorCameraFrame& frame);   // frames new bounds
+    void SetCameraFrame(const Vixen::Editor::EditorCameraFrame& frame);   // frames new bounds, with a held view later
     void ApplyCameraFrame();                                              // the same bounds in the current viewport
     void StepParameterScrub();         // ScrubParameter drag: SetParameter per frame inside one undo group
     glm::vec3 framedCenter_{0.0f};

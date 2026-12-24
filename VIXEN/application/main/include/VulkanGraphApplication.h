@@ -854,6 +854,11 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    // True while the frame still shows a recipe as it was before the latest edit: its new shader or its new tables are
+    // not live yet, or the graph could not take them.
+    [[nodiscard]] bool IsRecipePicturePending() const {
+        return graphCompiled && (proceduralSwapPending_ || refreshRecipeTablesAfterAnalysis_ || !renderGraph->IsCompiled());
+    }
     // Keeps a finished compile from being swapped in, so a test can look at the frames before the swap.
     void HoldProceduralShaderSwapForTest(bool hold) { holdProceduralSwap_ = hold; }
     // What the latest recipe swap left for the frame thread to compile; empty when the workers did it all.

@@ -245,6 +245,7 @@ TEST_F(EditorSession, FramingShowsTheWholeDocumentAfterAnEdit) {
                                                            {"rx", 0}, {"ry", 0}, {"rz", 0},
                                                            {"sx", 4}, {"sy", 4}, {"sz", 4}}));
     ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+    ASSERT_TRUE(PictureIsLive());   // the camera moves with the new picture
     EXPECT_GT(CameraDistance(), 2.0f * opened);
 }
 
@@ -260,6 +261,7 @@ TEST_F(EditorSession, FramingShowsTheLayersAndTheElementsOfASet) {
         const std::string recipe = size == 1.0f ? "probe:boulder" : "probe:boulder3";
         ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", recipe}}));
         ASSERT_EQ(app_->OpenRecipeId(), recipe) << app_->LastEditorError();
+        ASSERT_TRUE(PictureIsLive());   // the camera moves with the new picture
         for (const char* when : {"after opening", "after F"}) {
             EXPECT_TRUE(isInView(origin + glm::vec3(32.0f), 14.0f)) << recipe << ": the body, " << when;
             // Boxes of half extent 2 * size stand on a box of half extent 2.

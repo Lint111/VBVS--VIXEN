@@ -2620,6 +2620,10 @@ void EditorApplication::CommitParameter(Vixen::AppFlow::Generated::FlowActionId 
 }
 
 void EditorApplication::SetCameraFrame(const Vixen::Editor::EditorCameraFrame& frame) {
+    if (heldView_) {
+        heldView_->camera = frame;
+        return;
+    }
     framedBoundsCenter_ = frame.center;
     framedBoundsRadius_ = frame.worldRadius;
     framedCenter_ = frame.center;
@@ -2629,6 +2633,25 @@ void EditorApplication::SetCameraFrame(const Vixen::Editor::EditorCameraFrame& f
                   std::to_string(frame.center.y) + "," + std::to_string(frame.center.z) +
                   " radius=" + std::to_string(frame.worldRadius));
     ApplyCameraFrame();
+}
+
+void EditorApplication::ShowBody(BodyView body) {
+    if (heldView_) {
+        heldView_->body = std::move(body);
+        previewRevisionSerial_ = 0;   // no frame shows this revision before its bounds are live
+        return;
+    }
+    shownBody_ = std::move(body);
+    SetBodyInstances(shownBody_.instances);
+    previewRevisionSerial_ = RecipeEditSerial();
+}
+
+void EditorApplication::ShowHeldView() {
+    if (!heldView_ || IsRecipePicturePending()) return;
+    HeldView view = std::move(*heldView_);
+    heldView_.reset();
+    ShowBody(std::move(view.body));
+    if (view.camera) SetCameraFrame(*view.camera);
 }
 
 void EditorApplication::ApplyCameraFrame() {
@@ -2853,6 +2876,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     TraceEditorLatency("flatten", "end", updateTick_);
     TraceEditorLatency("registry", "begin", updateTick_);
 
+    bool pictureChanges = false;
     // Runtime parameter values remain per-instance data. An unchanged instruction shape can
     // update the material operands in place; adding or removing a MaterialRef/Attach suffix is
     // structural and takes the shader/tape rebuild path below.
@@ -2864,6 +2888,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
             return false;
         }
         proceduralPreviewRegistered_ = true;
+        pictureChanges = true;
         lastProceduralProgram_ = entry.bytecode;
         lastProceduralPlanProgram_ = entry.planProgram;
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
@@ -2886,6 +2911,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         lastProceduralProgram_ = entry.bytecode;
         lastProceduralPlanProgram_ = entry.planProgram;
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
+        pictureChanges = !tapeOnlyMaterialEdit;
         if (tapeOnlyMaterialEdit) {
             RefreshProceduralRecipeOperands();
             logger_->Info("[EditorApplication] material edit refreshed procedural tape without shader compile");
@@ -3044,14 +3070,14 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     // submit that neutral field as a body: the body bounds would then fill the whole viewport
     // with a flat grey rectangle. An empty instance list lets the normal editor background show
     // while the layer rows retain their located "no surface" state.
+    if (pictureChanges && IsRecipePicturePending() && !heldView_) heldView_.emplace();
     if (hasDrawableProgram) {
-        SetBodyInstances({inst});
+        ShowBody({{inst}, entry.boundCenter, entry.boundRadius});
     } else {
-        SetBodyInstances({});
+        ShowBody({});
         logger_->Info("[EditorApplication] preview has no drawable surface; showing empty scene");
     }
     previewRevisionRequested_ = snapshot.revision;
-    previewRevisionSerial_ = RecipeEditSerial();
     TraceEditorLatency("publish", "end", updateTick_);
 
     if (entry.parameterValues.size() != snapshot.parameterValues.size() ||
@@ -3622,6 +3648,14 @@ bool EditorApplication::ConvertMaterialHandlesToRuntimeRows(
     return materialTable_.ConvertMaterialHandlesToRuntimeRows(entry.bytecode, defaultMaterial, error);
 }
 
+std::string EditorApplication::StatusMessage() const {
+    std::string message = heldView_ ? "The view shows the previous picture; the new one is not ready." : "";
+    const std::string rest = !lastEditorError_.empty()
+        ? "[" + lastEditorDiagnosticCode_ + "] " + lastEditorError_ : statusMessage_;
+    if (!message.empty() && !rest.empty()) message += " · ";
+    return message + rest;
+}
+
 void EditorApplication::RefreshStatusView() {
     Vixen::App::EditorStatusData status;
     status.document = !openRecipeId_.empty() ? openRecipeId_
@@ -3631,8 +3665,7 @@ void EditorApplication::RefreshStatusView() {
     const auto& angles = Vixen::App::Lookdev::ReviewAngles();
     const std::string lookdevLabel = std::string(presets[std::min<std::size_t>(lookdevState_, presets.size() - 1)].name) +
         " · " + angles[std::min<std::size_t>(viewAngle_, angles.size() - 1)].name;
-    const std::string baseMessage = !lastEditorError_.empty()
-        ? "[" + lastEditorDiagnosticCode_ + "] " + lastEditorError_ : statusMessage_;
+    const std::string baseMessage = StatusMessage();
     status.message = lookdevLabel + (baseMessage.empty() ? std::string{} : " · " + baseMessage);
     status.flowState = std::string(magic_enum::enum_name(rt_.Current()));
     status.undoDepth = static_cast<uint32_t>(rt_.Stack().UndoDepth());
@@ -3805,6 +3838,9 @@ void EditorApplication::Update() {
     if (channelPaused_ && channelStepBudget_ == 0) return;
     VulkanGraphApplication::Update();
     if (IsShutdownRequested()) return;
+
+    // The base update swaps a finished shader in; the frame that shows it needs its bounds and camera.
+    ShowHeldView();
 
     // PanelDockHost has already placed the current layout in the base update. Reframe once when the free viewport
     // changes (ResizeRegion, window resize), and only while the camera still shows the automatic frame: a zoom or pan
@@ -4191,19 +4227,15 @@ void EditorApplication::StartPendingReadbacks() {
                 if (!scene || !camera || index >= scene->GetInstances().size()) {
                     throw std::runtime_error("scene instance or camera reference is unavailable");
                 }
-                Vixen::SVO::RecipeRegistry::RecipeEntry recipe;
-                Vixen::Editor::DocumentDiagnostic diagnostic;
-                if (!FlattenOpenDocument(recipe, doc_.CaptureBakeSnapshot(), diagnostic)) {
-                    throw std::runtime_error("could not derive scene instance bounds: " + diagnostic.message);
-                }
                 const glm::mat4 localToWorld = Vixen::SVO::ToMat4(scene->GetInstances()[index].transform.localToWorld);
                 const glm::mat4 viewProjection = camera->GetCurrentViewProj();
                 double minX = std::numeric_limits<double>::infinity();
                 double minY = std::numeric_limits<double>::infinity();
                 double maxX = -std::numeric_limits<double>::infinity();
                 double maxY = -std::numeric_limits<double>::infinity();
-                const glm::vec3 center = recipe.boundCenter;
-                const glm::vec3 radius(recipe.boundRadius);
+                // The body in the picture; the document may be ahead of it.
+                const glm::vec3 center = shownBody_.boundCenter;
+                const glm::vec3 radius(shownBody_.boundRadius);
                 for (uint32_t corner = 0; corner < 8; ++corner) {
                     const glm::vec3 local = center + glm::vec3(
                         (corner & 1u) ? radius.x : -radius.x,
@@ -4661,7 +4693,8 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
                          {"coverageReady", coverageReady},
                          {"previewRevisionRequested", previewRevisionRequested_},
                          {"previewRevisionPresented", previewRevisionPresented_},
-                         {"previewRevisionFrame", RecipePreviewFrame()}}},
+                         {"previewRevisionFrame", RecipePreviewFrame()},
+                         {"statusLine", StatusMessage()}}},
             {"group", {{"open", channelGroupOpen_}, {"label", channelGroupLabel_}}},
             {"frame", channelPresentedFrame_}
         }.dump();

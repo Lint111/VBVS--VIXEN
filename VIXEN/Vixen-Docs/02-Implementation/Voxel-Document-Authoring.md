@@ -125,6 +125,8 @@ not listed.
   one by id. It works from a click, from `appflow.dispatch` with `actionId: "OpenRecipe"`, or by selector.
   Opening resets the undo history and reframes the camera.
 - `appflow.read` reports `pack {root, id, recipes[{id, open}], open, lastSaved}`.
+- A recipe that needs a new shader is shown when that shader is live. Until then the view keeps the previous picture with
+  its bounds and camera, and the status line says so. A `FrameAsset` in between also takes effect with the new picture.
 - A new recipe starts from Undertow's template: `undertow-author new render_recipe <mod> <dir>`.
 
 The editor's UI is four declared panels mounted by the panel dock (R766, see
