@@ -6,6 +6,8 @@
 #include "EditorChannelClient.h"
 
 #include "Core/RenderGraph.h"
+#include "Message.h"
+#include "MessageBus.h"
 #include "Nodes/CameraNode.h"
 
 #include <gtest/gtest.h>
@@ -159,6 +161,44 @@ TEST_F(EditorSession, ClosingWhileAnEditCompilesTearsDownCleanly) {
     ASSERT_TRUE(app_->IsProceduralShaderSwapPending()) << "the edit started no compile";
     Request("appflow.quit", nullptr);
     EXPECT_EQ(Ticks(10), TickStatus::WindowClosed);
+    app_->DeInitialize();
+    app_.reset();
+}
+
+// Work of an edit still runs on workers and reads the editor. A session that ends without DeInitialize, as after an
+// exception in a frame, has to stop them while the editor is whole: its channel's descriptor is one of its parts.
+TEST_F(EditorSession, DestroyingTheEditorShutsTheGraphDownFirst) {
+    using Vixen::EventBus::ApplicationShuttingDownEvent;
+    int shutdowns = 0;  // the application and its graph each announce it
+    int whole = 0;
+    app_->GetRenderGraph()->GetMessageBus()->Subscribe(ApplicationShuttingDownEvent::TYPE,
+        [&](const Vixen::EventBus::BaseEventMessage&) {
+            ++shutdowns;
+            whole += std::filesystem::exists(directory_ / "session.json") ? 1 : 0;
+            return false;
+        });
+    app_.reset();
+    EXPECT_GE(shutdowns, 1);
+    EXPECT_EQ(whole, shutdowns) << "the editor's own parts were gone before its workers were stopped";
+}
+
+// The graph's device cleanup releases the editor's readback ring, so the ring must still be there.
+TEST_F(EditorSession, DestroyingTheEditorAfterAReadbackIsClean) {
+    ReadBackOneFrame();
+    app_.reset();
+}
+
+// A start that fails leaves an editor without a graph, or with one that was never built.
+TEST_F(EditorSession, AnEditorThatNeverRanIsDestroyedCleanly) {
+    const std::string document = (directory_ / "sample.vxd").string();
+    app_.reset();
+    app_ = std::make_unique<EditorApplication>(document);
+    app_.reset();
+    app_ = std::make_unique<EditorApplication>(document);
+    ASSERT_TRUE(app_->LoadDocument(document)) << app_->LastEditorError();
+    app_->Initialize();
+    EXPECT_FALSE(app_->IsPrepared());
+    app_->DeInitialize();
     app_->DeInitialize();
     app_.reset();
 }
