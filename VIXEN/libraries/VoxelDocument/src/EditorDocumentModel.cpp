@@ -56,6 +56,27 @@ void ForEachComment(const VoxelDocumentView& view, Visit&& visit) {
         if (Yeroket::Sdf::Generated::NextVoxelDocComment(at, view.edit.end, comment)) visit(comment);
 }
 
+bool CheckParameterName(const std::string& name, DocumentDiagnostic& diagnostic) {
+    diagnostic.Clear();
+    if (!name.empty() && name.size() <= EditorDocumentModel::kMaximumParameterNameBytes &&
+        name.find('\0') == std::string::npos) return true;
+    diagnostic = {DocumentDiagnosticCode::InvalidParameterName,
+                  "an input name has 1 to " + std::to_string(EditorDocumentModel::kMaximumParameterNameBytes) +
+                      " bytes (got " + std::to_string(name.size()) + ")"};
+    return false;
+}
+
+bool ReadsParameterSlot(const SdfInstruction& instruction, uint32_t slot) {
+    const float first = instruction.data[0];
+    switch (static_cast<SdfOpCode>(instruction.opCode)) {
+        case SdfOpCode::ReadParam:
+        case SdfOpCode::ReadParamU32:
+        case SdfOpCode::ReadParamQ16: return first == static_cast<float>(slot);
+        case SdfOpCode::ReadParamFloat3: return first <= static_cast<float>(slot) && static_cast<float>(slot) < first + 3.0f;
+        default: return false;
+    }
+}
+
 DocumentComment DecodeComment(const VoxelDocComment& comment) {
     return {comment.place, std::string(comment.field, comment.fieldBytes),
             std::string(comment.text, comment.textBytes)};
@@ -1505,6 +1526,7 @@ std::vector<EditableDocumentLayer> EditorDocumentModel::CopyLayers() const {
 }
 
 bool EditorDocumentModel::AppendEditSection(const std::vector<EditableDocumentLayer>& layers,
+                                            const std::vector<DocumentParameter>& inputs,
                                             std::vector<uint8_t>& document,
                                             DocumentDiagnostic& diagnostic) const {
     if (view_.edit.sourceHash == nullptr) return true;
@@ -1517,11 +1539,12 @@ bool EditorDocumentModel::AppendEditSection(const std::vector<EditableDocumentLa
                             comment.field.data(), static_cast<uint32_t>(comment.field.size()),
                             comment.text.data(), static_cast<uint32_t>(comment.text.size())});
     };
-    // No edit adds or removes channels or parameters, so their comments keep their address.
+    // No edit adds or removes channels, so their comments keep their address.
     ForEachComment(view_, [&](const VoxelDocComment& comment) {
-        if (comment.element == VoxelDocElement::Document || comment.element == VoxelDocElement::Channel ||
-            comment.element == VoxelDocElement::Parameter) rows.push_back(comment);
+        if (comment.element == VoxelDocElement::Document || comment.element == VoxelDocElement::Channel)
+            rows.push_back(comment);
     });
+    for (size_t p = 0; p < inputs.size(); ++p) add(inputs[p].comments, VoxelDocElement::Parameter, p);
     for (size_t l = 0; l < layers.size(); ++l) {
         add(layers[l].comments, VoxelDocElement::Layer, l);
         for (size_t i = 0; i < layers[l].instructionComments.size(); ++i)
@@ -1553,12 +1576,14 @@ bool EditorDocumentModel::AppendEditSection(const std::vector<EditableDocumentLa
     return true;
 }
 
-std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader>
-EditorDocumentModel::CopyParameters() const {
-    const uint32_t count = ParameterCount();
-    if (count == 0u) return {};
-    return std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader>(
-        view_.parameters, view_.parameters + count);
+std::vector<DocumentParameter> EditorDocumentModel::CopyParameters() const {
+    std::vector<DocumentParameter> inputs(ParameterCount());
+    for (size_t i = 0; i < inputs.size(); ++i) inputs[i].header = view_.parameters[i];
+    ForEachComment(view_, [&](const VoxelDocComment& comment) {
+        if (comment.element == VoxelDocElement::Parameter)
+            inputs[comment.index].comments.push_back(DecodeComment(comment));
+    });
+    return inputs;
 }
 
 std::vector<Yeroket::Sdf::Generated::VoxelDocReference>
@@ -1718,7 +1743,7 @@ bool EditorDocumentModel::BuildEvaluationMask(std::vector<uint8_t>& mask,
 
 bool EditorDocumentModel::Rebuild(
     std::vector<EditableDocumentLayer> layers,
-    std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader> parameters,
+    std::vector<DocumentParameter> inputs,
     uint32_t enabledMask, DocumentDiagnostic& diagnostic) {
     using namespace Yeroket::Sdf::Generated;
     diagnostic.Clear();
@@ -1789,6 +1814,9 @@ bool EditorDocumentModel::Rebuild(
         writes[i].instructions = source.program.data();
     }
 
+    std::vector<VoxelDocParameterHeader> parameters(inputs.size());
+    std::transform(inputs.begin(), inputs.end(), parameters.begin(),
+                   [](const DocumentParameter& input) { return input.header; });
     const auto referenceRows = CopyReferences();
     const auto defaultReference = std::find(references_.begin(), references_.end(), defaultMaterial_);
     const uint32_t defaultMaterialReference = defaultMaterial_.empty()
@@ -1852,7 +1880,7 @@ bool EditorDocumentModel::Rebuild(
         return false;
     }
     candidateBytes.resize(written);
-    if (!AppendEditSection(layers, candidateBytes, diagnostic)) return false;
+    if (!AppendEditSection(layers, inputs, candidateBytes, diagnostic)) return false;
 
     VoxelDocumentView candidateView{};
     if (!ReadVoxelDocument(candidateBytes.data(), candidateBytes.size(), candidateView)) {
@@ -2393,9 +2421,141 @@ bool EditorDocumentModel::SetParameterValue(uint32_t index, float value,
         return false;
     }
     if (value == current.value) return true;
-    auto parameters = CopyParameters();
-    parameters[index].value = value;
-    return Rebuild(CopyLayers(), std::move(parameters), enabledMask_, diagnostic);
+    auto inputs = CopyParameters();
+    inputs[index].header.value = value;
+    return Rebuild(CopyLayers(), std::move(inputs), enabledMask_, diagnostic);
+}
+
+bool EditorDocumentModel::MakeParameter(const std::string& name, DocumentParameter& out,
+                                        DocumentDiagnostic& diagnostic) const {
+    out = DocumentParameter{};
+    EncodeFixedText(name, out.header.nameBytes);
+    out.header.defaultValue = out.header.value = 1.0f;
+    out.header.maxValue = 32.0f;
+    const auto taken = [&](uint32_t slot) {
+        for (uint32_t i = 0; i < ParameterCount(); ++i)
+            if (ParameterSlot(i) == slot) return true;
+        return false;
+    };
+    while (out.header.slot < kMaximumParameterCount && taken(out.header.slot)) ++out.header.slot;
+    // Before the check, because the fixed bytes hold only the start of a longer name.
+    return CheckParameterName(name, diagnostic) && CanHoldParameter(out, std::nullopt, diagnostic);
+}
+
+bool EditorDocumentModel::GetParameter(uint32_t index, DocumentParameter& out,
+                                       DocumentDiagnostic& diagnostic) const {
+    diagnostic.Clear();
+    auto inputs = CopyParameters();
+    if (index >= inputs.size()) {
+        diagnostic = {DocumentDiagnosticCode::InvalidParameterIndex,
+                      "input " + std::to_string(index) + " is outside the document"};
+        return false;
+    }
+    out = std::move(inputs[index]);
+    return true;
+}
+
+bool EditorDocumentModel::CanHoldParameter(const DocumentParameter& parameter, std::optional<uint32_t> replaced,
+                                           DocumentDiagnostic& diagnostic) const {
+    const auto& header = parameter.header;
+    const std::string name = DecodeFixedText(header.nameBytes);
+    if (!CheckParameterName(name, diagnostic)) return false;
+    if (!replaced && ParameterCount() >= kMaximumParameterCount) {
+        diagnostic = {DocumentDiagnosticCode::TooManyParameters,
+                      "a document has at most " + std::to_string(kMaximumParameterCount) + " inputs"};
+        return false;
+    }
+    for (uint32_t i = 0; i < ParameterCount(); ++i) {
+        if (i == replaced || (ParameterName(i) != name && ParameterSlot(i) != header.slot)) continue;
+        diagnostic = {DocumentDiagnosticCode::InvalidParameterName,
+                      ParameterName(i) == name ? "the document already has an input '" + name + "'"
+                                               : "the slot of input '" + name + "' is taken by '" + ParameterName(i) + "'"};
+        return false;
+    }
+    if (!std::isfinite(header.minValue) || !std::isfinite(header.maxValue) ||
+        !(header.minValue <= std::min(header.value, header.defaultValue)) ||
+        !(std::max(header.value, header.defaultValue) <= header.maxValue)) {
+        diagnostic = {DocumentDiagnosticCode::InvalidParameterValue,
+                      "the range of input '" + name + "' must hold its value and its default"};
+        return false;
+    }
+    return true;
+}
+
+bool EditorDocumentModel::InsertParameter(uint32_t index, const DocumentParameter& parameter,
+                                          DocumentDiagnostic& diagnostic) {
+    if (!CanHoldParameter(parameter, std::nullopt, diagnostic)) return false;
+    auto inputs = CopyParameters();
+    if (index > inputs.size()) {
+        diagnostic = {DocumentDiagnosticCode::InvalidParameterIndex,
+                      "an input cannot be put at " + std::to_string(index)};
+        return false;
+    }
+    inputs.insert(inputs.begin() + index, parameter);
+    return Rebuild(CopyLayers(), std::move(inputs), enabledMask_, diagnostic);
+}
+
+bool EditorDocumentModel::SetParameter(uint32_t index, const DocumentParameter& parameter,
+                                       DocumentDiagnostic& diagnostic) {
+    DocumentParameter current;
+    if (!GetParameter(index, current, diagnostic) || !CanHoldParameter(parameter, index, diagnostic)) return false;
+    auto inputs = CopyParameters();
+    inputs[index] = parameter;
+    return Rebuild(CopyLayers(), std::move(inputs), enabledMask_, diagnostic);
+}
+
+bool EditorDocumentModel::CanDeleteParameter(uint32_t index, DocumentDiagnostic& diagnostic) const {
+    DocumentParameter parameter;
+    if (!GetParameter(index, parameter, diagnostic)) return false;
+    for (uint32_t layer = 0; layer < LayerCount(); ++layer) {
+        const std::span program(view_.layers[layer].instructions, view_.layers[layer].header->instructionCount);
+        if (std::none_of(program.begin(), program.end(), [&](const SdfInstruction& instruction) {
+                return ReadsParameterSlot(instruction, parameter.header.slot);
+            })) continue;
+        diagnostic = {DocumentDiagnosticCode::ParameterInUse,
+                      "input '" + ParameterName(index) + "' is read by layer '" + LayerName(layer) +
+                          "'; remove that read first"};
+        return false;
+    }
+    return true;
+}
+
+bool EditorDocumentModel::DeleteParameter(uint32_t index, DocumentDiagnostic& diagnostic) {
+    if (!CanDeleteParameter(index, diagnostic)) return false;
+    auto inputs = CopyParameters();
+    inputs.erase(inputs.begin() + index);
+    return Rebuild(CopyLayers(), std::move(inputs), enabledMask_, diagnostic);
+}
+
+bool EditorDocumentModel::GrowNodeByParameter(uint32_t layerIndex, uint32_t nodeIndex, uint32_t parameterIndex,
+                                              DocumentDiagnostic& diagnostic) {
+    DocumentParameter parameter;
+    if (!GetParameter(parameterIndex, parameter, diagnostic)) return false;
+    const LayerGraph* graph = GetLayerGraph(layerIndex, diagnostic);
+    if (graph == nullptr) return false;
+    if (graph->raw || nodeIndex >= graph->view.nodeCount) {
+        diagnostic = {DocumentDiagnosticCode::InvalidGraphEdit,
+                      graph->raw ? "generated graph diagnostic: " + GraphDiagnosticMessage(graph->diagnostic)
+                                 : "node " + std::to_string(nodeIndex) + " is outside the layer"};
+        return false;
+    }
+    SdfInstruction read{};
+    read.opCode = static_cast<uint8_t>(SdfOpCode::ReadParam);
+    read.paramMask = 1u;
+    read.data[0] = static_cast<float>(parameter.header.slot);
+    SdfInstruction subtract{};
+    subtract.opCode = static_cast<uint8_t>(SdfOpCode::MathSub);
+    const auto& layer = view_.layers[layerIndex];
+    std::vector<SdfInstruction> program(layer.instructions, layer.instructions + layer.header->instructionCount);
+    const auto after = program.begin() + graph->view.nodes[nodeIndex].instructionIndex + 1;
+    program.insert(after, {read, subtract});
+    Vixen::SVO::Recipe::SdfGraphDiagnostic graphDiagnostic{};
+    if (!Vixen::SVO::Recipe::ValidateSdfGraphProgram(program, graphDiagnostic)) {
+        diagnostic = {DocumentDiagnosticCode::InvalidGraphEdit,
+                      "this node has no shape that can grow: " + GraphDiagnosticMessage(graphDiagnostic)};
+        return false;
+    }
+    return SetLayerProgram(layerIndex, program, diagnostic);
 }
 
 bool EditorDocumentModel::ValidateBlendRadius(float radius, DocumentDiagnostic& diagnostic) {
@@ -3428,7 +3588,7 @@ bool EditorDocumentModel::Serialize(std::vector<uint8_t>& bytes,
         writes[i].header = headers[i];
         writes[i].instructions = view_.layers[i].instructions;
     }
-    const auto parameters = CopyParameters();
+    const std::span<const VoxelDocParameterHeader> parameters(view_.parameters, ParameterCount());
     const auto referenceRows = CopyReferences();
     const auto defaultReference = std::find(references_.begin(), references_.end(), defaultMaterial_);
     const uint32_t defaultMaterialReference = defaultMaterial_.empty()
@@ -3494,7 +3654,7 @@ bool EditorDocumentModel::Serialize(std::vector<uint8_t>& bytes,
     }
     bytes.resize(written);
     // Every edit that touches a comment's element rebuilds, so the accepted section is current.
-    return AppendEditSection(CopyLayers(), bytes, diagnostic);
+    return AppendEditSection(CopyLayers(), CopyParameters(), bytes, diagnostic);
 }
 
 bool EditorDocumentModel::Save(const std::string& outPath,

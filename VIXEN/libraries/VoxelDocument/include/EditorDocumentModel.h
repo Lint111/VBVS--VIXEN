@@ -59,6 +59,10 @@ enum class DocumentDiagnosticCode : uint8_t {
     WireAlreadyExists,
     WireNotFound,
     LayerDependencyOrder,
+    InvalidParameterIndex,
+    InvalidParameterName,
+    TooManyParameters,
+    ParameterInUse,
 };
 
 struct DocumentDiagnostic {
@@ -119,6 +123,12 @@ struct LayerBinding {
     uint32_t layerId = 0;
     std::string input;
     std::string query;
+    DocumentComments comments{};
+};
+
+// One input of the document: a named value with a range, which any layer can read by its slot.
+struct DocumentParameter {
+    Yeroket::Sdf::Generated::VoxelDocParameterHeader header{};
     DocumentComments comments{};
 };
 
@@ -199,6 +209,8 @@ class EditorDocumentModel {
 public:
     static constexpr uint32_t kMaximumLayerCount = 32;
     static constexpr size_t kMaximumLayerNameBytes = 31;
+    static constexpr uint32_t kMaximumParameterCount = 6;
+    static constexpr size_t kMaximumParameterNameBytes = 31;
 
     // Production uses the pinned process services. Tests and headless callers may supply an
     // explicitly owned service table to prove the editor's loud degradation when optional
@@ -313,6 +325,21 @@ public:
                               DocumentDiagnostic& diagnostic);
     bool SetParameterValue(uint32_t index, float value,
                            DocumentDiagnostic& diagnostic);
+    // A new input called `name`, with a free slot and the value 1 in the range 0 to 32. It is not in the document yet.
+    bool MakeParameter(const std::string& name, DocumentParameter& out, DocumentDiagnostic& diagnostic) const;
+    bool GetParameter(uint32_t index, DocumentParameter& out, DocumentDiagnostic& diagnostic) const;
+    // Whether `parameter` can stand in the document: beside the others, or in place of the one at `replaced`.
+    bool CanHoldParameter(const DocumentParameter& parameter, std::optional<uint32_t> replaced,
+                          DocumentDiagnostic& diagnostic) const;
+    bool InsertParameter(uint32_t index, const DocumentParameter& parameter, DocumentDiagnostic& diagnostic);
+    // Puts another name, range or value in place of the input at `index`.
+    bool SetParameter(uint32_t index, const DocumentParameter& parameter, DocumentDiagnostic& diagnostic);
+    // Refused while a layer reads the input, also a layer that is turned off.
+    bool CanDeleteParameter(uint32_t index, DocumentDiagnostic& diagnostic) const;
+    bool DeleteParameter(uint32_t index, DocumentDiagnostic& diagnostic);
+    // Lets the shape of one node grow by an input: its distance minus the input's value.
+    bool GrowNodeByParameter(uint32_t layerIndex, uint32_t nodeIndex, uint32_t parameterIndex,
+                             DocumentDiagnostic& diagnostic);
 
     // Layer blend radius (finite, >= 0), name (1..31 bytes: the VDC1 header keeps nameBytes[32]
     // NUL-terminated) and placement. Every setter validates before it rebuilds, so a rejected
@@ -487,7 +514,7 @@ public:
 private:
     static uint32_t ValidMaskForLayerCount(uint32_t count);
     std::vector<EditableDocumentLayer> CopyLayers() const;
-    std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader> CopyParameters() const;
+    std::vector<DocumentParameter> CopyParameters() const;
     std::vector<Yeroket::Sdf::Generated::VoxelDocReference> CopyReferences() const;
     std::vector<Yeroket::Sdf::Generated::VoxelDocBinding> CopyBindings() const;
     bool ValidateWireSet(const std::vector<LayerWire>& wires,
@@ -501,7 +528,7 @@ private:
     // Rebuild with the enabled state that each layer carries.
     bool RebuildKeepingEnabled(std::vector<EditableDocumentLayer> layers, DocumentDiagnostic& diagnostic);
     bool Rebuild(std::vector<EditableDocumentLayer> layers,
-                 std::vector<Yeroket::Sdf::Generated::VoxelDocParameterHeader> parameters,
+                 std::vector<DocumentParameter> inputs,
                  uint32_t enabledMask, DocumentDiagnostic& diagnostic);
     std::vector<uint8_t> savedBytes_;
     mutable uint64_t comparedRevision_ = 0;   // the revision `unsaved_` was worked out for
@@ -509,7 +536,8 @@ private:
 
     // Appends the edit section (source hash and comments) to the document made of these layers, or nothing
     // when this document was not compiled for editing.
-    bool AppendEditSection(const std::vector<EditableDocumentLayer>& layers, std::vector<uint8_t>& document,
+    bool AppendEditSection(const std::vector<EditableDocumentLayer>& layers,
+                           const std::vector<DocumentParameter>& inputs, std::vector<uint8_t>& document,
                            DocumentDiagnostic& diagnostic) const;
     void RefreshLayerGraphs();
 

@@ -597,7 +597,7 @@ TEST(EditorDocumentModelOperations, ToggleUndoSaveAndReopenUseTheAcceptedDocumen
 }
 
 // Compiles the golden document "for editing": its bytes, a source hash, and one comment on the document,
-// on every layer and on every instruction, each naming its element.
+// on every input, on every layer and on every instruction, each naming its element.
 ScopedDocumentFile CommentedGolden() {
     using namespace Yeroket::Sdf::Generated;
     std::vector<std::uint8_t> bytes = ReadFile(VXD_GOLDEN_PATH);
@@ -610,6 +610,8 @@ ScopedDocumentFile CommentedGolden() {
         comments.push_back({element, VoxelDocCommentPlace::Above, index, instruction, nullptr, 0u, nullptr, 0u});
     };
     add(VoxelDocElement::Document, 0u, 0u, " document");
+    for (uint32_t p = 0; p < view.header.parameterCount; ++p)
+        add(VoxelDocElement::Parameter, p, 0u, " input " + std::to_string(p));
     for (uint32_t l = 0; l < view.header.layerCount; ++l) {
         add(VoxelDocElement::Layer, l, 0u, " layer " + std::to_string(l));
         for (uint32_t i = 0; i < view.layers[l].header->instructionCount; ++i)
@@ -775,6 +777,66 @@ TEST(EditorDocumentModelComments, ACommentThatCannotBeWrittenRefusesTheEdit) {
 
     layer.comments.front().text = "one line";
     EXPECT_TRUE(model.InsertLayer(0u, layer, diagnostic)) << diagnostic.message;
+}
+
+// The golden document has one input, bulgeRadius, which its layer `bulge` reads.
+TEST(EditorDocumentModelParameters, AnInputCanBeAddedChangedAndTakenOut) {
+    using Vixen::Editor::DocumentParameter;
+    const auto source = CommentedGolden();
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(source.path, diagnostic)) << diagnostic.message;
+
+    DocumentParameter radius;
+    ASSERT_TRUE(model.MakeParameter("tank_radius", radius, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.InsertParameter(0u, radius, diagnostic)) << diagnostic.message;
+    ASSERT_EQ(model.ParameterCount(), 2u);
+    EXPECT_EQ(model.ParameterName(0u), "tank_radius");
+    EXPECT_EQ(model.ParameterSlot(0u), 1u) << "slot 0 is bulgeRadius's";
+    DocumentParameter bulge;
+    ASSERT_TRUE(model.GetParameter(1u, bulge, diagnostic)) << diagnostic.message;
+    ASSERT_EQ(bulge.comments.size(), 1u) << "a comment stays with its input";
+    EXPECT_EQ(bulge.comments.front().text, " input 0");
+
+    ASSERT_TRUE(model.GetParameter(0u, radius, diagnostic)) << diagnostic.message;
+    radius.header.minValue = 0.5f;
+    radius.header.maxValue = 6.0f;
+    ASSERT_TRUE(model.SetParameter(0u, radius, diagnostic)) << diagnostic.message;
+    EXPECT_FLOAT_EQ(model.ParameterMax(0u), 6.0f);
+    EXPECT_FALSE(model.SetParameterValue(0u, 7.0f, diagnostic));
+
+    ASSERT_TRUE(model.DeleteParameter(0u, diagnostic)) << diagnostic.message;
+    EXPECT_FALSE(model.HasUnsavedChanges()) << "the document is what it was, with its comments";
+}
+
+TEST(EditorDocumentModelParameters, AnInputThatWouldBreakTheDocumentIsRefused) {
+    using Vixen::Editor::DocumentParameter;
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    const uint64_t revision = model.Revision();
+    DocumentParameter input;
+    EXPECT_FALSE(model.MakeParameter("", input, diagnostic));
+    EXPECT_FALSE(model.MakeParameter(std::string(32u, 'a'), input, diagnostic));
+    EXPECT_FALSE(model.MakeParameter("bulgeRadius", input, diagnostic)) << "the text names inputs, so a name is unique";
+    EXPECT_EQ(diagnostic.code, DocumentDiagnosticCode::InvalidParameterName);
+
+    ASSERT_TRUE(model.GetParameter(0u, input, diagnostic)) << diagnostic.message;
+    input.header.maxValue = 0.5f;
+    EXPECT_FALSE(model.SetParameter(0u, input, diagnostic)) << "its value is 0.6";
+    EXPECT_EQ(diagnostic.code, DocumentDiagnosticCode::InvalidParameterValue);
+
+    EXPECT_FALSE(model.DeleteParameter(0u, diagnostic));
+    EXPECT_EQ(diagnostic.code, DocumentDiagnosticCode::ParameterInUse);
+    EXPECT_NE(diagnostic.message.find("'bulge'"), std::string::npos) << diagnostic.message;
+    EXPECT_EQ(model.Revision(), revision);
+
+    for (uint32_t i = 1u; i < EditorDocumentModel::kMaximumParameterCount; ++i) {
+        ASSERT_TRUE(model.MakeParameter("input " + std::to_string(i), input, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.InsertParameter(i, input, diagnostic)) << diagnostic.message;
+    }
+    EXPECT_FALSE(model.MakeParameter("one more", input, diagnostic));
+    EXPECT_EQ(diagnostic.code, DocumentDiagnosticCode::TooManyParameters);
 }
 
 TEST(EditorDocumentModelParameters, SnapshotValuesAndMetadataSurviveSaveAndRejectStaleUse) {
@@ -2350,6 +2412,37 @@ uint32_t AddBarePrimitive(EditorDocumentModel& model,
     const uint32_t index = model.LayerCount();
     EXPECT_TRUE(model.InsertLayer(index, layer, diagnostic)) << diagnostic.message;
     return index;
+}
+
+// Two spheres of radius 0 that grow by one input: one value edit makes both as large, and no instruction changes, so
+// nothing is compiled.
+TEST(EditorDocumentModelParameters, OneInputDrivesTheSizeOfSeveralLayers) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    Vixen::Editor::DocumentParameter radius;
+    ASSERT_TRUE(model.MakeParameter("tank_radius", radius, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.InsertParameter(1u, radius, diagnostic)) << diagnostic.message;
+    std::vector<uint32_t> tanks;
+    for (const char* name : {"tank left", "tank right"}) {
+        tanks.push_back(AddBarePrimitive(model, SdfOpCode::Sphere, name, diagnostic));
+        ASSERT_TRUE(model.GrowNodeByParameter(tanks.back(), 0u, 1u, diagnostic)) << diagnostic.message;
+        const auto& layer = model.View().layers[tanks.back()];
+        ASSERT_EQ(layer.header->instructionCount, 3u);
+        EXPECT_EQ(layer.instructions[1].opCode, static_cast<uint8_t>(SdfOpCode::ReadParam));
+        EXPECT_EQ(layer.instructions[1].data[0], static_cast<float>(model.ParameterSlot(1u)));
+    }
+    EXPECT_FALSE(model.CanDeleteParameter(1u, diagnostic)) << "two layers read it";
+
+    Vixen::SVO::RecipeRegistry::RecipeEntry before, after;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(before, model.CaptureBakeSnapshot(), diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetParameterValue(1u, 4.0f, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.FlattenToRecipeEntry(after, model.CaptureBakeSnapshot(), diagnostic)) << diagnostic.message;
+    ASSERT_EQ(before.bytecode.size(), after.bytecode.size());
+    EXPECT_EQ(std::memcmp(before.bytecode.data(), after.bytecode.data(),
+                          before.bytecode.size() * sizeof(before.bytecode[0])), 0);
+    EXPECT_FLOAT_EQ(after.parameterValues[model.ParameterSlot(1u)], 4.0f);
 }
 
 uint32_t FindGraphNode(const EditorDocumentModel& model, uint32_t layerIndex,
