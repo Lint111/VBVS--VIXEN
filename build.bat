@@ -21,7 +21,8 @@ REM                     CMakeLists.txt's USE_CCACHE block.
 REM
 REM Usage:
 REM   build.bat [provision^|configure^|build^|all] [preset-name] [target-name]
-REM     provision   detect/install the pinned Windows-native toolchain
+REM     provision   check the pinned Windows-native toolchain; stop with exit code 40 if a tool is not found
+REM     provision install   download and install the pinned tools that are not found
 REM     configure   run only the CMake configure/generate for the preset
 REM     build       run only the build for the preset (configure first)
 REM     all         configure then build (DEFAULT)
@@ -223,7 +224,9 @@ echo [build] ERROR: unknown action "%ACTION%" ^(expected provision^|configure^|b
 exit /b 1
 
 :do_provision
-powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC_DIR%\cmake\provision-windows-native.ps1"
+set "PROVISION_ARG="
+if /i "%~2"=="install" set "PROVISION_ARG=-Install"
+powershell -NoProfile -ExecutionPolicy Bypass -File "%SRC_DIR%\cmake\provision-windows-native.ps1" %PROVISION_ARG%
 exit /b %errorlevel%
 
 :do_configure

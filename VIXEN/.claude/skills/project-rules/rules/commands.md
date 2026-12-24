@@ -21,7 +21,7 @@ native_powershell=/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe
 # Configure and build
 "$native_powershell" -NoProfile -ExecutionPolicy Bypass -Command "& '$repo_win\\build.bat' all vixen-ninja; exit \$LASTEXITCODE"
 ```
-The provisioner detects each pinned tool, caches installers, and logs each step under `VIXEN/.win-native-toolchain/`. If installation requires elevation, it stops and prints the exact command to rerun in an elevated PowerShell; rerunning skips tools already installed. Set any `VIXEN_*` runtime env inside a Windows `.bat` (as `temp/run_debug_1440.bat` does), never as a bash `VAR=1 ./x.exe` prefix.
+The provisioner detects each pinned tool and logs each step under `VIXEN/.win-native-toolchain/`. If a tool is not found it stops with exit code 40, names the tool and starts no installer. `build.bat provision install` downloads and installs the missing tools; run it only when the machine's owner agrees. If installation requires elevation, it stops and prints the exact command to rerun in an elevated PowerShell; rerunning skips tools already installed. Set any `VIXEN_*` runtime env inside a Windows `.bat` (as `temp/run_debug_1440.bat` does), never as a bash `VAR=1 ./x.exe` prefix.
 
 **Note:** a WSL `cmake --build` in this harness AUTO-BACKGROUNDS even without a background flag — overlapping builds of the SAME target race on the link output and truncate the binary. Build one target at a time and block on it. (See the watcher-polling note under Test Commands and the friction log.)
 

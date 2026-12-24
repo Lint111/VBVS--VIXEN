@@ -1,6 +1,10 @@
 # Provision the Windows-native toolchain before CMake is available. This is called by
 # the tracked repository build.bat entry point so native provisioning stays in VIXEN's
 # existing build/provisioning flow.
+#
+# Without -Install it stops with exit code 40 when a pinned tool is not found, and downloads no installer.
+# Ninja is the exception: it is unpacked into this checkout's own tool folder and changes nothing on the machine.
+param([switch]$Install)
 
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -75,7 +79,7 @@ function Test-Administrator {
 function Require-Administrator([string]$ToolName) {
     if (Test-Administrator) { return $true }
     Write-Step "$ToolName requires elevation. No installer was started."
-    Write-Host "OWNER ACTION: In an elevated Windows PowerShell, run: & '$PSCommandPath'"
+    Write-Host "OWNER ACTION: In an elevated Windows PowerShell, run: & '$PSCommandPath' -Install"
     return $false
 }
 
@@ -106,6 +110,34 @@ function Get-VisualStudioStatus {
     $display = & $vswhere -path $installPath -property catalog_productDisplayVersion 2>$null
     if (-not $display -or -not ($display | Select-Object -First 1).StartsWith($VisualStudioPackageVersion)) { return $null }
     return $installPath
+}
+
+# Build Tools on disk that vswhere does not list need their lookup repaired, not another installation.
+function Get-VisualStudioLookupNote {
+    $installRoot = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio'
+    $buildTools = Join-Path $installRoot '2022\BuildTools'
+    $vswhere = Join-Path $installRoot 'Installer\vswhere.exe'
+    if (-not (Test-Path (Join-Path $buildTools 'VC\Auxiliary\Build\vcvars64.bat')) -or -not (Test-Path $vswhere)) { return $null }
+    if (& $vswhere -all -products * -property installationPath 2>$null) { return $null }
+    $note = "Build Tools are on disk at $buildTools, but vswhere does not list them. Repair the lookup; do not reinstall."
+    # vswhere is a 32-bit program and reads the installed instances through this library.
+    $library = Join-Path $env:ProgramData 'Microsoft\VisualStudio\Setup\x86\Microsoft.VisualStudio.Setup.Configuration.Native.dll'
+    if (-not (Test-Path $library)) { $note += " Missing file: $library" }
+    return $note
+}
+
+function Write-MissingTools($Missing) {
+    Write-Step 'STOPPED: these pinned tools were not found. Nothing was downloaded or installed.'
+    foreach ($tool in $Missing) {
+        $found = if ($tool.Actual) { "; found $($tool.Actual)" } else { '' }
+        Write-Host "  - $($tool.Tool) $($tool.Version)$found"
+        if ($tool.Tool -like 'Visual Studio*') {
+            $note = Get-VisualStudioLookupNote
+            if ($note) { Write-Host "    $note" }
+        }
+    }
+    Write-Step 'To download and install them (this starts their installers), run in an elevated PowerShell:'
+    Write-Host ('  & "{0}\build.bat" provision install' -f $RepoRoot)
 }
 
 function Get-CMakeCommand {
@@ -360,6 +392,8 @@ function Install-CMake($Inventory) {
 function Install-VisualStudio($Inventory) {
     $vsRow = $Inventory | Where-Object Tool -eq 'Visual Studio 2022 Build Tools + Windows SDK'
     if ($vsRow.Status -eq 'present') { Write-Step 'The pinned VS Build Tools workload and Windows SDK are present; skipping.'; return $true }
+    $lookupNote = Get-VisualStudioLookupNote
+    if ($lookupNote) { throw $lookupNote }
     if (-not (Require-Administrator 'Visual Studio 2022 Build Tools')) { return $false }
     $components = @('--add', 'Microsoft.VisualStudio.Workload.VCTools',
         '--add', 'Microsoft.VisualStudio.Component.Windows11SDK.26100', '--includeRecommended')
@@ -454,6 +488,12 @@ try {
     Write-Step "Pinned tools: VS $VisualStudioPackageVersion with SDK $WindowsSdkVersion; CMake $CMakeVersion; Ninja $NinjaVersion; .NET SDK $DotnetVersion; Git $GitVersion; Python $PythonVersion."
     $inventory = Get-Inventory
     Write-Inventory $inventory
+    $notFound = @($inventory | Where-Object { $_.Status -ne 'present' -and $_.Tool -ne 'Ninja' })
+    if ($notFound.Count -gt 0 -and -not $Install) {
+        Write-MissingTools $notFound
+        $exitCode = 40
+        throw 'Provisioning stopped because tools were not found.'
+    }
 
     if (-not (Install-Git $inventory)) { $exitCode = 20; throw 'Provisioning paused for elevation; rerun the same entry point as administrator.' }
     $inventory = Get-Inventory
