@@ -17,6 +17,8 @@
 #include "Core/Timer.h"
 #include <thread>
 #include <chrono>
+#include <memory>
+#include <type_traits>
 
 using namespace Vixen::RenderGraph;
 
@@ -37,11 +39,32 @@ protected:
         std::this_thread::sleep_for(std::chrono::milliseconds(milliseconds));
     }
 
-    // Helper: Check if value is within tolerance (40% + 20ms absolute for Windows scheduler variance)
-    bool IsWithinTolerance(double actual, double expected, double relativeTolerance = 0.40, double absoluteTolerance = 0.020) {
-        double absDiff = std::abs(actual - expected);
-        double relDiff = absDiff / expected;
-        return absDiff <= absoluteTolerance || relDiff <= relativeTolerance;
+    // The timer reads its clock somewhere inside a call, so a second reading before and after the call encloses it.
+    // A loaded machine makes the sleeps longer, but never moves the timer's result out of these bounds.
+    using Clock = std::chrono::high_resolution_clock;   // the timer's own clock
+    struct Call {
+        Clock::time_point before, after;
+        double value = 0.0;
+    };
+
+    template <class Function>
+    static Call Observe(const Function& function) {
+        Call call;
+        call.before = Clock::now();
+        if constexpr (std::is_void_v<decltype(function())>) function();
+        else call.value = function();
+        call.after = Clock::now();
+        return call;
+    }
+    Call Reset() { return Observe([this] { timer->Reset(); }); }
+    Call Delta() { return Observe([this] { return timer->GetDeltaTime(); }); }
+    Call Elapsed() { return Observe([this] { return timer->GetElapsedTime(); }); }
+
+    // `end` returned the time since the clock reading inside `start`.
+    static void ExpectMeasures(const Call& start, const Call& end) {
+        const auto seconds = [](Clock::duration duration) { return std::chrono::duration<double>(duration).count(); };
+        EXPECT_GE(end.value, seconds(end.before - start.after));
+        EXPECT_LE(end.value, seconds(end.after - start.before));
     }
 };
 
@@ -57,17 +80,13 @@ TEST_F(TimerTest, ConstructorInitializesTimer) {
 }
 
 TEST_F(TimerTest, FirstDeltaTimeIsSmall) {
-    // First GetDeltaTime() call should be very small (< 1ms typically)
-    double dt = timer->GetDeltaTime();
-    EXPECT_GE(dt, 0.0);  // Non-negative
-    EXPECT_LT(dt, 0.1);  // Less than 100ms (very generous upper bound)
+    const Call construction = Observe([this] { timer = std::make_unique<Timer>(); });
+    ExpectMeasures(construction, Delta());
 }
 
 TEST_F(TimerTest, FirstElapsedTimeIsSmall) {
-    // GetElapsedTime() immediately after construction should be very small
-    double elapsed = timer->GetElapsedTime();
-    EXPECT_GE(elapsed, 0.0);  // Non-negative
-    EXPECT_LT(elapsed, 0.1);  // Less than 100ms
+    const Call construction = Observe([this] { timer = std::make_unique<Timer>(); });
+    ExpectMeasures(construction, Elapsed());
 }
 
 // ============================================================================
@@ -75,29 +94,14 @@ TEST_F(TimerTest, FirstElapsedTimeIsSmall) {
 // ============================================================================
 
 TEST_F(TimerTest, GetDeltaTimeMeasuresTimeBetweenCalls) {
-    // Reset to start fresh
-    timer->Reset();
-
-    // First delta should be very small
-    double dt1 = timer->GetDeltaTime();
-    EXPECT_GE(dt1, 0.0);
-    EXPECT_LT(dt1, 0.01);  // < 10ms
-
-    // Sleep 50ms
-    SleepMs(50);
-
-    // Second delta should be ~50ms
-    double dt2 = timer->GetDeltaTime();
-    EXPECT_TRUE(IsWithinTolerance(dt2, 0.050))
-        << "Expected ~50ms, got " << (dt2 * 1000.0) << "ms";
-
-    // Sleep 100ms
-    SleepMs(100);
-
-    // Third delta should be ~100ms
-    double dt3 = timer->GetDeltaTime();
-    EXPECT_TRUE(IsWithinTolerance(dt3, 0.100))
-        << "Expected ~100ms, got " << (dt3 * 1000.0) << "ms";
+    const Call reset = Reset();
+    const Call first = Delta();
+    ExpectMeasures(reset, first);
+    SleepMs(5);
+    const Call second = Delta();
+    ExpectMeasures(first, second);
+    SleepMs(10);
+    ExpectMeasures(second, Delta());
 }
 
 TEST_F(TimerTest, DeltaTimeIsAlwaysPositive) {
@@ -109,44 +113,24 @@ TEST_F(TimerTest, DeltaTimeIsAlwaysPositive) {
 }
 
 TEST_F(TimerTest, ConsecutiveDeltaTimesAreIndependent) {
-    // Each GetDeltaTime() call measures from the last call, not from construction
-    timer->Reset();
-    timer->GetDeltaTime();  // Reset delta measurement
-
-    SleepMs(30);
-    double dt1 = timer->GetDeltaTime();
-
-    SleepMs(30);
-    double dt2 = timer->GetDeltaTime();
-
-    // OS sleep overshoots and host scheduling varies, so assert the contract instead of wall-clock
-    // ceilings: each delta spans at least its own sleep, and the second delta is not cumulative
-    // since Reset() (a cumulative value would equal the total elapsed time).
-    double totalElapsed = timer->GetElapsedTime();
-    EXPECT_GE(dt1, 0.025)
-        << "First delta: expected at least ~30ms, got " << (dt1 * 1000.0) << "ms";
-    EXPECT_GE(dt2, 0.025)
-        << "Second delta: expected at least ~30ms, got " << (dt2 * 1000.0) << "ms";
-    EXPECT_GT(totalElapsed, dt2 + 0.025)
-        << "Second delta must not include the first sleep: dt2 " << (dt2 * 1000.0)
-        << "ms, total " << (totalElapsed * 1000.0) << "ms";
+    // Each GetDeltaTime() call measures from the last call, not from construction or Reset().
+    Reset();
+    const Call first = Delta();
+    SleepMs(5);
+    const Call second = Delta();
+    SleepMs(5);
+    ExpectMeasures(first, second);
+    ExpectMeasures(second, Delta());
 }
 
 TEST_F(TimerTest, DeltaTimePrecision) {
-    // Timer should have at least microsecond precision
-    timer->Reset();
-    timer->GetDeltaTime();
-
-    // Sleep for 1ms
-    SleepMs(1);
-
-    double dt = timer->GetDeltaTime();
-
-    // Should measure at least 0.5ms (accounting for sleep imprecision)
-    EXPECT_GE(dt, 0.0005);
-
-    // Should be less than 20ms (Windows scheduler variance)
-    EXPECT_LT(dt, 0.020);
+    // Sub-millisecond spans are measured too.
+    Call last = Delta();
+    for (int i = 0; i < 100; ++i) {
+        const Call next = Delta();
+        ExpectMeasures(last, next);
+        last = next;
+    }
 }
 
 // ============================================================================
@@ -167,52 +151,24 @@ TEST_F(TimerTest, GetElapsedTimeIsMonotonicallyIncreasing) {
 }
 
 TEST_F(TimerTest, GetElapsedTimeMeasuresFromConstruction) {
-    timer->Reset();
-
-    SleepMs(50);
-    double elapsed = timer->GetElapsedTime();
-
-    // Should be ~50ms
-    EXPECT_TRUE(IsWithinTolerance(elapsed, 0.050))
-        << "Expected ~50ms, got " << (elapsed * 1000.0) << "ms";
+    const Call construction = Observe([this] { timer = std::make_unique<Timer>(); });
+    SleepMs(5);
+    ExpectMeasures(construction, Elapsed());
 }
 
 TEST_F(TimerTest, GetElapsedTimeAccumulatesAcrossMultipleCalls) {
-    timer->Reset();
-
-    SleepMs(30);
-    double elapsed1 = timer->GetElapsedTime();
-
-    SleepMs(30);
-    double elapsed2 = timer->GetElapsedTime();
-
-    // elapsed1 should be ~30ms
-    EXPECT_TRUE(IsWithinTolerance(elapsed1, 0.030))
-        << "First elapsed: expected ~30ms, got " << (elapsed1 * 1000.0) << "ms";
-
-    // elapsed2 should be ~60ms (total time)
-    EXPECT_TRUE(IsWithinTolerance(elapsed2, 0.060))
-        << "Second elapsed: expected ~60ms, got " << (elapsed2 * 1000.0) << "ms";
+    const Call reset = Reset();
+    SleepMs(5);
+    ExpectMeasures(reset, Elapsed());
+    SleepMs(5);
+    ExpectMeasures(reset, Elapsed());
 }
 
 TEST_F(TimerTest, GetElapsedTimeDoesNotAffectDeltaMeasurement) {
-    timer->Reset();
-    timer->GetDeltaTime();  // Reset delta measurement
-
-    SleepMs(20);
-
-    // Call GetElapsedTime() multiple times
-    double elapsed1 = timer->GetElapsedTime();
-    double elapsed2 = timer->GetElapsedTime();
-    double elapsed3 = timer->GetElapsedTime();
-
-    // GetElapsedTime() shouldn't reset lastFrameTime
-    double dt = timer->GetDeltaTime();
-
-    // Delta should still be ~20ms (time since last GetDeltaTime())
-    EXPECT_TRUE(IsWithinTolerance(dt, 0.020))
-        << "Delta should not be affected by GetElapsedTime() calls. "
-        << "Expected ~20ms, got " << (dt * 1000.0) << "ms";
+    const Call delta = Delta();
+    SleepMs(5);
+    for (int i = 0; i < 3; ++i) Elapsed();
+    ExpectMeasures(delta, Delta());
 }
 
 // ============================================================================
@@ -220,33 +176,18 @@ TEST_F(TimerTest, GetElapsedTimeDoesNotAffectDeltaMeasurement) {
 // ============================================================================
 
 TEST_F(TimerTest, ResetResetsStartTime) {
-    timer->Reset();
-    SleepMs(50);
-
-    double elapsed1 = timer->GetElapsedTime();
-    EXPECT_TRUE(IsWithinTolerance(elapsed1, 0.050));
-
-    // Reset timer
-    timer->Reset();
-
-    // Elapsed time should now be very small
-    double elapsed2 = timer->GetElapsedTime();
-    EXPECT_LT(elapsed2, 0.010) << "Elapsed time should be reset to near-zero";
+    const Call first = Reset();
+    SleepMs(5);
+    ExpectMeasures(first, Elapsed());
+    const Call second = Reset();
+    ExpectMeasures(second, Elapsed());
 }
 
 TEST_F(TimerTest, ResetResetsDeltaTime) {
-    timer->Reset();
-    timer->GetDeltaTime();  // Clear initial delta
-
-    SleepMs(50);
-    timer->GetDeltaTime();  // ~50ms
-
-    // Reset timer
-    timer->Reset();
-
-    // Next GetDeltaTime() should be very small (not ~50ms)
-    double dt = timer->GetDeltaTime();
-    EXPECT_LT(dt, 0.010) << "Delta time should be reset to near-zero";
+    Delta();
+    SleepMs(5);
+    const Call reset = Reset();
+    ExpectMeasures(reset, Delta());
 }
 
 TEST_F(TimerTest, ResetDoesNotThrow) {
@@ -259,12 +200,9 @@ TEST_F(TimerTest, ResetDoesNotThrow) {
 
 TEST_F(TimerTest, MultipleResetsWork) {
     for (int i = 0; i < 5; ++i) {
-        timer->Reset();
-        SleepMs(20);
-
-        double elapsed = timer->GetElapsedTime();
-        EXPECT_TRUE(IsWithinTolerance(elapsed, 0.020))
-            << "Reset " << i << ": expected ~20ms, got " << (elapsed * 1000.0) << "ms";
+        const Call reset = Reset();
+        SleepMs(2);
+        ExpectMeasures(reset, Elapsed());
     }
 }
 
@@ -296,14 +234,9 @@ TEST_F(TimerTest, RapidGetElapsedTimeCalls) {
 }
 
 TEST_F(TimerTest, LongRunningTimer) {
-    // Timer should work correctly after running for a longer period
-    timer->Reset();
-
+    const Call reset = Reset();
     SleepMs(200);
-
-    double elapsed = timer->GetElapsedTime();
-    EXPECT_TRUE(IsWithinTolerance(elapsed, 0.200))
-        << "Expected ~200ms, got " << (elapsed * 1000.0) << "ms";
+    ExpectMeasures(reset, Elapsed());
 }
 
 TEST_F(TimerTest, MultipleTimersAreIndependent) {
@@ -335,46 +268,25 @@ TEST_F(TimerTest, MultipleTimersAreIndependent) {
 // ============================================================================
 
 TEST_F(TimerTest, GameLoopSimulation) {
-    // Simulate a game loop with variable frame times
-    timer->Reset();
-    timer->GetDeltaTime();  // Clear initial delta
-
-    // Frame 1: 16ms (60 FPS)
-    SleepMs(16);
-    double dt1 = timer->GetDeltaTime();
-    EXPECT_TRUE(IsWithinTolerance(dt1, 0.016));
-
-    // Frame 2: 33ms (30 FPS)
-    SleepMs(33);
-    double dt2 = timer->GetDeltaTime();
-    EXPECT_TRUE(IsWithinTolerance(dt2, 0.033));
-
-    // Frame 3: 16ms (60 FPS again)
-    SleepMs(16);
-    double dt3 = timer->GetDeltaTime();
-    EXPECT_TRUE(IsWithinTolerance(dt3, 0.016));
-
-    // Total elapsed must be consistent with the accumulated per-frame deltas (same clock).
-    // Asserting exact wall-clock (~65ms) is unreliable under OS sleep-granularity overshoot;
-    // verify Timer's elapsed-vs-delta internal consistency instead.
-    double totalElapsed = timer->GetElapsedTime();
-    double sumDeltas = dt1 + dt2 + dt3;
-    EXPECT_NEAR(totalElapsed, sumDeltas, 0.010)
-        << "elapsed " << (totalElapsed * 1000.0) << "ms vs sum-of-deltas " << (sumDeltas * 1000.0) << "ms";
+    const Call reset = Reset();
+    Call frame = Delta();
+    ExpectMeasures(reset, frame);
+    double sum = frame.value;
+    for (const int milliseconds : {4, 8, 4}) {
+        SleepMs(milliseconds);
+        const Call next = Delta();
+        ExpectMeasures(frame, next);
+        sum += next.value;
+        frame = next;
+    }
+    // The frames fill the time since Reset() without a gap, up to the rounding of the sum.
+    EXPECT_GE(Elapsed().value, sum - 1e-9);
 }
 
 TEST_F(TimerTest, ProfilingUsagePattern) {
-    // Simulate profiling a section of code
-    timer->Reset();
-
-    // Do some "work"
-    SleepMs(25);
-
-    // Measure elapsed time
-    double profileTime = timer->GetElapsedTime();
-
-    EXPECT_TRUE(IsWithinTolerance(profileTime, 0.025))
-        << "Profiling: expected ~25ms, got " << (profileTime * 1000.0) << "ms";
+    const Call start = Reset();
+    SleepMs(5);
+    ExpectMeasures(start, Elapsed());
 }
 
 // ============================================================================
