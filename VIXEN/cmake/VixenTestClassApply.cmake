@@ -46,6 +46,18 @@ if(VIXEN_CLASS_TESTS)
             endif()
         endif()
 
+        # GPU_TESTS names the GPU cases of a mixed program, so the others need no GPU. They keep the label
+        # of the program's link class, which selects the suites, but run guarded like any cpu case.
+        set(_vixen_guard "${_vixen_class}")
+        if(_vixen_source STREQUAL "classified-by-link" AND VIXEN_CLASS_DECLARED_GPU_PATTERNS)
+            set(_vixen_guard cpu)
+            foreach(_vixen_pattern IN LISTS VIXEN_CLASS_DECLARED_GPU_PATTERNS)
+                if(_vixen_test MATCHES "${_vixen_pattern}")
+                    set(_vixen_guard "${_vixen_class}")
+                endif()
+            endforeach()
+        endif()
+
         set(_vixen_extra_labels)
         if(_vixen_test IN_LIST _vixen_policy_benchmark_tests)
             list(APPEND _vixen_extra_labels benchmark)
@@ -65,7 +77,7 @@ if(VIXEN_CLASS_TESTS)
             "${VIXEN_CLASS_SUITE}" "${_vixen_class}" "${_vixen_source}" "exe:${VIXEN_CLASS_TARGET}"
             ${_vixen_extra_labels})
         set(_vixen_environment_modification
-            "VIXEN_TEST_CLASS=set:${_vixen_class};VIXEN_TEST_NAME=set:${_vixen_test}"
+            "VIXEN_TEST_CLASS=set:${_vixen_guard};VIXEN_TEST_NAME=set:${_vixen_test}"
             ${_vixen_extra_modification})
         set_tests_properties("${_vixen_test}" PROPERTIES
             LABELS "${_vixen_labels}"

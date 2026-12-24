@@ -3,7 +3,9 @@
 # Translated Vulkan (Mesa Dozen/Venus) is a correctness smoke device only.  CTest invokes this
 # script through the target TEST_LAUNCHER property, so both gtest discovery and each case use the
 # exact same environment.  Discovery is always forwarded; one case per target is marked with
-# VIXEN_GPU_TEST_SMOKE=1 and is the only case allowed to execute on a translated device.
+# VIXEN_GPU_TEST_SMOKE=1 and is the only case allowed to use a translated device.  A case with
+# VIXEN_TEST_CLASS=cpu needs no device and always runs; the witness layer stops it at its first
+# Vulkan call.
 
 set(_command)
 set(_start 3) # cmake -P <script> [--] <executable> <arguments...>
@@ -45,7 +47,7 @@ else()
     endif()
 endif()
 
-if(_translated AND NOT _is_discovery
+if(_translated AND NOT _is_discovery AND NOT "$ENV{VIXEN_TEST_CLASS}" STREQUAL "cpu"
    AND (NOT DEFINED ENV{VIXEN_GPU_TEST_SMOKE} OR NOT "$ENV{VIXEN_GPU_TEST_SMOKE}" STREQUAL "1"))
     message(STATUS "[GPU TEST SKIP] smoke only on translated device (set VIXEN_GPU_TEST_SMOKE=1 for the family smoke)")
     cmake_language(EXIT 77)
