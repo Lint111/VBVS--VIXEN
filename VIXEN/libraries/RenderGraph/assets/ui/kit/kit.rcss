@@ -20,12 +20,13 @@ ut-icon { display: inline-block; width: 12px; height: 12px; vertical-align: midd
 ut-button > ut-icon { display: none; }
 ut-button.has-icon > ut-icon { display: inline-block; }
 ut-button.has-icon > .ut-label { display: none; }
-ut-button .ut-reason, ut-disclosure .ut-reason { display: block; margin-top: 2px; color: #d09a9a; font-size: 11px; white-space: normal; pointer-events: none; }
+ut-button .ut-reason { display: block; margin-top: 2px; color: #d09a9a; font-size: 11px; white-space: normal; pointer-events: none; }
 ut-disclosure { display: flex; flex-wrap: nowrap; align-items: baseline; margin: 0; padding: 3px 4px; text-align: left; }
 ut-disclosure .ut-marker { flex: none; align-self: center; margin-right: 5px; color: #9fb0d0; }
 ut-disclosure .ut-label { flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 ut-disclosure.open .ut-marker { color: #ffffff; }
-ut-disclosure .ut-reason { flex-basis: 100%; padding-left: 14px; }
+/* The control is one line; its title carries the reason. Shown here, even an empty one takes the label's room. */
+ut-disclosure .ut-reason { display: none; }
 ut-button.selected, ut-button.open { color: #ffffff; background-color: #50609a; border-color: #a0c0ff; }
 ut-button.disabled { color: #707890; background-color: #25283a; border-color: #3d4660; opacity: 0.65; }
 ut-disclosure.disabled { color: #707890; background-color: #25283a; border-color: #3d4660; opacity: 0.65; }
