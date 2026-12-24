@@ -351,6 +351,25 @@ TEST(EditorDocumentModelBake, AnOlderDocumentIsFlattenedWithItsMaterials) {
     EXPECT_EQ(materials, std::vector<float>{7.0f});
 }
 
+// The pack build refuses these reads too: an exported recipe has no parameters, and only a single value can take their place.
+TEST(EditorDocumentModelBake, ATypedParameterReadIsNotExported) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    for (const SdfOpCode read : {SdfOpCode::ReadParamU32, SdfOpCode::ReadParamQ16}) {
+        EditorDocumentModel model;
+        DocumentDiagnostic diagnostic;
+        ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+        std::vector<Yeroket::Sdf::Generated::SdfInstruction> program(3u);
+        program[0].opCode = static_cast<std::uint8_t>(SdfOpCode::Sphere);
+        program[0].data[3] = 4.0f;
+        program[1].opCode = static_cast<std::uint8_t>(read);
+        program[2].opCode = static_cast<std::uint8_t>(SdfOpCode::MathSub);
+        ASSERT_TRUE(model.SetLayerProgram(0u, program, diagnostic)) << diagnostic.message;
+        std::vector<std::uint8_t> flattened;
+        EXPECT_FALSE(model.Flatten(flattened, diagnostic));
+        EXPECT_NE(diagnostic.message.find("parameter"), std::string::npos) << diagnostic.message;
+    }
+}
+
 TEST(EditorDocumentModelBake, FlattenVrc1MatchesAuthorBakeOutputs) {
     const char* manifestPath = std::getenv("EDMAT12_PARITY_MANIFEST");
     if (manifestPath == nullptr || *manifestPath == '\0') {
