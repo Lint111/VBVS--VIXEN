@@ -610,6 +610,9 @@ EditorApplication::EditorApplication(std::string documentPath)
 }
 
 EditorApplication::~EditorApplication() {
+    // The graph's workers read this object (the material bake of an edit does), so they end while it is whole. The base
+    // destructor would shut down too, but only after the members are gone.
+    EditorApplication::DeInitialize();
     // Complete-type destroy through the bridge -- see EditorLayersViewBridge.h's file header and
     // ~EditorApplication()'s declaration comment in EditorApplication.h.
     Vixen::App::DestroyEditorLayersView(layersView_);
