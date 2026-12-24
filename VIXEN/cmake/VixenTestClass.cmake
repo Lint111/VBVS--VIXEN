@@ -39,6 +39,16 @@ function(vixen_test_class_environment_modification output_variable)
     set(${output_variable} "${_entries}" PARENT_SCOPE)
 endfunction()
 
+# Those entries need the layer itself, so building one test program alone also builds it. Otherwise a cpu test could use
+# the GPU unnoticed.
+function(_vixen_build_witness_layer_with)
+    if(TARGET vixen_gpu_witness_layer)
+        foreach(_program IN LISTS ARGN)
+            add_dependencies(${_program} vixen_gpu_witness_layer)
+        endforeach()
+    endif()
+endfunction()
+
 # Labels every case in `list_variable` (set by the target's GoogleTest discovery include) when CTest
 # loads the directory, and gives each GPU case its one request for the `gpu` resource. A case is a
 # GPU case when its class is gpu, or the registration declared it: DECLARED_GPU (every case) or
@@ -76,6 +86,7 @@ endfunction()
 # Declared by the registration helpers (GPU / GPU_TESTS flags and FIXTURES_REQUIRED) on test targets.
 function(vixen_test_class_declare target)
     cmake_parse_arguments(PARSE_ARGV 1 VTD "GPU" "" "FIXTURES_REQUIRED")
+    _vixen_build_witness_layer_with(${target})
     if(VTD_GPU)
         set_property(TARGET ${target} PROPERTY VIXEN_DECLARED_GPU 1)
     endif()
@@ -362,6 +373,7 @@ function(vixen_finalize_test_classes)
         foreach(_test IN LISTS _tests)
             get_property(_text GLOBAL PROPERTY "VIXEN_TEST_COMMAND_${_test}")
             get_property(_launched GLOBAL PROPERTY "VIXEN_TEST_EXECUTABLES_${_test}")
+            _vixen_build_witness_layer_with(${_launched})
             set(_class cpu)
             set(_evidence "link: command launches no project executable")
             set(_first_exe "")
