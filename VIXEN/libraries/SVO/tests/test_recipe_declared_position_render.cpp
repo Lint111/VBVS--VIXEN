@@ -1822,23 +1822,38 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
     };
     std::vector<ProgramResult> results;
     std::uint32_t shaderCompiles = 0u;
+    std::ostringstream batches;
     // A batch compiles one shader whose value and position storage is sized by its deepest program, so
     // mixing a 64-value program with a 64-position one makes every program pay for both (the native AMD
-    // compile of such a batch ran 14 minutes without finishing). Cut contiguous batches where the
-    // allocator-reported depth class changes; every program is kept and results stay in corpus order.
+    // compile of such a batch ran 14 minutes without finishing). The tape evaluator covers only the
+    // opcodes in tapeOpcodes, and the driver spends most of a pipeline's compile time on it, so only
+    // batches of programs it can run contain it. Cut contiguous batches where the depth class or the
+    // evaluator's use changes; every program is kept and results stay in corpus order.
     constexpr std::size_t kBatch = 8;
     const auto depthClass = [](std::uint32_t depth) {
         std::uint32_t bucket = 8;
         while (bucket < depth) bucket *= 2;
         return bucket;
     };
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> programClasses;
+    const auto runsOnTape = [&](const std::vector<SdfInstruction>& program) {
+        return std::all_of(program.begin(), program.end(),
+            [&](const auto& operation) { return tapeOpcodes.contains(operation.opCode); });
+    };
+    struct ProgramClass {
+        bool usesTape = true;
+        std::uint32_t values = 0;
+        std::uint32_t positions = 0;
+        bool operator==(const ProgramClass&) const = default;
+    };
+    std::vector<ProgramClass> programClasses;
     for (const auto& entry : corpus) {
         std::vector<SdfInstruction> closed = entry.program;
         if (entry.name == "TapeInvokeClosure") closed = callee.bytecode;
         TapeStorageCounts depths;
         PackAllocatedGpuTape(closed, depths);
-        programClasses.emplace_back(depthClass(depths.values), depthClass(depths.positions));
+        programClasses.push_back(runsOnTape(closed)
+            ? ProgramClass{true, depthClass(depths.values), depthClass(depths.positions)}
+            : ProgramClass{false});
     }
     const std::string wordPattern = "uintBitsToFloat(";
     for (std::size_t first = 0, batchSize = 0; first < corpus.size(); first += batchSize) {
@@ -1846,12 +1861,13 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
         while (batchSize < kBatch && first + batchSize < corpus.size() &&
                programClasses[first + batchSize] == programClasses[first]) ++batchSize;
         const std::size_t count = batchSize;
+        const bool usesTape = programClasses[first].usesTape;
         TapeStorageCounts tapeCounts;
         std::vector<GpuRecipeTapeInstruction> tape;
         std::array<TileTapeRange, 64> ranges{};
+        std::vector<bool> supported(count);
         std::ostringstream fields, dispatch;
         dispatch << "switch (gl_WorkGroupID.y) {\n";
-        std::vector<bool> supported(count, true);
         for (std::size_t local = 0; local < count; ++local) {
             const auto& entry = corpus[first + local];
             SCOPED_TRACE(entry.name);
@@ -1860,8 +1876,8 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
             const auto packed = PackAllocatedGpuTape(closed, tapeCounts);
             ranges[local] = {static_cast<std::uint32_t>(tape.size()), static_cast<std::uint32_t>(packed.size())};
             tape.insert(tape.end(), packed.begin(), packed.end());
-            for (const auto& operation : closed)
-                if (!tapeOpcodes.contains(operation.opCode)) supported[local] = false;
+            supported[local] = runsOnTape(closed);
+            EXPECT_TRUE(usesTape || !supported[local]) << "the batch has no tape evaluator";
             const bool declaresPosition = std::any_of(closed.begin(), closed.end(), [](const auto& operation) {
                 return operation.opCode == static_cast<std::uint8_t>(SdfOpCode::DeclarePosition);
             });
@@ -1888,8 +1904,8 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
                 << "layout(set=0,binding=2,std430) readonly buffer InTileRanges { uvec2 tileRanges[]; };\n"
                 << "layout(set=0,binding=3,std430) writeonly buffer OutClauseCounts { uint clauseCounts[]; };\n"
                 << "layout(local_size_x=8,local_size_y=8) in;\n";
-            shader << TapeStorageDefines(tapeCounts) + tapeGlsl << "\n"
-                << "uint recipeTransportXor() { return gl_WorkGroupID.x / 2u == 1u ? tileRanges[63].x : 0u; }\n"
+            if (usesTape) shader << TapeStorageDefines(tapeCounts) << tapeGlsl << "\n";
+            shader << "uint recipeTransportXor() { return gl_WorkGroupID.x / 2u == 1u ? tileRanges[63].x : 0u; }\n"
                 << "float recipeTransportWord(uint literal) { return uintBitsToFloat(literal ^ recipeTransportXor()); }\n"
                 << fieldsWithTransport;
             shader << "\nvoid main() {\n"
@@ -1903,9 +1919,10 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
             // only applies the runtime XOR in the middle stripe, so every depth-shaped batch pays
             // one ShaderCompiler invocation instead of three without duplicating field functions.
             shader << "uint form = gl_WorkGroupID.x / 2u;\n"
-                << "if (form < 2u) { " << dispatch.str() << " }\n"
-                << "else { uvec2 range = tileRanges[gl_WorkGroupID.y];\n"
-                << "if (!EvalRecipeTape(range.x, range.y, p, distanceValue, clauses)) distanceValue = -999.0; }\n";
+                << "if (form < 2u) { " << dispatch.str() << " }\n";
+            if (usesTape)
+                shader << "else { uvec2 range = tileRanges[gl_WorkGroupID.y];\n"
+                    << "if (!EvalRecipeTape(range.x, range.y, p, distanceValue, clauses)) distanceValue = -999.0; }\n";
             shader << "imageStore(outImage, ivec2(gl_GlobalInvocationID.xy), vec4(distanceValue, declaredPosition));\n"
                 << "ivec2 size = imageSize(outImage); clauseCounts[gl_GlobalInvocationID.y * uint(size.x) + gl_GlobalInvocationID.x] = clauses;\n}\n";
             return shader.str();
@@ -1915,6 +1932,7 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
             ShaderManagement::ShaderStage::Compute, combinedSource, "main", options);
         ASSERT_TRUE(compiled.success) << "combined first=" << first << "\n" << compiled.GetFullLog();
         ++shaderCompiles;
+        double pipelineMs = 0.0;
         const auto render = [&](std::vector<float>& pixels) {
             if (const char* root = std::getenv("BOUNDSCORE_TAPE_CAPTURE_DIR")) {
                 const auto directory = std::filesystem::path(root) / "corpus-shaders";
@@ -1928,10 +1946,14 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
             std::vector<std::uint32_t> clauses;
             double gpuMs = 0.0;
             ASSERT_NO_FATAL_FAILURE(RenderRecipeTape(compiled.spirv, tape, ranges,
-                48, static_cast<std::uint32_t>(count * 8), pixels, clauses, gpuMs));
+                48, static_cast<std::uint32_t>(count * 8), pixels, clauses, gpuMs, &pipelineMs));
         };
         std::vector<float> pixels;
         ASSERT_NO_FATAL_FAILURE(render(pixels));
+        batches << (first ? "," : "") << "{\"first\":" << first << ",\"programs\":" << count
+            << ",\"tape\":" << (usesTape ? "true" : "false")
+            << ",\"spirvBytes\":" << compiled.spirv.size() * sizeof(std::uint32_t)
+            << ",\"pipelineMs\":" << pipelineMs << "}";
         const std::size_t imageWidth = 48u;
         const std::size_t formWidth = 16u;
         for (std::size_t local = 0; local < count; ++local) {
@@ -1982,6 +2004,7 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
     json << "],\"programCount\":" << results.size() << ",\"inlineExactPrograms\":" << inlineExact
         << ",\"tapeSupportedPrograms\":" << tapeSupportedCount << ",\"tapeExactPrograms\":" << tapeExact
         << ",\"shaderCompiles\":" << shaderCompiles
+        << ",\"batches\":[" << batches.str() << "]"
         << ",\"opcodesCovered\":" << covered.size()
         << ",\"opcodesDeclared\":" << opcodeReport.opcodeCount << "}\n";
     std::cout << "[RecipeCorpusLiteralTransport] " << json.str();
