@@ -163,8 +163,6 @@ TEST(RecipeOccupancy, NonPositiveBoundRadiusRefusesToGrid) {
     EXPECT_TRUE(grid.ok) << "zero bound is the registration service's derive/default sentinel";
 }
 
-// Every stored value must be non-negative (this grid only ever claims a lower bound on
-// distance, never "inside the surface").
 // The copies that a set places are drawn with the recipe. When only they read a parameter, a grid or bound for one value
 // of it is wrong for the others.
 TEST(RecipeOccupancy, ACopyThatReadsAParameterKeepsTheSuppliedBoundAndGetsNoGrid) {
@@ -183,6 +181,20 @@ TEST(RecipeOccupancy, ACopyThatReadsAParameterKeepsTheSuppliedBoundAndGetsNoGrid
     EXPECT_FLOAT_EQ(entry.boundRadius, 9.0f);
 }
 
+// The shader reads every one of these from the parameter array, so their value can change after registration.
+TEST(RecipeOccupancy, EveryParameterReadCountsAsARuntimeParameter) {
+    for (const SdfOpCode opcode : {SdfOpCode::ReadParam, SdfOpCode::ReadParamFloat3, SdfOpCode::ReadParamU32,
+                                   SdfOpCode::ReadParamQ16}) {
+        SdfInstruction read{};
+        read.opCode = static_cast<uint8_t>(opcode);
+        RecipeRegistry::RecipeEntry entry;
+        entry.bytecode = {sphere(glm::vec3(0.0f), 1.0f), read};
+        EXPECT_TRUE(HasRuntimeParameters(entry)) << SdfOpCodeName(opcode);
+    }
+}
+
+// Every stored value must be non-negative (this grid only ever claims a lower bound on
+// distance, never "inside the surface").
 TEST(RecipeOccupancy, AllStoredValuesAreNonNegative) {
     std::vector<SdfInstruction> prog = { sphere({0.f, 0.f, 0.f}, 5.f) };
     auto grid = AnalyzeGrid(prog, {}, 5.0f, 32, 8);
