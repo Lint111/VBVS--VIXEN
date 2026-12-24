@@ -460,9 +460,8 @@ void AppendPngBytes(void* context, void* data, int size) {
 
 void ApplyEditorPreviewBounds(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
                               const Vixen::Editor::EditorDocumentModel& document) {
-    // Bounds are derived from the fully expanded procedural tape. In particular, this is after
-    // the set service has replaced Instance with the actual element placements, so framing never
-    // uses the producer's conservative set-capacity envelope.
+    // The bounds of the recipe's own program. The elements that a set places are in the entry's plan and are not part
+    // of these bounds.
     std::array<float, 3> center{};
     float radius = 0.0f;
     document.DeriveBoundsOf(entry, center, radius);
@@ -518,76 +517,61 @@ bool DeriveEditorLayerBounds(const Vixen::Editor::EditorDocumentModel& document,
     return true;
 }
 
-bool AddsGeometry(const Vixen::Editor::EditableDocumentLayer& layer) {
-    using Vixen::SVO::Recipe::SdfOpCode;
-    const auto* op = Vixen::SVO::Recipe::FindSdfLayerOp(layer.op);
-    return layer.enabled && op != nullptr &&
-           (op->opcode == SdfOpCode::Union || op->opcode == SdfOpCode::SmoothUnion);
+// Grows a sphere so that it also holds the sphere at `center` with `radius`.
+void EncloseSphere(glm::vec3& enclosingCenter, float& enclosingRadius, const glm::vec3& center, float radius) {
+    const float distance = glm::length(center - enclosingCenter);
+    if (distance + radius <= enclosingRadius) return;
+    if (distance + enclosingRadius <= radius) {
+        enclosingCenter = center;
+        enclosingRadius = radius;
+        return;
+    }
+    const float grown = 0.5f * (distance + enclosingRadius + radius);
+    enclosingCenter += (center - enclosingCenter) * ((grown - enclosingRadius) / distance);
+    enclosingRadius = grown;
 }
 
-// The bounds of a document that is one hull with the elements of one set on it. False for every other document.
-bool DeriveEditorSetBounds(const Vixen::Editor::EditorDocumentModel& document,
-                            const Vixen::Editor::DocumentBakeSnapshot& snapshot,
-                            glm::vec3& center, float& radius) {
-    std::optional<uint32_t> hullIndex;
-    for (uint32_t layerIndex = 0u; layerIndex < document.LayerCount(); ++layerIndex) {
-        const auto state = document.GetLayerSetState(layerIndex);
-        if (!state.producer) continue;
-        if (hullIndex.has_value()) return false;   // a second set
-        const uint32_t producerId = document.LayerId(layerIndex);
+// Grows the bounds by the elements that sets place: they stand on the surface of the set's hull.
+void EnclosePlacedElements(const Vixen::Editor::EditorDocumentModel& document,
+                           const Vixen::Editor::DocumentBakeSnapshot& snapshot,
+                           glm::vec3& center, float& radius) {
+    const auto sourceOf = [&document](uint32_t readerIndex, std::string_view input) -> std::optional<uint32_t> {
         for (const auto& wire : document.Wires()) {
-            if (wire.readerLayerId != producerId || wire.input != "surface") continue;
-            uint32_t sourceIndex = 0u;
-            if (document.LayerIndexForId(wire.sourceLayerId, sourceIndex)) hullIndex = sourceIndex;
-            break;
+            uint32_t source = 0u;
+            if (wire.readerLayerId == document.LayerId(readerIndex) && wire.input == input &&
+                document.LayerIndexForId(wire.sourceLayerId, source)) return source;
         }
-    }
-    if (!hullIndex.has_value() || !DeriveEditorLayerBounds(document, *hullIndex, snapshot, center, radius))
-        return false;
-
-    float elementRadius = 0.0f;
+        return std::nullopt;
+    };
     for (uint32_t layerIndex = 0u; layerIndex < document.LayerCount(); ++layerIndex) {
-        Vixen::Editor::EditableDocumentLayer consumer;
+        Vixen::Editor::EditableDocumentLayer layer;
         Vixen::Editor::DocumentDiagnostic diagnostic;
-        if (!document.GetLayer(layerIndex, consumer, diagnostic)) continue;
-        const bool hasInstance = std::any_of(consumer.program.begin(), consumer.program.end(), [](const auto& instruction) {
+        if (!document.GetLayer(layerIndex, layer, diagnostic) || !layer.enabled) continue;
+        const auto instance = std::find_if(layer.program.begin(), layer.program.end(), [](const auto& instruction) {
             return static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==
                    Vixen::SVO::Recipe::SdfOpCode::Instance;
         });
-        if (!hasInstance) {
-            if (layerIndex != *hullIndex && AddsGeometry(consumer)) return false;
-            continue;
-        }
-        const uint32_t consumerId = document.LayerId(layerIndex);
-        for (const auto& wire : document.Wires()) {
-            if (wire.readerLayerId != consumerId || wire.input != "element") continue;
-            uint32_t elementIndex = 0u;
-            if (document.LayerIndexForId(wire.sourceLayerId, elementIndex)) {
-                glm::vec3 elementCenter{};
-                float candidateRadius = 0.0f;
-                if (DeriveEditorLayerBounds(document, elementIndex, snapshot,
-                                            elementCenter, candidateRadius)) {
-                    elementRadius = std::max(elementRadius, candidateRadius);
-                }
-            }
-            break;
-        }
+        if (instance == layer.program.end()) continue;
+        const auto points = sourceOf(layerIndex, "at");
+        const auto element = sourceOf(layerIndex, "element");
+        const auto hull = points ? sourceOf(*points, "surface") : std::nullopt;
+        glm::vec3 hullCenter{}, elementCenter{};
+        float hullRadius = 0.0f, elementRadius = 0.0f;
+        if (!hull || !element || !DeriveEditorLayerBounds(document, *hull, snapshot, hullCenter, hullRadius) ||
+            !DeriveEditorLayerBounds(document, *element, snapshot, elementCenter, elementRadius)) continue;
+        // An element turns around its own origin and is scaled by `size`; the kernel reads a size of 0 or less as 1.
+        const float size = instance->data[4] > 0.0f ? instance->data[4] : 1.0f;
+        EncloseSphere(center, radius, hullCenter, hullRadius + (glm::length(elementCenter) + elementRadius) * size);
     }
-    radius += elementRadius;
-    return true;
 }
 
-// What the camera frames. Elements that a set places stand on its hull, so that hull grown by one element is tighter
-// than the bounds of the expanded program, which hold for every document.
+// What the camera frames: the recipe's bounds, which leave out the elements of a set, and those elements.
 Vixen::Editor::EditorCameraFrame FrameEditorDocument(const Vixen::Editor::EditorDocumentModel& document,
                                                      const Vixen::Editor::DocumentBakeSnapshot& snapshot,
                                                      const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
-    glm::vec3 center{};
-    float radius = 0.0f;
-    if (!DeriveEditorSetBounds(document, snapshot, center, radius)) {
-        center = entry.boundCenter;
-        radius = entry.boundRadius;
-    }
+    glm::vec3 center = entry.boundCenter;
+    float radius = entry.boundRadius;
+    EnclosePlacedElements(document, snapshot, center, radius);
     return Vixen::Editor::FitEditorCameraToWorldBounds(center + Vixen::App::Lookdev::kStageAnchor, radius,
                                                        /*verticalFovDegrees=*/60.0f, /*padding=*/1.15f);
 }
