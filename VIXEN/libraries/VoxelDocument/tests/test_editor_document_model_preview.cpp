@@ -319,6 +319,25 @@ TEST(EditorDocumentModelBake, ExportParityFixtureWhenRequested) {
     std::cout << "[bake-parity] saved mode=" << mode << " path=" << output << "\n";
 }
 
+// The sample has no version 5 feature, and a layer's material does not add one.
+TEST(EditorDocumentModelBake, AnOlderDocumentIsFlattenedWithItsMaterials) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerMaterial(model.LayerId(0u), "core:hull_metal_major", diagnostic)) << diagnostic.message;
+    ASSERT_LT(model.FormatVersion(), 5u);
+    std::vector<std::uint8_t> flattened;
+    ASSERT_TRUE(model.Flatten(flattened, [](const std::string&, uint32_t& id) { id = 7u; return true; }, diagnostic))
+        << diagnostic.message;
+    Yeroket::Sdf::Generated::RecipeContainerView view{};
+    ASSERT_TRUE(Yeroket::Sdf::Generated::ReadRecipeContainer(flattened.data(), flattened.size(), view));
+    std::vector<std::uint32_t> materials;
+    for (std::uint32_t i = 0u; i < view.header.instructionCount; ++i)
+        if (view.instructions[i].opCode == static_cast<std::uint8_t>(Vixen::SVO::Recipe::SdfOpCode::MaterialRef))
+            std::memcpy(&materials.emplace_back(), &view.instructions[i].data[0], sizeof(std::uint32_t));
+    EXPECT_EQ(materials, std::vector<std::uint32_t>{7u});
+}
+
 TEST(EditorDocumentModelBake, FlattenVrc1MatchesAuthorBakeOutputs) {
     const char* manifestPath = std::getenv("EDMAT12_PARITY_MANIFEST");
     if (manifestPath == nullptr || *manifestPath == '\0') {
