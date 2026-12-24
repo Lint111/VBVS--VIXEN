@@ -146,6 +146,11 @@ add_test(NAME Native.KernelNativeHeaders
             -P "${VIXEN_ROOT}/cmake/tests/test_kernel_native_headers.cmake")
 set_tests_properties(Native.KernelNativeHeaders PROPERTIES LABELS "cpu")
 
+add_test(NAME Native.RunCTestCompleteness
+    COMMAND "${CMAKE_COMMAND}" "-DVIXEN_RUN_CTEST_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/run-ctest-completeness"
+            -P "${VIXEN_ROOT}/cmake/tests/test_run_ctest_completeness.cmake")
+set_tests_properties(Native.RunCTestCompleteness PROPERTIES LABELS "cpu")
+
 add_test(NAME Native.KernelCacheEnv
     COMMAND "${CMAKE_COMMAND}" -P "${VIXEN_ROOT}/cmake/tests/test_kernel_cache_env.cmake")
 set_tests_properties(Native.KernelCacheEnv PROPERTIES LABELS "cpu")
