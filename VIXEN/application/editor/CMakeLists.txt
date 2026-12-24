@@ -96,17 +96,10 @@ endfunction()
 if(BUILD_TESTS AND TARGET GTest::gtest_main)
     # One CTest entry per case: a session owns the process's device and ends with its teardown.
     vixen_add_editor_session_test(vixen_editor_session test_editor_session.cpp)
-    set(VIXEN_EDITOR_SESSION_CASES
-        QuitAfterAReadbackTearsDownCleanly ClosingWhileAnEditCompilesTearsDownCleanly
-        EscapeWithNothingToCancelKeepsTheSessionOpen
-        OpeningAPanelKeepsTheCameraWhereTheUserPutIt
-        FramingShowsTheWholeDocumentAfterAnEdit
-        AnEditGoesLiveBeforeItsRecipeLeavesEditMode
-        AddingALayerLeavesNothingForTheFrameThreadToCompile
-        ClosingWithUnsavedChangesAsksFirst
-        SavingALooseDocumentSavesItsChanges
-        ARefusedRequestDoesNotAllowADifferentOne
-        AnAnswerForOneRecipeDoesNotCountForTheNext)
+    # The cases come from the source, so a new one cannot be left out.
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS tests/test_editor_session.cpp)
+    file(STRINGS tests/test_editor_session.cpp VIXEN_EDITOR_SESSION_CASES REGEX "^TEST_F\\(EditorSession, ")
+    list(TRANSFORM VIXEN_EDITOR_SESSION_CASES REPLACE "^TEST_F\\(EditorSession, ([A-Za-z0-9_]+)\\).*" "\\1")
     foreach(_case IN LISTS VIXEN_EDITOR_SESSION_CASES)
         add_test(NAME EditorSession.${_case}
             COMMAND vixen_editor_session --gtest_filter=EditorSession.${_case})
