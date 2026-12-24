@@ -472,6 +472,8 @@ TEST_F(PanelDockDocumentsTest, InspectorShowsANodePerLineEveryWrapChoiceAndThePl
         for (int i = 0; i < 9; ++i) {
             EXPECT_LE(rows[i]->GetBox().GetSize(Rml::BoxArea::Border).y, 26.0f) << "node " << i << " at width " << width;
             EXPECT_LE(rightOf(rows[i]->QuerySelector(".node-remove")), right + 0.5f) << "node " << i << " at width " << width;
+            Rml::Element* name = rows[i]->QuerySelector(".node-toggle .ut-label");
+            if (width >= 320.0f) EXPECT_LE(name->GetScrollWidth(), name->GetClientWidth() + 0.5f) << "the name of node " << i << " is cut off";
         }
         Rml::Element* picker = doc->QuerySelector(".wrap-picker");
         Rml::ElementList choices;
