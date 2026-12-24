@@ -20,7 +20,7 @@ TEST(RunDataPaths, FallsBackToExecutableDirectoryWhenEnvUnsetOrEmpty) {
 }
 
 TEST(RunDataPaths, LogAndCalibrationAreRootedUnderRunDataDir) {
-    const fs::path root = "/run/data";
+    const fs::path root = ExecutableDirectory() / "run-data";  // absolute on every system; "/run/data" has no drive on Windows
     EXPECT_EQ(AppLogPath(root), root / "vulkan_app_log.txt");
     EXPECT_EQ(CalibrationDir(root), root / "calibration");
     EXPECT_TRUE(AppLogPath(root).is_absolute());
