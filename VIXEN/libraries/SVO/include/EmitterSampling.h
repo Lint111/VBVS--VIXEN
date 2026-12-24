@@ -289,7 +289,7 @@ struct EmitterSceneCpu {
     float RecipeSd(uint32_t inst, const glm::vec3& p) const { return recipeSd(inst, p); }
     glm::vec3 RecipeRadiance(uint32_t inst) const {
         const BodyInstanceMaterialGpu& m = instances[inst].material;
-        return glm::vec3(m.color[0], m.color[1], m.color[2]) * m.recipeParams[3];
+        return glm::vec3(m.color[0], m.color[1], m.color[2]) * m.emission;
     }
     glm::vec3 ToWorldPoint(uint32_t inst, const glm::vec3& p) const {
         return TransformPoint(instances[inst].transform.localToWorld, p);

@@ -10,7 +10,7 @@
 // RenderGraph, so the parity static_asserts live in BodyOctreeSceneNode.cpp.
 //
 // Power model: Phi = pi * Y(radiance) * A  (diffuse emitter), Y = Rec.709 luminance.
-//   recipe instance: radiance = color * recipeParams[3] (R502.2: Q1 option a);
+//   recipe instance: radiance = color * emission (R502.2: Q1 option a);
 //                    A_inst = A_recipe * s^2, A_recipe = surfaceCells * cellSize^2 (or the
 //                    bound-sphere 4*pi*r^2 fallback when the recipe has no occupancy grid).
 //   stored instance: Phi_inst = pi * Phi_root(octree lane) * (kWorldGridSize * s)^2,
@@ -159,7 +159,7 @@ inline EmitterTable BuildEmitterTable(std::span<const BodyInstanceGpu> instances
         const float s = EmitterInstanceScale(instances[i].transform.localToWorld);
         if (!(s > 0.0f)) continue;
         if (m.providerKind == 1u) {
-            const float emission = m.recipeParams[3];
+            const float emission = m.emission;
             const float lum = EmitterLuminance(glm::vec3(m.color[0], m.color[1], m.color[2])) * emission;
             if (!(emission > 0.0f) || !(lum > 0.0f)) continue;
             const RecipeEmitterShape* shape = shapes.Find(m.recipeId);

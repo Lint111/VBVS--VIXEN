@@ -236,10 +236,10 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
                     hitRoughness = 0.5;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
                     bestRecipeEmission = g_lastRecipeEmission;
-                    hitEmission = g_lastRecipeEmission > 0.0 ? g_lastRecipeEmission : candidateInst.recipeParams[3];
+                    hitEmission = g_lastRecipeEmission > 0.0 ? g_lastRecipeEmission : candidateInst.emission;
                     bestMaterialId = g_lastRecipeMaterialId;
 #else
-                    hitEmission = candidateInst.recipeParams[3];
+                    hitEmission = candidateInst.emission;
 #endif
                     rayQueryGenerateIntersectionEXT(rq, worldT);
                 }
@@ -613,7 +613,7 @@ bool traverseRayQueryWorldAnyHit(vec3 worldOrigin, vec3 worldDirUnit,
         if (skipPointLightSource) {
             vec3 sourceOrigin = instanceLocalToWorldPoint(ci, vec3(0.0));
             vec3 sourceCenter = instanceLocalToWorldPoint(ci, vec3(0.5));
-            if (bodyInstances[ci].recipeParams[3] > 0.0 &&
+            if (bodyInstances[ci].emission > 0.0 &&
                 (all(lessThanEqual(abs(sourceOrigin - pointLightPosition), vec3(1e-3))) ||
                  all(lessThanEqual(abs(sourceCenter - pointLightPosition), vec3(1e-3))))) {
                 continue;

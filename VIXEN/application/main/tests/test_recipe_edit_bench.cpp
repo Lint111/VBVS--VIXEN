@@ -3,7 +3,7 @@
 // Runs the look-dev scene (optionally tiled, optionally with extra registered recipes) and fires
 // one edit at a time from a fixed schedule, waiting for each to become visible before the next:
 //
-//   param      a runtime recipe parameter (the Lamp's recipeParams[3]) through SetBodyInstances
+//   param      a runtime recipe parameter (the Lamp's light strength) through SetBodyInstances
 //   transform  the Hull instances moved                     (SetBodyInstances)
 //   material   the Hull instances recoloured                (SetBodyInstances)
 //   literal    one literal operand of the Hull program      (ReplaceProceduralRecipe + recompile)
@@ -241,7 +241,7 @@ private:
             instance.material.color[1] *= hullTint_;
             instance.material.recipeId = hullId_;
         }
-        if (lamp) instance.material.recipeParams[3] *= lampGain_;
+        if (lamp) instance.material.emission *= lampGain_;
         for (int row = 0; row < 3; ++row) {
             instance.transform.localToWorld.rows[row][3] += move[row];
             instance.transform.worldToLocal.rows[row][3] -= move[row];

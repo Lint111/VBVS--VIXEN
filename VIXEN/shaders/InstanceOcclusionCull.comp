@@ -31,7 +31,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #include "Generated/OctreeConfig.glsl"
 
-// Cold std430 material SSBO record, 48 bytes — byte-for-byte identical to C++ BodyInstanceMaterialGpu
+// Cold std430 material SSBO record, 64 bytes — byte-for-byte identical to C++ BodyInstanceMaterialGpu
 // (SceneBindings.glsl's BodyInstance; redeclared here for the self-contained
 // namespace).
 #include "BodyInstanceRecord.glsl"

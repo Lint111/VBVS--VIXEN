@@ -530,23 +530,26 @@ struct alignas(16) BodyInstanceMaterialGpu {
     uint32_t octreeIndex = 0;
     uint32_t providerKind = 0; // 0 = Stored/ESVO, 1 = Procedural
     uint32_t recipeId = 0;     // Procedural recipe id
-    float recipeParams[6]{};   // params.xyz = recipe center; remaining values are recipe-specific
+    float recipeParams[6]{};   // the recipe's own inputs (ReadParam slots); nothing else reads them
+    float emission = 0.0f;     // light strength of a procedural body: radiance = color * emission
+    float _pad[3]{};
 };
-static_assert(sizeof(BodyInstanceMaterialGpu) == 48,
+static_assert(sizeof(BodyInstanceMaterialGpu) == 64,
               "the cold instance material record must match std430");
 static_assert(offsetof(BodyInstanceMaterialGpu, providerKind) == 16);
 static_assert(offsetof(BodyInstanceMaterialGpu, recipeParams) == 24);
+static_assert(offsetof(BodyInstanceMaterialGpu, emission) == 48);
 
 /**
  * Host-side submission row. BodyOctreeSceneNode splits it into the hot transform
- * and cold material streams before upload; the 224-byte row itself is never bound.
+ * and cold material streams before upload; the 240-byte row itself is never bound.
  */
 struct alignas(16) BodyInstanceGpu {
     BodyInstanceTransformGpu transform{};
     BodyInstanceMaterialGpu material{};
     Vixen::Gpu::BodyInstanceMotion motion{};
 };
-static_assert(sizeof(BodyInstanceGpu) == 224);
+static_assert(sizeof(BodyInstanceGpu) == 240);
 
 /** One edited row of the staged instance list (RE5 row delta). */
 struct BodyInstanceRowDelta {

@@ -553,7 +553,7 @@ inline std::vector<Vixen::SVO::BodyInstanceGpu> BodyInstances(const ResolvedStat
         material.color[2] = body.color.b;
         material.providerKind = 1u;
         material.recipeId = static_cast<uint32_t>(body.recipe);
-        material.recipeParams[3] = body.emission;
+        material.emission = body.emission;
         instances.push_back(instance);
     }
     return instances;

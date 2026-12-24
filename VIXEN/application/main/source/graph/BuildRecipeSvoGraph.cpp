@@ -2611,7 +2611,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 inst.material.providerKind = 1u;  // PROVIDER_PROCEDURAL
                 inst.material.recipeId = 0u;      // sphere
                 inst.material.recipeParams[0] = radius;
-                inst.material.recipeParams[3] = emission;
+                inst.material.emission = emission;
                 return inst;
             };
 
@@ -2630,9 +2630,9 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             const glm::vec3 starPosition = Vixen::SVO::TransformPoint(
                 star.transform.localToWorld, glm::vec3(0.0f));
             const auto starLight = MakePointLight(starPosition.x, starPosition.y, starPosition.z,
-                star.material.color[0] * star.material.recipeParams[3],
-                star.material.color[1] * star.material.recipeParams[3],
-                star.material.color[2] * star.material.recipeParams[3], kStarLightRange);
+                star.material.color[0] * star.material.emission,
+                star.material.color[1] * star.material.emission,
+                star.material.color[2] * star.material.emission, kStarLightRange);
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
                 bodyScene->SetInstances(std::move(starBodies));
@@ -3134,11 +3134,8 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     }
                 }
 
-                // M11.2: emissionIntensity defaults to 0.0 (every non-emissive body) and rides
-                // in recipeParams[3] -- STORED instances never touch recipeParams (PROVIDER_STORED
-                // is never read by TraceWorld.glsl's recipeParams accesses, all gated on
-                // PROVIDER_PROCEDURAL), so the slot is genuinely free. See TraceWorld.glsl's
-                // WorldHit.emission field for the shader-side read.
+                // M11.2: emissionIntensity defaults to 0.0 (every non-emissive body). See
+                // TraceWorld.glsl's WorldHit.emission field for the shader-side read.
                 auto makeInstance = [&](uint32_t octreeIdx, glm::vec3 color, glm::vec3 worldPos,
                                         float renderScale, float emissionIntensity = 0.0f) {
                     Vixen::SVO::BodyInstanceGpu inst{};
@@ -3147,7 +3144,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     inst.material.octreeIndex = octreeIdx;
                     inst.material.providerKind = 0u;  // PROVIDER_STORED
                     inst.material.recipeId = 0u;
-                    inst.material.recipeParams[3] = emissionIntensity;
+                    inst.material.emission = emissionIntensity;
                     return inst;
                 };
                 const float kWallRenderScale  = bodyRenderScale(kWallN, kWallSubdiv);
@@ -3317,13 +3314,9 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 inst.material.octreeIndex = 0u;    // unused by Procedural
                 inst.material.providerKind = 1u;   // PROVIDER_PROCEDURAL
                 inst.material.recipeId = recipeId;
-                // M11.2: recipeParams[3..5] are unconditionally zero-initialized above and
-                // never written elsewhere in this loop (every body here "samples world p
-                // directly", per this block's own header comment) -- genuinely spare, so the
-                // light body's emission intensity rides in recipeParams[3] rather than a new
-                // BodyInstance field. Every other body stays 0.0 (non-emissive).
+                // M11.2: only the light body has a light strength; every other body stays 0.0.
                 if (std::string(b.name) == "light") {
-                    inst.material.recipeParams[3] = kLightEmissionIntensity;
+                    inst.material.emission = kLightEmissionIntensity;
                 }
                 virtualBodies.push_back(inst);
             }

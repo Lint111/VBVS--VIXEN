@@ -30,7 +30,7 @@
 //   analytic lights    — the wave's own NdotL-gate + TraceWorldShadow loop,
 //                        ONE trace per (cell, light); evalBRDF is the
 //                        SpatialReuseShade apply's own term
-//   emission           — the representative instance's recipeParams[3]
+//   emission           — the representative instance's emission
 //                        (procedural only — stored-body emission is a doc'd
 //                        v1 narrowing)
 // Output: cellRadiance[slot] rgb (a=1 marks a shaded cell).
@@ -123,7 +123,7 @@ void main() {
     if (rep < bodyInstances.length()) {
         BodyInstance inst = bodyInstances[rep];
         if (inst.providerKind == 1u) {
-            emission = inst.recipeParams[3];
+            emission = inst.emission;
             // Analytic-field gradient at the averaged position — the shade
             // kernels' own 6-tap (h=1e-3), dispatched generically: the cell
             // count is orders below pixel count, so the switch's cost is noise.

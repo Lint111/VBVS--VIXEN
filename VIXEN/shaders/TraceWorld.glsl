@@ -126,7 +126,7 @@ struct WorldHit {
     // scaffolded in/out per round. 0xFFFFFFFFu when anyHit is false (no winner).
     uint  instIdx;
     // M11.2 (2026-07-18): winning instance's emission intensity, carried straight off
-    // BodyInstance.recipeParams[3] (see TraceWorld's instance loop below for why that slot)
+    // BodyInstance.emission (or the recipe's own emission output, see TraceWorld's instance loop)
     // -- 0.0 for every non-emissive body. Lets the primary-hit shade pass add a
     // self-lit term for the Cornell ceiling light without a new SEM_* channel or any
     // change to the light-tree/GI path, which already samples emission independently.
@@ -314,7 +314,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
             bestVoxelIdx   = rqVoxel;
             bestInstIdx    = rqInstIdx;
             // E15-T1: this RTQuery search only ever serves FORMAT_STORED_SDF instances
-            // (see this block's header comment) -- recipeParams[3] is never populated for
+            // (see this block's header comment) -- BodyInstance.emission is never populated for
             // those (M11.2's convention is procedural/legacy-only), so the winning voxel's
             // own SEM_EMISSION reading (near march via sampleHitShadingChannels, or the
             // mip representative via shadeFromMipSample on the far-field arm) is the
@@ -607,11 +607,11 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 bestVoxelIdx   = 0u;
                 bestInstIdx    = uint(instIdx);
                 // Recipe Emission is the winning surface's intensive output. Keep the existing
-                // recipeParams[3] light payload as a fallback for legacy procedural lights.
+                // light strength of the instance for recipes without an emission output.
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-                bestEmission   = g_lastRecipeEmission > 0.0 ? g_lastRecipeEmission : inst.recipeParams[3];
+                bestEmission   = g_lastRecipeEmission > 0.0 ? g_lastRecipeEmission : inst.emission;
 #else
-                bestEmission   = inst.recipeParams[3];
+                bestEmission   = inst.emission;
 #endif
                 bestFootprintRegime = 1u;
                 bestPathClass = 1u;
@@ -980,15 +980,15 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
             bestBrickIndex  = hitBrick;
             bestVoxelIdx    = hitVoxel;
             bestInstIdx     = uint(instIdx);
-            // E15-T1 (supersedes the old M11.2 recipeParams[3] read): the per-voxel
+            // E15-T1 (supersedes the old M11.2 per-instance read): the per-voxel
             // SEM_EMISSION channel now reaches primary shading -- hitEmission carries the winning
             // brick/voxel's own emission (near march: sampleHitShadingChannels reading
             // SEM_EMISSION at the hit grid position; far-field: shadeFromMipSample's
             // mip representative of the same channel), 0.0 for every non-emissive
             // stored body and for FORMAT_BINARY instances (no SEM_EMISSION channel;
             // the dispatch above sets hitEmission = 0.0 explicitly on that branch) --
-            // byte-identical to the old recipeParams[3] read (always 0.0 for STORED,
-            // since providerKind==PROVIDER_STORED never touches recipeParams).
+            // byte-identical to the old per-instance read (always 0.0 for STORED,
+            // since providerKind==PROVIDER_STORED never sets an instance emission).
             bestEmission    = hitEmission;
             bestWasFarField = instWasFarField;  // round 9: rides the winner, not a sticky global
             bestFootprintRegime = instFootprintRegime;
@@ -1078,7 +1078,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 // Returns true the moment a confirmed occluder is found within [tmin, tmax];
 // false if every instance was checked and none occluded (ray is lit).
 bool isPointLightSourceInstance(uint instanceIndex, BodyInstance inst, vec3 sourcePosition) {
-    if (inst.recipeParams[3] <= 0.0) return false;
+    if (inst.emission <= 0.0) return false;
     vec3 instanceOrigin = instanceLocalToWorldPoint(instanceIndex, vec3(0.0));
     vec3 instanceCenter = instanceLocalToWorldPoint(instanceIndex, vec3(0.5));
     return all(lessThanEqual(abs(instanceOrigin - sourcePosition), vec3(1e-3))) ||

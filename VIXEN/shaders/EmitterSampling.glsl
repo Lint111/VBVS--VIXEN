@@ -23,7 +23,7 @@
 //   uint                 emitterLaneWord(uint octreeIdx, uint wordIdx);   // sparse power lane
 //   uvec2                emitterNode(uint octreeIdx, uint nodeIdx);       // ESVO descriptor
 //   float                emitterRecipeSd(uint instIdx, vec3 pLocal);      // recipe-local signed distance
-//   vec3                 emitterRecipeRadiance(uint instIdx);             // color * recipeParams[3]
+//   vec3                 emitterRecipeRadiance(uint instIdx);             // color * emission
 //   vec3                 emitterToWorldPoint(uint instIdx, vec3 pLocal);  // instance-local -> world
 //   vec3                 emitterRecipeNormal(uint instIdx, vec3 worldPos);// outward world normal
 //

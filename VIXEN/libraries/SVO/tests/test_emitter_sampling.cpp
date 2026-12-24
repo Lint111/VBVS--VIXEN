@@ -63,7 +63,7 @@ BodyInstanceGpu MakeInstance(uint32_t provider, uint32_t octree, uint32_t recipe
     inst.material.providerKind = provider;
     inst.material.octreeIndex = octree;
     inst.material.recipeId = recipe;
-    inst.material.recipeParams[3] = emission;
+    inst.material.emission = emission;
     return inst;
 }
 

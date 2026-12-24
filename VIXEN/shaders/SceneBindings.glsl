@@ -1112,10 +1112,10 @@ layout(std430, binding = VXB_OctreeConfigsSSBO) readonly buffer OctreeConfigsSSB
 };
 
 // ============================================================================
-// BODY INSTANCE MATERIAL SSBO (binding 10, std430, 48 B / element)
+// BODY INSTANCE MATERIAL SSBO (binding 10, std430, 64 B / element)
 // ============================================================================
 #include "BodyInstanceRecord.glsl"
-// std430 SSBO record, 48 bytes — byte-for-byte identical to BodyInstanceMaterialGpu.
+// std430 SSBO record, 64 bytes — byte-for-byte identical to BodyInstanceMaterialGpu.
 
 layout(std430, binding = VXB_BodyInstanceBuffer) readonly buffer BodyInstanceBuffer {
     BodyInstance bodyInstances[];
