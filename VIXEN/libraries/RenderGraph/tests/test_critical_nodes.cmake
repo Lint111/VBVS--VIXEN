@@ -905,7 +905,7 @@ if(VIXEN_GLSLC)
                 --target-env=vulkan1.3
                 ${_proxy_interval_vert_src}
                 -o ${_proxy_interval_vert_spv}
-        DEPENDS ${_proxy_interval_vert_src} "${_brm_shader_dir}/Generated/OctreeConfig.glsl"
+        DEPENDS ${_proxy_interval_vert_src} "${_brm_shader_dir}/Generated/OctreeConfig.glsl" "${_brm_shader_dir}/BodyInstanceRecord.glsl"
         COMMENT "Compiling ProxyIntervalPrepass.vert -> SPIR-V (B2 device parity)"
         VERBATIM)
     add_custom_command(

@@ -85,7 +85,7 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
-    // Cold per-body material/provider/recipe SSBO (48-byte records) + count.
+    // Cold per-body material/provider/recipe SSBO (BodyInstanceMaterialGpu records) + count.
     OUTPUT_SLOT(INSTANCE_BUFFER, VkBuffer, 4,
         SlotNullability::Required,
         SlotMutability::WriteOnly);

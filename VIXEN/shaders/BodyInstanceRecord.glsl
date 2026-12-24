@@ -2,8 +2,7 @@
 // std430 SSBO element, 64 bytes — byte-for-byte identical to C++ Vixen::SVO::BodyInstanceMaterialGpu.
 // Bindings differ per shader namespace, so each includer declares its own
 // `layout(std430, binding = N) readonly buffer BodyInstanceBuffer { BodyInstance bodyInstances[]; }`.
-// libraries/SVO/include/Recipe/SpecializedRecipeShaderGlsl.h keeps an inline copy: that source is
-// compiled at runtime without an include resolver (see the note there).
+// Include this file; a copy of the record in a shader keeps the old stride when the record grows.
 #ifndef VIXEN_BODY_INSTANCE_RECORD_GLSL
 #define VIXEN_BODY_INSTANCE_RECORD_GLSL
 struct BodyInstance {
