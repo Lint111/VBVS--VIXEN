@@ -3455,4 +3455,6 @@ bool WriteOutParameterReads(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, Docu
     return true;
 }
 
+void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry&) {}
+
 }  // namespace Vixen::Editor

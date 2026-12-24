@@ -548,4 +548,8 @@ bool WriteOutRecipeCalls(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, const V
 // A called recipe needs this: inside its caller the same slot is a parameter of the caller.
 bool WriteOutParameterReads(Vixen::SVO::RecipeRegistry::RecipeEntry& entry, DocumentDiagnostic& diagnostic);
 
+// Writes the entry's default material into its program when neither the program nor its placed copies have a material.
+// An exported or called recipe needs this: it is only a program, and a default beside it would be lost.
+void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry& entry);
+
 }  // namespace Vixen::Editor

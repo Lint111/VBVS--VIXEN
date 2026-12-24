@@ -3373,3 +3373,108 @@ TEST(EditorRecipeCalls, CallsAndCopiesInOneRecipeAreRefused) {
     DocumentDiagnostic diagnostic;
     EXPECT_TRUE(Vixen::Editor::WriteOutRecipeCalls(withCopies, callees, diagnostic)) << diagnostic.message;
 }
+
+namespace {
+// The operations of a program by name, with the number of each material.
+std::string Operations(const std::vector<Vixen::SVO::Recipe::SdfInstruction>& program) {
+    std::string text;
+    for (const auto& instruction : program) {
+        const auto op = static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode);
+        if (!text.empty()) text += ' ';
+        text += Vixen::SVO::Recipe::SdfOpCodeName(op);
+        if (op == Vixen::SVO::Recipe::SdfOpCode::MaterialRef)
+            text += ":" + std::to_string(static_cast<int>(instruction.data[0]));
+    }
+    return text;
+}
+
+bool ResolveTestMaterial(const std::string& id, uint32_t& material) {
+    material = id == "test:default" ? 8u : 5u;
+    return true;
+}
+
+void MakeBodyWithNose(EditorDocumentModel& model, DocumentDiagnostic& diagnostic) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    while (model.LayerCount() != 0u)
+        ASSERT_TRUE(model.DeleteLayer(model.LayerCount() - 1u, nullptr, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetDocumentDefaultMaterial("test:default", diagnostic)) << diagnostic.message;
+    AddBarePrimitive(model, SdfOpCode::Sphere, "body", diagnostic);
+    AddBarePrimitive(model, SdfOpCode::Box, "nose", diagnostic);
+}
+
+std::string ExportedOperations(const EditorDocumentModel& model, DocumentDiagnostic& diagnostic) {
+    std::vector<uint8_t> exported;
+    EXPECT_TRUE(model.Flatten(exported, ResolveTestMaterial, diagnostic)) << diagnostic.message;
+    Yeroket::Sdf::Generated::RecipeContainerView view{};
+    EXPECT_TRUE(Yeroket::Sdf::Generated::ReadRecipeContainer(exported.data(), exported.size(), view));
+    return Operations({view.instructions, view.instructions + view.header.instructionCount});
+}
+}  // namespace
+
+TEST(EditorDocumentDefaultMaterial, TheExportHoldsItWhenNothingHasAMaterial) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeBodyWithNose(model, diagnostic));
+    EXPECT_EQ(ExportedOperations(model, diagnostic), "Sphere Box Union MaterialRef:8 Attach");
+    ASSERT_TRUE(model.SetDocumentDefaultMaterial({}, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(ExportedOperations(model, diagnostic), "Sphere Box Union");
+}
+
+// Owner answer of 2026-11-15: a layer without a material shows the material of its neighbour, not the default.
+TEST(EditorDocumentDefaultMaterial, TheExportLeavesItOutWhenALayerHasAMaterial) {
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeBodyWithNose(model, diagnostic));
+    ASSERT_TRUE(model.SetLayerMaterial(model.LayerId(0u), "test:body", diagnostic)) << diagnostic.message;
+    EXPECT_EQ(ExportedOperations(model, diagnostic), "Sphere MaterialRef:5 Attach Box Union");
+}
+
+TEST(EditorDocumentDefaultMaterial, IsWrittenIntoAProgramWithoutAnyMaterial) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    const auto written = [](std::vector<Vixen::SVO::Recipe::SdfInstruction> program,
+                            std::vector<Vixen::SVO::Recipe::SdfInstruction> copies = {}, uint32_t material = 8u) {
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        entry.bytecode = std::move(program);
+        entry.planProgram = std::move(copies);
+        entry.defaultMaterialId = material;
+        Vixen::Editor::WriteDefaultMaterial(entry);
+        return Operations(entry.bytecode);
+    };
+    const auto ball = Instr(Sphere, {0.0f, 0.0f, 0.0f, 1.0f});
+    const auto five = Instr(MaterialRef, {5.0f}), attach = Instr(Attach, {}), value = Instr(PushParam, {1.0f});
+    EXPECT_EQ(written({ball}), "Sphere MaterialRef:8 Attach");
+    EXPECT_EQ(written({ball}, {}, 0u), "Sphere");
+    EXPECT_EQ(written({ball, five, attach, ball, Instr(Subtract, {})}), "Sphere MaterialRef:5 Attach Sphere Subtract");
+    EXPECT_EQ(written({ball}, {ball}), "Sphere MaterialRef:8 Attach");
+    EXPECT_EQ(written({ball}, {ball, five, attach}), "Sphere") << "the copies have a material";
+    // A material takes the glow away that was attached before it.
+    EXPECT_EQ(written({ball, ball, value, value, Instr(MathAdd, {}), Instr(AttachEmission, {}), Instr(Union, {})}),
+              "Sphere Sphere MaterialRef:8 Attach PushParam PushParam MathAdd AttachEmission Union");
+}
+
+TEST(EditorDocumentDefaultMaterial, ACalledRecipeBringsItsOwn) {
+    using enum Vixen::SVO::Recipe::SdfOpCode;
+    using Entry = Vixen::SVO::RecipeRegistry::RecipeEntry;
+    const auto ball = Instr(Sphere, {0.0f, 0.0f, 0.0f, 1.0f}), call = Instr(InvokeRecipe, {10.0f});
+    Entry part;
+    part.bytecode = {Instr(Box, {0.0f, 0.0f, 0.0f, 1.0f, 1.0f, 1.0f})};
+    part.defaultMaterialId = 8u;
+    Vixen::Editor::WriteDefaultMaterial(part);
+    Vixen::SVO::RecipeRegistry callees;
+    ASSERT_EQ(callees.Register(10u, part), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+    const auto drawn = [&](std::vector<Vixen::SVO::Recipe::SdfInstruction> program) {
+        Entry caller;
+        caller.bytecode = std::move(program);
+        caller.defaultMaterialId = 5u;
+        DocumentDiagnostic diagnostic;
+        EXPECT_TRUE(Vixen::Editor::WriteOutRecipeCalls(caller, callees, diagnostic)) << diagnostic.message;
+        Vixen::Editor::WriteDefaultMaterial(caller);
+        return Operations(caller.bytecode);
+    };
+    const auto five = Instr(MaterialRef, {5.0f}), attach = Instr(Attach, {});
+    EXPECT_EQ(drawn({ball, five, attach, call, Instr(Subtract, {})}),
+              "Sphere MaterialRef:5 Attach Box MaterialRef:8 Attach Subtract") << "the cut face has the material of the part";
+    EXPECT_EQ(drawn({ball, call, Instr(Union, {})}), "Sphere Box MaterialRef:8 Attach Union")
+        << "a layer without a material shows its neighbour's";
+}
