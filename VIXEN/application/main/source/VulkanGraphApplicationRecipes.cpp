@@ -420,36 +420,6 @@ namespace {
 // path uses. If that constant changes, update this one to match.
 constexpr float kDefaultProceduralBoundRadius = 24.0f;
 
-bool HasRuntimeParameters(const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
-    return std::any_of(entry.bytecode.begin(), entry.bytecode.end(), [](const auto& instruction) {
-        const auto op = static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode);
-        return op == Vixen::SVO::Recipe::SdfOpCode::ReadParam ||
-               op == Vixen::SVO::Recipe::SdfOpCode::ReadParamFloat3;
-    });
-}
-
-// A bound the kernel analysis derives replaces the authored one (R892.3: on by default, no
-// switch). Runtime-parameter recipes remain on their authored/default bound because a
-// zero-parameter derivation is not valid over their parameter range, and never receive an
-// occupancy grid: the grid samples one parameter value, so its cells could incorrectly cull a
-// changed field.
-Vixen::SVO::Recipe::RecipeRegistrationOptions RegistrationOptionsFor(
-    const Vixen::SVO::RecipeRegistry::RecipeEntry& entry, bool lodShells) {
-    const bool hasRuntimeParameters = HasRuntimeParameters(entry);
-    Vixen::SVO::Recipe::RecipeRegistrationOptions options;
-    options.preferDerivedBound = entry.boundRadius > 0.0f && !hasRuntimeParameters;
-    options.occupancy = !hasRuntimeParameters;
-    // R892.23: a recipe with baked glyph rows gets its certified shells derived and stored with the
-    // entry (the glyph rows leave the coarse shell). Other recipes keep today's registration cost
-    // until a lane selects shells per instance (RL0).
-    // R860 RL0: with a shell tolerance set, every recipe without runtime parameters gets its shells,
-    // which the registry then registers and the binning pass selects per instance.
-    options.shells = !hasRuntimeParameters && (lodShells ||
-        std::any_of(entry.glyphBakedRows.begin(), entry.glyphBakedRows.end(),
-                    [](const Vixen::SVO::Recipe::GlyphBakedRow& row) { return row.Baked(); }));
-    return options;
-}
-
 // Test switch (R892.23 witness; nothing selects a shell per instance yet): VIXEN_RECIPE_FORCE_SHELL_LEVEL=n
 // renders every recipe that has at least n derived shells from its shell n (1 = finest) instead of
 // its own tape. 0, unset or unparsable: off.
@@ -467,7 +437,7 @@ std::uint32_t ForcedShellLevel() {
 // occupancy fast-path for it).
 Vixen::SVO::Recipe::RecipeRegistrationAnalysis AnalyzeEntry(Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
                                                              bool lodShells = false) {
-    Vixen::SVO::Recipe::RecipeRegistrationOptions options = RegistrationOptionsFor(entry, lodShells);
+    Vixen::SVO::Recipe::RecipeRegistrationOptions options = Vixen::SVO::Recipe::RegistrationOptionsFor(entry, lodShells);
     auto analysis = Vixen::SVO::Recipe::AnalyzeRecipeRegistration(
         entry, kDefaultProceduralBoundRadius, /*defaultStepRelaxation=*/0.9f, 64u, 16u, options);
     const std::uint32_t forced = ForcedShellLevel();
@@ -626,7 +596,7 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::RegisterProce
                          std::to_string(recipeId) + " boundRadius=" + std::to_string(entry.boundRadius) +
                          " (" + sourceName(analysis.boundSource) + ") stepRelaxation=" +
                          std::to_string(entry.stepRelaxation) + " (service-analysis)" +
-                         (HasRuntimeParameters(entry) ? " runtimeParameters=range-bound-required" : ""));
+                         (Vixen::SVO::Recipe::HasRuntimeParameters(entry) ? " runtimeParameters=range-bound-required" : ""));
         VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::RegisterProceduralRecipe] recipeId=" +
                          std::to_string(recipeId) + " occupancyGrid=" +
                          (analysis.occupancyAvailable ? (std::to_string(entry.occupancyGridDim) + "^3") :

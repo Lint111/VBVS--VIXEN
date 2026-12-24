@@ -631,6 +631,37 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
     return program;
 }
 
+// The recipe reads values that change after it is registered.
+[[nodiscard]] inline bool HasRuntimeParameters(const RecipeRegistry::RecipeEntry& entry) {
+    return std::any_of(entry.bytecode.begin(), entry.bytecode.end(), [](const auto& instruction) {
+        const auto op = static_cast<SdfOpCode>(instruction.opCode);
+        return op == SdfOpCode::ReadParam ||
+               op == SdfOpCode::ReadParamFloat3;
+    });
+}
+
+// A bound the kernel analysis derives replaces the authored one (R892.3: on by default, no
+// switch). Runtime-parameter recipes remain on their authored/default bound because a
+// zero-parameter derivation is not valid over their parameter range, and never receive an
+// occupancy grid: the grid samples one parameter value, so its cells could incorrectly cull a
+// changed field.
+[[nodiscard]] inline RecipeRegistrationOptions RegistrationOptionsFor(
+    const RecipeRegistry::RecipeEntry& entry, bool lodShells) {
+    const bool hasRuntimeParameters = HasRuntimeParameters(entry);
+    RecipeRegistrationOptions options;
+    options.preferDerivedBound = entry.boundRadius > 0.0f && !hasRuntimeParameters;
+    options.occupancy = !hasRuntimeParameters;
+    // R892.23: a recipe with baked glyph rows gets its certified shells derived and stored with the
+    // entry (the glyph rows leave the coarse shell). Other recipes keep today's registration cost
+    // until a lane selects shells per instance (RL0).
+    // R860 RL0: with a shell tolerance set, every recipe without runtime parameters gets its shells,
+    // which the registry then registers and the binning pass selects per instance.
+    options.shells = !hasRuntimeParameters && (lodShells ||
+        std::any_of(entry.glyphBakedRows.begin(), entry.glyphBakedRows.end(),
+                    [](const GlyphBakedRow& row) { return row.Baked(); }));
+    return options;
+}
+
 // Registration is intentionally one service call for the whole family.  In particular, the
 // authored sphere is supplied to the kernel as boundSupplied, so a service-side conservative
 // derivation can never replace an authored bound.
