@@ -210,6 +210,34 @@ TEST(PackRecipeSource, ASaveOverANewerTextIsRefusedAndTheTextStays) {
     EXPECT_EQ(ReadText(recipe->path), newer);
 }
 
+// A program that ends with an error, or is not there, has saved nothing: the caller hears why, a recipe that exists
+// stays as it was and a new one does not appear.
+TEST(PackRecipeSource, ASaveThatTheProgramDoesNotCarryOutChangesNothing) {
+    ScopedPack pack;
+    PackRecipeSource source;
+    std::string error;
+    ASSERT_TRUE(source.Configure(pack.root.string(), (pack.root / "schemas.json").string(), RECIPE_TOOL_PATH, error)) << error;
+    const PackRecipe boulder = *source.Find("probe:boulder");
+    ASSERT_TRUE(source.Ready(boulder, error)) << error;
+    const std::string text = ReadText(boulder.path);
+    const std::string document = ReadText(boulder.document);
+    ASSERT_FALSE(document.empty());
+    PackRecipe pebble;
+    ASSERT_TRUE(source.NewRecipe("pebble", pebble, error)) << error;
+
+    for (const char* program : {CMAKE_PROGRAM_PATH, "no-such-program-for-this-test"}) {
+        for (const PackRecipe& recipe : {boulder, pebble}) {
+            error.clear();
+            EXPECT_FALSE(PackRecipeSource::SaveText(program, recipe, {1, 2, 3}, error)) << program << ", " << recipe.id;
+            EXPECT_FALSE(error.empty()) << program << ", " << recipe.id;
+        }
+        EXPECT_EQ(ReadText(boulder.path), text) << program;
+        EXPECT_EQ(ReadText(boulder.document), document) << program;
+        EXPECT_FALSE(std::filesystem::exists(pebble.path)) << program;
+        EXPECT_FALSE(std::filesystem::exists(pebble.document)) << program;
+    }
+}
+
 TEST(ToolProcess, PassesArgumentsUnchangedAndReturnsOutputAndExitCode) {
     const auto echo = Vixen::Editor::RunTool(CMAKE_PROGRAM_PATH, {"-E", "echo", "a \"quoted\" word", "back\\slash\\", "$HOME %PATH%"});
     EXPECT_EQ(echo.exitCode, 0) << echo.output;
