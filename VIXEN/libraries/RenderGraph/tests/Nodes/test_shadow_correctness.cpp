@@ -1680,6 +1680,37 @@ TEST_F(ShadowCorrectnessTest, CelPointLightFalloffRemainsLocalThroughLastSlot) {
     }
 }
 
+// The sphere recipe reads only its first inputs, so the other ones must not change the picture. Input 3 was also
+// read as light strength: an animated part driven by it glowed.
+TEST_F(ShadowCorrectnessTest, ARecipeInputDoesNotLightTheBody) {
+    ASSERT_TRUE(softwareConfirmed_);
+    constexpr uint32_t kW = 8, kH = 8;
+    const glm::vec3 center(64.0f, 64.0f, 64.0f);
+    const LightingConfigCpu lighting = MakePointLighting(center + glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(1.0f), 100.0f, 0.04f);
+    PushConstants pc{};
+    pc.accumFrameCount = 1u;
+    pc.debugTargetPixel = glm::ivec2(-1, -1);
+    pc.cameraPos = center + glm::vec3(0.0f, 0.0f, 30.0f);
+    pc.cameraDir = glm::vec3(0.0f, 0.0f, -1.0f);
+    pc.cameraUp = glm::vec3(0.0f, 1.0f, 0.0f);
+    pc.cameraRight = glm::vec3(1.0f, 0.0f, 0.0f);
+    pc.fov = 1.0f;
+    pc.aspect = 1.0f;
+    pc.instanceCount = 1;
+    const auto body = MakeProceduralSphere(center, 10.0f, 0.5f, 0.5f, 0.5f);
+    std::vector<uint8_t> plain;
+    ASSERT_NO_FATAL_FAILURE(RenderSceneShaded({body}, lighting, MakeShadow(true), pc, kW, kH, plain));
+    for (uint32_t slot = 3; slot < 6; ++slot) {
+        auto shaped = body;
+        shaped.material.recipeParams[slot] = 2.0f;
+        std::vector<uint8_t> rgba;
+        ASSERT_NO_FATAL_FAILURE(RenderSceneShaded({shaped}, lighting, MakeShadow(true), pc, kW, kH, rgba));
+        const size_t middle = (kH / 2 * kW + kW / 2) * 4;
+        std::printf("[RECIPE-INPUT] slot=%u middle pixel %u, without it %u\n", slot, rgba[middle], plain[middle]);
+        EXPECT_EQ(rgba, plain) << "input " << slot << " changed the picture";
+    }
+}
+
 TEST_F(ShadowCorrectnessTest, EmissivePointLightFacesThreeBodiesTowardTheStar) {
     ASSERT_TRUE(softwareConfirmed_);
 
