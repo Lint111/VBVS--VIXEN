@@ -426,6 +426,31 @@ TEST_F(EditorSession, SavingWhileATextCompilesKeepsTheChanges) {
     EXPECT_TRUE(app_->DocumentModel().HasUnsavedChanges());
 }
 
+// The pack build writes at most four calls, one inside another, into a recipe. The editor has to stop at the same number.
+TEST_F(EditorSession, RecipesCanCallEachOtherFourDeepAndNotFive) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    const auto recipes = directory_ / "pack" / "recipes";
+    for (int i = 0; i <= 5; ++i) {
+        std::ofstream text(recipes / ("chain" + std::to_string(i) + ".vxdt"));
+        text << "{\n  format: 5,\n  layer: { id: 1, name: body, kind: Graph, op: Union, enabled: true, blendRadius: 0,\n"
+                "    program: [ { Sphere: { center: [" << i << ", 0, 0], radius: 1 } } ] },\n";
+        if (i > 0)
+            text << "  layer: { id: 2, name: called, kind: Graph, op: Union, enabled: true, blendRadius: 0,\n"
+                    "    program: [ { InvokeRecipe: { callee: \"probe:chain" << i - 1 << "\" } } ] },\n";
+        text << "}\n";
+    }
+    ASSERT_TRUE(app_->ConfigurePack((directory_ / "pack").string(), (directory_ / "pack" / "schemas.json").string()))
+        << app_->LastEditorError();
+
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:chain4"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:chain4");
+    EXPECT_EQ(app_->LastEditorError(), "");
+
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:chain5"}}));
+    EXPECT_NE(app_->LastEditorError().find("5 calls, one inside another; at most 4"), std::string::npos)
+        << app_->LastEditorError();
+}
+
 // first calls second. One save of both texts, where second does not compile, still shows the change of first.
 TEST_F(EditorSession, ABrokenReferenceDoesNotHideTheOpenRecipesChange) {
     ASSERT_NO_FATAL_FAILURE(OpenPack());
