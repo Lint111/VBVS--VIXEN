@@ -518,6 +518,14 @@ bool DeriveEditorLayerBounds(const Vixen::Editor::EditorDocumentModel& document,
     return true;
 }
 
+bool AddsGeometry(const Vixen::Editor::EditableDocumentLayer& layer) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    const auto* op = Vixen::SVO::Recipe::FindSdfLayerOp(layer.op);
+    return layer.enabled && op != nullptr &&
+           (op->opcode == SdfOpCode::Union || op->opcode == SdfOpCode::SmoothUnion);
+}
+
+// The bounds of a document that is one hull with the elements of one set on it. False for every other document.
 bool DeriveEditorSetBounds(const Vixen::Editor::EditorDocumentModel& document,
                             const Vixen::Editor::DocumentBakeSnapshot& snapshot,
                             glm::vec3& center, float& radius) {
@@ -525,6 +533,7 @@ bool DeriveEditorSetBounds(const Vixen::Editor::EditorDocumentModel& document,
     for (uint32_t layerIndex = 0u; layerIndex < document.LayerCount(); ++layerIndex) {
         const auto state = document.GetLayerSetState(layerIndex);
         if (!state.producer) continue;
+        if (hullIndex.has_value()) return false;   // a second set
         const uint32_t producerId = document.LayerId(layerIndex);
         for (const auto& wire : document.Wires()) {
             if (wire.readerLayerId != producerId || wire.input != "surface") continue;
@@ -532,7 +541,6 @@ bool DeriveEditorSetBounds(const Vixen::Editor::EditorDocumentModel& document,
             if (document.LayerIndexForId(wire.sourceLayerId, sourceIndex)) hullIndex = sourceIndex;
             break;
         }
-        if (hullIndex.has_value()) break;
     }
     if (!hullIndex.has_value() || !DeriveEditorLayerBounds(document, *hullIndex, snapshot, center, radius))
         return false;
@@ -546,7 +554,10 @@ bool DeriveEditorSetBounds(const Vixen::Editor::EditorDocumentModel& document,
             return static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==
                    Vixen::SVO::Recipe::SdfOpCode::Instance;
         });
-        if (!hasInstance) continue;
+        if (!hasInstance) {
+            if (layerIndex != *hullIndex && AddsGeometry(consumer)) return false;
+            continue;
+        }
         const uint32_t consumerId = document.LayerId(layerIndex);
         for (const auto& wire : document.Wires()) {
             if (wire.readerLayerId != consumerId || wire.input != "element") continue;
@@ -567,7 +578,7 @@ bool DeriveEditorSetBounds(const Vixen::Editor::EditorDocumentModel& document,
 }
 
 // What the camera frames. Elements that a set places stand on its hull, so that hull grown by one element is tighter
-// than the bounds of the expanded program; a document without a set has only the latter.
+// than the bounds of the expanded program, which hold for every document.
 Vixen::Editor::EditorCameraFrame FrameEditorDocument(const Vixen::Editor::EditorDocumentModel& document,
                                                      const Vixen::Editor::DocumentBakeSnapshot& snapshot,
                                                      const Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
