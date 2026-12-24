@@ -86,6 +86,26 @@ TEST(RecipeBaker, BakesTwoRecipesToDistinctSlotsAndSamples) {
     EXPECT_EQ(r.owned.size(), 2u);
 }
 
+// The evaluators take one program without calls. A call that is still in the recipe is an error of the caller.
+TEST(RecipeBaker, ARecipeWhoseCallsAreNotWrittenOutIsRefused) {
+    RecipeRegistry reg;
+    RecipeRegistry::RecipeEntry callee{}, caller{};
+    callee.bytecode = {sphereInstr(glm::vec3(0.0f), 2.0f)};
+    SdfInstruction invoke{};
+    invoke.opCode = static_cast<uint8_t>(SdfOpCode::InvokeRecipe);
+    invoke.data[0] = 10.0f;
+    caller.bytecode = {invoke};
+    ASSERT_EQ(reg.Register(10u, callee), RecipeRegistry::RegisterResult::Ok);
+    ASSERT_EQ(reg.Register(11u, caller), RecipeRegistry::RegisterResult::Ok);
+
+    RecipeBakeConfig cfg{};
+    cfg.defaultResolution = 16u;
+    const RecipeBakeResult result = BakeRegistryToPool(reg, cfg);
+
+    EXPECT_FALSE(result.ok);
+    EXPECT_NE(result.err.find("recipe 11 still calls another recipe"), std::string::npos) << result.err;
+}
+
 TEST(RecipeBaker, FailsLoudOverBudget) {
     RecipeRegistry reg;
 
