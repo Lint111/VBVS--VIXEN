@@ -2241,9 +2241,12 @@ TEST(EditorDocumentModelLayerPorts, WiresUseStableIdsAndRefuseUpwardReorder) {
     EXPECT_FALSE(reopened.SoloLayerId().has_value());
 
     Vixen::Editor::EditableDocumentLayer removed;
+    ASSERT_FALSE(reopened.DeleteLayer(0u, nullptr, diagnostic)) << "the other layer reads it";
+    ASSERT_TRUE(reopened.DeleteLayer(1u, &removed, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(removed.id, readerId);
+    EXPECT_TRUE(reopened.Wires().empty()) << "a link goes with the layer that reads through it";
     ASSERT_TRUE(reopened.DeleteLayer(0u, &removed, diagnostic)) << diagnostic.message;
     EXPECT_EQ(removed.id, sourceId);
-    EXPECT_TRUE(reopened.Wires().empty());
 }
 
 TEST(EditorDocumentModelLayerPorts, TypedAndCapacityDiagnosticsAreGeneratedAndLocated) {
