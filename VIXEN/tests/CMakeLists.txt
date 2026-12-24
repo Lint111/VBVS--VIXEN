@@ -181,6 +181,10 @@ if(UNIX)
         COMMAND "${CMAKE_COMMAND}" "-DVIXEN_SPLIT_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/run-tests-split-completeness"
                 -P "${VIXEN_ROOT}/cmake/tests/test_run_tests_split_completeness.cmake")
     set_tests_properties(Native.RunTestsSplitCompleteness PROPERTIES LABELS "cpu")
+    add_test(NAME Native.GpuWitnessLayerDependency
+        COMMAND "${CMAKE_COMMAND}" "-DVIXEN_WITNESS_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/gpu-witness-layer-dependency"
+                -P "${VIXEN_ROOT}/cmake/tests/test_gpu_witness_layer_dependency.cmake")
+    set_tests_properties(Native.GpuWitnessLayerDependency PROPERTIES LABELS "cpu")
 endif()
 
 # Common test compile options
