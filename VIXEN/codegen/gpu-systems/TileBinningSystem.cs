@@ -81,14 +81,6 @@ public static class TileBinOps
         return distance / (2.0f * radius * view.focalY);
     }
 
-    // Zero is the ViewDepth history clear value: nothing has written depth yet (the
-    // first frame) or this configuration has no ViewDepth producer (no reconstruction
-    // module, e.g. the look-dev captures). Such a tile occludes nothing; comparing
-    // against it culled every instance and the march rendered sky only.
-    [KernelCallable]
-    public static bool IsBehindTileDepth(float nearDepth, float tileFarDepth)
-        => tileFarDepth > 0.0f && nearDepth > tileFarDepth;
-
     [KernelCallable]
     public static bool CandidateBefore(float depth, uint instance, float otherDepth, uint otherInstance)
         => depth < otherDepth || (depth == otherDepth && instance < otherInstance);
@@ -221,6 +213,8 @@ public static class TileBinScatterSystem
         // guard is hoisted into main() with its block argument unindexed (generator gap).
         int lanes = TileBinOps.ScatterLanes(view[0]);
         if (i >= view[0].instanceCount * lanes) return;
+        // The query binds ViewDepth for the dispatch extent; read one texel (see TileBinPrepareSystem).
+        if (viewDepth.Previous[0].x < -3.402823e38f) return;
         int instance = i / lanes;
         int lane = i - instance * lanes;
         TileRect rect = TileBinOps.ProjectBound(bounds[instance].centerX, bounds[instance].centerY,
@@ -252,18 +246,18 @@ public static class TileBinScatterSystem
         int wordBase = rankWord * tileCount;
         int width = rect.maxX - rect.minX + 1;
         int area = width * (rect.maxY - rect.minY + 1);
-        uint visible = 0u;
+        // No occlusion test here: last frame's depth belongs to last frame's camera, and the Hi-Z cull
+        // (InstanceOcclusionCull.comp) removes hidden stored bodies with that camera.
+        uint listed = 0u;
         for (int offset = lane; offset < area; offset += lanes)
         {
             int row = offset / width;
             int tileY = rect.minY + row;
             int tileX = rect.minX + (offset - row * width);
             int tile = tileY * view[0].tilesX + tileX;
-            if (TileBinOps.IsBehindTileDepth(rect.nearDepth, viewDepth.Previous[tile].x)) continue;
-            visible++;
+            listed++;
             Interlocked.Or(ref words[wordBase + tile].bits, rankBit);
         }
-        if (lane < area && visible == 0u) Interlocked.Increment(ref stats[0].occludedSlices);
-        if (visible > 0u) Interlocked.Add(ref stats[0].listed, visible);
+        if (listed > 0u) Interlocked.Add(ref stats[0].listed, listed);
     }
 }

@@ -5,7 +5,6 @@ struct TileBinStats {
     uint listed;
     uint behindCamera;
     uint offScreen;
-    uint occludedSlices;
     uint overflowed;
 };
 #endif // TILEBINSTATS_GLSL

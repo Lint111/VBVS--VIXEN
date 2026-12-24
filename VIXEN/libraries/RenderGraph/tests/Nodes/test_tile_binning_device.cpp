@@ -247,8 +247,7 @@ TEST_F(TileBinningDeviceTest, CloseGeometryAtTheTopOfTheScreenHidesNothingElsewh
     std::vector<float> depth(static_cast<size_t>(kWidth) * kHeight, kSkyDepth);
     std::fill_n(depth.begin(), static_cast<size_t>(kWidth) * 8u, 1.0f);
 
-    const std::vector<float> skyOnly(depth.size(), kSkyDepth);
-    const auto mirror = Vixen::RenderGraph::Mirror::RunTileBinMirror(view, bounds, skyOnly, kWidth, kHeight);
+    const auto mirror = Vixen::RenderGraph::Mirror::RunTileBinMirror(view, bounds, kWidth, kHeight);
 
     Buffer boundsBuffer, viewBuffer, orderBuffer, wordsBuffer, statsBuffer, depthTexels;
     constexpr VkBufferUsageFlags storage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;

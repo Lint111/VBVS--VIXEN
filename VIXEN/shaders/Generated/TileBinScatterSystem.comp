@@ -63,7 +63,6 @@ struct TileBinStats {
     uint listed;
     uint behindCamera;
     uint offScreen;
-    uint occludedSlices;
     uint overflowed;
 };
 #endif // TILEBINSTATS_GLSL
@@ -167,14 +166,14 @@ int TileWords(TileBinView view) {
     return (words < view.wordCapacity ? words : view.wordCapacity);
 }
 
-bool IsBehindTileDepth(float nearDepth, float tileFarDepth) {
-    return tileFarDepth > 0.0 && nearDepth > tileFarDepth;
-}
-
 
 void TileBinScatterSystem_Body(in TileBinView view, int i) {
     int lanes = ScatterLanes(view);
     if (i >= view.instanceCount * lanes)
+    {
+        return;
+    }
+    if (imageLoad(viewDepth_previous, ivec2(int(0) % imageSize(viewDepth_previous).x, int(0) / imageSize(viewDepth_previous).x)).x < -3.402823e38)
     {
         return;
     }
@@ -220,27 +219,19 @@ void TileBinScatterSystem_Body(in TileBinView view, int i) {
     int wordBase = rankWord * tileCount;
     int width = rect.maxX - rect.minX + 1;
     int area = width * (rect.maxY - rect.minY + 1);
-    uint visible = 0u;
+    uint listed = 0u;
     for (int offset = lane; offset < area; offset += lanes)
     {
         int row = offset / width;
         int tileY = rect.minY + row;
         int tileX = rect.minX + (offset - row * width);
         int tile = tileY * view.tilesX + tileX;
-        if (IsBehindTileDepth(rect.nearDepth, imageLoad(viewDepth_previous, ivec2(int(tile) % imageSize(viewDepth_previous).x, int(tile) / imageSize(viewDepth_previous).x)).x))
-        {
-            continue;
-        }
-        visible++;
+        listed++;
         atomicOr(words.values[wordBase + tile].bits, rankBit);
     }
-    if (lane < area && visible == 0u)
+    if (listed > 0u)
     {
-        atomicAdd(stats.values[0].occludedSlices, 1u);
-    }
-    if (visible > 0u)
-    {
-        atomicAdd(stats.values[0].listed, visible);
+        atomicAdd(stats.values[0].listed, listed);
     }
 }
 void main()

@@ -97,11 +97,9 @@ std::vector<InstanceBound> LookdevTier3Bounds() {
 TEST(TileBinningMirror, Tier3InputsTerminateAndPreserveCandidateLists) {
     const TileBinView view = LookdevTier3View();
     const auto bounds = LookdevTier3Bounds();
-    const std::vector<float> previousDepth(static_cast<size_t>(kWidth) * kHeight,
-                                            std::numeric_limits<float>::max());
 
     Vixen::RenderGraph::Mirror::TileBinMirrorResult result;
-    ASSERT_NO_THROW(result = RunTileBinMirror(view, bounds, previousDepth, kWidth, kHeight));
+    ASSERT_NO_THROW(result = RunTileBinMirror(view, bounds, kWidth, kHeight));
 
     EXPECT_EQ(bounds.size(), static_cast<size_t>(kInstanceCount));
     EXPECT_EQ(view.instanceCount, kInstanceCount);
@@ -124,29 +122,19 @@ TEST(TileBinningMirror, PrepareClearsLastFramesRankWords) {
     // frame must give the same sets.
     TileBinView view = LookdevTier3View();
     const auto bounds = LookdevTier3Bounds();
-    const std::vector<float> previousDepth(static_cast<size_t>(kWidth) * kHeight,
-                                            std::numeric_limits<float>::max());
     std::vector<Vixen::Codegen::Gpu::TileRankWord> words(
         static_cast<size_t>(kTilesX) * kTilesY * kWordCapacity, {0xFFFFFFFFu});
 
-    const auto first = RunTileBinMirror(view, bounds, previousDepth, kWidth, kHeight, &words);
-    const auto repeated = RunTileBinMirror(view, bounds, previousDepth, kWidth, kHeight, &words);
+    const auto first = RunTileBinMirror(view, bounds, kWidth, kHeight, &words);
+    const auto repeated = RunTileBinMirror(view, bounds, kWidth, kHeight, &words);
     ASSERT_EQ(first.visited.size(), repeated.visited.size());
     for (size_t tile = 0; tile < first.visited.size(); ++tile)
         EXPECT_EQ(first.visited[tile], repeated.visited[tile]) << "tile " << tile;
     EXPECT_EQ(first.metrics.consumerCandidateIterations, repeated.metrics.consumerCandidateIterations);
     EXPECT_GT(first.metrics.consumerCandidateIterations, 0u);
 
-    // A ViewDepth history nobody has written (first frame, or no reconstruction
-    // depth producer) is cleared to zero and must not cull: the sets match the
-    // far-depth history exactly.
-    const std::vector<float> clearedDepth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
-    const auto cleared = RunTileBinMirror(view, bounds, clearedDepth, kWidth, kHeight, &words);
-    EXPECT_EQ(cleared.metrics.consumerCandidateIterations,
-              first.metrics.consumerCandidateIterations);
-
     view.instanceCount = 0;
-    const auto empty = RunTileBinMirror(view, bounds, previousDepth, kWidth, kHeight, &words);
+    const auto empty = RunTileBinMirror(view, bounds, kWidth, kHeight, &words);
     EXPECT_EQ(empty.metrics.consumerCandidateIterations, 0u);
     for (const auto& tile : empty.visited) EXPECT_TRUE(tile.empty());
 }
@@ -214,8 +202,7 @@ TEST(TileBinningMirror, ScreenSizedInstanceIsWalkedByManyLanes) {
         {2.0f, 1.0f, 3.0f, 1.0f},    // a small body in front of it
         {-3.0f, -1.0f, 1.0f, 0.5f},
     };
-    const std::vector<float> previousDepth(static_cast<size_t>(width) * height, 0.0f);
-    const auto result = RunTileBinMirror(view, bounds, previousDepth, width, height);
+    const auto result = RunTileBinMirror(view, bounds, width, height);
     EXPECT_EQ(Vixen::RenderGraph::Mirror::MirrorScatterLanes(view), 256);
     EXPECT_EQ(result.metrics.overflowed, 0u);
     EXPECT_GE(result.metrics.scatterTileIterations, 32400u);
@@ -242,8 +229,7 @@ TEST(TileBinningMirror, InstancesBeyondTheRankWordsFallBack) {
     TileBinView view = LookdevTier3View();
     view.wordCapacity = 2;  // 64 ranks for the 2,197-instance field
     const auto bounds = LookdevTier3Bounds();
-    const std::vector<float> previousDepth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
-    const auto result = RunTileBinMirror(view, bounds, previousDepth, kWidth, kHeight);
+    const auto result = RunTileBinMirror(view, bounds, kWidth, kHeight);
     EXPECT_GT(result.metrics.overflowed, 0u);
     EXPECT_EQ(result.metrics.consumerFallbackPixels,
               static_cast<uint64_t>(kWidth) * static_cast<uint64_t>(kHeight));
@@ -256,8 +242,7 @@ TEST(TileBinningMirror, ProductionCapacityRanksTheLoadField) {
     TileBinView view = LookdevTier3View();
     view.wordCapacity = static_cast<int>(Vixen::RenderGraph::kTileRankWordCapacity);
     const auto bounds = LookdevTier3Bounds();
-    const std::vector<float> previousDepth(static_cast<size_t>(kWidth) * kHeight, 0.0f);
-    const auto result = RunTileBinMirror(view, bounds, previousDepth, kWidth, kHeight);
+    const auto result = RunTileBinMirror(view, bounds, kWidth, kHeight);
     EXPECT_EQ(result.metrics.overflowed, 0u);
     EXPECT_EQ(result.metrics.consumerFallbackPixels, 0u);
     EXPECT_GT(result.metrics.consumerCandidateIterations, 0u);

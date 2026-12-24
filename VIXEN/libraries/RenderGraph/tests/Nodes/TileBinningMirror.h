@@ -182,25 +182,19 @@ inline bool MirrorCandidateBefore(float depth, uint32_t instance, float otherDep
     return depth < otherDepth || (depth == otherDepth && instance < otherInstance);
 }
 
-// `previousDepth` is the image fed to imageLoad(viewDepth_previous).  The
-// generated scatter shader samples it with the tile number as a linear pixel
-// coordinate, so this mirror preserves that slightly unusual contract exactly.
 // `persistentWords` models the rank-word buffer that survives across frames (garbage from
 // the last frame); null runs one frame on a buffer filled with set bits, so a missing clear
 // shows.
 inline TileBinMirrorResult RunTileBinMirror(
     const TileBinView& view,
     const std::vector<InstanceBound>& bounds,
-    const std::vector<float>& previousDepth,
     int imageWidth,
     int imageHeight,
     std::vector<TileRankWord>* persistentWords = nullptr) {
-    MirrorRequire(imageWidth > 0 && imageHeight > 0, "invalid depth image extent");
+    MirrorRequire(imageWidth > 0 && imageHeight > 0, "invalid screen extent");
     MirrorRequire(view.instanceCount >= 0 &&
                       static_cast<size_t>(view.instanceCount) <= bounds.size(),
                   "instanceCount exceeds the bound stream");
-    MirrorRequire(previousDepth.size() == static_cast<size_t>(imageWidth) * imageHeight,
-                  "depth image size mismatch");
     MirrorRequire(view.tilesX == (imageWidth + 7) / 8 &&
                       view.tilesY == (imageHeight + 7) / 8,
                   "tile extent does not match the 8x8 dispatch contract");
@@ -281,15 +275,6 @@ inline TileBinMirrorResult RunTileBinMirror(
                 const int tileX = rect.minX + (offset - row * width);
                 const int tile = tileY * view.tilesX + tileX;
                 MirrorRequire(tile >= 0 && tile < tileCount, "scatter tile index outside grid");
-
-                const size_t depthX = static_cast<size_t>(tile % imageWidth);
-                const size_t depthY = static_cast<size_t>(tile / imageWidth);
-                MirrorRequire(depthY < static_cast<size_t>(imageHeight),
-                              "depth sample index outside image");
-                const float tileFarDepth = previousDepth[depthY * imageWidth + depthX];
-                // TileBinOps.IsBehindTileDepth: a zero (cleared, never written)
-                // history depth occludes nothing.
-                if (tileFarDepth > 0.0f && rect.nearDepth > tileFarDepth) continue;
 
                 expected[static_cast<size_t>(tile)].push_back({rect.nearDepth, static_cast<uint32_t>(i)});
                 const size_t entry = static_cast<size_t>(rankWord) * tileCount + static_cast<size_t>(tile);
