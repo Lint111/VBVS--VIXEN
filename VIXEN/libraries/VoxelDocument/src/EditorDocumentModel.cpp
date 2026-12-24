@@ -77,6 +77,24 @@ bool ReadsParameterSlot(const SdfInstruction& instruction, uint32_t slot) {
     }
 }
 
+// Whether the one value a node leaves is the distance to a shape. The graph's types do not tell: a distance and a plain
+// number are both Float. So a node has a shape if it makes one, or if one of its inputs is the value of a node that has.
+bool HasShape(const Vixen::SVO::Recipe::SdfGraphView& graph, uint32_t nodeIndex) {
+    using namespace Vixen::SVO::Recipe;
+    std::vector<bool> shaped(nodeIndex + 1u);
+    for (uint32_t i = 0; i <= nodeIndex; ++i) {  // a node's inputs come before it
+        const SdfGraphNode& node = graph.nodes[i];
+        if (node.outputCount != 1u) continue;
+        const auto op = static_cast<SdfOpCode>(node.opcode);
+        shaped[i] = node.opcodeInfo->category == SdfOpCategory::Primitive || op == SdfOpCode::Instance ||
+                    op == SdfOpCode::InvokeRecipe || op == SdfOpCode::DistanceTo;
+        for (uint32_t input = node.firstInput; input < node.firstInput + node.inputCount; ++input)
+            if (graph.inputs[input].source == SdfGraphInputSource::NodeOutput && shaped[graph.inputs[input].sourceNode])
+                shaped[i] = true;
+    }
+    return shaped[nodeIndex];
+}
+
 DocumentComment DecodeComment(const VoxelDocComment& comment) {
     return {comment.place, std::string(comment.field, comment.fieldBytes),
             std::string(comment.text, comment.textBytes)};
@@ -2545,6 +2563,10 @@ bool EditorDocumentModel::MakeGrownProgram(uint32_t layerIndex, uint32_t nodeInd
         diagnostic = {DocumentDiagnosticCode::InvalidGraphEdit,
                       graph->raw ? "generated graph diagnostic: " + GraphDiagnosticMessage(graph->diagnostic)
                                  : "node " + std::to_string(nodeIndex) + " is outside the layer"};
+        return false;
+    }
+    if (!HasShape(graph->view, nodeIndex)) {
+        diagnostic = {DocumentDiagnosticCode::InvalidGraphEdit, "this node has no shape that can grow"};
         return false;
     }
     SdfInstruction read{};
