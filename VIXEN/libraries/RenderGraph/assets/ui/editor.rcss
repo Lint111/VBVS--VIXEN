@@ -244,6 +244,9 @@ body.picker {
     flex: 0 0 auto;
 }
 
+.input-row { display: flex; align-items: center; }
+.input-row ut-number-field { flex: 1 1 auto; }
+
 /* R765: pack recipe list -- one button per layered document; the open one is highlighted. */
 .recipe-row {
     display: block;

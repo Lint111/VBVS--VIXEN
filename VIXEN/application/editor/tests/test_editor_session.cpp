@@ -422,6 +422,36 @@ TEST_F(EditorSession, SavingUnderANewNameOpensTheCopyAndLeavesTheOriginalAlone) 
     EXPECT_EQ(app_->DocumentModel().EnabledMask(), original);
 }
 
+// The sample has one input, bulgeRadius, that its layer `bulge` reads.
+TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothing) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("DeleteParameter", {{"parameterIndex", 0}}));
+    EXPECT_NE(app_->LastEditorError().find("is read by layer 'bulge'"), std::string::npos) << app_->LastEditorError();
+    EXPECT_EQ(app_->DocumentModel().ParameterCount(), 1u);
+
+    ASSERT_NO_FATAL_FAILURE(Dispatch("CreateParameter", {{"name", "tank_radius"}}));
+    ASSERT_EQ(app_->DocumentModel().ParameterCount(), 2u) << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SetParameterRange", {{"parameterIndex", 1}, {"minimum", 0.0}, {"maximum", 6.0}}));
+    EXPECT_FLOAT_EQ(app_->DocumentModel().ParameterMax(1u), 6.0f) << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("RenameParameter", {{"parameterIndex", 1}, {"name", "radius"}}));
+    EXPECT_EQ(app_->DocumentModel().ParameterName(1u), "radius") << app_->LastEditorError();
+    for (const int layer : {0, 1})
+        ASSERT_NO_FATAL_FAILURE(Dispatch("GrowNodeByInput", {{"layerIndex", layer}, {"afterNode", 0}, {"parameterIndex", 1}}));
+    EXPECT_TRUE(app_->LastEditorError().empty()) << app_->LastEditorError();
+
+    ASSERT_TRUE(TicksUntil([&] { return !app_->IsProceduralShaderSwapPending(); }));
+    const uint64_t revision = app_->DocumentModel().Revision();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SetParameter", {{"parameterIndex", 1}, {"value", 2.5}}));
+    EXPECT_NE(app_->DocumentModel().Revision(), revision) << app_->LastEditorError();
+    EXPECT_FALSE(app_->IsProceduralShaderSwapPending()) << "a value is data, not a new program";
+
+    for (int i = 0; i < 6; ++i) ASSERT_NO_FATAL_FAILURE(Dispatch("Undo", Json::object()));
+    EXPECT_EQ(app_->DocumentModel().ParameterCount(), 1u);
+    EXPECT_FALSE(app_->DocumentModel().HasUnsavedChanges());
+}
+
 // A refused close is an answer to that one request. It must not let the next action discard the changes unasked.
 TEST_F(EditorSession, ARefusedRequestDoesNotAllowADifferentOne) {
     ASSERT_NO_FATAL_FAILURE(OpenPack());

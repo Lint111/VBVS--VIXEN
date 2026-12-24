@@ -917,8 +917,11 @@ void EditorApplication::RefreshLayersView() {
                                 .data[argument.offset];
                             if (std::isfinite(rawParameter) && rawParameter >= 0.0f &&
                                 std::floor(rawParameter) == rawParameter) {
-                                const std::string parameterName = doc_.ParameterName(
-                                    static_cast<uint32_t>(rawParameter));
+                                // The instruction holds the slot, which is not the input's place in the document.
+                                std::string parameterName;
+                                for (uint32_t input = 0; input < doc_.ParameterCount(); ++input)
+                                    if (doc_.ParameterSlot(input) == static_cast<uint32_t>(rawParameter))
+                                        parameterName = doc_.ParameterName(input);
                                 if (!parameterName.empty()) argumentLabel = "parameter " + parameterName;
                             }
                         }
@@ -1139,7 +1142,17 @@ void EditorApplication::PublishNodePickerChoices() {
             std::sort(ranked.begin(), ranked.end(), [](const RankedChoice& a, const RankedChoice& b) {
                 return a.rank != b.rank ? a.rank < b.rank : std::string_view(a.info->name) < b.info->name;
             });
-            choices.reserve(ranked.size());
+            for (uint32_t input = 0; input < doc_.ParameterCount(); ++input) {
+                std::vector<Vixen::SVO::Recipe::SdfInstruction> grown;
+                Vixen::Editor::DocumentDiagnostic refused;
+                const std::string label = "Grow by input " + doc_.ParameterName(input);
+                if (Vixen::Editor::EditorDocumentModel::FilterRank(label, filter) < 0 ||
+                    !doc_.MakeGrownProgram(nodePickerLayer_, nodePickerNode_, input, grown, refused)) continue;
+                choices.push_back({"GrowByInput", label, "Input",
+                                   "layer-" + std::to_string(nodePickerLayer_) + "-node-" +
+                                       std::to_string(nodePickerNode_) + "-grow-" + std::to_string(input)});
+            }
+            choices.reserve(choices.size() + ranked.size());
             for (const auto& choice : ranked) {
                 choices.push_back({choice.info->name,
                                    Vixen::Editor::EditorDocumentModel::DisplayName(choice.info->name),
@@ -1704,6 +1717,84 @@ void EditorApplication::RegisterAppFlowHandlers() {
     const auto refuse = [this](const char* label, const std::string& why) {
         ReportEditorError(std::string(label) + ": " + why, "RefusedEdit");
     };
+    // The document's inputs as a set. Each edit is checked before it is recorded, so a refused one leaves no undo step.
+    rt_.RegisterHandler(FlowActionId::CreateParameter, [this, recordEdit](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
+        std::string name;
+        ParseTextParam(p, "name", name);
+        Vixen::Editor::DocumentParameter added;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (!doc_.MakeParameter(name, added, diagnostic)) { ReportEditorDiagnostic(diagnostic); return; }
+        lastEditorError_.clear();
+        recordEdit(FlowActionId::CreateParameter, "CreateParameter",
+            [this, added, index = doc_.ParameterCount()](auto& d) { return doc_.InsertParameter(index, added, d); },
+            [this, index = doc_.ParameterCount()](auto& d) { return doc_.DeleteParameter(index, d); });
+    });
+    rt_.RegisterHandler(FlowActionId::DeleteParameter, [this, recordEdit](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
+        const uint32_t index = ParseParam(p, "parameterIndex");
+        Vixen::Editor::DocumentParameter removed;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (!doc_.CanDeleteParameter(index, diagnostic) || !doc_.GetParameter(index, removed, diagnostic)) {
+            ReportEditorDiagnostic(diagnostic);
+            return;
+        }
+        lastEditorError_.clear();
+        recordEdit(FlowActionId::DeleteParameter, "DeleteParameter",
+            [this, index](auto& d) { return doc_.DeleteParameter(index, d); },
+            [this, index, removed](auto& d) { return doc_.InsertParameter(index, removed, d); });
+    });
+    const auto changeInput = [this, recordEdit](FlowActionId actionId, const char* label, uint32_t index, const auto& change) {
+        Vixen::Editor::DocumentParameter before;
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        if (!doc_.GetParameter(index, before, diagnostic)) { ReportEditorDiagnostic(diagnostic); return; }
+        auto after = before;
+        if (!change(after, diagnostic) || !doc_.CanHoldParameter(after, index, diagnostic)) {
+            ReportEditorDiagnostic(diagnostic);
+            return;
+        }
+        lastEditorError_.clear();
+        recordEdit(actionId, label,
+            [this, index, after](auto& d) { return doc_.SetParameter(index, after, d); },
+            [this, index, before](auto& d) { return doc_.SetParameter(index, before, d); });
+    };
+    rt_.RegisterHandler(FlowActionId::RenameParameter, [changeInput](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
+        std::string name;
+        ParseTextParam(p, "name", name);
+        changeInput(FlowActionId::RenameParameter, "RenameParameter", ParseParam(p, "parameterIndex"),
+                    [&](Vixen::Editor::DocumentParameter& input, auto& d) {
+                        return Vixen::Editor::EditorDocumentModel::SetParameterName(input, name, d);
+                    });
+    });
+    rt_.RegisterHandler(FlowActionId::SetParameterRange, [changeInput](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
+        changeInput(FlowActionId::SetParameterRange, "SetParameterRange", ParseParam(p, "parameterIndex"),
+                    [&](Vixen::Editor::DocumentParameter& input, auto& d) {
+                        const auto minimum = ParseFloatParam(p, "minimum");
+                        const auto maximum = ParseFloatParam(p, "maximum");
+                        if (!minimum || !maximum) {
+                            d = {Vixen::Editor::DocumentDiagnosticCode::InvalidParameterValue,
+                                 "SetParameterRange: needs a numeric minimum and maximum"};
+                            return false;
+                        }
+                        input.header.minValue = *minimum;
+                        input.header.maxValue = *maximum;
+                        return true;
+                    });
+    });
+    rt_.RegisterHandler(FlowActionId::GrowNodeByInput, [this, recordEdit](const Vixen::AppFlow::AppFlowRuntime::Params& p) {
+        const uint32_t layerIndex = ParseParam(p, "layerIndex");
+        Vixen::Editor::DocumentDiagnostic diagnostic;
+        Vixen::Editor::EditableDocumentLayer before;
+        std::vector<Vixen::SVO::Recipe::SdfInstruction> grown;
+        if (!doc_.GetLayer(layerIndex, before, diagnostic) ||
+            !doc_.MakeGrownProgram(layerIndex, ParseParam(p, "afterNode"), ParseParam(p, "parameterIndex"), grown, diagnostic)) {
+            ReportEditorDiagnostic(diagnostic);
+            return;
+        }
+        lastEditorError_.clear();
+        recordEdit(FlowActionId::GrowNodeByInput, "GrowNodeByInput",
+            [this, layerIndex, grown](auto& d) { return doc_.SetLayerProgram(layerIndex, grown, d); },
+            [this, layerIndex, before](auto& d) { return doc_.RestoreLayerProgram(layerIndex, before, d); });
+        if (PickerOpen()) ClosePicker();
+    });
     // R874.3: id 47 remains reserved for the retired VDC1 document-material edit.
     // It is intentionally not registered; the generated runtime reports an
     // unimplemented action instead of mutating the legacy header fields.

@@ -1,6 +1,6 @@
 # appflow v1
 model appflow
-shape 0xA379C7C9
+shape 0x3A282833
 state Editing 0
 state Simulating 1
 state Paused 2
@@ -76,6 +76,11 @@ action SelectLookdevState3 65
 action DuplicateLayer 66
 action DuplicateSelectedLayer 67
 action SaveRecipeAs 68
+action CreateParameter 69
+action DeleteParameter 70
+action RenameParameter 71
+action SetParameterRange 72
+action GrowNodeByInput 73
 paramtype String 0
 paramtype Int 1
 paramtype Float 2
@@ -217,6 +222,11 @@ decl 65 sizeof(LayerState) 1
 decl 66 sizeof(LayerState) 1
 decl 67 sizeof(LayerState) 1
 decl 68 sizeof(LayerState) 1
+decl 69 sizeof(LayerState) 1
+decl 70 sizeof(LayerState) 1
+decl 71 sizeof(LayerState) 1
+decl 72 sizeof(LayerState) 1
+decl 73 sizeof(LayerState) 1
 param 0 layerIndex 1
 param 8 layerIndex 1
 param 66 layerIndex 1
@@ -227,6 +237,16 @@ param 12 layerIndex 1
 param 13 parameterIndex 1
 param 14 parameterIndex 1
 param 15 recipeId 0
+param 69 name 0
+param 70 parameterIndex 1
+param 71 parameterIndex 1
+param 71 name 0
+param 72 parameterIndex 1
+param 72 minimum 2
+param 72 maximum 2
+param 73 layerIndex 1
+param 73 afterNode 1
+param 73 parameterIndex 1
 param 68 name 0
 param 24 layerIndex 1
 param 24 radius 2
@@ -335,6 +355,9 @@ trigger AdjustParameterDownTrigger parameter-{index}-down 14 parameterIndex clic
 trigger ScrubParameterTrigger parameter-{index}-value 41 parameterIndex click
 trigger ResetParameterTrigger parameter-{index}-reset 40 parameterIndex click
 trigger OpenRecipeTrigger recipe-{recipeId}-open 15 recipeId click
+trigger CreateParameterTrigger parameter-add-{name} 69 name click
+trigger DeleteParameterTrigger parameter-{index}-delete 70 parameterIndex click
+trigger GrowNodeByInputTrigger layer-{index}-node-{afterNode}-grow-{parameterIndex} 73 layerIndex click
 trigger SaveRecipeAsTrigger save-recipe-as-{name} 68 name click
 trigger SelectLayerTrigger layer-{index}-select 28 layerIndex click
 trigger NudgeLayerFieldTrigger layer-{index}-nudge-{field} 29 layerIndex click

@@ -328,6 +328,7 @@ public:
     // A new input called `name`, with a free slot and the value 1 in the range 0 to 32. It is not in the document yet.
     bool MakeParameter(const std::string& name, DocumentParameter& out, DocumentDiagnostic& diagnostic) const;
     bool GetParameter(uint32_t index, DocumentParameter& out, DocumentDiagnostic& diagnostic) const;
+    static bool SetParameterName(DocumentParameter& parameter, const std::string& name, DocumentDiagnostic& diagnostic);
     // Whether `parameter` can stand in the document: beside the others, or in place of the one at `replaced`.
     bool CanHoldParameter(const DocumentParameter& parameter, std::optional<uint32_t> replaced,
                           DocumentDiagnostic& diagnostic) const;
@@ -337,9 +338,11 @@ public:
     // Refused while a layer reads the input, also a layer that is turned off.
     bool CanDeleteParameter(uint32_t index, DocumentDiagnostic& diagnostic) const;
     bool DeleteParameter(uint32_t index, DocumentDiagnostic& diagnostic);
-    // Lets the shape of one node grow by an input: its distance minus the input's value.
-    bool GrowNodeByParameter(uint32_t layerIndex, uint32_t nodeIndex, uint32_t parameterIndex,
-                             DocumentDiagnostic& diagnostic);
+    // The layer's program with the shape of one node made larger by an input: its distance minus the input's value.
+    // It is not in the document yet. Refused for a node without a shape.
+    bool MakeGrownProgram(uint32_t layerIndex, uint32_t nodeIndex, uint32_t parameterIndex,
+                          std::vector<Yeroket::Sdf::Generated::SdfInstruction>& program,
+                          DocumentDiagnostic& diagnostic) const;
 
     // Layer blend radius (finite, >= 0), name (1..31 bytes: the VDC1 header keeps nameBytes[32]
     // NUL-terminated) and placement. Every setter validates before it rebuilds, so a rejected

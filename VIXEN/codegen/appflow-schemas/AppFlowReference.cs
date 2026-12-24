@@ -55,6 +55,9 @@ namespace Vixen.AppFlow.Reference
         DuplicateLayer, DuplicateSelectedLayer,
         // Saves the open document as a new recipe of the open pack and opens that recipe. Not a document edit.
         SaveRecipeAs,
+        // The document's inputs. An input that a layer reads cannot be deleted. GrowNodeByInput makes the shape of one
+        // node larger by an input's value.
+        CreateParameter, DeleteParameter, RenameParameter, SetParameterRange, GrowNodeByInput,
     }
 
     // Typed key vocabulary (design §3.1/§5.2) — KeyChord{KeyId,KeyMod} is the ONLY boundary;
@@ -152,6 +155,51 @@ namespace Vixen.AppFlow.Reference
     {
         public const string Param0Name = "recipeId";
         public const int Param0Type = (int)FlowParamType.String;
+    }
+
+    [FlowActionParams(nameof(FlowAction.CreateParameter))]
+    public static class CreateParameterParams
+    {
+        public const string Param0Name = "name";
+        public const int Param0Type = (int)FlowParamType.String;
+    }
+
+    [FlowActionParams(nameof(FlowAction.DeleteParameter))]
+    public static class DeleteParameterParams
+    {
+        public const string Param0Name = "parameterIndex";
+        public const int Param0Type = (int)FlowParamType.Int;
+    }
+
+    [FlowActionParams(nameof(FlowAction.RenameParameter))]
+    public static class RenameParameterParams
+    {
+        public const string Param0Name = "parameterIndex";
+        public const int Param0Type = (int)FlowParamType.Int;
+        public const string Param1Name = "name";
+        public const int Param1Type = (int)FlowParamType.String;
+    }
+
+    [FlowActionParams(nameof(FlowAction.SetParameterRange))]
+    public static class SetParameterRangeParams
+    {
+        public const string Param0Name = "parameterIndex";
+        public const int Param0Type = (int)FlowParamType.Int;
+        public const string Param1Name = "minimum";
+        public const int Param1Type = (int)FlowParamType.Float;
+        public const string Param2Name = "maximum";
+        public const int Param2Type = (int)FlowParamType.Float;
+    }
+
+    [FlowActionParams(nameof(FlowAction.GrowNodeByInput))]
+    public static class GrowNodeByInputParams
+    {
+        public const string Param0Name = "layerIndex";
+        public const int Param0Type = (int)FlowParamType.Int;
+        public const string Param1Name = "afterNode";
+        public const int Param1Type = (int)FlowParamType.Int;
+        public const string Param2Name = "parameterIndex";
+        public const int Param2Type = (int)FlowParamType.Int;
     }
 
     // The new recipe's file name in the pack, without extension; its content id is `<pack id>:<name>`.
@@ -678,6 +726,30 @@ namespace Vixen.AppFlow.Reference
     {
         public const string Element = "recipe-{recipeId}-open";
         public const string ParamName = "recipeId";
+        public const string On = "click";
+    }
+
+    [FlowElementTrigger(nameof(FlowAction.CreateParameter))]
+    public static class CreateParameterTrigger
+    {
+        public const string Element = "parameter-add-{name}";
+        public const string ParamName = "name";
+        public const string On = "click";
+    }
+
+    [FlowElementTrigger(nameof(FlowAction.DeleteParameter))]
+    public static class DeleteParameterTrigger
+    {
+        public const string Element = "parameter-{index}-delete";
+        public const string ParamName = "parameterIndex";
+        public const string On = "click";
+    }
+
+    [FlowElementTrigger(nameof(FlowAction.GrowNodeByInput))]
+    public static class GrowNodeByInputTrigger
+    {
+        public const string Element = "layer-{index}-node-{afterNode}-grow-{parameterIndex}";
+        public const string ParamName = "layerIndex";
         public const string On = "click";
     }
 

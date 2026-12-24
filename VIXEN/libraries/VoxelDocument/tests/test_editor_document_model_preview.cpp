@@ -2425,15 +2425,18 @@ TEST(EditorDocumentModelParameters, OneInputDrivesTheSizeOfSeveralLayers) {
     ASSERT_TRUE(model.MakeParameter("tank_radius", radius, diagnostic)) << diagnostic.message;
     ASSERT_TRUE(model.InsertParameter(1u, radius, diagnostic)) << diagnostic.message;
     std::vector<uint32_t> tanks;
+    std::vector<Vixen::SVO::Recipe::SdfInstruction> grown;
     for (const char* name : {"tank left", "tank right"}) {
         tanks.push_back(AddBarePrimitive(model, SdfOpCode::Sphere, name, diagnostic));
-        ASSERT_TRUE(model.GrowNodeByParameter(tanks.back(), 0u, 1u, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.MakeGrownProgram(tanks.back(), 0u, 1u, grown, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.SetLayerProgram(tanks.back(), grown, diagnostic)) << diagnostic.message;
         const auto& layer = model.View().layers[tanks.back()];
         ASSERT_EQ(layer.header->instructionCount, 3u);
         EXPECT_EQ(layer.instructions[1].opCode, static_cast<uint8_t>(SdfOpCode::ReadParam));
         EXPECT_EQ(layer.instructions[1].data[0], static_cast<float>(model.ParameterSlot(1u)));
     }
     EXPECT_FALSE(model.CanDeleteParameter(1u, diagnostic)) << "two layers read it";
+    EXPECT_FALSE(model.MakeGrownProgram(tanks.back(), 1u, 1u, grown, diagnostic)) << "the read itself has no shape";
 
     Vixen::SVO::RecipeRegistry::RecipeEntry before, after;
     ASSERT_TRUE(model.FlattenToRecipeEntry(before, model.CaptureBakeSnapshot(), diagnostic)) << diagnostic.message;

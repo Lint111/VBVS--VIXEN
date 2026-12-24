@@ -21,11 +21,15 @@
         </ut-toolbar>
         <div class="inputs-pinned">
             <div class="section-summary">Inputs <span class="section-count">({{parameters.size}})</span></div>
-            <ut-number-field data-for="param : parameters" data-attr-label="param.name" data-attr-unit="param.unit"
-                             data-attr-value="param.value" data-attr-value-id="param.setId"
-                             data-attr-reset-id="'parameter-' + it_index + '-reset'"
-                             data-attr-min="param.minimum" data-attr-max="param.maximum"> </ut-number-field>
-            <div class="hint" data-if="parameters.size == 0">This document declares no inputs.</div>
+            <div class="input-row" data-for="param : parameters">
+                <ut-button class="layer-icon-button" data-attr-id="'parameter-' + it_index + '-delete'" icon="remove" data-attr-title="'remove input ' + param.name"> </ut-button>
+                <ut-number-field data-attr-label="param.name" data-attr-unit="param.unit"
+                                 data-attr-value="param.value" data-attr-value-id="param.setId"
+                                 data-attr-reset-id="'parameter-' + it_index + '-reset'"
+                                 data-attr-min="param.minimum" data-attr-max="param.maximum"> </ut-number-field>
+            </div>
+            <div class="ut-row"><span class="ut-field-label">new input</span>
+                <ut-text-field class="wide" commit="enter" id="parameter-add-{name}"/></div>
         </div>
         <div class="outputs-pinned">
             <div class="section-summary" title="Share of the surface per material">Outputs

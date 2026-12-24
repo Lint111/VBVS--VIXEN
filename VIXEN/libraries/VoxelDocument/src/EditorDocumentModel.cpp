@@ -2429,7 +2429,7 @@ bool EditorDocumentModel::SetParameterValue(uint32_t index, float value,
 bool EditorDocumentModel::MakeParameter(const std::string& name, DocumentParameter& out,
                                         DocumentDiagnostic& diagnostic) const {
     out = DocumentParameter{};
-    EncodeFixedText(name, out.header.nameBytes);
+    if (!SetParameterName(out, name, diagnostic)) return false;
     out.header.defaultValue = out.header.value = 1.0f;
     out.header.maxValue = 32.0f;
     const auto taken = [&](uint32_t slot) {
@@ -2438,8 +2438,15 @@ bool EditorDocumentModel::MakeParameter(const std::string& name, DocumentParamet
         return false;
     };
     while (out.header.slot < kMaximumParameterCount && taken(out.header.slot)) ++out.header.slot;
-    // Before the check, because the fixed bytes hold only the start of a longer name.
-    return CheckParameterName(name, diagnostic) && CanHoldParameter(out, std::nullopt, diagnostic);
+    return CanHoldParameter(out, std::nullopt, diagnostic);
+}
+
+bool EditorDocumentModel::SetParameterName(DocumentParameter& parameter, const std::string& name,
+                                           DocumentDiagnostic& diagnostic) {
+    // Checked here, because the fixed bytes hold only the start of a longer name.
+    if (!CheckParameterName(name, diagnostic)) return false;
+    EncodeFixedText(name, parameter.header.nameBytes);
+    return true;
 }
 
 bool EditorDocumentModel::GetParameter(uint32_t index, DocumentParameter& out,
@@ -2527,8 +2534,9 @@ bool EditorDocumentModel::DeleteParameter(uint32_t index, DocumentDiagnostic& di
     return Rebuild(CopyLayers(), std::move(inputs), enabledMask_, diagnostic);
 }
 
-bool EditorDocumentModel::GrowNodeByParameter(uint32_t layerIndex, uint32_t nodeIndex, uint32_t parameterIndex,
-                                              DocumentDiagnostic& diagnostic) {
+bool EditorDocumentModel::MakeGrownProgram(uint32_t layerIndex, uint32_t nodeIndex, uint32_t parameterIndex,
+                                           std::vector<SdfInstruction>& program,
+                                           DocumentDiagnostic& diagnostic) const {
     DocumentParameter parameter;
     if (!GetParameter(parameterIndex, parameter, diagnostic)) return false;
     const LayerGraph* graph = GetLayerGraph(layerIndex, diagnostic);
@@ -2546,7 +2554,7 @@ bool EditorDocumentModel::GrowNodeByParameter(uint32_t layerIndex, uint32_t node
     SdfInstruction subtract{};
     subtract.opCode = static_cast<uint8_t>(SdfOpCode::MathSub);
     const auto& layer = view_.layers[layerIndex];
-    std::vector<SdfInstruction> program(layer.instructions, layer.instructions + layer.header->instructionCount);
+    program.assign(layer.instructions, layer.instructions + layer.header->instructionCount);
     const auto after = program.begin() + graph->view.nodes[nodeIndex].instructionIndex + 1;
     program.insert(after, {read, subtract});
     Vixen::SVO::Recipe::SdfGraphDiagnostic graphDiagnostic{};
@@ -2555,7 +2563,7 @@ bool EditorDocumentModel::GrowNodeByParameter(uint32_t layerIndex, uint32_t node
                       "this node has no shape that can grow: " + GraphDiagnosticMessage(graphDiagnostic)};
         return false;
     }
-    return SetLayerProgram(layerIndex, program, diagnostic);
+    return true;
 }
 
 bool EditorDocumentModel::ValidateBlendRadius(float radius, DocumentDiagnostic& diagnostic) {
