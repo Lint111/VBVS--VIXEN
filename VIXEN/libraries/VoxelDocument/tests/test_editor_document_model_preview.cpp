@@ -1404,6 +1404,10 @@ TEST(EditorDocumentModelGraph, RealUndertowLayersRoundTripArgumentsAndGeneratedR
         {VXD_ASTEROID_PATH, {"body", "ring"}},
         {VXD_BOULDER_PATH, {"body", "lump", "chip"}},
     };
+    for (const auto& document : documents)
+        if (!std::filesystem::exists(document.path))
+            GTEST_SKIP() << document.path << " was not built: configure with UNDERTOW_ROOT set to an undertow checkout "
+                         << "that has its recipes as .vxdt";
 
     for (const auto& document : documents) {
         EditorDocumentModel model;
