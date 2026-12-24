@@ -160,6 +160,12 @@ add_test(NAME Native.YeroketRootOrder
             -P "${VIXEN_ROOT}/cmake/tests/test_yeroket_root_order.cmake")
 set_tests_properties(Native.YeroketRootOrder PROPERTIES LABELS "cpu")
 
+if(WIN32)
+    add_test(NAME Native.ProvisionStops
+        COMMAND powershell -NoProfile -ExecutionPolicy Bypass -File "${VIXEN_ROOT}/cmake/test-provision-stops.ps1")
+    set_tests_properties(Native.ProvisionStops PROPERTIES LABELS "cpu")
+endif()
+
 if(UNIX)
     add_test(NAME Native.WslRouteLauncher
         COMMAND bash "${VIXEN_ROOT}/cmake/tests/test_vixen_native_launcher.sh" "${VIXEN_ROOT}/.."
