@@ -2434,6 +2434,27 @@ TEST(EditorDocumentModelSets, NoCopyIsOutsideWhatTheRendererMarches) {
     }
 }
 
+TEST(EditorDocumentModelSets, CopiesKeepTheMaterialOfTheirElement) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_NO_FATAL_FAILURE(MakeSetBesideTheBody(model, diagnostic));
+    ASSERT_TRUE(model.SetLayerMaterial(model.LayerId(0u), "test:body", diagnostic)) << diagnostic.message;
+    ASSERT_EQ(model.LayerName(2u), "stud");
+    ASSERT_TRUE(model.SetLayerMaterial(model.LayerId(2u), "test:stud", diagnostic)) << diagnostic.message;
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+
+    ASSERT_TRUE(model.FlattenToRecipeEntry(
+        entry, model.CaptureBakeSnapshot(), {},
+        [](const std::string& id, uint32_t& material) { material = id == "test:stud" ? 80u : 50u; return true; },
+        false, diagnostic)) << diagnostic.message;
+
+    EXPECT_EQ(CountOpcode(entry.planProgram, SdfOpCode::MaterialRef), 12);
+    for (const auto& instruction : entry.planProgram)
+        if (static_cast<SdfOpCode>(instruction.opCode) == SdfOpCode::MaterialRef)
+            EXPECT_EQ(instruction.data[0], 80.0f);
+}
+
 TEST(EditorDocumentModelSets, ARecipeWithPlacedCopiesIsNotExported) {
     EditorDocumentModel model;
     DocumentDiagnostic diagnostic;
