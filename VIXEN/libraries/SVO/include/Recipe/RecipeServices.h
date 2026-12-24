@@ -635,7 +635,8 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
 [[nodiscard]] inline bool HasRuntimeParameters(const RecipeRegistry::RecipeEntry& entry) {
     const auto readsParameter = [](const SdfInstruction& instruction) {
         const auto op = static_cast<SdfOpCode>(instruction.opCode);
-        return op == SdfOpCode::ReadParam || op == SdfOpCode::ReadParamFloat3;
+        return op == SdfOpCode::ReadParam || op == SdfOpCode::ReadParamFloat3 || op == SdfOpCode::ReadParamU32 ||
+               op == SdfOpCode::ReadParamQ16;
     };
     return std::any_of(entry.bytecode.begin(), entry.bytecode.end(), readsParameter) ||
            std::any_of(entry.planProgram.begin(), entry.planProgram.end(), readsParameter);
