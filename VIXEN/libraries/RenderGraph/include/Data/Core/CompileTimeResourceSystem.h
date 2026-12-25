@@ -919,9 +919,6 @@ public:
             );
         }
 
-        // Use the type trait (more reliable than inline requires)
-        constexpr bool hasConversion = HasConversionType_v<PointeeT>;
-
         // Runtime debug check: For wrapper-like types without conversion_type, we can't easily
         // distinguish intentional (e.g., VulkanDevice*) from accidental (missing typedef).
         // The compile-time IsCompleteType_v check above catches the forward-declaration case.

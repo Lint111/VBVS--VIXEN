@@ -112,11 +112,11 @@ public:
 
 protected:
     // Template method pattern - override *Impl() methods
-    void TypedSetupImpl(TypedSetupContext& ctx) override {
+    void TypedSetupImpl(TypedSetupContext&) override {
         // No setup needed - graph will allocate output Resource
     }
 
-    void TypedCompileImpl(TypedCompileContext& ctx) override {
+    void TypedCompileImpl(TypedCompileContext&) override {
         // The re-populator rebuilds the stored value; absent it, no value was ever set.
         if (!repopulateStored) {
             throw std::runtime_error("ConstantNode '" + GetInstanceName() + "': Value not set before Compile()");
@@ -163,11 +163,11 @@ protected:
         }
     }
 
-    void TypedExecuteImpl(TypedExecuteContext& ctx) override {
+    void TypedExecuteImpl(TypedExecuteContext&) override {
         // No execution needed - this is a data node
     }
 
-    void TypedShutdownImpl(TypedCleanupContext& ctx) override {
+    void TypedShutdownImpl(TypedCleanupContext&) override {
         // The constant's value is CPU config that must SURVIVE a rebuild (recompile / device-loss recovery)
         // so the node can re-publish it -- the factory and the externally-managed-resource callback are
         // released only on shutdown. (Mirrors WindowNode keeping the window: non-device state outlives a
