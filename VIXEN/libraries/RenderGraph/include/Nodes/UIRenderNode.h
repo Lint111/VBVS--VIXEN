@@ -6,6 +6,7 @@
 #include "Data/Nodes/UIRenderNodeConfig.h"
 #include "Ui/BlobView.h"
 #include "Ui/IView.h"
+#include "Ui/UiDocumentMounts.h"
 #include "Ui/UiDocumentReloader.h"
 #include "Ui/UiKit.h"
 #include "Ui/UiInputForwarder.h"
@@ -217,17 +218,7 @@ private:
     std::shared_ptr<BlobView> hotReloadView_;
 
     // --- IUiCompositionHost mounts (M-ui) ---
-    // A live mounted fragment: its second document + its own isolated data model, in the shared
-    // context_. Keyed by an increasing MountHandle. Kept beside document_/viewModel_ (the primary
-    // HUD), never replacing them — the HUD document is byte-untouched when nothing is mounted.
-    struct Mount_ {
-        IView*               view = nullptr;   // borrowed (owned by the caller, like the HUD view)
-        Rml::ElementDocument* doc = nullptr;
-        Rml::DataModelHandle  model;
-        std::string           documentPath;   // resolved path the document was loaded from (live reload)
-        UiDocumentWatch       watch;          // the files RmlUi opened to load it
-    };
-    std::map<MountHandle, Mount_> mounts_;
+    // The mounted fragments themselves are in mounts_, below the reloader it loads them with.
     MountHandle nextMountHandle_ = 1;   // 0 is the invalid sentinel
     // Mount() can be called before the first CompileImpl (context_ still null); such requests park
     // here and are realized one at a time by TypedExecuteImpl before frame recording. The first
@@ -242,9 +233,7 @@ private:
     uint64_t lastRealizedMountFrame_ = 0;
     // Names each queued document once when frames go by and the host mounts none: nothing else would show it.
     void ReportStuckMounts();
-    // Do the actual RmlUi CreateDataModel + LoadDocument + validation for one view; returns false
-    // (leaving no partial state) on a namespace/degenerate-layout failure. Requires context_ != null.
-    // A view already mounted by another panel shares that panel's model (R766).
+    // Mounts one view's document in the context (UiDocumentMounts::Mount). Requires context_ != null.
     bool MountNow(MountHandle handle, IView& view, const std::string& documentPath);
     void RealizeNextPendingMount(); // realize at most one queued document between completed frames
 
@@ -272,6 +261,9 @@ private:
     // Live document reload (UiDocumentReloader): the tracking file interface and log capture it needs are
     // installed at RmlUi init; per-document watches live on the mounts and primaryWatch_.
     UiDocumentReloader reloader_{systemInterface_};
+    // The live mounted fragments, keyed by an increasing MountHandle. Kept beside document_/viewModel_
+    // (the primary HUD), never replacing them — the HUD document is byte-untouched when nothing is mounted.
+    UiDocumentMounts mounts_{reloader_};
     struct PendingRestore_ { MountHandle handle = 0; UiDocumentState state; };
     std::vector<PendingRestore_> pendingRestores_;   // state to re-apply after the next Context::Update
     std::vector<DocumentReloadReport> reloadReports_;
