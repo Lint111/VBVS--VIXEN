@@ -49,18 +49,16 @@ inline RecipeBoundsResult DeriveConservativeBounds(
         glm::vec3 center;
         float radius;
         bool scalar = false;
-        float scalarValue = 0.0f;
+        Yeroket::Sdf::Generated::RecipeRange value{};
         glm::vec3 spread = glm::vec3(0.0f);  // mirror/limited-repeat extent the generated transfers accumulate
+        float slope = 1.0f;                  // least growth of the distance per unit of length; no scaled part gets here
     };
     Bound stk[64];
     int sp = 0;
 
     auto pushLeaf = [&](const glm::vec3& localCenter, float localRadius) {
-        stk[sp] = Bound{localCenter, localRadius, false, 0.0f};
+        stk[sp] = Bound{localCenter, localRadius, false};
         ++sp;
-    };
-    auto pushScalar = [&](float value) {
-        stk[sp++] = Bound{glm::vec3(0.0f), 0.0f, true, value};
     };
 
     for (uint32_t i = 0; i < count; ++i) {
@@ -202,7 +200,7 @@ inline RecipeBoundsResult DeriveConservativeBounds(
                 // band by O(k).  Inflating by |k| is deliberately conservative for both
                 // polynomial and cubic variants, and is cheap enough for registration.
                 newRadius += blendRadius;
-                stk[sp++] = Bound{newCenter, newRadius, false, 0.0f};
+                stk[sp++] = Bound{newCenter, newRadius, false};
                 break;
             }
 
@@ -213,55 +211,16 @@ inline RecipeBoundsResult DeriveConservativeBounds(
                 break;
             }
 
-            // Parameter values are scalar stack items. A field minus a scalar expands its
-            // zero-set bound by |scalar|, which safely covers authored radius/offset knobs.
-            case SdfOpCode::PushParam:
-                if (!std::isfinite(in.data[0])) return {};
-                pushScalar(in.data[0]);
-                break;
+            // `parameters` holds the largest value of each input. The bound has to hold for the values of either sign up
+            // to it, so the input is that whole range and the generated rules of Add and Sub take the end that grows.
             case SdfOpCode::ReadParam: {
                 const float encodedIndex = in.data[0];
                 if (!std::isfinite(encodedIndex) || encodedIndex < 0.0f ||
                     std::floor(encodedIndex) != encodedIndex ||
                     encodedIndex >= static_cast<float>(parameters.size())) return {};
-                const float value = parameters[static_cast<size_t>(encodedIndex)];
-                if (!std::isfinite(value)) return {};
-                pushScalar(value);
-                break;
-            }
-            case SdfOpCode::MathSub: {
-                if (sp < 2) return {};
-                const Bound b = stk[--sp];
-                Bound a = stk[--sp];
-                if (a.scalar && b.scalar) {
-                    pushScalar(a.scalarValue - b.scalarValue);
-                } else if (!a.scalar && b.scalar) {
-                    a.radius += std::abs(b.scalarValue);
-                    stk[sp++] = a;
-                } else if (a.scalar && !b.scalar) {
-                    // Negating a distance field leaves its zero surface unchanged.
-                    stk[sp++] = b;
-                } else {
-                    return {};
-                }
-                break;
-            }
-            case SdfOpCode::MathAdd: {
-                if (sp < 2) return {};
-                const Bound b = stk[--sp];
-                Bound a = stk[--sp];
-                if (a.scalar && b.scalar) {
-                    pushScalar(a.scalarValue + b.scalarValue);
-                } else if (!a.scalar && b.scalar) {
-                    a.radius += std::abs(b.scalarValue);
-                    stk[sp++] = a;
-                } else if (a.scalar && !b.scalar) {
-                    Bound result = b;
-                    result.radius += std::abs(a.scalarValue);
-                    stk[sp++] = result;
-                } else {
-                    return {};
-                }
+                const float value = std::abs(parameters[static_cast<size_t>(encodedIndex)]);
+                if (!std::isfinite(value) || sp >= 64) return {};
+                stk[sp++] = Bound{glm::vec3(0.0f), 0.0f, true, {-value, value, true, false}};
                 break;
             }
 

@@ -16,7 +16,6 @@
 #include <cstdint>
 #include <limits>
 #include <span>
-#include <string_view>
 #include <vector>
 
 namespace Vixen::SVO::Recipe {
@@ -29,16 +28,6 @@ struct GlyphBandNeed {
     // the glyph's distance goes through an operation whose effect on it is not bounded here.
     float offsetRowUnits = 0.0f;
 };
-
-// The factor a position operation applies to the distances under it: its declared "distanceScale" argument, else 1.
-[[nodiscard]] inline float DistanceScaleOf(const SdfInstruction& in) {
-    if (const SdfOpInfo* info = FindSdfOpInfo(static_cast<SdfOpCode>(in.opCode)))
-        for (std::uint8_t i = 0; i < info->argumentCount; ++i)
-            if (const SdfOpArgument& argument = SdfOpArguments(*info)[i];
-                argument.source == SdfArgumentSource::InstructionData && std::string_view(argument.name) == "distanceScale")
-                return in.data[argument.offset];
-    return 1.0f;
-}
 
 // Follows every GlyphOutline value through the program's value stack. Round and Onion add their
 // radius, a smooth union its blend width; a plain combine carries the glyph on; RestorePos
@@ -70,7 +59,7 @@ struct GlyphBandNeed {
         }
         for (int pop = 0; pop < arity.pPop && !distanceScales.empty(); ++pop) distanceScales.pop_back();
         for (int push = 0; push < arity.pPush; ++push)
-            distanceScales.push_back(DistanceScaleOf(in));
+            distanceScales.push_back(SdfOpDistanceScale(op, in.data));
 
         std::vector<Contribution> consumed;
         for (int pop = 0; pop < arity.vPop && !values.empty(); ++pop) {

@@ -181,6 +181,21 @@ inline SdfInstruction transformOp(glm::vec3 trans, glm::vec4 invRotXYZW, glm::ve
     in.data[8]=invScale.x; in.data[9]=invScale.y; in.data[10]=invScale.z;
     in.data[11]=distScale; return in; }
 
+// Goes from the first transform to the second with a number t from the value stack. Scales as written, not inverse.
+inline SdfInstruction interpolateTransformOp(glm::vec3 fromPosition, glm::vec4 fromRotationXYZW, glm::vec3 fromScale,
+                                             glm::vec3 toPosition, glm::vec4 toRotationXYZW, glm::vec3 toScale) {
+    SdfInstruction in{}; in.opCode=(uint8_t)SdfOpCode::InterpolateTransform;
+    for (int axis = 0; axis < 3; ++axis) {
+        in.data[axis] = fromPosition[axis]; in.data[8 + axis] = fromScale[axis];
+        in.data[12 + axis] = toPosition[axis]; in.data[20 + axis] = toScale[axis];
+    }
+    for (int i = 0; i < 4; ++i) { in.data[4 + i] = fromRotationXYZW[i]; in.data[16 + i] = toRotationXYZW[i]; }
+    return in; }
+inline SdfInstruction interpolateFloat3Op(glm::vec3 from, glm::vec3 to) {
+    SdfInstruction in{}; in.opCode=(uint8_t)SdfOpCode::InterpolateFloat3;
+    for (int axis = 0; axis < 3; ++axis) { in.data[axis] = from[axis]; in.data[4 + axis] = to[axis]; }
+    return in; }
+
 // ── M4c helpers (instruction builders) ──────────────────────────────────────
 
 inline SdfInstruction posChannelOp(int ch) {
@@ -911,6 +926,22 @@ inline std::vector<SdfInstruction> Make_M5_AttachEmission_FollowsTheNearerSphere
     };
 }
 
+// A part between two transforms with different scales and a turn of a half circle less a little. The first program has
+// one t for the whole part, the second has a t that changes with the position and leaves 0..1 on both sides.
+inline SdfInstruction interpolateTransformExample() {
+    return interpolateTransformOp(glm::vec3(0.3f, 0.1f, -0.2f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f), glm::vec3(1.0f, 1.25f, 0.8f),
+                                  glm::vec3(-0.4f, 0.5f, 0.2f), glm::vec4(0.0f, 0.96f, 0.0f, 0.28f), glm::vec3(1.5f, 0.75f, 1.0f));
+}
+inline std::vector<SdfInstruction> Make_InterpolateTransform_OneValue() {
+    return { pushParamOp(0.37f), interpolateTransformExample(), boxOp(glm::vec3(0.6f, 0.2f, 0.4f)), restorePosOp() };
+}
+inline std::vector<SdfInstruction> Make_InterpolateTransform_ValueFromPosition() {
+    return { posChannelOp(1), interpolateTransformExample(), boxOp(glm::vec3(0.6f, 0.2f, 0.4f)), restorePosOp() };
+}
+inline std::vector<SdfInstruction> Make_InterpolateFloat3_ValueFromPosition() {
+    return { posChannelOp(1), interpolateFloat3Op(glm::vec3(1.0f, -2.0f, 0.5f), glm::vec3(3.0f, 5.0f, -4.0f)), decomposeFloat3Op(1) };
+}
+
 // Typed recipe-value opcode coverage for the shared CPU/GLSL parity loop. The dedicated
 // TypedRecipeValueGoldenVectorsMatchCpuAndGpu test owns the per-op expected values and edge
 // cases; this stack program ensures every typed opcode also passes through the common corpus
@@ -1058,6 +1089,9 @@ inline std::vector<CorpusProgram> GetAll() {
         { "M5_MaterialRefAttach_MatchesField", Make_M5_MaterialRefAttach_MatchesField() },
         { "M5_AttachEmission_FollowsTheNearerSphere", Make_M5_AttachEmission_FollowsTheNearerSphere() },
         { "TypedRecipeValues_OpcodeCoverage", Make_TypedRecipeValues_OpcodeCoverage() },
+        { "InterpolateTransform_OneValue", Make_InterpolateTransform_OneValue() },
+        { "InterpolateTransform_ValueFromPosition", Make_InterpolateTransform_ValueFromPosition() },
+        { "InterpolateFloat3_ValueFromPosition", Make_InterpolateFloat3_ValueFromPosition() },
     };
 }
 

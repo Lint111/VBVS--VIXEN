@@ -360,6 +360,60 @@ inline glm::vec3 SdfCore_Transform(glm::vec3 p, glm::vec3 translation, glm::vec4
     return rotated * invScale;
 }
 
+inline glm::vec3 SdfCore_TransformTurnedByStack(glm::vec3 p, glm::vec3 translation, float rotationX, float rotationY, float rotationZ, float rotationW, glm::vec3 invScale) noexcept {
+    float lengthSquared = rotationX * rotationX + rotationY * rotationY + rotationZ * rotationZ + rotationW * rotationW;
+    float unit = ((lengthSquared > 1e-12f) ? 1.0f / glm::sqrt(glm::max(lengthSquared, 1e-12f)) : 0.0f);
+    glm::vec3 qv = glm::vec3(-rotationX * unit, -rotationY * unit, -rotationZ * unit);
+    float qw = rotationW * unit;
+    glm::vec3 v = p - translation;
+    glm::vec3 t = 2.0f * glm::cross(qv, v);
+    glm::vec3 rotated = v + qw * t + glm::cross(qv, t);
+    return rotated * invScale;
+}
+
+inline glm::vec3 SdfCore_InterpolateTransform(glm::vec3 p, float t, glm::vec3 fromPosition, glm::vec4 fromRotation, glm::vec3 fromScale, glm::vec3 toPosition, glm::vec4 toRotation, glm::vec3 toScale) noexcept {
+    float s = ((t > 0.0f) ? glm::min(t, 1.0f) : 0.0f);
+    float r = 1.0f - s;
+    float a2 = fromRotation.x * fromRotation.x + fromRotation.y * fromRotation.y + fromRotation.z * fromRotation.z + fromRotation.w * fromRotation.w;
+    float b2 = toRotation.x * toRotation.x + toRotation.y * toRotation.y + toRotation.z * toRotation.z + toRotation.w * toRotation.w;
+    float aIs = glm::step(1e-12f, a2);
+    float bIs = glm::step(1e-12f, b2);
+    float ax = fromRotation.x * aIs;
+    float ay = fromRotation.y * aIs;
+    float az = fromRotation.z * aIs;
+    float aw = fromRotation.w * aIs + (1.0f - aIs);
+    float bx = toRotation.x * bIs;
+    float by = toRotation.y * bIs;
+    float bz = toRotation.z * bIs;
+    float bw = toRotation.w * bIs + (1.0f - bIs);
+    float along = ax * bx + ay * by + az * bz + aw * bw;
+    float shortWay = 2.0f * glm::step(-1e-30f, along) - 1.0f;
+    float aUnit = 1.0f / glm::sqrt(a2 * aIs + (1.0f - aIs));
+    float bUnit = shortWay / glm::sqrt(b2 * bIs + (1.0f - bIs));
+    float c = glm::min(along * aUnit * bUnit, 1.0f) - 1.0f;
+    glm::vec2 part = glm::vec2(r, s);
+    glm::vec2 squared = part * part;
+    glm::vec2 w = 1.0f + ((1.8529811f / 136.0f) * squared - 1.8529811f * 8.0f / 17.0f) * c;
+    w = 1.0f + ((1.0f / 105.0f) * squared - 7.0f / 15.0f) * (c * w);
+    w = 1.0f + ((1.0f / 78.0f) * squared - 6.0f / 13.0f) * (c * w);
+    w = 1.0f + ((1.0f / 55.0f) * squared - 5.0f / 11.0f) * (c * w);
+    w = 1.0f + ((1.0f / 36.0f) * squared - 4.0f / 9.0f) * (c * w);
+    w = 1.0f + ((1.0f / 21.0f) * squared - 3.0f / 7.0f) * (c * w);
+    w = 1.0f + ((1.0f / 10.0f) * squared - 2.0f / 5.0f) * (c * w);
+    w = 1.0f + ((1.0f / 3.0f) * squared - 1.0f / 3.0f) * (c * w);
+    w = w * part;
+    float wa = w.x * aUnit;
+    float wb = w.y * bUnit;
+    glm::vec3 qv = glm::vec3(-(ax * wa + bx * wb), -(ay * wa + by * wb), -(az * wa + bz * wb));
+    float qw = aw * wa + bw * wb;
+    glm::vec3 at = glm::vec3(fromPosition.x * r + toPosition.x * s, fromPosition.y * r + toPosition.y * s, fromPosition.z * r + toPosition.z * s);
+    glm::vec3 scale = glm::vec3(fromScale.x * r + toScale.x * s, fromScale.y * r + toScale.y * s, fromScale.z * r + toScale.z * s);
+    glm::vec3 v = p - at;
+    glm::vec3 u = (2.0f / (qv.x * qv.x + qv.y * qv.y + qv.z * qv.z + qw * qw)) * glm::cross(qv, v);
+    glm::vec3 rotated = v + qw * u + glm::cross(qv, u);
+    return rotated / scale;
+}
+
 inline float SdfCore_Intersect(float a, float b) noexcept {
     return glm::max(a, b);
 }
@@ -637,6 +691,12 @@ inline float SdfCore_Select(float cond, float a, float b, float thr) noexcept {
 
 inline float SdfCore_Displacement(float sdf, float disp, float scale) noexcept {
     return sdf + disp * scale;
+}
+
+inline glm::vec3 SdfCore_InterpolateFloat3(float t, glm::vec3 from, glm::vec3 to) noexcept {
+    float s = ((t > 0.0f) ? glm::min(t, 1.0f) : 0.0f);
+    float r = 1.0f - s;
+    return glm::vec3(from.x * r + to.x * s, from.y * r + to.y * s, from.z * r + to.z * s);
 }
 
 inline glm::vec3 SdfCore_Float3Add(glm::vec3 a, glm::vec3 b) noexcept {

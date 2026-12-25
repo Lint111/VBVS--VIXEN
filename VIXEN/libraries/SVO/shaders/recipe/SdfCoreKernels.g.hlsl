@@ -404,6 +404,60 @@ float3 SdfCore_Transform(float3 p, float3 translation, float4 invRotXYZW, float3
     return rotated * invScale;
 }
 
+float3 SdfCore_TransformTurnedByStack(float3 p, float3 translation, float rotationX, float rotationY, float rotationZ, float rotationW, float3 invScale) {
+    float lengthSquared = rotationX * rotationX + rotationY * rotationY + rotationZ * rotationZ + rotationW * rotationW;
+    float unit = ((lengthSquared > 1e-12) ? 1.0 / sqrt(max(lengthSquared, 1e-12)) : 0.0);
+    float3 qv = float3(-rotationX * unit, -rotationY * unit, -rotationZ * unit);
+    float qw = rotationW * unit;
+    float3 v = p - translation;
+    float3 t = 2.0 * cross(qv, v);
+    float3 rotated = v + qw * t + cross(qv, t);
+    return rotated * invScale;
+}
+
+float3 SdfCore_InterpolateTransform(float3 p, float t, float3 fromPosition, float4 fromRotation, float3 fromScale, float3 toPosition, float4 toRotation, float3 toScale) {
+    float s = ((t > 0.0) ? min(t, 1.0) : 0.0);
+    float r = 1.0 - s;
+    float a2 = fromRotation.x * fromRotation.x + fromRotation.y * fromRotation.y + fromRotation.z * fromRotation.z + fromRotation.w * fromRotation.w;
+    float b2 = toRotation.x * toRotation.x + toRotation.y * toRotation.y + toRotation.z * toRotation.z + toRotation.w * toRotation.w;
+    float aIs = step(1e-12, a2);
+    float bIs = step(1e-12, b2);
+    float ax = fromRotation.x * aIs;
+    float ay = fromRotation.y * aIs;
+    float az = fromRotation.z * aIs;
+    float aw = fromRotation.w * aIs + (1.0 - aIs);
+    float bx = toRotation.x * bIs;
+    float by = toRotation.y * bIs;
+    float bz = toRotation.z * bIs;
+    float bw = toRotation.w * bIs + (1.0 - bIs);
+    float along = ax * bx + ay * by + az * bz + aw * bw;
+    float shortWay = 2.0 * step(-1e-30, along) - 1.0;
+    float aUnit = 1.0 / sqrt(a2 * aIs + (1.0 - aIs));
+    float bUnit = shortWay / sqrt(b2 * bIs + (1.0 - bIs));
+    float c = min(along * aUnit * bUnit, 1.0) - 1.0;
+    float2 part = float2(r, s);
+    float2 squared = part * part;
+    float2 w = 1.0 + ((1.8529811 / 136.0) * squared - 1.8529811 * 8.0 / 17.0) * c;
+    w = 1.0 + ((1.0 / 105.0) * squared - 7.0 / 15.0) * (c * w);
+    w = 1.0 + ((1.0 / 78.0) * squared - 6.0 / 13.0) * (c * w);
+    w = 1.0 + ((1.0 / 55.0) * squared - 5.0 / 11.0) * (c * w);
+    w = 1.0 + ((1.0 / 36.0) * squared - 4.0 / 9.0) * (c * w);
+    w = 1.0 + ((1.0 / 21.0) * squared - 3.0 / 7.0) * (c * w);
+    w = 1.0 + ((1.0 / 10.0) * squared - 2.0 / 5.0) * (c * w);
+    w = 1.0 + ((1.0 / 3.0) * squared - 1.0 / 3.0) * (c * w);
+    w = w * part;
+    float wa = w.x * aUnit;
+    float wb = w.y * bUnit;
+    float3 qv = float3(-(ax * wa + bx * wb), -(ay * wa + by * wb), -(az * wa + bz * wb));
+    float qw = aw * wa + bw * wb;
+    float3 at = float3(fromPosition.x * r + toPosition.x * s, fromPosition.y * r + toPosition.y * s, fromPosition.z * r + toPosition.z * s);
+    float3 scale = float3(fromScale.x * r + toScale.x * s, fromScale.y * r + toScale.y * s, fromScale.z * r + toScale.z * s);
+    float3 v = p - at;
+    float3 u = (2.0 / (qv.x * qv.x + qv.y * qv.y + qv.z * qv.z + qw * qw)) * cross(qv, v);
+    float3 rotated = v + qw * u + cross(qv, u);
+    return rotated / scale;
+}
+
 float SdfCore_Intersect(float a, float b) {
     return max(a, b);
 }
@@ -681,6 +735,12 @@ float SdfCore_Select(float cond, float a, float b, float thr) {
 
 float SdfCore_Displacement(float sdf, float disp, float scale) {
     return sdf + disp * scale;
+}
+
+float3 SdfCore_InterpolateFloat3(float t, float3 from, float3 to) {
+    float s = ((t > 0.0) ? min(t, 1.0) : 0.0);
+    float r = 1.0 - s;
+    return float3(from.x * r + to.x * s, from.y * r + to.y * s, from.z * r + to.z * s);
 }
 
 float3 SdfCore_Float3Add(float3 a, float3 b) {

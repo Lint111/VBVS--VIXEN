@@ -670,6 +670,25 @@ case SdfOpCode::Onion: {
     stack[sp++] = recipeValue;
 } break;
 case SdfOpCode::Transform: {
+    if (in.paramMask == 8u) {
+    const int recipeMaterialBase = sp - 4;
+    const float recipeMaterialA = stack[recipeMaterialBase];
+    const float recipeMaterialB = stack[recipeMaterialBase + 1];
+    const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
+    const bool recipeMaterialBPresent = materialPresent[recipeMaterialBase + 1];
+    const int recipeEmissionBase = sp - 4;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = stack[recipeEmissionBase + 1];
+    assert(sp >= 4 && "TransformTurnedByStack: value stack underflow");
+    assert(psp < 64 && "TransformTurnedByStack: position stack overflow");
+    const int recipeStackBase = sp - 4;
+    posStack[psp] = pos;
+    distScaleStack[psp] = in.data[11];
+    ++psp;
+    pos = SdfCore_TransformTurnedByStack(pos, glm::vec3(in.data[0], in.data[1], in.data[2]), stack[recipeStackBase + 0], stack[recipeStackBase + 1], stack[recipeStackBase + 2], stack[recipeStackBase + 3], glm::vec3(in.data[8], in.data[9], in.data[10]));
+    sp = recipeStackBase;
+    } else
+    {
     const int recipeMaterialBase = sp - 0;
     const float recipeMaterialA = 0.0f;
     const float recipeMaterialB = 0.0f;
@@ -683,6 +702,7 @@ case SdfOpCode::Transform: {
     distScaleStack[psp] = in.data[11];
     ++psp;
     pos = SdfCore_Transform(pos, glm::vec3(in.data[0], in.data[1], in.data[2]), glm::vec4(in.data[4], in.data[5], in.data[6], in.data[7]), glm::vec3(in.data[8], in.data[9], in.data[10]));
+    }
 } break;
 case SdfOpCode::Elongate: {
     const int recipeMaterialBase = sp - 0;
@@ -2406,4 +2426,49 @@ case SdfOpCode::PathDistance: {
     materialStack[recipeMaterialBase + 0] = 0.0f;
     materialPresent[recipeMaterialBase + 0] = false;
     emissionStack[recipeEmissionBase + 0] = 0.0f;
+} break;
+case SdfOpCode::InterpolateTransform: {
+    const int recipeMaterialBase = sp - 1;
+    const float recipeMaterialA = stack[recipeMaterialBase];
+    const float recipeMaterialB = 0.0f;
+    const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
+    const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
+    assert(sp >= 1 && "InterpolateTransform: value stack underflow");
+    assert(psp < 64 && "InterpolateTransform: position stack overflow");
+    const int recipeStackBase = sp - 1;
+    posStack[psp] = pos;
+    distScaleStack[psp] = std::min(std::min(std::min(std::min(std::min(in.data[8],in.data[9]),in.data[10]),in.data[20]),in.data[21]),in.data[22]);
+    ++psp;
+    pos = SdfCore_InterpolateTransform(pos, stack[recipeStackBase + 0], glm::vec3(in.data[0], in.data[1], in.data[2]), glm::vec4(in.data[4], in.data[5], in.data[6], in.data[7]), glm::vec3(in.data[8], in.data[9], in.data[10]), glm::vec3(in.data[12], in.data[13], in.data[14]), glm::vec4(in.data[16], in.data[17], in.data[18], in.data[19]), glm::vec3(in.data[20], in.data[21], in.data[22]));
+    sp = recipeStackBase;
+} break;
+case SdfOpCode::InterpolateFloat3: {
+    const int recipeMaterialBase = sp - 1;
+    const float recipeMaterialA = stack[recipeMaterialBase];
+    const float recipeMaterialB = 0.0f;
+    const bool recipeMaterialAPresent = materialPresent[recipeMaterialBase];
+    const bool recipeMaterialBPresent = false;
+    const int recipeEmissionBase = sp - 1;
+    const float recipeEmissionA = stack[recipeEmissionBase];
+    const float recipeEmissionB = 0.0f;
+    assert(sp >= 1 && "InterpolateFloat3: value stack underflow");
+    assert(sp - 1 + 3 <= 64 && "InterpolateFloat3: value stack overflow");
+    const int recipeStackBase = sp - 1;
+    glm::vec3 recipeValue = SdfCore_InterpolateFloat3(stack[recipeStackBase + 0], glm::vec3(in.data[0], in.data[1], in.data[2]), glm::vec3(in.data[4], in.data[5], in.data[6]));
+    sp = recipeStackBase;
+    stack[sp++] = recipeValue.x;
+    stack[sp++] = recipeValue.y;
+    stack[sp++] = recipeValue.z;
+    materialStack[recipeMaterialBase + 0] = 0.0f;
+    materialPresent[recipeMaterialBase + 0] = false;
+    materialStack[recipeMaterialBase + 1] = 0.0f;
+    materialPresent[recipeMaterialBase + 1] = false;
+    materialStack[recipeMaterialBase + 2] = 0.0f;
+    materialPresent[recipeMaterialBase + 2] = false;
+    emissionStack[recipeEmissionBase + 0] = 0.0f;
+    emissionStack[recipeEmissionBase + 1] = 0.0f;
+    emissionStack[recipeEmissionBase + 2] = 0.0f;
 } break;

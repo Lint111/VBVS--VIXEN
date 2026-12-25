@@ -1,4 +1,5 @@
 #pragma once
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -400,10 +401,12 @@ enum class SdfOpCode : uint8_t {
     ReadParamQ16           = 181,
     GlyphOutline           = 182,
     PathDistance           = 183,
+    InterpolateTransform   = 184,
+    InterpolateFloat3      = 185,
 };
 struct StackArity { std::int8_t vPop, vPush, pPop, pPush; };
 struct RecipeOpcodeStackInfo { std::uint8_t opcode; std::int8_t vPop, vPush, pPop, pPush; std::uint64_t inputTypes, outputTypes; RecipeContinuityKind continuity; RecipeMipFilterMode mipFilter; };
-inline constexpr std::array<RecipeOpcodeStackInfo, 134> RecipeOpcodeStackTable{{
+inline constexpr std::array<RecipeOpcodeStackInfo, 136> RecipeOpcodeStackTable{{
     {0, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
     {1, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
     {2, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
@@ -538,6 +541,8 @@ inline constexpr std::array<RecipeOpcodeStackInfo, 134> RecipeOpcodeStackTable{{
     {181, 0, 1, 0, 0, 0ull, 2ull, RecipeContinuityKind::DeclaredBound, RecipeMipFilterMode::NotApplicable},
     {182, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
     {183, 0, 1, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
+    {184, 1, 0, 0, 1, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
+    {185, 1, 3, 0, 0, 0ull, 0ull, RecipeContinuityKind::Unspecified, RecipeMipFilterMode::Unspecified},
 }};
 inline const RecipeOpcodeStackInfo* FindRecipeOpcodeStackInfo(std::uint8_t raw) noexcept {
     for (const auto& entry : RecipeOpcodeStackTable) if (entry.opcode == raw) return &entry;
@@ -552,7 +557,7 @@ enum class SdfArgumentSource : std::uint8_t { ValueStack, Position, InstructionD
 struct SdfOpArgument { std::uint8_t opcode; const char* name; SdfArgumentSource source; std::int16_t offset; std::uint8_t width; const char* type; std::uint8_t hasDefault; float defaultValue[4]; std::uint8_t hasRange; float minValue; float maxValue; const char* label; };
 struct SdfOpInfo { std::uint8_t opcode; const char* name; SdfOpCategory category; std::uint16_t firstArgument; std::uint8_t argumentCount; std::int8_t valuePop; std::int8_t valuePush; std::int8_t positionPop; std::int8_t positionPush; std::uint64_t inputTypes; std::uint64_t outputTypes; std::uint8_t opensDomainFrame; std::uint8_t closesDomainFrame; };
 struct SdfLayerOp { std::uint8_t layerOp; const char* name; SdfOpCode opcode; };
-inline constexpr std::array<SdfOpArgument, 269> SdfOpArgumentTable{{
+inline constexpr std::array<SdfOpArgument, 280> SdfOpArgumentTable{{
     {0, "p", SdfArgumentSource::Position, -1, 3, "float3", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "p"},
     {0, "center", SdfArgumentSource::InstructionData, 0, 3, "float3", 1, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "center"},
     {0, "radius", SdfArgumentSource::InstructionData, 3, 1, "float", 1, {1.0f, 0.0f, 0.0f, 0.0f}, 1, 0.0f, std::numeric_limits<float>::infinity(), "radius"},
@@ -822,8 +827,19 @@ inline constexpr std::array<SdfOpArgument, 269> SdfOpArgumentTable{{
     {182, "glyph", SdfArgumentSource::GlyphInstance, 0, 0, "GlyphOutlineInstance", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "glyph"},
     {183, "p", SdfArgumentSource::Position, -1, 3, "float3", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "p"},
     {183, "path", SdfArgumentSource::FixedBucketInstance, 0, 0, "PathInstance", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "path"},
+    {184, "p", SdfArgumentSource::Position, -1, 3, "float3", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "p"},
+    {184, "t", SdfArgumentSource::ValueStack, 0, 1, "float", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "t"},
+    {184, "fromPosition", SdfArgumentSource::InstructionData, 0, 3, "float3", 1, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "from position"},
+    {184, "fromRotation", SdfArgumentSource::InstructionData, 4, 4, "float4", 1, {0.0f, 0.0f, 0.0f, 1.0f}, 1, -1.0f, 1.0f, "from rotation"},
+    {184, "fromScale", SdfArgumentSource::InstructionData, 8, 3, "float3", 1, {1.0f, 1.0f, 1.0f, 0.0f}, 1, 0.0001f, std::numeric_limits<float>::infinity(), "from scale"},
+    {184, "toPosition", SdfArgumentSource::InstructionData, 12, 3, "float3", 1, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "to position"},
+    {184, "toRotation", SdfArgumentSource::InstructionData, 16, 4, "float4", 1, {0.0f, 0.0f, 0.0f, 1.0f}, 1, -1.0f, 1.0f, "to rotation"},
+    {184, "toScale", SdfArgumentSource::InstructionData, 20, 3, "float3", 1, {1.0f, 1.0f, 1.0f, 0.0f}, 1, 0.0001f, std::numeric_limits<float>::infinity(), "to scale"},
+    {185, "t", SdfArgumentSource::ValueStack, 0, 1, "float", 0, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "t"},
+    {185, "from", SdfArgumentSource::InstructionData, 0, 3, "float3", 1, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "from"},
+    {185, "to", SdfArgumentSource::InstructionData, 4, 3, "float3", 1, {0.0f, 0.0f, 0.0f, 0.0f}, 0, 0.0f, 0.0f, "to"},
 }};
-inline constexpr std::array<SdfOpInfo, 134> SdfOpInfoTable{{
+inline constexpr std::array<SdfOpInfo, 136> SdfOpInfoTable{{
     {0, "Sphere", SdfOpCategory::Primitive, 0, 3, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
     {1, "Box", SdfOpCategory::Primitive, 3, 2, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
     {2, "BoxRounded", SdfOpCategory::Primitive, 5, 3, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
@@ -958,6 +974,8 @@ inline constexpr std::array<SdfOpInfo, 134> SdfOpInfoTable{{
     {181, "ReadParamQ16", SdfOpCategory::Input, 265, 0, 0, 1, 0, 0, 0ull, 2ull, 0, 0},
     {182, "GlyphOutline", SdfOpCategory::Primitive, 265, 2, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
     {183, "PathDistance", SdfOpCategory::Primitive, 267, 2, 0, 1, 0, 0, 0ull, 0ull, 0, 0},
+    {184, "InterpolateTransform", SdfOpCategory::Domain, 269, 8, 1, 0, 0, 1, 0ull, 0ull, 1, 0},
+    {185, "InterpolateFloat3", SdfOpCategory::Vector, 277, 3, 1, 3, 0, 0, 0ull, 0ull, 0, 0},
 }};
 inline constexpr std::array<SdfLayerOp, 5> SdfLayerOpTable{{
     {0, "Union", SdfOpCode::Union},
@@ -969,6 +987,19 @@ inline constexpr std::array<SdfLayerOp, 5> SdfLayerOpTable{{
 inline const SdfOpInfo* FindSdfOpInfo(SdfOpCode op) noexcept {
     for (const auto& entry : SdfOpInfoTable) if (entry.opcode == static_cast<std::uint8_t>(op)) return &entry;
     return nullptr;
+}
+// The number of values an instruction takes from the stack: its parameter mask can name a form that takes more.
+inline constexpr std::int8_t SdfOpValuePop(const SdfOpInfo& info, std::uint8_t paramMask) noexcept {
+    if (info.opcode == 37 && paramMask == 8) return 4; // Transform
+    (void)paramMask; return info.valuePop;
+}
+// The number RestorePos multiplies the distance by after a position operation; 1 for every other operation.
+inline float SdfOpDistanceScale(SdfOpCode op, const float* data) noexcept {
+    switch (op) {
+    case SdfOpCode::Transform: return data[11];
+    case SdfOpCode::InterpolateTransform: return std::min(std::min(std::min(std::min(std::min(data[8],data[9]),data[10]),data[20]),data[21]),data[22]);
+    default: (void)data; return 1.0f;
+    }
 }
 inline const char* SdfOpCodeName(SdfOpCode op) noexcept {
     const auto* entry = FindSdfOpInfo(op);
@@ -1015,10 +1046,10 @@ inline bool DeriveSdfGraph(std::span<const SdfInstruction> program, const SdfGra
         if (!SdfGraphArgumentRanges(instruction, *info, i, diagnostic)) return false;
         if (static_cast<std::uint32_t>(info->positionPop) > frameCount) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::PositionStackUnderflow, i); return false; }
         const std::int32_t frame = info->opensDomainFrame ? static_cast<std::int32_t>(i) : (frameCount == 0u ? -1 : frames[frameCount - 1u]);
-        if (static_cast<std::size_t>(info->valuePop) > buffers.inputs.size() - output.inputCount) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; }
+        if (static_cast<std::size_t>(SdfOpValuePop(*info, instruction.paramMask)) > buffers.inputs.size() - output.inputCount) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; }
         if (output.nodeCount >= buffers.nodes.size()) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; }
-        SdfGraphNode& node = buffers.nodes[output.nodeCount++]; node = {i, instruction.opCode, info, output.inputCount, static_cast<std::uint8_t>(info->valuePop), output.outputCount, static_cast<std::uint8_t>(info->valuePush), frame};
-        for (std::int32_t pop = static_cast<std::int32_t>(info->valuePop) - 1; pop >= 0; --pop) {
+        SdfGraphNode& node = buffers.nodes[output.nodeCount++]; node = {i, instruction.opCode, info, output.inputCount, static_cast<std::uint8_t>(SdfOpValuePop(*info, instruction.paramMask)), output.outputCount, static_cast<std::uint8_t>(info->valuePush), frame};
+        for (std::int32_t pop = static_cast<std::int32_t>(SdfOpValuePop(*info, instruction.paramMask)) - 1; pop >= 0; --pop) {
             const SdfGraphValueType expected = SdfGraphType(info->inputTypes, static_cast<std::uint32_t>(pop));
             if (output.inputCount >= buffers.inputs.size()) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; }
             if (sp == 0u) { const bool layerInput = (instruction.inputMask & (static_cast<std::uint8_t>(1u) << static_cast<std::uint32_t>(pop))) != 0; buffers.inputs[output.inputCount++] = {layerInput ? SdfGraphInputSource::LayerInput : SdfGraphInputSource::Unbound, -1, -1, expected, SdfGraphValueType::Unknown}; SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::ValueStackUnderflow, i, SdfGraphValueInputName(*info, static_cast<std::uint32_t>(pop)), expected); return false; }
@@ -1034,7 +1065,7 @@ inline bool DeriveSdfGraph(std::span<const SdfInstruction> program, const SdfGra
 }
 inline bool ValidateSdfGraphProgram(std::span<const SdfInstruction> program, SdfGraphDiagnostic& diagnostic) noexcept {
     ClearSdfGraphDiagnostic(diagnostic); std::array<SdfGraphValueType, 64> values{}; std::uint32_t sp = 0u, frameCount = 0u;
-    for (std::uint32_t i = 0; i < program.size(); ++i) { const SdfInstruction& instruction = program[i]; const SdfOpInfo* info = FindSdfOpInfo(static_cast<SdfOpCode>(instruction.opCode)); if (info == nullptr) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::UnknownOpcode, i); return false; } if (!SdfGraphArgumentRanges(instruction, *info, i, diagnostic)) return false; const std::uint32_t valuePop = static_cast<std::uint32_t>(info->valuePop); const std::uint32_t valuePush = static_cast<std::uint32_t>(info->valuePush); if (sp < valuePop) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::ValueStackUnderflow, i, SdfGraphValueInputName(*info, valuePop - 1u)); return false; } for (std::uint32_t pop = 0; pop < valuePop; ++pop) { const SdfGraphValueType actual = values[--sp]; const std::uint32_t input = valuePop - 1u - pop; const SdfGraphValueType expected = SdfGraphType(info->inputTypes, input); if (actual != expected) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::ValueTypeMismatch, i, SdfGraphValueInputName(*info, input), expected, actual); return false; } } if (sp + valuePush > values.size()) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; } for (std::uint32_t push = 0; push < valuePush; ++push) values[sp++] = SdfGraphType(info->outputTypes, push); const std::uint32_t positionPop = static_cast<std::uint32_t>(info->positionPop); const std::uint32_t positionPush = static_cast<std::uint32_t>(info->positionPush); if (positionPop > frameCount) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::PositionStackUnderflow, i); return false; } frameCount = frameCount - positionPop + positionPush; if (frameCount > values.size()) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; } }
+    for (std::uint32_t i = 0; i < program.size(); ++i) { const SdfInstruction& instruction = program[i]; const SdfOpInfo* info = FindSdfOpInfo(static_cast<SdfOpCode>(instruction.opCode)); if (info == nullptr) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::UnknownOpcode, i); return false; } if (!SdfGraphArgumentRanges(instruction, *info, i, diagnostic)) return false; const std::uint32_t valuePop = static_cast<std::uint32_t>(SdfOpValuePop(*info, instruction.paramMask)); const std::uint32_t valuePush = static_cast<std::uint32_t>(info->valuePush); if (sp < valuePop) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::ValueStackUnderflow, i, SdfGraphValueInputName(*info, valuePop - 1u)); return false; } for (std::uint32_t pop = 0; pop < valuePop; ++pop) { const SdfGraphValueType actual = values[--sp]; const std::uint32_t input = valuePop - 1u - pop; const SdfGraphValueType expected = SdfGraphType(info->inputTypes, input); if (actual != expected) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::ValueTypeMismatch, i, SdfGraphValueInputName(*info, input), expected, actual); return false; } } if (sp + valuePush > values.size()) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; } for (std::uint32_t push = 0; push < valuePush; ++push) values[sp++] = SdfGraphType(info->outputTypes, push); const std::uint32_t positionPop = static_cast<std::uint32_t>(info->positionPop); const std::uint32_t positionPush = static_cast<std::uint32_t>(info->positionPush); if (positionPop > frameCount) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::PositionStackUnderflow, i); return false; } frameCount = frameCount - positionPop + positionPush; if (frameCount > values.size()) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::BufferTooSmall, i); return false; } }
     if (frameCount != 0u) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::UnbalancedDomainFrame, program.empty() ? 0u : static_cast<std::uint32_t>(program.size() - 1u)); return false; } if (sp != 1u) { SetSdfGraphDiagnostic(diagnostic, SdfGraphDiagnosticCode::ValueStackLeftover, program.empty() ? 0u : static_cast<std::uint32_t>(program.size() - 1u), "output"); return false; } return true;
 }
 inline bool SdfGraphDefaultInstruction(std::uint8_t opcode, SdfInstruction& output) noexcept { output = {}; output.opCode = opcode; const SdfOpInfo* info = FindSdfOpInfo(static_cast<SdfOpCode>(opcode)); if (info == nullptr) return false; const SdfOpArgument* args = SdfOpArguments(*info); for (std::uint32_t i = 0; i < info->argumentCount; ++i) if (args[i].source == SdfArgumentSource::InstructionData && args[i].hasDefault) for (std::uint32_t k = 0; k < args[i].width; ++k) output.data[args[i].offset + static_cast<std::int16_t>(k)] = args[i].defaultValue[k]; return true; }

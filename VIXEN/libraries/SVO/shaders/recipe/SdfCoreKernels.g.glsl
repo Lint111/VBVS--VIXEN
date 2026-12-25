@@ -319,6 +319,55 @@ float SdfCore_HollowCylinder(vec3 p, float halfLen, float outerR, float wall) {
     { precise float _yeroketPreciseReturn = abs(cyl) - wall; return _yeroketPreciseReturn; }
 }
 
+vec3 SdfCore_InterpolateFloat3(float t, vec3 from, vec3 to) {
+    precise float s = ((t > uintBitsToFloat(0u)) ? min(t, uintBitsToFloat(1065353216u)) : uintBitsToFloat(0u));
+    precise float r = uintBitsToFloat(1065353216u) - s;
+    { precise vec3 _yeroketPreciseReturn = vec3(from.x * r + to.x * s, from.y * r + to.y * s, from.z * r + to.z * s); return _yeroketPreciseReturn; }
+}
+
+vec3 SdfCore_InterpolateTransform(vec3 p, float t, vec3 fromPosition, vec4 fromRotation, vec3 fromScale, vec3 toPosition, vec4 toRotation, vec3 toScale) {
+    precise float s = ((t > uintBitsToFloat(0u)) ? min(t, uintBitsToFloat(1065353216u)) : uintBitsToFloat(0u));
+    precise float r = uintBitsToFloat(1065353216u) - s;
+    precise float a2 = fromRotation.x * fromRotation.x + fromRotation.y * fromRotation.y + fromRotation.z * fromRotation.z + fromRotation.w * fromRotation.w;
+    precise float b2 = toRotation.x * toRotation.x + toRotation.y * toRotation.y + toRotation.z * toRotation.z + toRotation.w * toRotation.w;
+    precise float aIs = step(uintBitsToFloat(730643660u), a2);
+    precise float bIs = step(uintBitsToFloat(730643660u), b2);
+    precise float ax = fromRotation.x * aIs;
+    precise float ay = fromRotation.y * aIs;
+    precise float az = fromRotation.z * aIs;
+    precise float aw = fromRotation.w * aIs + (uintBitsToFloat(1065353216u) - aIs);
+    precise float bx = toRotation.x * bIs;
+    precise float by = toRotation.y * bIs;
+    precise float bz = toRotation.z * bIs;
+    precise float bw = toRotation.w * bIs + (uintBitsToFloat(1065353216u) - bIs);
+    precise float along = ax * bx + ay * by + az * bz + aw * bw;
+    precise float shortWay = uintBitsToFloat(1073741824u) * step(-uintBitsToFloat(228737632u), along) - uintBitsToFloat(1065353216u);
+    precise float aUnit = uintBitsToFloat(1065353216u) / sqrt(a2 * aIs + (uintBitsToFloat(1065353216u) - aIs));
+    precise float bUnit = shortWay / sqrt(b2 * bIs + (uintBitsToFloat(1065353216u) - bIs));
+    precise float c = min(along * aUnit * bUnit, uintBitsToFloat(1065353216u)) - uintBitsToFloat(1065353216u);
+    precise vec2 part = vec2(r, s);
+    precise vec2 squared = part * part;
+    precise vec2 w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1072508540u) / uintBitsToFloat(1124597760u)) * squared - uintBitsToFloat(1072508540u) * uintBitsToFloat(1090519040u) / uintBitsToFloat(1099431936u)) * c;
+    w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1065353216u) / uintBitsToFloat(1121058816u)) * squared - uintBitsToFloat(1088421888u) / uintBitsToFloat(1097859072u)) * (c * w);
+    w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1065353216u) / uintBitsToFloat(1117519872u)) * squared - uintBitsToFloat(1086324736u) / uintBitsToFloat(1095761920u)) * (c * w);
+    w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1065353216u) / uintBitsToFloat(1113325568u)) * squared - uintBitsToFloat(1084227584u) / uintBitsToFloat(1093664768u)) * (c * w);
+    w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1065353216u) / uintBitsToFloat(1108344832u)) * squared - uintBitsToFloat(1082130432u) / uintBitsToFloat(1091567616u)) * (c * w);
+    w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1065353216u) / uintBitsToFloat(1101529088u)) * squared - uintBitsToFloat(1077936128u) / uintBitsToFloat(1088421888u)) * (c * w);
+    w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1065353216u) / uintBitsToFloat(1092616192u)) * squared - uintBitsToFloat(1073741824u) / uintBitsToFloat(1084227584u)) * (c * w);
+    w = uintBitsToFloat(1065353216u) + ((uintBitsToFloat(1065353216u) / uintBitsToFloat(1077936128u)) * squared - uintBitsToFloat(1065353216u) / uintBitsToFloat(1077936128u)) * (c * w);
+    w = w * part;
+    precise float wa = w.x * aUnit;
+    precise float wb = w.y * bUnit;
+    precise vec3 qv = vec3(-(ax * wa + bx * wb), -(ay * wa + by * wb), -(az * wa + bz * wb));
+    precise float qw = aw * wa + bw * wb;
+    precise vec3 at = vec3(fromPosition.x * r + toPosition.x * s, fromPosition.y * r + toPosition.y * s, fromPosition.z * r + toPosition.z * s);
+    precise vec3 scale = vec3(fromScale.x * r + toScale.x * s, fromScale.y * r + toScale.y * s, fromScale.z * r + toScale.z * s);
+    precise vec3 v = p - at;
+    precise vec3 u = (uintBitsToFloat(1073741824u) / (qv.x * qv.x + qv.y * qv.y + qv.z * qv.z + qw * qw)) * cross(qv, v);
+    precise vec3 rotated = v + qw * u + cross(qv, u);
+    { precise vec3 _yeroketPreciseReturn = rotated / scale; return _yeroketPreciseReturn; }
+}
+
 float SdfCore_Intersect(float a, float b) {
     { precise float _yeroketPreciseReturn = max(a, b); return _yeroketPreciseReturn; }
 }
@@ -887,6 +936,17 @@ vec3 SdfCore_Transform(vec3 p, vec3 translation, vec4 invRotXYZW, vec3 invScale)
     precise vec3 v = p - translation;
     precise vec3 qv = vec3(invRotXYZW.x, invRotXYZW.y, invRotXYZW.z);
     precise float qw = invRotXYZW.w;
+    precise vec3 t = uintBitsToFloat(1073741824u) * cross(qv, v);
+    precise vec3 rotated = v + qw * t + cross(qv, t);
+    { precise vec3 _yeroketPreciseReturn = rotated * invScale; return _yeroketPreciseReturn; }
+}
+
+vec3 SdfCore_TransformTurnedByStack(vec3 p, vec3 translation, float rotationX, float rotationY, float rotationZ, float rotationW, vec3 invScale) {
+    precise float lengthSquared = rotationX * rotationX + rotationY * rotationY + rotationZ * rotationZ + rotationW * rotationW;
+    precise float unit = ((lengthSquared > uintBitsToFloat(730643660u)) ? uintBitsToFloat(1065353216u) / sqrt(max(lengthSquared, uintBitsToFloat(730643660u))) : uintBitsToFloat(0u));
+    precise vec3 qv = vec3(-rotationX * unit, -rotationY * unit, -rotationZ * unit);
+    precise float qw = rotationW * unit;
+    precise vec3 v = p - translation;
     precise vec3 t = uintBitsToFloat(1073741824u) * cross(qv, v);
     precise vec3 rotated = v + qw * t + cross(qv, t);
     { precise vec3 _yeroketPreciseReturn = rotated * invScale; return _yeroketPreciseReturn; }

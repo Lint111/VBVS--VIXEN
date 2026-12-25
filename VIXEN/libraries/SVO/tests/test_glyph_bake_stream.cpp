@@ -285,18 +285,35 @@ TEST(GlyphBakeBand, TheNeedIsTheLargestOffsetInRowUnits) {
 
 // Every operation of the table, against the two lists that used to be written by hand. A new position operation
 // changes one of them on purpose: state here whether RestorePos multiplies by a number of its instruction.
-TEST(GlyphBakeBand, TheTableNamesThePositionOperationsAndTheOneWithADistanceScale) {
+TEST(GlyphBakeBand, TheTableNamesThePositionOperationsAndTheOnesWithADistanceScale) {
     const std::vector<SdfOpCode> position = {
         SdfOpCode::Transform, SdfOpCode::Twist, SdfOpCode::Bend, SdfOpCode::Elongate, SdfOpCode::MirrorX,
-        SdfOpCode::MirrorY, SdfOpCode::MirrorZ, SdfOpCode::RepeatInfinite, SdfOpCode::RepeatLimited, SdfOpCode::Revolution};
+        SdfOpCode::MirrorY, SdfOpCode::MirrorZ, SdfOpCode::RepeatInfinite, SdfOpCode::RepeatLimited, SdfOpCode::Revolution,
+        SdfOpCode::InterpolateTransform};
     for (const SdfOpInfo& info : SdfOpInfoTable) {
         const auto op = static_cast<SdfOpCode>(info.opcode);
         SdfInstruction in{};
         in.opCode = info.opcode;
         for (std::size_t i = 0; i < std::size(in.data); ++i) in.data[i] = 2.0f + static_cast<float>(i);
         EXPECT_EQ(RecipeStackStaticArity(op).pPush > 0, std::ranges::find(position, op) != position.end()) << info.name;
-        EXPECT_EQ(DistanceScaleOf(in), op == SdfOpCode::Transform ? in.data[11] : 1.0f) << info.name;
+        // data[8] and data[20] are the smallest numbers of the two scales here.
+        const float expected = op == SdfOpCode::Transform ? in.data[11]
+            : op == SdfOpCode::InterpolateTransform ? std::min(in.data[8], in.data[20]) : 1.0f;
+        EXPECT_EQ(SdfOpDistanceScale(op, in.data), expected) << info.name;
     }
+}
+
+// The part between two transforms keeps one factor for its distances: the smallest number of both scales.
+TEST(GlyphBakeBand, AnInterpolatedTransformUsesTheSmallestNumberOfBothScales) {
+    SdfInstruction between = Op(SdfOpCode::InterpolateTransform);
+    for (const int first : {8, 20})
+        for (int axis = 0; axis < 3; ++axis) between.data[first + axis] = first == 8 ? 4.0f : 2.0f;
+    between.data[21] = 0.5f;
+    const std::vector<SdfInstruction> program{
+        Op(SdfOpCode::PushParam, 0.25f), between, GlyphRow(0), Op(SdfOpCode::RestorePos), Op(SdfOpCode::Round, 3.0f)};
+    const std::vector<GlyphBandNeed> needs = DeriveGlyphBandNeeds(program);
+    ASSERT_EQ(needs.size(), 1u);
+    EXPECT_EQ(needs[0].offsetRowUnits, 6.0f);
 }
 
 TEST(GlyphBakeBand, AnOnionAndASmoothUnionAddTheirWidth) {
