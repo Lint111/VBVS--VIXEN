@@ -23,6 +23,17 @@ if(NOT "$ENV{UNDERTOW_ROOT}" STREQUAL "")
     endforeach()
 endif()
 
+# A document of an earlier configuration whose text is not in the list is never built again; a test must not find it.
+file(GLOB _vixen_stale_documents "${VIXEN_RECIPE_DOCUMENT_DIR}/*.vxd")
+foreach(_text IN LISTS VIXEN_RECIPE_TEXTS)
+    get_filename_component(_name "${_text}" NAME_WE)
+    list(REMOVE_ITEM _vixen_stale_documents "${VIXEN_RECIPE_DOCUMENT_DIR}/${_name}.vxd")
+endforeach()
+if(_vixen_stale_documents)
+    message(STATUS "[recipe-text] removing documents without a text: ${_vixen_stale_documents}")
+    file(REMOVE ${_vixen_stale_documents})
+endif()
+
 if(NOT TARGET vixen_recipe_tool)
     add_custom_target(vixen_recipe_tool)
     add_custom_target(vixen_recipe_documents)
