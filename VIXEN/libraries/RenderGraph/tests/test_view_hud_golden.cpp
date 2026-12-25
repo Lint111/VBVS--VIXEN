@@ -98,6 +98,7 @@ struct TrivialView : Vixen::RenderGraph::IView {
     const char* ModelName() const override { return "triv"; }
     const char* DocumentPath() const override { return "assets/ui/hud.rml"; }
     void Register(Rml::DataModelConstructor& c) override { c.Bind("x", &x); }
+    void ModelRemoved() override {}
 };
 }  // namespace
 

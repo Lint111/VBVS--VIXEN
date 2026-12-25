@@ -21,6 +21,7 @@ public:
             &stacks_, &panels_, &viewportLeft_, &viewportTop_, &viewportWidth_, &viewportHeight_});
         model_ = c.GetModelHandle();
     }
+    void ModelRemoved() override { model_ = {}; }
 
     // Rebuilds the rows from the dock's declarations and one computed frame.
     void Populate(const PanelDock& dock, const DockFrame& frame);

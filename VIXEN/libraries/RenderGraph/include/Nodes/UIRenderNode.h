@@ -167,7 +167,8 @@ private:
     void DrawTextShaderCapture(float timeSeconds);
     void ConfigureHudHotReload();
     bool RebindPrimaryView(const std::shared_ptr<IView>& candidate);
-    bool RestorePrimaryView(const std::shared_ptr<IView>& previous);
+    bool ShowPrimaryView(const std::shared_ptr<IView>& view);  // under the rule of every document: DocumentRefusals()
+    void RemovePrimaryView(IView& view);
 
     bool initialized_ = false;
     uint64_t renderedFrameCounter_ = 0;

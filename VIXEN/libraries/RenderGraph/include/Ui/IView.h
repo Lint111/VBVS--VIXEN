@@ -22,7 +22,8 @@ public:
     virtual void Register(Rml::DataModelConstructor& c) = 0;
     /// The host removes the data model made by Register right after this call: a view that keeps its
     /// Rml::DataModelHandle drops it here. The view lives on and may still be set; Register can follow again.
-    virtual void ModelRemoved() {}
+    /// Pure, so that no view with a handle is forgotten; a view without one has an empty body.
+    virtual void ModelRemoved() = 0;
     /// The RML document to load (relative "assets/ui/…" path, resolved by the node).
     virtual const char* DocumentPath() const = 0;
 };

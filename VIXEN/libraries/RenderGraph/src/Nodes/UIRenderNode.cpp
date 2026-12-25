@@ -131,71 +131,40 @@ void UIRenderNode::ConfigureHudHotReload() {
                   }() + ")");
 }
 
-bool UIRenderNode::RestorePrimaryView(const std::shared_ptr<IView>& previous) {
-    if (!context_ || !previous || !previous->ModelName()) return false;
-
-    Rml::DataModelConstructor constructor = context_->CreateDataModel(previous->ModelName());
-    if (!constructor) {
-        NODE_LOG_ERROR("[UIRenderNode] failed to restore HUD data model '" +
-                       std::string(previous->ModelName()) + "'");
-        return false;
+bool UIRenderNode::ShowPrimaryView(const std::shared_ptr<IView>& view) {
+    document_ = mounts_.LoadPrimary(*context_, view.get(), resolvedDocPath_, primaryWatch_, viewModel_);
+    const auto blob = std::dynamic_pointer_cast<BlobView>(view);
+    if (document_ && blob && !blob->Registered()) {
+        NODE_LOG_WARNING("[UIRenderNode] the HUD view was rejected during registration");
+        RemovePrimaryView(*view);
     }
-    previous->Register(constructor);
-    viewModel_ = constructor.GetModelHandle();
-    { std::vector<std::string> loadErrors; document_ = reloader_.Load(*context_, resolvedDocPath_, primaryWatch_, loadErrors); }
-    if (!document_) {
-        UiDocumentMounts::RemoveModel(*context_, *previous);
-        viewModel_ = {};
-        NODE_LOG_ERROR("[UIRenderNode] failed to restore HUD document '" + resolvedDocPath_ + "'");
-        return false;
-    }
-    document_->Show();
-    view_ = previous;
+    if (!document_) return false;
+    view_ = view;
     return true;
 }
 
+void UIRenderNode::RemovePrimaryView(IView& view) {
+    if (document_) context_->UnloadDocument(document_);
+    document_ = nullptr;
+    UiDocumentMounts::RemoveModel(*context_, view);
+    viewModel_ = {};
+}
+
 bool UIRenderNode::RebindPrimaryView(const std::shared_ptr<IView>& candidate) {
-    if (!context_ || !candidate || !candidate->ModelName() || !view_ || !view_->ModelName()) return false;
+    if (!context_ || resolvedDocPath_.empty() || !candidate || !candidate->ModelName() || !view_ || !view_->ModelName())
+        return false;
     if (std::string(candidate->ModelName()) != view_->ModelName()) {
         NODE_LOG_WARNING("[UIRenderNode] HUD view model name changed; keeping the previous view");
         return false;
     }
 
     const std::shared_ptr<IView> previous = view_;
-    if (document_) context_->UnloadDocument(document_);
-    document_ = nullptr;
-    UiDocumentMounts::RemoveModel(*context_, *previous);
-    viewModel_ = {};
-
-    Rml::DataModelConstructor constructor = context_->CreateDataModel(candidate->ModelName());
-    if (!constructor) {
-        NODE_LOG_WARNING("[UIRenderNode] could not create replacement HUD data model; restoring previous view");
-        RestorePrimaryView(previous);
-        return false;
-    }
-
-    candidate->Register(constructor);
-    if (const auto candidateBlob = std::dynamic_pointer_cast<BlobView>(candidate);
-        candidateBlob && !candidateBlob->Registered()) {
-        UiDocumentMounts::RemoveModel(*context_, *candidate);
-        viewModel_ = {};
-        NODE_LOG_WARNING("[UIRenderNode] replacement HUD view rejected during registration; restoring previous view");
-        RestorePrimaryView(previous);
-        return false;
-    }
-
-    viewModel_ = constructor.GetModelHandle();
-    { std::vector<std::string> loadErrors; document_ = reloader_.Load(*context_, resolvedDocPath_, primaryWatch_, loadErrors); }
-    if (!document_) {
-        UiDocumentMounts::RemoveModel(*context_, *candidate);
-        viewModel_ = {};
-        NODE_LOG_WARNING("[UIRenderNode] replacement HUD document failed to load; restoring previous view");
-        RestorePrimaryView(previous);
-        return false;
-    }
-    document_->Show();
-    view_ = candidate;
-    return true;
+    RemovePrimaryView(*previous);
+    if (ShowPrimaryView(candidate)) return true;
+    NODE_LOG_WARNING("[UIRenderNode] the replacement HUD view is not shown; restoring the previous view");
+    if (!ShowPrimaryView(previous))
+        NODE_LOG_ERROR("[UIRenderNode] failed to restore HUD document '" + resolvedDocPath_ + "'");
+    return false;
 }
 
 std::vector<std::string> UIRenderNode::UnfedViewFields() const {

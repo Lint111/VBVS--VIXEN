@@ -199,6 +199,7 @@ public:
     }
     const char* ModelName() const override { return model_.c_str(); }
     void Register(Rml::DataModelConstructor&) override {}
+    void ModelRemoved() override {}
     const char* DocumentPath() const override { return path_.c_str(); }
 
 private:

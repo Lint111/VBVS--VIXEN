@@ -179,12 +179,13 @@ VulkanGraphApplication::VulkanGraphApplication()
     }
 }
 VulkanGraphApplication::~VulkanGraphApplication() {
+    // The graph first: its UI node tells the mounted views below that their models go.
+    DeInitialize();
     // Destroy through the bridge (HudView is complete in HudViewBridge.cpp) -- this TU only
     // forward-declares HudView (see VulkanGraphApplication.h's rationale), so `delete hudView_`
     // here directly would be an incomplete-type-delete compile error.
     Vixen::App::DestroyHudView(hudView_);
     Vixen::App::DestroyBuildingInspectorView(buildingInspectorView_);  // complete type in the bridge TU
-    DeInitialize();
 }
 
 void VulkanGraphApplication::Initialize() {

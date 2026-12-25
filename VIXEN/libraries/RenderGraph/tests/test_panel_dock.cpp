@@ -194,6 +194,7 @@ class NullView final : public IView {
 public:
     const char* ModelName() const override { return "null"; }
     void Register(Rml::DataModelConstructor&) override {}
+    void ModelRemoved() override {}
     const char* DocumentPath() const override { return ""; }
 };
 
