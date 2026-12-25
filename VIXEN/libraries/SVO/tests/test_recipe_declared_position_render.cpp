@@ -2078,6 +2078,84 @@ TEST_F(DeclaredPositionRenderTest, TapeEvaluatorRunsAttachEmission) {
     }
 }
 
+// Select takes its first field where the condition is above the threshold, else the second. The field's material has to
+// come from the same side. One row of samples per case: conditions on both sides of 0, of the threshold, and on them.
+TEST_F(DeclaredPositionRenderTest, TapeSelectTakesTheMaterialOfTheFieldItTakes) {
+    struct Case { float condition, threshold; };
+    constexpr std::array<Case, 8> kCases{{
+        {1.0f, 2.0f}, {-1.0f, 0.0f}, {3.0f, 2.0f}, {0.0f, -1.0f}, {1.0f, 1.0f}, {0.0f, 0.0f}, {-2.0f, -1.0f}, {1.0f, 0.0f}}};
+    constexpr std::uint32_t kFirst = 11u, kSecond = 22u, kNone = 99u;
+    const auto withMaterial = [](std::vector<SdfInstruction>& program, float x, float radius, std::uint32_t material) {
+        SdfInstruction reference{}, attach{};
+        reference.opCode = static_cast<std::uint8_t>(SdfOpCode::MaterialRef);
+        reference.data[0] = static_cast<float>(material);
+        attach.opCode = static_cast<std::uint8_t>(SdfOpCode::Attach);
+        program.insert(program.end(), {ParityCorpus::sphere(glm::vec3(x, 0.0f, 0.0f), radius), reference, attach});
+    };
+
+    TapeStorageCounts counts;
+    std::vector<GpuRecipeTapeInstruction> tape;
+    std::array<TileTapeRange, 64> ranges{};
+    for (std::size_t i = 0; i < kCases.size(); ++i) {
+        std::vector<SdfInstruction> program{ParityCorpus::pushParamOp(kCases[i].condition)};
+        withMaterial(program, -1.0f, 0.75f, kFirst);
+        withMaterial(program, 1.0f, 0.5f, kSecond);
+        program.push_back(ParityCorpus::selectOp(kCases[i].threshold));
+        const auto packed = PackAllocatedGpuTape(program, counts);
+        ranges[i] = {static_cast<std::uint32_t>(tape.size()), static_cast<std::uint32_t>(packed.size())};
+        tape.insert(tape.end(), packed.begin(), packed.end());
+    }
+
+    const std::string sdfCoreGlsl = WithPathInstanceBuffer(
+        WithGlyphOutlineBuffer(ReadWholeFile(SDF_CORE_KERNELS_GLSL_PATH), 31), 32);
+    const std::string tapeGlsl = ReadWholeFile(SDF_RECIPE_TAPE_GLSL_PATH);
+    ASSERT_FALSE(sdfCoreGlsl.empty());
+    ASSERT_FALSE(tapeGlsl.empty());
+    std::ostringstream shader;
+    shader << "#version 450\n" << sdfCoreGlsl << "\n"
+        << "struct RecipeTapeInstruction { uint opCode; float data[32]; };\n"
+        << "layout(set=0,binding=0,rgba32f) uniform image2D outImage;\n"
+        << "layout(set=0,binding=1,std430) readonly buffer InRecipeTape { RecipeTapeInstruction recipeTape[]; };\n"
+        << "layout(set=0,binding=2,std430) readonly buffer InTileRanges { uvec2 tileRanges[]; };\n"
+        << "layout(set=0,binding=3,std430) writeonly buffer OutClauseCounts { uint clauseCounts[]; };\n"
+        << "layout(local_size_x=8,local_size_y=8) in;\n"
+        << TapeStorageDefines(counts) << tapeGlsl << "\n"
+        << "void main() {\n"
+        << "vec3 p = vec3((float(gl_LocalInvocationID.x) - 3.5) * 0.5, 0.0, 0.25);\n"
+        << "uvec2 range = tileRanges[gl_LocalInvocationID.y];\n"
+        << "float distanceValue = 0.0; uint materialId = 0u, clauses = 0u; vec3 declaredPosition;\n"
+        << "bool evaluated = EvalRecipeTapeMaterial(range.x, range.y, p, float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0), "
+        << kNone << "u, distanceValue, materialId, declaredPosition, clauses);\n"
+        << "imageStore(outImage, ivec2(gl_LocalInvocationID.xy), vec4(distanceValue, evaluated ? 1.0 : 0.0, float(materialId), 0.0));\n"
+        << "clauseCounts[gl_LocalInvocationIndex] = clauses;\n}\n";
+
+    ShaderManagement::ShaderCompiler compiler;
+    ShaderManagement::CompilationOptions options;
+    options.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
+    const auto compiled = compiler.Compile(ShaderManagement::ShaderStage::Compute, shader.str(), "main", options);
+    ASSERT_TRUE(compiled.success) << compiled.GetFullLog();
+
+    std::vector<float> pixels;
+    std::vector<std::uint32_t> clauses;
+    double gpuMilliseconds = 0.0;
+    ASSERT_NO_FATAL_FAILURE(RenderRecipeTape(compiled.spirv, tape, ranges, 8, 8, pixels, clauses, gpuMilliseconds));
+    std::cout << "[TapeSelect] device: " << selectedDeviceName_ << "\n";
+    for (std::size_t i = 0; i < kCases.size(); ++i) {
+        const bool first = kCases[i].condition > kCases[i].threshold;
+        for (std::size_t x = 0; x < 8u; ++x) {
+            SCOPED_TRACE("condition " + std::to_string(kCases[i].condition) + ", threshold " +
+                         std::to_string(kCases[i].threshold) + ", sample " + std::to_string(x));
+            const glm::vec3 p((static_cast<float>(x) - 3.5f) * 0.5f, 0.0f, 0.25f);
+            const float expected = first ? glm::length(p - glm::vec3(-1.0f, 0.0f, 0.0f)) - 0.75f
+                                         : glm::length(p - glm::vec3(1.0f, 0.0f, 0.0f)) - 0.5f;
+            const float* sample = &pixels[(i * 8u + x) * 4u];
+            ASSERT_EQ(sample[1], 1.0f) << "the tape evaluator refused the program";
+            EXPECT_NEAR(sample[0], expected, 1e-5f);
+            EXPECT_EQ(sample[2], static_cast<float>(first ? kFirst : kSecond)) << "the material of the other field";
+        }
+    }
+}
+
 // Opt-in diagnostic for the native-driver compiler regression. The generated evaluator should
 // keep a fixed source shape as declared position depth grows; this test records both shader sizes
 // and the wall time spent in vkCreateComputePipelines for the exact deep-position corpus shape.
