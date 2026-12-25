@@ -23,6 +23,7 @@
 #include "Text/RmlFontEngine.h"
 #include "Ui/VixenRmlRenderInterface.h"
 #include "Ui/VixenRmlSystemInterface.h"
+#include "UiTestFrameCopy.h"
 #include "UiTestOneShot.h"
 #include "VulkanGlobalNames.h"
 
@@ -163,6 +164,8 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     rpci.pAttachments = &color;
     rpci.subpassCount = 1;
     rpci.pSubpasses = &sub;
+    rpci.dependencyCount = 1;
+    rpci.pDependencies = &kFrameCopyWaitsForDrawing;
     VkRenderPass renderPass = VK_NULL_HANDLE;
     VK_OK(vkCreateRenderPass(device, &rpci, nullptr, &renderPass));
     VkFramebufferCreateInfo fci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -269,10 +272,7 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
             renderInterface.DrawTextInstances(*atlas, batch, styles, animations, 0.016f * static_cast<float>(frame));
         vkCmdEndRenderPass(cmd);
         if (frame == kFrames - 1) {
-            VkBufferImageCopy copy{};
-            copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            copy.imageExtent = {kWidth, kHeight, 1};
-            vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &copy);
+            RecordFrameCopy(cmd, target, readback, {kWidth, kHeight});
         }
         VK_OK(vkEndCommandBuffer(cmd));
         VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO};
@@ -294,6 +294,7 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
         const auto* bytes = static_cast<const unsigned char*>(mapped);
         for (VkDeviceSize i = 0; i < frameBytes; ++i) hash = (hash ^ bytes[i]) * 1099511628211ULL;
         std::printf("UIALLOC-PIXELS %016llx %llu\n", static_cast<unsigned long long>(hash), static_cast<unsigned long long>(frameBytes));
+        KeepFrame("alloc-frame.rgba", mapped, static_cast<std::size_t>(frameBytes));
         vkUnmapMemory(device, readbackMemory);
     }
     vkDeviceWaitIdle(device);

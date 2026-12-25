@@ -21,6 +21,7 @@
 #include "Ui/ViewBlobFile.h"
 #include "Ui/VixenRmlRenderInterface.h"
 #include "Ui/VixenRmlSystemInterface.h"
+#include "UiTestFrameCopy.h"
 #include "UiTestOneShot.h"
 #include "VulkanGlobalNames.h"
 #include "graph/BuildingInspectorView.h"
@@ -29,10 +30,8 @@
 #include <vulkan/vulkan.h>
 
 #include <chrono>
+#include <cstdint>
 #include <cstdio>
-#include <cstdlib>
-#include <filesystem>
-#include <fstream>
 #include <string>
 #include <vector>
 
@@ -160,6 +159,8 @@ TEST(UiStartupCache, FirstFrame) {
     rpci.pAttachments = &color;
     rpci.subpassCount = 1;
     rpci.pSubpasses = &sub;
+    rpci.dependencyCount = 1;
+    rpci.pDependencies = &kFrameCopyWaitsForDrawing;
     VkRenderPass renderPass = VK_NULL_HANDLE;
     VK_OK(vkCreateRenderPass(device, &rpci, nullptr, &renderPass));
     VkFramebufferCreateInfo fci{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
@@ -264,10 +265,7 @@ TEST(UiStartupCache, FirstFrame) {
     renderInterface.BeginFrame(cmd, {kWidth, kHeight});
     context->Render();
     vkCmdEndRenderPass(cmd);
-    VkBufferImageCopy copy{};
-    copy.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    copy.imageExtent = {kWidth, kHeight, 1};
-    vkCmdCopyImageToBuffer(cmd, target, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, readback, 1, &copy);
+    RecordFrameCopy(cmd, target, readback, {kWidth, kHeight});
     VK_OK(vkEndCommandBuffer(cmd));
     timer.Mark("first_render_record (layout + glyph gen + geometry + texture + record)");
     const auto& compile = renderInterface.Stats();
@@ -287,10 +285,22 @@ TEST(UiStartupCache, FirstFrame) {
     const std::uint64_t pixelHash = Vixen::Checksum64(mapped, static_cast<std::size_t>(frameBytes));
     std::printf("UISTARTUP-PIXELS %016llx %llu\n", static_cast<unsigned long long>(pixelHash),
                 static_cast<unsigned long long>(frameBytes));
-    if (const char* out = std::getenv("VIXEN_UI_STARTUP_OUT")) {
-        std::filesystem::create_directories(out);
-        std::ofstream frame(std::filesystem::path(out) / "frame.rgba", std::ios::binary);
-        frame.write(static_cast<const char*>(mapped), static_cast<std::streamsize>(frameBytes));
+    KeepFrame("frame.rgba", mapped, static_cast<std::size_t>(frameBytes));
+    // Nothing is drawn in the HUD panel's left padding, so that column is one plain colour, and not the background's.
+    {
+        Rml::Element* panel = hudDoc->GetElementById("hud");
+        ASSERT_NE(panel, nullptr);
+        const Rml::Vector2f at = panel->GetAbsoluteOffset(Rml::BoxArea::Padding);
+        const Rml::Vector2f size = panel->GetBox().GetSize(Rml::BoxArea::Padding);
+        const auto* pixels = static_cast<const std::uint32_t*>(mapped);
+        const auto pixel = [&](int x, int y) { return pixels[y * int(kWidth) + x]; };
+        const int left = int(at.x), top = int(at.y) + 1, bottom = int(at.y + size.y) - 1;
+        ASSERT_GT(bottom - top, 100);
+        const std::uint32_t plain = pixel(left + 6, bottom - 1);
+        EXPECT_NE(plain, pixel(left - 20, bottom - 1)) << "the HUD panel is not drawn";
+        int damaged = 0;
+        for (int y = top; y < bottom; ++y) damaged += pixel(left + 6, y) != plain;
+        EXPECT_EQ(damaged, 0) << "of " << bottom - top << " pixels in the HUD panel's left padding";
     }
     vkUnmapMemory(device, readbackMemory);
 
