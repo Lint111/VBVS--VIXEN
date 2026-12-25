@@ -151,6 +151,13 @@ add_test(NAME Native.RunCTestCompleteness
             -P "${VIXEN_ROOT}/cmake/tests/test_run_ctest_completeness.cmake")
 set_tests_properties(Native.RunCTestCompleteness PROPERTIES LABELS "cpu")
 
+add_test(NAME Native.RecipeDocumentsStale
+    COMMAND "${CMAKE_COMMAND}" "-DVIXEN_RECIPE_DOCUMENTS_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/recipe-documents-stale"
+            "-DVIXEN_RECIPE_DOCUMENTS_TEST_GENERATOR=${CMAKE_GENERATOR}"
+            "-DVIXEN_RECIPE_DOCUMENTS_TEST_MAKE_PROGRAM=${CMAKE_MAKE_PROGRAM}"
+            -P "${VIXEN_ROOT}/cmake/tests/test_recipe_documents_stale.cmake")
+set_tests_properties(Native.RecipeDocumentsStale PROPERTIES LABELS "cpu")
+
 add_test(NAME Native.KernelCacheEnv
     COMMAND "${CMAKE_COMMAND}" -P "${VIXEN_ROOT}/cmake/tests/test_kernel_cache_env.cmake")
 set_tests_properties(Native.KernelCacheEnv PROPERTIES LABELS "cpu")
