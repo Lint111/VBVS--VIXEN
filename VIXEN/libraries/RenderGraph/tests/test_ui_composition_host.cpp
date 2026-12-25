@@ -21,6 +21,7 @@
 
 #include "graph/BuildingInspectorView.h"
 #include "graph/HudView.h"
+#include "Ui/PanelLayoutView.h"
 #include "Ui/UiDocumentMounts.h"
 #include "Ui/VixenRmlSystemInterface.h"
 #include "Text/RmlFontEngine.h"
@@ -252,6 +253,15 @@ TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsRefused) {
     Vixen::App::BuildingInspectorIn in;
     in.present = true;
     view.SetBuilding(in);
+}
+
+// The same for the dock's own view, which the panel dock fills after every layout change.
+TEST_F(UiCompositionHostTest, TheDockCanBePlacedAfterItsDocumentIsRefused) {
+    Vixen::RenderGraph::PanelLayoutView view;
+    ASSERT_FALSE(mounts_.Mount(*ctx_, 1, view, WriteDocument("dock_not_stretched.rml", ""), nullptr));
+    ctx_->Update();
+    Vixen::RenderGraph::PanelDock dock;
+    view.Populate(dock, dock.Compute(1280.0f, 720.0f));
 }
 
 // Counts what the host tells a view.

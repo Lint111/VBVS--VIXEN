@@ -3,6 +3,7 @@
 #include "Data/Nodes/UIRenderNodeConfig.h"
 #include "Nodes/RenderTargetNode.h"
 #include "Nodes/UIRenderNode.h"
+#include "Ui/PanelDockHost.h"
 #include "Text/RmlTextElement.h"
 
 #include <RmlUi/Core/Context.h>
@@ -19,6 +20,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -276,6 +278,45 @@ TEST(HeadlessUiGraph, NamesEachPanelThatStaysQueuedOnce) {
     EXPECT_EQ(Occurrences(log, "still queued"), 2) << log;
     EXPECT_EQ(Occurrences(log, "'stuck_first' is still queued"), 1) << log;
     EXPECT_EQ(Occurrences(log, "'stuck_second' is still queued"), 1) << log;
+}
+
+// Mounts the application's own HUD and building inspector; its update fails once both are mounted.
+class FailingUpdateApplication final : public VulkanGraphApplication {
+public:
+    FailingUpdateApplication() { SetPresentationTarget(PresentationTarget::Offscreen); }
+
+    void BuildRenderGraph() override {
+        BuildUIGraph();
+        SelectNativeUpscalerForModulelessGraph();
+        ASSERT_NE(Ui(), nullptr);
+        DeclarePanels(Panels().Dock());
+        Panels().Attach(*Ui());
+    }
+
+    void Update() override {
+        VulkanGraphApplication::Update();
+        if (!Ui()->IsMounted(Panels().HandleOf("building"))) return;
+        failed_ = true;
+        throw std::runtime_error("the update failed");
+    }
+
+    bool Failed() const { return failed_; }
+
+private:
+    Vixen::RenderGraph::UIRenderNode* Ui() {
+        return dynamic_cast<Vixen::RenderGraph::UIRenderNode*>(GetRenderGraph()->GetInstanceByName("ui_render"));
+    }
+
+    bool failed_ = false;
+};
+
+// A run that ends in an exception leaves the teardown to the destructor. The graph still tells the mounted views that
+// their models go, so the views must outlive it (run under AddressSanitizer).
+TEST(HeadlessUiGraph, AFailedRunIsDestroyedWithItsMountedViews) {
+    auto app = std::make_unique<FailingUpdateApplication>();
+    EXPECT_EQ(app->Run(RunOptions{.exitAfterFrames = 20}), -1);
+    EXPECT_TRUE(app->Failed()) << "the panels were not mounted within 20 frames";
+    app.reset();
 }
 
 } // namespace
