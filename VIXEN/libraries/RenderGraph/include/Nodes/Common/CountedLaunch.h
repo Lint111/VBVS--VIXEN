@@ -24,34 +24,49 @@ struct CountedLaunch {
     uint32_t waits = 0;           // bit N: part N+1 uses what an earlier part writes, or the other way round
 };
 
-/// Records the counting launch and the parts. The pipeline, the descriptor set and every push value
-/// other than `_Part` are already bound.
-inline void RecordCountedLaunch(VkCommandBuffer cmd, VkPipelineLayout layout, const CountedLaunch& launch) {
-    const auto barrier = [cmd](VkPipelineStageFlags sourceStage, VkAccessFlags sourceAccess,
-                               VkPipelineStageFlags destinationStage, VkAccessFlags destinationAccess) {
-        const VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, sourceAccess, destinationAccess};
-        vkCmdPipelineBarrier(cmd, sourceStage, destinationStage, 0, 1, &memory, 0, nullptr, 0, nullptr);
-    };
-    const auto selectPart = [&](uint32_t part) {
-        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, launch.partPushOffset, sizeof(part), &part);
-    };
-    constexpr VkPipelineStageFlags compute = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
-    constexpr VkPipelineStageFlags indirect = VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+/// A rectangle of the pass's full workgroup grid.
+struct CountedLaunchTile {
+    uint32_t baseX = 0, baseY = 0;
+    uint32_t x = 0, y = 0, z = 1;
+};
 
+inline void CountedLaunchBarrier(VkCommandBuffer cmd, VkPipelineStageFlags sourceStage, VkAccessFlags sourceAccess,
+                                 VkPipelineStageFlags destinationStage, VkAccessFlags destinationAccess) {
+    const VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, sourceAccess, destinationAccess};
+    vkCmdPipelineBarrier(cmd, sourceStage, destinationStage, 0, 1, &memory, 0, nullptr, 0, nullptr);
+}
+
+inline void SelectCountedPart(VkCommandBuffer cmd, VkPipelineLayout layout, const CountedLaunch& launch, uint32_t part) {
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, launch.partPushOffset, sizeof(part), &part);
+}
+
+/// Computes the counts. Record it once, before any part. The pipeline, the descriptor set and every
+/// push value other than `_Part` are already bound, here and for the parts.
+inline void RecordLaunchCounts(VkCommandBuffer cmd, VkPipelineLayout layout, const CountedLaunch& launch) {
+    constexpr VkPipelineStageFlags users = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
     // The previous frame's launches may still read the counts.
-    barrier(compute | indirect, VK_ACCESS_SHADER_WRITE_BIT, compute, VK_ACCESS_SHADER_WRITE_BIT);
-    selectPart(0u);
+    CountedLaunchBarrier(cmd, users, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                         VK_ACCESS_SHADER_WRITE_BIT);
+    SelectCountedPart(cmd, layout, launch, 0u);
     vkCmdDispatch(cmd, 1, 1, 1);
-    barrier(compute, VK_ACCESS_SHADER_WRITE_BIT, compute | indirect,
-            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+    CountedLaunchBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, users,
+                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+}
 
+/// Runs the parts in order: with the counted sizes, or over `tile` of the full grid when the pass has
+/// to be cut into pieces. An invocation past its part's count returns at once, so both write the same.
+/// The order between invocations is undefined either way; within one, the parts keep their order.
+inline void RecordLaunchParts(VkCommandBuffer cmd, VkPipelineLayout layout, const CountedLaunch& launch,
+                              const CountedLaunchTile* tile = nullptr) {
     for (uint32_t part = 0; part < launch.parts; ++part) {
         if ((launch.waits >> part) & 1u) {
-            barrier(compute, VK_ACCESS_SHADER_WRITE_BIT, compute,
-                    VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
+            CountedLaunchBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                                 VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
+                                 VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
         }
-        selectPart(part + 1u);
-        vkCmdDispatchIndirect(cmd, launch.counts, VkDeviceSize(part) * sizeof(CountedLaunchRow));
+        SelectCountedPart(cmd, layout, launch, part + 1u);
+        if (tile) vkCmdDispatchBase(cmd, tile->baseX, tile->baseY, 0, tile->x, tile->y, tile->z);
+        else vkCmdDispatchIndirect(cmd, launch.counts, VkDeviceSize(part) * sizeof(CountedLaunchRow));
     }
 }
 

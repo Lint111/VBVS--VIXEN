@@ -129,12 +129,17 @@ public:
     /// The primary command buffers of the last plan, in submission order.
     [[nodiscard]] const std::vector<VkCommandBuffer>& Commands() const { return commands_; }
 
+    /// True when the last plan launches the pass as one command.
+    [[nodiscard]] bool Whole() const { return commands_.size() == 1; }
+
     /// After `first` was begun: open the first tile's interval.
     void OpenFirst(VkCommandBuffer first);
     /// Record every tile. `cmd` enters as the first command buffer with the pipeline state bound
-    /// and leaves as the last one; `rebind` restores that state on each following buffer.
+    /// and leaves as the last one; `rebind` restores that state on each following buffer. `launch`
+    /// records one tile in place of the plain dispatch; it may launch less than the tile, never more.
+    using Launch = std::function<void(VkCommandBuffer, Extent base, Extent size)>;
     [[nodiscard]] bool Dispatch(VkCommandBuffer& cmd, const std::function<void(VkCommandBuffer)>& rebind,
-                                std::string& failure);
+                                std::string& failure, const Launch& launch = {});
     /// Before `last` is ended: close the last tile's interval.
     void CloseLast(VkCommandBuffer last);
 

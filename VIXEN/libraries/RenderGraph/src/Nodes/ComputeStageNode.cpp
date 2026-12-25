@@ -437,9 +437,10 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
         }
 
         // R861: tile count and submission budget come from this pass's measured cost. A counted
-        // launch stays one command: its size is only known on the GPU.
+        // launch is planned as the full launch, which it never exceeds: while the full one fits one
+        // command the counted one does too, otherwise the full one is cut as for any other pass.
         std::string tileFailure;
-        if (counted.parts == 0 && !tiles_.Plan(frameIndex, cmd, {dispatchX, dispatchY, dispatchZ}, capacity, tileFailure)) {
+        if (!tiles_.Plan(frameIndex, cmd, {dispatchX, dispatchY, dispatchZ}, capacity, tileFailure)) {
             tiles_.PlanOpaque(frameIndex, cmd, capacity);
             return reportFault(tileFailure);
         }
@@ -525,7 +526,7 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
         return endRecording("dispatch-disabled vkEndCommandBuffer");
     }
 
-    if (counted.parts == 0) tiles_.OpenFirst(cmd);
+    tiles_.OpenFirst(cmd);
 
     // Consumer: acquire-side transition of the swapchain image into GENERAL for the
     // storage write (WSI lifecycle — node-managed in Tier-1).
@@ -576,12 +577,18 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
     // Every tile is the same pipeline, sets and push constants launched from its own base
     // workgroup; `cmd` leaves as the last tile's command buffer.
     std::string tileFailure;
+    TiledDispatch::Launch launch;
     if (counted.parts > 0) {
-        RecordCountedLaunch(cmd, layout, counted);
-    } else if (!tiles_.Dispatch(cmd, [&](VkCommandBuffer tile) {
+        RecordLaunchCounts(cmd, layout, counted);
+        launch = [&](VkCommandBuffer tile, TiledDispatch::Extent base, TiledDispatch::Extent size) {
+            const CountedLaunchTile piece{base.x, base.y, size.x, size.y, size.z};
+            RecordLaunchParts(tile, layout, counted, tiles_.Whole() ? nullptr : &piece);
+        };
+    }
+    if (!tiles_.Dispatch(cmd, [&](VkCommandBuffer tile) {
             BindComputePipeline(tile, pipeline, layout, descriptorSet);
             SetPushConstants(ctx, tile, layout);
-        }, tileFailure)) {
+        }, tileFailure, launch)) {
         return reportFault(tileFailure);
     }
     if (gpuPerfLogger_) {
@@ -602,7 +609,7 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
     // presentation-only blit node reading it via TRANSFER_SRC) owns whatever comes
     // next — this pass's job ends at GENERAL.
 
-    if (counted.parts == 0) tiles_.CloseLast(cmd);
+    tiles_.CloseLast(cmd);
     return endRecording("vkEndCommandBuffer");
 }
 

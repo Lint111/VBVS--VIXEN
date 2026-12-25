@@ -419,7 +419,7 @@ void TiledDispatch::OpenFirst(VkCommandBuffer first) {
 }
 
 bool TiledDispatch::Dispatch(VkCommandBuffer& cmd, const std::function<void(VkCommandBuffer)>& rebind,
-                             std::string& failure) {
+                             std::string& failure, const Launch& launch) {
     Flight& state = flights_[planFlight_];
     auto& query = *state.query;
     const Extent groups = planGroups_;
@@ -453,7 +453,9 @@ bool TiledDispatch::Dispatch(VkCommandBuffer& cmd, const std::function<void(VkCo
             const uint32_t tileY = std::min(edge, groups.y - baseY);
             state.tileGroups.push_back(tileable_ ? tileX * tileY * groups.z : groups.x * groups.y * groups.z);
             query.WriteTimestamp(cmd, 0, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, tile * 4 + 1);
-            if (tileable_) {
+            if (launch) {
+                launch(cmd, {baseX, baseY, 0}, {tileX, tileY, groups.z});
+            } else if (tileable_) {
                 vkCmdDispatchBase(cmd, baseX, baseY, 0, tileX, tileY, groups.z);
             } else {
                 vkCmdDispatch(cmd, groups.x, groups.y, groups.z);

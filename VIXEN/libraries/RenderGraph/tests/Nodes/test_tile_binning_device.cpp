@@ -8,6 +8,7 @@
 // TileBinPrepareSystem.spv and TileBinScatterSystem.spv made before the passes launched by count.
 #include "ComputeDeviceTest.h"
 #include "TileBinningMirror.h"
+#include "Generated/InstanceRecipe.g.h"
 #include "Nodes/Common/CountedLaunch.h"
 #include "Nodes/GeneratedSystemStage.h"
 #include "Nodes/TileBinViewProjection.h"
@@ -36,6 +37,7 @@ using Vixen::Codegen::Gpu::TileBinView;
 using Vixen::Codegen::Gpu::TileRankWord;
 using Vixen::RenderGraph::CountedLaunch;
 using Vixen::RenderGraph::CountedLaunchRow;
+using Vixen::RenderGraph::CountedLaunchTile;
 using Vixen::RenderGraph::GpuSystemWork;
 
 constexpr float kSkyDepth = 1.0e30f;  // ReconstructionDepth.comp's miss value
@@ -258,6 +260,7 @@ protected:
         ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &layout, nullptr, &out.layout), VK_SUCCESS);
 
         VkComputePipelineCreateInfo pipeline{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+        pipeline.flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
         pipeline.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
         pipeline.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
         pipeline.stage.module = out.shader;
@@ -295,15 +298,22 @@ protected:
         passes_.push_back(out);
     }
 
+    /// `pieceRows` > 0 launches a counted pass as the stage does when the pass is too long for one
+    /// command: the full grid, cut into pieces of that many workgroup rows.
     static void RecordPass(VkCommandBuffer commands, const Pass& pass, const Buffer& counts, uint32_t width,
-                           uint32_t height) {
+                           uint32_t height, uint32_t pieceRows) {
         const std::array<uint32_t, 2> extent{width, height};
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pass.pipeline);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pass.layout, 0, 1, &pass.set, 0, nullptr);
         vkCmdPushConstants(commands, pass.layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(extent), extent.data());
         if (pass.work.parts > 0) {
-            RecordCountedLaunch(commands, pass.layout,
-                                CountedLaunch{counts.buffer, pass.work.parts, pass.work.partPushOffset, pass.work.waits});
+            const CountedLaunch launch{counts.buffer, pass.work.parts, pass.work.partPushOffset, pass.work.waits};
+            RecordLaunchCounts(commands, pass.layout, launch);
+            if (pieceRows == 0) return RecordLaunchParts(commands, pass.layout, launch);
+            for (uint32_t row = 0; row < height; row += pieceRows) {
+                const CountedLaunchTile piece{0, row, (width + 63) / 64, std::min(pieceRows, height - row), 1};
+                RecordLaunchParts(commands, pass.layout, launch, &piece);
+            }
         } else {
             vkCmdDispatch(commands, (width + 7) / 8, (height + 7) / 8, 1);
         }
@@ -313,7 +323,7 @@ protected:
     /// reported times are the medians.
     void Run(const Scene& scene, const std::vector<float>& depth, const std::string& prepareSpirv,
              const GpuSystemWork& prepareWork, const std::string& scatterSpirv, const GpuSystemWork& scatterWork,
-             uint32_t repeats, Outputs& out) {
+             uint32_t repeats, Outputs& out, uint32_t pieceRows = 0) {
         const size_t bodies = scene.bounds.size();
         const size_t slab = static_cast<size_t>(scene.view.tilesX) * scene.view.tilesY * scene.view.wordCapacity;
         const size_t ranks = std::max(bodies, static_cast<size_t>(scene.view.wordCapacity) * 32u);
@@ -416,7 +426,7 @@ protected:
 
             const auto timed = [&](const Pass& pass, const Buffer& counts, uint32_t firstQuery) {
                 vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, firstQuery);
-                RecordPass(commands, pass, counts, scene.width, scene.height);
+                RecordPass(commands, pass, counts, scene.width, scene.height, pieceRows);
                 barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT);
@@ -459,9 +469,10 @@ protected:
         ASSERT_NO_FATAL_FAILURE(ReadResult(scatterCounts, out.scatterWork));
     }
 
-    void RunShipped(const Scene& scene, const std::vector<float>& depth, uint32_t repeats, Outputs& out) {
+    void RunShipped(const Scene& scene, const std::vector<float>& depth, uint32_t repeats, Outputs& out,
+                    uint32_t pieceRows = 0) {
         Run(scene, depth, ShippedSpirv("TileBinPrepareSystem"), ShippedWork("TileBinPrepareSystem"),
-            ShippedSpirv("TileBinScatterSystem"), ShippedWork("TileBinScatterSystem"), repeats, out);
+            ShippedSpirv("TileBinScatterSystem"), ShippedWork("TileBinScatterSystem"), repeats, out, pieceRows);
     }
 
     std::vector<Pass> passes_;
@@ -531,6 +542,21 @@ TEST_F(TileBinningDeviceTest, OnlyInvocationsWithWorkAreLaunched) {
         for (size_t word = 0; word < mirror.words.size(); ++word)
             wrongWords += gpu.words[word].bits != mirror.words[word].bits;
         EXPECT_EQ(wrongWords, 0u) << "tile words that differ from the mirror, of " << mirror.words.size();
+    }
+}
+
+TEST_F(TileBinningDeviceTest, APassCutIntoPiecesWritesTheSameBytes) {
+    for (const uint32_t bodies : {3u, 192u, 2197u}) {
+        SCOPED_TRACE(std::to_string(bodies) + " bodies");
+        const Scene scene = BodyBlock(bodies);
+        const std::vector<float> depth(static_cast<size_t>(scene.width) * scene.height, kSkyDepth);
+        Outputs whole, pieces;
+        ASSERT_NO_FATAL_FAILURE(RunShipped(scene, depth, 1, whole));
+        ASSERT_NO_FATAL_FAILURE(RunShipped(scene, depth, 1, pieces, 100));
+        EXPECT_EQ(DifferentBytes(whole.order, pieces.order), 0u) << "order";
+        EXPECT_EQ(DifferentBytes(whole.words, pieces.words), 0u) << "words";
+        EXPECT_EQ(DifferentBytes(whole.bands, pieces.bands), 0u) << "bands";
+        EXPECT_EQ(DifferentBytes(whole.stats, pieces.stats), 0u) << "stats";
     }
 }
 
