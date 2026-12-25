@@ -21,9 +21,14 @@
 
 #include "graph/BuildingInspectorView.h"
 #include "graph/HudView.h"
+#include "Ui/UiDocumentMounts.h"
 #include "Ui/VixenRmlSystemInterface.h"
 #include "Text/RmlFontEngine.h"
 #include "UiTestAssets.h"
+
+#include <filesystem>
+#include <fstream>
+#include <string>
 
 class NullRenderInterface2 final : public Rml::RenderInterface {
 public:
@@ -45,6 +50,7 @@ protected:
         Rml::SetSystemInterface(&sysIface_);
         Rml::SetRenderInterface(&renderIface_);
         Rml::SetFontEngineInterface(&fontEngine_);
+        Rml::SetFileInterface(reloader_.FileInterface());
         ASSERT_TRUE(Rml::Initialise());
         Rml::LoadFontFace("assets/ui/LatoLatin-Regular.ttf");
         ctx_ = Rml::CreateContext("composition_host", Rml::Vector2i(1280, 720));
@@ -55,7 +61,18 @@ protected:
         ctx_ = nullptr;
         Rml::Shutdown();
     }
+    // A document file for a mount; `body` is the style of its body.
+    std::string WriteDocument(const std::string& name, const std::string& body) {
+        const auto path = std::filesystem::path(testing::TempDir()) / name;
+        std::ofstream(path) << "<rml><head><style>body { " << body << " } div { position: absolute; left: 10px; top: 10px; }"
+                               "</style></head><body><div>text</div></body></rml>";
+        return path.string();
+    }
+    static constexpr const char* kStretched = "position: absolute; top: 0; left: 0; right: 0; bottom: 0;";
+
     Vixen::Ui::VixenRmlSystemInterface sysIface_;
+    Vixen::RenderGraph::UiDocumentReloader reloader_{sysIface_};
+    Vixen::RenderGraph::UiDocumentMounts mounts_{reloader_};
     NullRenderInterface2 renderIface_;
     Vixen::Text::RmlFontEngine fontEngine_;
     Rml::Context* ctx_ = nullptr;
@@ -222,4 +239,34 @@ TEST_F(UiCompositionHostTest, UnmountThenRemountSucceeds) {
     ASSERT_NE(doc2, nullptr);
     doc2->Show();
     EXPECT_EQ(ctx_->GetNumDocuments(), 1);
+}
+
+// The host removes a view's data model with its last document. The view is the consumer's and lives on: whatever it sets
+// afterwards must not reach the removed model (run under AddressSanitizer).
+TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsRefused) {
+    Vixen::App::BuildingInspectorView view;
+    ASSERT_FALSE(mounts_.Mount(*ctx_, 1, view, WriteDocument("not_stretched.rml", ""), nullptr));
+    ctx_->Update();
+    Vixen::App::BuildingInspectorIn in;
+    in.present = true;
+    view.SetBuilding(in);
+}
+
+TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsNotFound) {
+    Vixen::App::BuildingInspectorView view;
+    ASSERT_FALSE(mounts_.Mount(*ctx_, 1, view, "no_such_document.rml", nullptr));
+    ctx_->Update();
+    Vixen::App::BuildingInspectorIn in;
+    in.present = true;
+    view.SetBuilding(in);
+}
+
+TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsUnmounted) {
+    Vixen::App::BuildingInspectorView view;
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, view, WriteDocument("stretched.rml", kStretched), nullptr));
+    mounts_.Unmount(*ctx_, 1);
+    ctx_->Update();
+    Vixen::App::BuildingInspectorIn in;
+    in.present = true;
+    view.SetBuilding(in);
 }
