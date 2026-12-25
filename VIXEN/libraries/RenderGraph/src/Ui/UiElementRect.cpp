@@ -12,10 +12,10 @@ bool FindElementRect(Rml::Context& context, const std::string& elementId, PanelR
         Rml::ElementDocument* doc = context.GetDocument(i);
         if (!doc) continue;
         Rml::Element* element = doc->GetElementById(elementId);
-        if (!element) continue;
+        if (!element || !element->IsVisible(true)) continue;  // a hidden document keeps its last box
         const Rml::Vector2f offset = element->GetAbsoluteOffset(Rml::BoxArea::Border);
         const Rml::Vector2f size = element->GetBox().GetSize(Rml::BoxArea::Border);
-        if (size.x <= 0.0f || size.y <= 0.0f) continue;  // not laid out (hidden)
+        if (size.x <= 0.0f || size.y <= 0.0f) continue;
         out = {offset.x, offset.y, size.x, size.y};
         return true;
     }
