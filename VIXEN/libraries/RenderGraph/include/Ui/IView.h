@@ -20,6 +20,9 @@ public:
     /// Register scalars/structs/arrays on the constructor and Bind() them to the consumer's own
     /// storage. Called once, after CreateDataModel, before LoadDocument.
     virtual void Register(Rml::DataModelConstructor& c) = 0;
+    /// The host removes the data model made by Register right after this call: a view that keeps its
+    /// Rml::DataModelHandle drops it here. The view lives on and may still be set; Register can follow again.
+    virtual void ModelRemoved() {}
     /// The RML document to load (relative "assets/ui/…" path, resolved by the node).
     virtual const char* DocumentPath() const = 0;
 };
@@ -43,7 +46,9 @@ public:
 
     /// Mount `view` as a second document. Returns a non-zero handle on success, or 0 if the view's
     /// ModelName() collides with an already-mounted model (or the primary "hud" model), the document
-    /// fails to load, or the loaded document has a degenerate (0-size) layout. `view` must outlive
+    /// fails to load, or the loaded document has a degenerate (0-size) layout. A mount queued before the
+    /// first compile returns its handle at once and can still be refused later: IsMounted() tells, and
+    /// UIRenderNode::DocumentRefusals() says why. `view` must outlive
     /// the mount (the host stores a borrowed pointer; the caller owns it, as WireHudView does today).
     virtual MountHandle Mount(IView& view) = 0;
 

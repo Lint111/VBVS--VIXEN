@@ -28,6 +28,7 @@ public:
         c.Bind("speed", &speed_);
         model_ = c.GetModelHandle();
     }
+    void ModelRemoved() override { model_ = {}; }
     // The relocated SetHudView projection (was UIRenderNode::SetHudView). Copies inputs into the
     // bound storage, applies the lens-name + juice projection, and dirties the vars.
     void SetHudView(int tick, int bodyCount, int activeLens, int activeLensCount,

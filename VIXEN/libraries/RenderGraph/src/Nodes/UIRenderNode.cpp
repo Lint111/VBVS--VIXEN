@@ -144,7 +144,7 @@ bool UIRenderNode::RestorePrimaryView(const std::shared_ptr<IView>& previous) {
     viewModel_ = constructor.GetModelHandle();
     { std::vector<std::string> loadErrors; document_ = reloader_.Load(*context_, resolvedDocPath_, primaryWatch_, loadErrors); }
     if (!document_) {
-        context_->RemoveDataModel(previous->ModelName());
+        UiDocumentMounts::RemoveModel(*context_, *previous);
         viewModel_ = {};
         NODE_LOG_ERROR("[UIRenderNode] failed to restore HUD document '" + resolvedDocPath_ + "'");
         return false;
@@ -164,7 +164,7 @@ bool UIRenderNode::RebindPrimaryView(const std::shared_ptr<IView>& candidate) {
     const std::shared_ptr<IView> previous = view_;
     if (document_) context_->UnloadDocument(document_);
     document_ = nullptr;
-    context_->RemoveDataModel(previous->ModelName());
+    UiDocumentMounts::RemoveModel(*context_, *previous);
     viewModel_ = {};
 
     Rml::DataModelConstructor constructor = context_->CreateDataModel(candidate->ModelName());
@@ -177,7 +177,7 @@ bool UIRenderNode::RebindPrimaryView(const std::shared_ptr<IView>& candidate) {
     candidate->Register(constructor);
     if (const auto candidateBlob = std::dynamic_pointer_cast<BlobView>(candidate);
         candidateBlob && !candidateBlob->Registered()) {
-        context_->RemoveDataModel(candidate->ModelName());
+        UiDocumentMounts::RemoveModel(*context_, *candidate);
         viewModel_ = {};
         NODE_LOG_WARNING("[UIRenderNode] replacement HUD view rejected during registration; restoring previous view");
         RestorePrimaryView(previous);
@@ -187,7 +187,7 @@ bool UIRenderNode::RebindPrimaryView(const std::shared_ptr<IView>& candidate) {
     viewModel_ = constructor.GetModelHandle();
     { std::vector<std::string> loadErrors; document_ = reloader_.Load(*context_, resolvedDocPath_, primaryWatch_, loadErrors); }
     if (!document_) {
-        context_->RemoveDataModel(candidate->ModelName());
+        UiDocumentMounts::RemoveModel(*context_, *candidate);
         viewModel_ = {};
         NODE_LOG_WARNING("[UIRenderNode] replacement HUD document failed to load; restoring previous view");
         RestorePrimaryView(previous);
@@ -295,18 +295,8 @@ void UIRenderNode::TypedCompileImpl(TypedCompileContext& ctx) {
             inputForwarder_.Attach(context_);
             // Renderer-agnostic view seam (Inc-2): the consumer's IView registers its own structs/
             // arrays and binds them to its own storage — the node knows no field name.
-            if (view_) {
-                if (Rml::DataModelConstructor c = context_->CreateDataModel(view_->ModelName())) {
-                    view_->Register(c);
-                    viewModel_ = c.GetModelHandle();
-                }
-            }
-            if (!docPath.empty()) {
-                std::vector<std::string> loadErrors;
-                document_ = reloader_.Load(*context_, docPath, primaryWatch_, loadErrors);
-                if (document_) document_->Show();
-                resolvedDocPath_ = docPath;
-            }
+            document_ = mounts_.LoadPrimary(*context_, view_.get(), docPath, primaryWatch_, viewModel_);
+            resolvedDocPath_ = docPath;
         }
         initialized_ = true;
 
@@ -918,15 +908,18 @@ void UIRenderNode::TypedDeviceReleaseImpl(TypedCleanupContext& ctx) {
     // Guard on initialized_ so a teardown that never reached the one-time RmlUi init is a no-op, and reset
     // it so a second FinalTeardown (defensive) does not double-shutdown RmlUi.
     if (initialized_) {
+        // The models go with the context, so the views are told now.
+        if (view_) view_->ModelRemoved();
+        viewModel_ = {};
+        mounts_.ReleaseAll();
         if (context_) {
             inputForwarder_.Detach();        // before the context dies: it holds capture listeners on it
             Rml::RemoveContext("vixen_ui");  // releases context_ + document_ + all mounted docs (context-owned)
             context_ = nullptr;
             document_ = nullptr;
         }
-        // M-ui: RemoveContext already destroyed every mounted document + data model; just drop the
-        // dangling bookkeeping so a defensive second teardown / reuse sees no stale handles.
-        mounts_.Entries().clear();
+        // RemoveContext already destroyed every mounted document + data model; drop the rest of the
+        // bookkeeping so a defensive second teardown / reuse sees no stale handles.
         pendingRestores_.clear();
         pendingMounts_.clear();
         for (auto& [handle, placement] : placements_) {

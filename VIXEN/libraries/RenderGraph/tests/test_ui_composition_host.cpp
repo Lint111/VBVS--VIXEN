@@ -29,6 +29,8 @@
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <utility>
+#include <vector>
 
 class NullRenderInterface2 final : public Rml::RenderInterface {
 public:
@@ -250,6 +252,111 @@ TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsRefused) {
     Vixen::App::BuildingInspectorIn in;
     in.present = true;
     view.SetBuilding(in);
+}
+
+// Counts what the host tells a view.
+class CountingView final : public Vixen::RenderGraph::IView {
+public:
+    explicit CountingView(std::string model) : model_(std::move(model)) {}
+    const char* ModelName() const override { return model_.c_str(); }
+    const char* DocumentPath() const override { return ""; }
+    void Register(Rml::DataModelConstructor&) override { ++registered; }
+    void ModelRemoved() override { ++removed; }
+    int registered = 0;
+    int removed = 0;
+
+private:
+    std::string model_;
+};
+
+TEST_F(UiCompositionHostTest, ARefusedDocumentIsNamedAndTheOtherOneStays) {
+    CountingView good("good"), bad("bad");
+    const auto shown = WriteDocument("shown.rml", kStretched);
+    const auto refused = WriteDocument("refused.rml", "");
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, good, shown, nullptr));
+    EXPECT_FALSE(mounts_.Mount(*ctx_, 2, bad, refused, nullptr));
+    EXPECT_FALSE(mounts_.Mount(*ctx_, 3, bad, refused, nullptr));
+    ctx_->Update();
+
+    EXPECT_NE(mounts_.Find(1), nullptr);
+    EXPECT_EQ(mounts_.Find(2), nullptr);
+    EXPECT_EQ(good.removed, 0);
+    EXPECT_EQ(bad.removed, bad.registered);
+    ASSERT_EQ(mounts_.Refusals().size(), 1u) << "the same reason is kept once";
+    EXPECT_EQ(mounts_.Refusals()[0].document, refused);
+    EXPECT_EQ(mounts_.Refusals()[0].model, "bad");
+    EXPECT_FALSE(mounts_.Refusals()[0].cause.empty());
+    EXPECT_FALSE(mounts_.Refusals()[0].fix.empty());
+
+    WriteDocument("refused.rml", kStretched);
+    EXPECT_TRUE(mounts_.Mount(*ctx_, 4, bad, refused, nullptr));
+    EXPECT_TRUE(mounts_.Refusals().empty()) << "a document that is shown now has no reason left";
+}
+
+TEST_F(UiCompositionHostTest, ASharedViewIsToldWithItsLastDocument) {
+    CountingView view("shared");
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, view, WriteDocument("panel_a.rml", kStretched), nullptr));
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 2, view, WriteDocument("panel_b.rml", kStretched), nullptr));
+    EXPECT_FALSE(mounts_.Mount(*ctx_, 3, view, WriteDocument("panel_c.rml", ""), nullptr));
+    mounts_.Unmount(*ctx_, 1);
+    EXPECT_EQ(view.registered, 1);
+    EXPECT_EQ(view.removed, 0) << "a second document still shows the model";
+    mounts_.Unmount(*ctx_, 2);
+    EXPECT_EQ(view.removed, 1);
+}
+
+TEST_F(UiCompositionHostTest, EveryViewIsToldOnceWhenTheContextGoes) {
+    CountingView shared("shared"), other("other");
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, shared, WriteDocument("panel_a.rml", kStretched), nullptr));
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 2, shared, WriteDocument("panel_b.rml", kStretched), nullptr));
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 3, other, WriteDocument("panel_c.rml", kStretched), nullptr));
+    mounts_.ReleaseAll();
+    EXPECT_EQ(shared.removed, 1);
+    EXPECT_EQ(other.removed, 1);
+    EXPECT_EQ(mounts_.Find(1), nullptr);
+}
+
+TEST_F(UiCompositionHostTest, ThePrimaryDocumentFollowsTheSameRule) {
+    CountingView view("primary");
+    Vixen::RenderGraph::UiDocumentWatch watch;
+    Rml::DataModelHandle model;
+    const auto path = WriteDocument("primary.rml", "");
+    EXPECT_EQ(mounts_.LoadPrimary(*ctx_, &view, path, watch, model), nullptr);
+    EXPECT_FALSE(static_cast<bool>(model));
+    EXPECT_EQ(view.removed, 1);
+    ASSERT_EQ(mounts_.Refusals().size(), 1u);
+    EXPECT_EQ(mounts_.Refusals()[0].document, path);
+
+    WriteDocument("primary.rml", kStretched);
+    EXPECT_NE(mounts_.LoadPrimary(*ctx_, &view, path, watch, model), nullptr);
+    EXPECT_TRUE(static_cast<bool>(model));
+    EXPECT_EQ(view.removed, 1);
+}
+
+// A hot reload to a broken version keeps the old document, its model and its view; a good version replaces it.
+TEST_F(UiCompositionHostTest, AReloadToABrokenDocumentAndBackKeepsTheModel) {
+    CountingView view("edited");
+    const auto path = WriteDocument("edited.rml", kStretched);
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, view, path, nullptr));
+    auto* entry = mounts_.Find(1);
+    ASSERT_NE(entry, nullptr);
+    Rml::ElementDocument* const first = entry->doc;
+    std::vector<Vixen::RenderGraph::UiReloadFileResult> results;
+    Vixen::RenderGraph::UiDocumentState state;
+
+    WriteDocument("edited.rml", "");
+    EXPECT_FALSE(reloader_.Reload(*ctx_, entry->doc, entry->watch, results, state));
+    ctx_->Update();
+    EXPECT_EQ(entry->doc, first);
+    ASSERT_FALSE(results.empty());
+    EXPECT_NE(results[0].file.find("edited.rml"), std::string::npos) << results[0].file;
+
+    WriteDocument("edited.rml", kStretched);
+    EXPECT_TRUE(reloader_.Reload(*ctx_, entry->doc, entry->watch, results, state));
+    ctx_->Update();
+    EXPECT_NE(entry->doc, nullptr);
+    EXPECT_EQ(view.registered, 1);
+    EXPECT_EQ(view.removed, 0);
 }
 
 TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsNotFound) {

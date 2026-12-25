@@ -20,6 +20,7 @@ public:
     const char* ModelName() const override { return "building"; }
     const char* DocumentPath() const override { return "assets/ui/building_inspector.rml"; }
     void Register(Rml::DataModelConstructor& c) override;
+    void ModelRemoved() override { model_ = {}; }
 
     // Copy the selected building's channels into the bound storage, apply the display transforms
     // (impact label, unit formatting, "you own this" gating), and dirty the vars. Called each frame

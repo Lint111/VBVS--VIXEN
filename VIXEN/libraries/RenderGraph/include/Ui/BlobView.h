@@ -25,6 +25,7 @@ public:
 
     ViewStore& Store() { return *store_; }
     bool Registered() const { return registered_; }
+    void ModelRemoved() override { model_ = {}; registered_ = false; }
     // R874.3: one "<model>.<field>" per declared field no producer has fed; the field is inert (type default).
     std::vector<std::string> UnfedFields() const {
         std::vector<std::string> names = store_ ? store_->UnfedFields() : std::vector<std::string>{};

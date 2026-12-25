@@ -63,6 +63,7 @@ public:
                                             &undoDepth_, &redoDepth_ });
         model_ = c.GetModelHandle();
     }
+    void ModelRemoved() override { model_ = {}; }
 
     // Rebuilds the bound row arrays from EditorDocumentModel's accepted state. Inc-Ovr (View-Model-Binding-
     // Inc-Ovr-Plan-2026-07.md Task 3): isChecked's bit-decomposition is no longer a hand-written

@@ -77,6 +77,10 @@ public:
     /// completed frame). A host that must capture a settled frame renders until this reaches zero.
     [[nodiscard]] std::size_t PendingMountCount() const { return pendingMounts_.size(); }
 
+    /// Each document that is not shown (the primary one or a mount, refused at once or later from the queue), with the
+    /// reason. The other documents and the host go on without it.
+    [[nodiscard]] const std::vector<UiDocumentRefusal>& DocumentRefusals() const { return mounts_.Refusals(); }
+
     /// One document reload (watched edit or forced): which mount, the files involved, and the outcome. A failed
     /// reload keeps the old document; its `files` hold the located error.
     struct DocumentReloadReport {
