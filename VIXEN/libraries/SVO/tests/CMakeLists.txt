@@ -1498,3 +1498,10 @@ endif()
 set_target_properties(test_emitter_sampling PROPERTIES FOLDER "Tests/SVO Tests")
 
 vixen_gtest_discover_tests(SVO test_emitter_sampling)
+
+# The CPU side of the recipe input value buffer (R770): layout, defaults, changed ranges.
+add_executable(test_recipe_values test_recipe_values.cpp)
+target_include_directories(test_recipe_values PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+target_link_libraries(test_recipe_values PRIVATE GTest::gtest_main)
+set_target_properties(test_recipe_values PROPERTIES FOLDER "Tests/SVO Tests")
+vixen_gtest_discover_tests(SVO test_recipe_values)
