@@ -9,7 +9,7 @@
 // dynamic Vulkan loader, so the witness is Linux-only; the native Windows route counts the same
 // calls with the benchmark interposer.
 //
-// Needs a Vulkan device (queued GPU job). Counts are device independent; timing is not measured.
+// Needs a Vulkan device. Counts are device independent; timing is not measured.
 
 #include <gtest/gtest.h>
 
@@ -23,6 +23,7 @@
 #include "Text/RmlFontEngine.h"
 #include "Ui/VixenRmlRenderInterface.h"
 #include "Ui/VixenRmlSystemInterface.h"
+#include "UiTestOneShot.h"
 #include "VulkanGlobalNames.h"
 
 #include <vulkan/vulkan.h>
@@ -32,7 +33,6 @@
 #include <atomic>
 #include <cstdint>
 #include <cstdio>
-#include <functional>
 #include <string>
 #include <vector>
 
@@ -193,18 +193,8 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     Vixen::Ui::VixenRmlSystemInterface systemInterface;
     Vixen::Ui::VixenRmlRenderInterface renderInterface;
     Vixen::Text::RmlFontEngine fontEngine;
-    // Stand-in for the graph's one-shot submission point: submit, wait, run the release, free.
-    auto submitOneShot = [&](VkCommandPool oneShotPool, VkCommandBuffer oneShot, std::function<void()> release) {
-        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        submit.commandBufferCount = 1;
-        submit.pCommandBuffers = &oneShot;
-        const bool ok = vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) == VK_SUCCESS &&
-                        vkQueueWaitIdle(queue) == VK_SUCCESS;
-        release();
-        vkFreeCommandBuffers(device, oneShotPool, 1, &oneShot);
-        return ok;
-    };
-    renderInterface.Init(device, gpu, queue, family, memProps, pool, renderPass, submitOneShot);
+    renderInterface.Init(device, gpu, queue, family, memProps, pool, renderPass,
+                         SubmitOneShotAndWait(device, queue));
     Rml::SetSystemInterface(&systemInterface);
     Rml::SetRenderInterface(&renderInterface);
     Rml::SetFontEngineInterface(&fontEngine);

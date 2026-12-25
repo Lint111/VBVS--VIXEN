@@ -7,7 +7,7 @@
 //   UISTARTUP-HITS <hash> <count>     FNV of a fixed grid of hit-mask results
 // VIXEN_UI_STARTUP_OUT=<dir> also writes the raw frame (frame.rgba) for a byte compare.
 //
-// Needs a Vulkan device (queued GPU job). Timing under Dozen is correctness-only.
+// Needs a Vulkan device. Timing under Dozen is correctness-only.
 
 #include <gtest/gtest.h>
 
@@ -21,6 +21,7 @@
 #include "Ui/ViewBlobFile.h"
 #include "Ui/VixenRmlRenderInterface.h"
 #include "Ui/VixenRmlSystemInterface.h"
+#include "UiTestOneShot.h"
 #include "VulkanGlobalNames.h"
 #include "graph/BuildingInspectorView.h"
 #include "graph/HudView.h"
@@ -193,7 +194,8 @@ TEST(UiStartupCache, FirstFrame) {
     Vixen::Text::RmlFontEngine fontEngine;
 
     timer.Reset();
-    renderInterface.Init(device, gpu, queue, family, memProps, pool, renderPass, nullptr);
+    renderInterface.Init(device, gpu, queue, family, memProps, pool, renderPass,
+                         SubmitOneShotAndWait(device, queue));
     timer.Mark("render_interface_init (shader modules + 2 pipelines)");
 
     Rml::SetSystemInterface(&systemInterface);
