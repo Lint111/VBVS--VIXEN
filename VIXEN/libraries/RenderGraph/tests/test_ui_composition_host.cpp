@@ -23,6 +23,7 @@
 #include "graph/HudView.h"
 #include "Ui/PanelLayoutView.h"
 #include "Ui/UiDocumentMounts.h"
+#include "Ui/UiElementRect.h"
 #include "Ui/VixenRmlSystemInterface.h"
 #include "Text/RmlFontEngine.h"
 #include "UiTestAssets.h"
@@ -386,4 +387,37 @@ TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsUnmounted) {
     Vixen::App::BuildingInspectorIn in;
     in.present = true;
     view.SetBuilding(in);
+}
+
+// RmlUi keeps the last box of a document that is hidden. A place on the screen (a flyout's anchor, a click) must come
+// from an element that is shown.
+TEST_F(UiCompositionHostTest, HiddenElementHasNoRect) {
+    const auto load = [&](const char* left) {
+        Rml::ElementDocument* doc = ctx_->LoadDocumentFromMemory(Rml::String(R"(
+<rml><head><title>menu</title><style>body { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+div { display: block; } #go { position: absolute; left: )") + left + R"(; top: 20px; width: 80px; height: 30px; }</style></head>
+<body><div id="group"><div id="go">Go</div></div></body></rml>)");
+        if (doc) doc->Show();
+        return doc;
+    };
+    Rml::ElementDocument* menu = load("10px");
+    ASSERT_NE(menu, nullptr);
+    ctx_->Update();
+    Vixen::RenderGraph::PanelRect at{};
+    ASSERT_TRUE(Vixen::RenderGraph::FindElementRect(*ctx_, "go", at));
+    EXPECT_FLOAT_EQ(at.x, 10.0f);
+
+    menu->Hide();
+    ctx_->Update();
+    EXPECT_FALSE(Vixen::RenderGraph::FindElementRect(*ctx_, "go", at)) << "its document is hidden";
+
+    Rml::ElementDocument* other = load("300px");
+    ASSERT_NE(other, nullptr);
+    ctx_->Update();
+    ASSERT_TRUE(Vixen::RenderGraph::FindElementRect(*ctx_, "go", at));
+    EXPECT_FLOAT_EQ(at.x, 300.0f) << "the shown document's element, not the hidden one's";
+
+    other->GetElementById("group")->SetProperty("display", "none");
+    ctx_->Update();
+    EXPECT_FALSE(Vixen::RenderGraph::FindElementRect(*ctx_, "go", at)) << "a parent is not displayed";
 }
