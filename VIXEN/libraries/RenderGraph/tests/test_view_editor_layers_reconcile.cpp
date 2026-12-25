@@ -164,7 +164,8 @@ TEST(ViewEditorLayersReconcile, ReadU32FalseCaseIsHandledNotSilentlyZeroed) {
 #if defined(__linux__)
 // This program links Gaia and RmlUi, which each bundle a version of robin_hood under the same names. The two versions
 // have different tables and hash functions, so a program may hold only one. Gaia's tables compare keys with
-// gaia::core::equal_to, any other copy's with std::equal_to; the symbol table names both.
+// gaia::core::equal_to, any other copy's with std::equal_to; the symbol table names both. A symbol always spells std as
+// "St", but shortens a namespace that it has already named, so Gaia's is known by not being the one in std.
 TEST(ViewEditorLayersReconcile, TheProgramHoldsOneCopyOfRobinHood) {
     std::ifstream program("/proc/self/exe", std::ios::binary);
     const std::string bytes((std::istreambuf_iterator<char>(program)), std::istreambuf_iterator<char>());
@@ -175,7 +176,7 @@ TEST(ViewEditorLayersReconcile, TheProgramHoldsOneCopyOfRobinHood) {
         const std::string_view symbol(bytes.data() + at, (end == std::string::npos ? bytes.size() : end) - at);
         if (symbol.find("St8equal_to") != std::string_view::npos) {
             if (otherTables++ == 0) firstOther = symbol;
-        } else if (symbol.find("4gaia4core8equal_to") != std::string_view::npos) {
+        } else if (symbol.find("8equal_to") != std::string_view::npos) {
             ++gaiaTables;
         }
         at += symbol.size() + 1;
