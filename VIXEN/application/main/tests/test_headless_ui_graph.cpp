@@ -6,6 +6,7 @@
 #include "Text/RmlTextElement.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/DataModelHandle.h>
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <gtest/gtest.h>
@@ -16,6 +17,7 @@
 
 #include <cstdlib>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <vector>
@@ -183,6 +185,97 @@ TEST(HeadlessUiGraph, RendersAndReadsBackAnOffscreenFrame) {
     }
     stbi_image_free(pixels);
     EXPECT_TRUE(hasRenderedPixels) << "offscreen UI frame contains only the clear color";
+}
+
+class EmptyPanel final : public Vixen::RenderGraph::IView {
+public:
+    explicit EmptyPanel(std::string model)
+        : model_(std::move(model)),
+          path_((std::filesystem::path(testing::TempDir()) / (model_ + ".rml")).string()) {
+        std::ofstream(path_) << "<rml><head><style>body { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }"
+                                "</style></head><body data-model=\"" << model_ << "\"></body></rml>";
+    }
+    const char* ModelName() const override { return model_.c_str(); }
+    void Register(Rml::DataModelConstructor&) override {}
+    const char* DocumentPath() const override { return path_.c_str(); }
+
+private:
+    std::string model_;
+    std::string path_;
+};
+
+// Mounts two panels before the UI context exists, so both are queued.
+class QueuedPanelsApplication final : public VulkanGraphApplication {
+public:
+    enum class Host { MountsBetweenFrames, OnlyRendersFrames };
+
+    QueuedPanelsApplication(EmptyPanel& first, EmptyPanel& second, Host host)
+        : first_(first), second_(second), host_(host) {
+        SetPresentationTarget(PresentationTarget::Offscreen);
+    }
+
+    void BuildRenderGraph() override {
+        BuildUIGraph();
+        SelectNativeUpscalerForModulelessGraph();
+        auto* ui = Ui();
+        ASSERT_NE(ui, nullptr);
+        handles_ = {ui->Mount(first_), ui->Mount(second_)};
+    }
+
+    bool Render() override {
+        const bool rendered = host_ == Host::MountsBetweenFrames ? VulkanGraphApplication::Render()
+                                                                 : GetRenderGraph()->RenderFrame() == VK_SUCCESS;
+        mounted_ = 0;
+        for (const auto handle : handles_) mounted_ += Ui()->IsMounted(handle);
+        return rendered;
+    }
+
+    int Mounted() const { return mounted_; }
+
+private:
+    Vixen::RenderGraph::UIRenderNode* Ui() {
+        return dynamic_cast<Vixen::RenderGraph::UIRenderNode*>(GetRenderGraph()->GetInstanceByName("ui_render"));
+    }
+
+    EmptyPanel& first_;
+    EmptyPanel& second_;
+    Host host_;
+    std::vector<Vixen::RenderGraph::UIRenderNode::MountHandle> handles_;
+    int mounted_ = 0;
+};
+
+int Occurrences(const std::string& text, const std::string& part) {
+    int count = 0;
+    for (auto at = text.find(part); at != std::string::npos; at = text.find(part, at + part.size())) ++count;
+    return count;
+}
+
+TEST(HeadlessUiGraph, MountsThePanelsQueuedBeforeTheFirstFrame) {
+    EmptyPanel first("queued_first"), second("queued_second");
+    QueuedPanelsApplication app(first, second, QueuedPanelsApplication::Host::MountsBetweenFrames);
+
+    testing::internal::CaptureStderr();
+    const int result = app.Run(RunOptions{.exitAfterFrames = 20});
+    const std::string log = testing::internal::GetCapturedStderr();
+
+    ASSERT_EQ(result, 0) << log;
+    EXPECT_EQ(app.Mounted(), 2) << log;
+    EXPECT_EQ(Occurrences(log, "still queued"), 0) << log;
+}
+
+TEST(HeadlessUiGraph, NamesEachPanelThatStaysQueuedOnce) {
+    EmptyPanel first("stuck_first"), second("stuck_second");
+    QueuedPanelsApplication app(first, second, QueuedPanelsApplication::Host::OnlyRendersFrames);
+
+    testing::internal::CaptureStderr();
+    const int result = app.Run(RunOptions{.exitAfterFrames = 20});
+    const std::string log = testing::internal::GetCapturedStderr();
+
+    ASSERT_EQ(result, 0) << log;
+    EXPECT_EQ(app.Mounted(), 0) << log;
+    EXPECT_EQ(Occurrences(log, "still queued"), 2) << log;
+    EXPECT_EQ(Occurrences(log, "'stuck_first' is still queued"), 1) << log;
+    EXPECT_EQ(Occurrences(log, "'stuck_second' is still queued"), 1) << log;
 }
 
 } // namespace
