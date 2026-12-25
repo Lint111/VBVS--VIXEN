@@ -8,6 +8,7 @@
 #include "Ui/IView.h"
 #include "Ui/UiDocumentMounts.h"
 #include "Ui/UiDocumentReloader.h"
+#include "Ui/UiElementRect.h"
 #include "Ui/UiKit.h"
 #include "Ui/UiInputForwarder.h"
 #include "Ui/ViewBlobFile.h"

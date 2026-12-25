@@ -477,6 +477,7 @@ set(RENDERGRAPH_UI_SOURCES
     src/Ui/UiIcon.cpp
     src/Ui/UiDocumentMounts.cpp
     src/Ui/UiDocumentReloader.cpp
+    src/Ui/UiElementRect.cpp
     # UIRenderNode.cpp moved to RENDERGRAPH_NODE_SOURCES (Inc-1 M4) -- it's a node, and needs its
     # own RenderGraphNode_UIRenderNode OBJECT lib for scoped linkage to work correctly.
 )
