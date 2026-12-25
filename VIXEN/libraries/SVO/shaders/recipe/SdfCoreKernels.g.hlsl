@@ -56,7 +56,7 @@ struct PathInstance {
 #endif // PATHINSTANCE_HLSL
 
 float SdfCore_GlyphOutline(float3 p, GlyphOutlineInstance glyph) {
-    float minimumDistance = 1.0e20;
+    precise float minimumDistance = 1.0e20;
     uint crossings = 0u;
     int winding = 0;
     int segmentCount = (int)min(glyph.SegmentCount, (uint)SegmentCapacity);
@@ -66,16 +66,16 @@ float SdfCore_GlyphOutline(float3 p, GlyphOutlineInstance glyph) {
         if (segmentIndex < segmentCount)
         {
             PathSegment segment = glyph.Segments[segmentIndex];
-            float2 p0 = float2(segment.P0.X, segment.P0.Y);
-            float2 p1 = float2(segment.P1.X, segment.P1.Y);
-            float2 p2 = float2(segment.P2.X, segment.P2.Y);
-            float2 p3 = float2(segment.P3.X, segment.P3.Y);
-            float2 previous = p0;
+            precise float2 p0 = float2(segment.P0.X, segment.P0.Y);
+            precise float2 p1 = float2(segment.P1.X, segment.P1.Y);
+            precise float2 p2 = float2(segment.P2.X, segment.P2.Y);
+            precise float2 p3 = float2(segment.P3.X, segment.P3.Y);
+            precise float2 previous = p0;
             [loop] for (int sampleIndex = 1; sampleIndex <= 16; ++sampleIndex)
             {
-                float t = (float)sampleIndex / 16.0;
-                float u = 1.0 - t;
-                float2 current = float2(0.0, 0.0);
+                precise float t = (float)sampleIndex / 16.0;
+                precise float u = 1.0 - t;
+                precise float2 current = float2(0.0, 0.0);
                 if (segment.Kind == 0u)
                 {
                     current = p0 * u + p1 * t;
@@ -91,9 +91,9 @@ float SdfCore_GlyphOutline(float3 p, GlyphOutlineInstance glyph) {
                         current = p0 * (u * u * u) + p1 * (3.0 * u * u * t) + p2 * (3.0 * u * t * t) + p3 * (t * t * t);
                     }
                 }
-                float2 edge = current - previous;
-                float edgeLengthSquared = edge.x * edge.x + edge.y * edge.y;
-                float projection = (edgeLengthSquared > 0.0 ? ((p.x - previous.x) * edge.x + (p.y - previous.y) * edge.y) / edgeLengthSquared : 0.0);
+                precise float2 edge = current - previous;
+                precise float edgeLengthSquared = edge.x * edge.x + edge.y * edge.y;
+                precise float projection = (edgeLengthSquared > 0.0 ? ((p.x - previous.x) * edge.x + (p.y - previous.y) * edge.y) / edgeLengthSquared : 0.0);
                 if (projection < 0.0)
                 {
                     projection = 0.0;
@@ -102,15 +102,15 @@ float SdfCore_GlyphOutline(float3 p, GlyphOutlineInstance glyph) {
                 {
                     projection = 1.0;
                 }
-                float2 closest = previous + edge * projection;
-                float distance = length(float2(p.x - closest.x, p.y - closest.y));
+                precise float2 closest = previous + edge * projection;
+                precise float distance = length(float2(p.x - closest.x, p.y - closest.y));
                 if (distance < minimumDistance)
                 {
                     minimumDistance = distance;
                 }
                 if (checkWinding && ((previous.y <= p.y && current.y > p.y) || (previous.y > p.y && current.y <= p.y)))
                 {
-                    float crossingX = previous.x + (p.y - previous.y) * (current.x - previous.x) / (current.y - previous.y);
+                    precise float crossingX = previous.x + (p.y - previous.y) * (current.x - previous.x) / (current.y - previous.y);
                     if (crossingX > p.x)
                     {
                         crossings += 1u;
@@ -122,11 +122,11 @@ float SdfCore_GlyphOutline(float3 p, GlyphOutlineInstance glyph) {
         }
     }
     bool inside = checkWinding && ((glyph.FillRule == 1u ? (crossings & 1u) != 0u : winding != 0));
-    return (inside ? -minimumDistance : minimumDistance);
+    { precise float _yeroketPreciseReturn = (inside ? -minimumDistance : minimumDistance); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_PathDistance(float3 p, PathInstance path) {
-    float3 query = p;
+    precise float3 query = p;
     if (path.Dimension == 2u)
     {
         query.z = 0.0;
@@ -136,26 +136,26 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
     {
         segmentCount = PathSegmentCapacity;
     }
-    float bestDistanceSquared = 1.0e20;
-    float3 bestPoint = float3(0.0, 0.0, 0.0);
+    precise float bestDistanceSquared = 1.0e20;
+    precise float3 bestPoint = float3(0.0, 0.0, 0.0);
     [loop] for (int segmentIndex = 0; segmentIndex < PathSegmentCapacity; ++segmentIndex)
     {
         if (segmentIndex < segmentCount)
         {
             PathSegment segment = path.Segments[segmentIndex];
-            float3 p0 = float3(segment.P0.X, segment.P0.Y, segment.P0.Z);
-            float3 p1 = float3(segment.P1.X, segment.P1.Y, segment.P1.Z);
-            float3 p2 = float3(segment.P2.X, segment.P2.Y, segment.P2.Z);
-            float3 p3 = float3(segment.P3.X, segment.P3.Y, segment.P3.Z);
+            precise float3 p0 = float3(segment.P0.X, segment.P0.Y, segment.P0.Z);
+            precise float3 p1 = float3(segment.P1.X, segment.P1.Y, segment.P1.Z);
+            precise float3 p2 = float3(segment.P2.X, segment.P2.Y, segment.P2.Z);
+            precise float3 p3 = float3(segment.P3.X, segment.P3.Y, segment.P3.Z);
             [loop] for (int seedIndex = 0; seedIndex < 5; ++seedIndex)
             {
-                float t = (float)seedIndex * 0.25;
+                precise float t = (float)seedIndex * 0.25;
                 [loop] for (int iteration = 0; iteration < 8; ++iteration)
                 {
-                    float u = 1.0 - t;
-                    float3 point_ = float3(0.0, 0.0, 0.0);
-                    float3 tangent = float3(0.0, 0.0, 0.0);
-                    float3 secondDerivative = float3(0.0, 0.0, 0.0);
+                    precise float u = 1.0 - t;
+                    precise float3 point_ = float3(0.0, 0.0, 0.0);
+                    precise float3 tangent = float3(0.0, 0.0, 0.0);
+                    precise float3 secondDerivative = float3(0.0, 0.0, 0.0);
                     if (segment.Kind == Line)
                     {
                         point_ = p0 * u + p1 * t;
@@ -177,12 +177,12 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
                             secondDerivative = (p0 - p1 * 2.0 + p2) * (6.0 * u) + (p1 - p2 * 2.0 + p3) * (6.0 * t);
                         }
                     }
-                    float3 offset = point_ - query;
-                    float numerator = offset.x * tangent.x + offset.y * tangent.y + offset.z * tangent.z;
-                    float denominator = tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z + offset.x * secondDerivative.x + offset.y * secondDerivative.y + offset.z * secondDerivative.z;
+                    precise float3 offset = point_ - query;
+                    precise float numerator = offset.x * tangent.x + offset.y * tangent.y + offset.z * tangent.z;
+                    precise float denominator = tangent.x * tangent.x + tangent.y * tangent.y + tangent.z * tangent.z + offset.x * secondDerivative.x + offset.y * secondDerivative.y + offset.z * secondDerivative.z;
                     if (denominator > 1.0e-12 || denominator < -1.0e-12)
                     {
-                        float nextT = t - numerator / denominator;
+                        precise float nextT = t - numerator / denominator;
                         if (nextT < 0.0)
                         {
                             nextT = 0.0;
@@ -194,8 +194,8 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
                         t = nextT;
                     }
                 }
-                float oneMinusT = 1.0 - t;
-                float3 candidate = float3(0.0, 0.0, 0.0);
+                precise float oneMinusT = 1.0 - t;
+                precise float3 candidate = float3(0.0, 0.0, 0.0);
                 if (segment.Kind == Line)
                 {
                     candidate = p0 * oneMinusT + p1 * t;
@@ -211,8 +211,8 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
                         candidate = p0 * (oneMinusT * oneMinusT * oneMinusT) + p1 * (3.0 * oneMinusT * oneMinusT * t) + p2 * (3.0 * oneMinusT * t * t) + p3 * (t * t * t);
                     }
                 }
-                float3 difference = query - candidate;
-                float distanceSquared = difference.x * difference.x + difference.y * difference.y + difference.z * difference.z;
+                precise float3 difference = query - candidate;
+                precise float distanceSquared = difference.x * difference.x + difference.y * difference.y + difference.z * difference.z;
                 if (distanceSquared < bestDistanceSquared)
                 {
                     bestDistanceSquared = distanceSquared;
@@ -225,8 +225,8 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
     {
         PathSegment firstSegment = path.Segments[0];
         PathSegment lastSegment = path.Segments[segmentCount - 1];
-        float3 firstPoint = float3(firstSegment.P0.X, firstSegment.P0.Y, firstSegment.P0.Z);
-        float3 lastPoint = float3(0.0, 0.0, 0.0);
+        precise float3 firstPoint = float3(firstSegment.P0.X, firstSegment.P0.Y, firstSegment.P0.Z);
+        precise float3 lastPoint = float3(0.0, 0.0, 0.0);
         if (lastSegment.Kind == Line)
         {
             lastPoint = float3(lastSegment.P1.X, lastSegment.P1.Y, lastSegment.P1.Z);
@@ -242,9 +242,9 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
                 lastPoint = float3(lastSegment.P3.X, lastSegment.P3.Y, lastSegment.P3.Z);
             }
         }
-        float3 closingEdge = firstPoint - lastPoint;
-        float edgeLengthSquared = closingEdge.x * closingEdge.x + closingEdge.y * closingEdge.y + closingEdge.z * closingEdge.z;
-        float projection = (edgeLengthSquared > 0.0 ? ((query.x - lastPoint.x) * closingEdge.x + (query.y - lastPoint.y) * closingEdge.y + (query.z - lastPoint.z) * closingEdge.z) / edgeLengthSquared : 0.0);
+        precise float3 closingEdge = firstPoint - lastPoint;
+        precise float edgeLengthSquared = closingEdge.x * closingEdge.x + closingEdge.y * closingEdge.y + closingEdge.z * closingEdge.z;
+        precise float projection = (edgeLengthSquared > 0.0 ? ((query.x - lastPoint.x) * closingEdge.x + (query.y - lastPoint.y) * closingEdge.y + (query.z - lastPoint.z) * closingEdge.z) / edgeLengthSquared : 0.0);
         if (projection < 0.0)
         {
             projection = 0.0;
@@ -253,20 +253,20 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
         {
             projection = 1.0;
         }
-        float3 closingPoint = lastPoint + closingEdge * projection;
-        float3 closingDifference = query - closingPoint;
-        float closingDistanceSquared = closingDifference.x * closingDifference.x + closingDifference.y * closingDifference.y + closingDifference.z * closingDifference.z;
+        precise float3 closingPoint = lastPoint + closingEdge * projection;
+        precise float3 closingDifference = query - closingPoint;
+        precise float closingDistanceSquared = closingDifference.x * closingDifference.x + closingDifference.y * closingDifference.y + closingDifference.z * closingDifference.z;
         if (closingDistanceSquared < bestDistanceSquared)
         {
             bestDistanceSquared = closingDistanceSquared;
             bestPoint = closingPoint;
         }
     }
-    float3 nearestDifference = query - bestPoint;
-    float minimumDistance = length(nearestDifference);
+    precise float3 nearestDifference = query - bestPoint;
+    precise float minimumDistance = length(nearestDifference);
     if (path.Dimension != 2u || path.Closed == 0u)
     {
-        return minimumDistance;
+        { precise float _yeroketPreciseReturn = minimumDistance; return _yeroketPreciseReturn; }
     }
     uint crossings = 0u;
     int winding = 0;
@@ -275,16 +275,16 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
         if (segmentIndex < segmentCount)
         {
             PathSegment segment = path.Segments[segmentIndex];
-            float2 p0 = float2(segment.P0.X, segment.P0.Y);
-            float2 p1 = float2(segment.P1.X, segment.P1.Y);
-            float2 p2 = float2(segment.P2.X, segment.P2.Y);
-            float2 p3 = float2(segment.P3.X, segment.P3.Y);
-            float2 previous = p0;
+            precise float2 p0 = float2(segment.P0.X, segment.P0.Y);
+            precise float2 p1 = float2(segment.P1.X, segment.P1.Y);
+            precise float2 p2 = float2(segment.P2.X, segment.P2.Y);
+            precise float2 p3 = float2(segment.P3.X, segment.P3.Y);
+            precise float2 previous = p0;
             [loop] for (int sampleIndex = 1; sampleIndex <= 16; ++sampleIndex)
             {
-                float t = (float)sampleIndex / 16.0;
-                float u = 1.0 - t;
-                float2 current = float2(0.0, 0.0);
+                precise float t = (float)sampleIndex / 16.0;
+                precise float u = 1.0 - t;
+                precise float2 current = float2(0.0, 0.0);
                 if (segment.Kind == Line)
                 {
                     current = p0 * u + p1 * t;
@@ -302,7 +302,7 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
                 }
                 if ((previous.y <= query.y && current.y > query.y) || (previous.y > query.y && current.y <= query.y))
                 {
-                    float crossingX = previous.x + (query.y - previous.y) * (current.x - previous.x) / (current.y - previous.y);
+                    precise float crossingX = previous.x + (query.y - previous.y) * (current.x - previous.x) / (current.y - previous.y);
                     if (crossingX > query.x)
                     {
                         crossings += 1u;
@@ -317,11 +317,11 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
     {
         PathSegment firstSegment = path.Segments[0];
         PathSegment lastSegment = path.Segments[segmentCount - 1];
-        float2 previous = float2((lastSegment.Kind == Line ? lastSegment.P1.X : (lastSegment.Kind == QuadraticBezier ? lastSegment.P2.X : lastSegment.P3.X)), (lastSegment.Kind == Line ? lastSegment.P1.Y : (lastSegment.Kind == QuadraticBezier ? lastSegment.P2.Y : lastSegment.P3.Y)));
-        float2 current = float2(firstSegment.P0.X, firstSegment.P0.Y);
+        precise float2 previous = float2((lastSegment.Kind == Line ? lastSegment.P1.X : (lastSegment.Kind == QuadraticBezier ? lastSegment.P2.X : lastSegment.P3.X)), (lastSegment.Kind == Line ? lastSegment.P1.Y : (lastSegment.Kind == QuadraticBezier ? lastSegment.P2.Y : lastSegment.P3.Y)));
+        precise float2 current = float2(firstSegment.P0.X, firstSegment.P0.Y);
         if ((previous.y <= query.y && current.y > query.y) || (previous.y > query.y && current.y <= query.y))
         {
-            float crossingX = previous.x + (query.y - previous.y) * (current.x - previous.x) / (current.y - previous.y);
+            precise float crossingX = previous.x + (query.y - previous.y) * (current.x - previous.x) / (current.y - previous.y);
             if (crossingX > query.x)
             {
                 crossings += 1u;
@@ -330,114 +330,114 @@ float SdfCore_PathDistance(float3 p, PathInstance path) {
         }
     }
     bool inside = (path.FillRule == 1u ? (crossings & 1u) != 0u : winding != 0);
-    return (inside ? -minimumDistance : minimumDistance);
+    { precise float _yeroketPreciseReturn = (inside ? -minimumDistance : minimumDistance); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Sphere(float3 p, float3 center, float radius) {
-    return length(p - center) - radius;
+    { precise float _yeroketPreciseReturn = length(p - center) - radius; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Union(float a, float b) {
-    return min(a, b);
+    { precise float _yeroketPreciseReturn = min(a, b); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Box(float3 p, float3 b) {
-    float3 q = abs(p) - b;
-    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0);
+    precise float3 q = abs(p) - b;
+    { precise float _yeroketPreciseReturn = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_SmoothUnion(float a, float b, float k) {
-    float h = saturate(0.5 + 0.5 * (b - a) / k);
-    return lerp(b, a, h) - k * h * (1.0 - h);
+    precise float h = saturate(0.5 + 0.5 * (b - a) / k);
+    { precise float _yeroketPreciseReturn = lerp(b, a, h) - k * h * (1.0 - h); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_MirrorX(float3 p) {
-    return float3(abs(p.x), p.y, p.z);
+    { precise float3 _yeroketPreciseReturn = float3(abs(p.x), p.y, p.z); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_MirrorY(float3 p) {
-    return float3(p.x, abs(p.y), p.z);
+    { precise float3 _yeroketPreciseReturn = float3(p.x, abs(p.y), p.z); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_MirrorZ(float3 p) {
-    return float3(p.x, p.y, abs(p.z));
+    { precise float3 _yeroketPreciseReturn = float3(p.x, p.y, abs(p.z)); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Elongate(float3 p, float3 h) {
-    return p - clamp(p, -h, h);
+    { precise float3 _yeroketPreciseReturn = p - clamp(p, -h, h); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Revolution(float3 p, float3 center, float offset) {
-    float3 pp = p - center;
-    float2 q = float2(length(float2(pp.x, pp.z)) - offset, pp.y);
-    return float3(q.x, q.y, 0) + center;
+    precise float3 pp = p - center;
+    precise float2 q = float2(length(float2(pp.x, pp.z)) - offset, pp.y);
+    { precise float3 _yeroketPreciseReturn = float3(q.x, q.y, 0) + center; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Twist(float3 p, float k) {
-    float c = cos(k * p.y);
-    float s = sin(k * p.y);
-    float2 q = float2(c * p.x - s * p.z, s * p.x + c * p.z);
-    return float3(q.x, p.y, q.y);
+    precise float c = cos(k * p.y);
+    precise float s = sin(k * p.y);
+    precise float2 q = float2(c * p.x - s * p.z, s * p.x + c * p.z);
+    { precise float3 _yeroketPreciseReturn = float3(q.x, p.y, q.y); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Bend(float3 p, float k) {
-    float c = cos(k * p.x);
-    float s = sin(k * p.x);
-    float2 q = float2(c * p.x - s * p.y, s * p.x + c * p.y);
-    return float3(q.x, q.y, p.z);
+    precise float c = cos(k * p.x);
+    precise float s = sin(k * p.x);
+    precise float2 q = float2(c * p.x - s * p.y, s * p.x + c * p.y);
+    { precise float3 _yeroketPreciseReturn = float3(q.x, q.y, p.z); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_RepeatInfinite(float3 p, float3 spacing) {
-    return fmod(abs(p) + spacing * 0.5, spacing) - spacing * 0.5;
+    { precise float3 _yeroketPreciseReturn = fmod(abs(p) + spacing * 0.5, spacing) - spacing * 0.5; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_RepeatLimited(float3 p, float spacing, float3 limit) {
-    return p - spacing * clamp(round(p / spacing), -limit, limit);
+    { precise float3 _yeroketPreciseReturn = p - spacing * clamp(round(p / spacing), -limit, limit); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Transform(float3 p, float3 translation, float4 invRotXYZW, float3 invScale) {
-    float3 v = p - translation;
-    float3 qv = float3(invRotXYZW.x, invRotXYZW.y, invRotXYZW.z);
-    float qw = invRotXYZW.w;
-    float3 t = 2.0 * cross(qv, v);
-    float3 rotated = v + qw * t + cross(qv, t);
-    return rotated * invScale;
+    precise float3 v = p - translation;
+    precise float3 qv = float3(invRotXYZW.x, invRotXYZW.y, invRotXYZW.z);
+    precise float qw = invRotXYZW.w;
+    precise float3 t = 2.0 * cross(qv, v);
+    precise float3 rotated = v + qw * t + cross(qv, t);
+    { precise float3 _yeroketPreciseReturn = rotated * invScale; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_TransformTurnedByStack(float3 p, float3 translation, float rotationX, float rotationY, float rotationZ, float rotationW, float3 invScale) {
-    float lengthSquared = rotationX * rotationX + rotationY * rotationY + rotationZ * rotationZ + rotationW * rotationW;
-    float unit = ((lengthSquared > 1e-12) ? 1.0 / sqrt(max(lengthSquared, 1e-12)) : 0.0);
-    float3 qv = float3(-rotationX * unit, -rotationY * unit, -rotationZ * unit);
-    float qw = rotationW * unit;
-    float3 v = p - translation;
-    float3 t = 2.0 * cross(qv, v);
-    float3 rotated = v + qw * t + cross(qv, t);
-    return rotated * invScale;
+    precise float lengthSquared = rotationX * rotationX + rotationY * rotationY + rotationZ * rotationZ + rotationW * rotationW;
+    precise float unit = ((lengthSquared > 1e-12) ? 1.0 / sqrt(max(lengthSquared, 1e-12)) : 0.0);
+    precise float3 qv = float3(-rotationX * unit, -rotationY * unit, -rotationZ * unit);
+    precise float qw = rotationW * unit;
+    precise float3 v = p - translation;
+    precise float3 t = 2.0 * cross(qv, v);
+    precise float3 rotated = v + qw * t + cross(qv, t);
+    { precise float3 _yeroketPreciseReturn = rotated * invScale; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_InterpolateTransform(float3 p, float t, float3 fromPosition, float4 fromRotation, float3 fromScale, float3 toPosition, float4 toRotation, float3 toScale) {
-    float s = ((t > 0.0) ? min(t, 1.0) : 0.0);
-    float r = 1.0 - s;
-    float a2 = fromRotation.x * fromRotation.x + fromRotation.y * fromRotation.y + fromRotation.z * fromRotation.z + fromRotation.w * fromRotation.w;
-    float b2 = toRotation.x * toRotation.x + toRotation.y * toRotation.y + toRotation.z * toRotation.z + toRotation.w * toRotation.w;
-    float aIs = step(1e-12, a2);
-    float bIs = step(1e-12, b2);
-    float ax = fromRotation.x * aIs;
-    float ay = fromRotation.y * aIs;
-    float az = fromRotation.z * aIs;
-    float aw = fromRotation.w * aIs + (1.0 - aIs);
-    float bx = toRotation.x * bIs;
-    float by = toRotation.y * bIs;
-    float bz = toRotation.z * bIs;
-    float bw = toRotation.w * bIs + (1.0 - bIs);
-    float along = ax * bx + ay * by + az * bz + aw * bw;
-    float shortWay = 2.0 * step(-1e-30, along) - 1.0;
-    float aUnit = 1.0 / sqrt(a2 * aIs + (1.0 - aIs));
-    float bUnit = shortWay / sqrt(b2 * bIs + (1.0 - bIs));
-    float c = min(along * aUnit * bUnit, 1.0) - 1.0;
-    float2 part = float2(r, s);
-    float2 squared = part * part;
-    float2 w = 1.0 + ((1.8529811 / 136.0) * squared - 1.8529811 * 8.0 / 17.0) * c;
+    precise float s = ((t > 0.0) ? min(t, 1.0) : 0.0);
+    precise float r = 1.0 - s;
+    precise float a2 = fromRotation.x * fromRotation.x + fromRotation.y * fromRotation.y + fromRotation.z * fromRotation.z + fromRotation.w * fromRotation.w;
+    precise float b2 = toRotation.x * toRotation.x + toRotation.y * toRotation.y + toRotation.z * toRotation.z + toRotation.w * toRotation.w;
+    precise float aIs = step(1e-12, a2);
+    precise float bIs = step(1e-12, b2);
+    precise float ax = fromRotation.x * aIs;
+    precise float ay = fromRotation.y * aIs;
+    precise float az = fromRotation.z * aIs;
+    precise float aw = fromRotation.w * aIs + (1.0 - aIs);
+    precise float bx = toRotation.x * bIs;
+    precise float by = toRotation.y * bIs;
+    precise float bz = toRotation.z * bIs;
+    precise float bw = toRotation.w * bIs + (1.0 - bIs);
+    precise float along = ax * bx + ay * by + az * bz + aw * bw;
+    precise float shortWay = 2.0 * step(-1e-30, along) - 1.0;
+    precise float aUnit = 1.0 / sqrt(a2 * aIs + (1.0 - aIs));
+    precise float bUnit = shortWay / sqrt(b2 * bIs + (1.0 - bIs));
+    precise float c = min(along * aUnit * bUnit, 1.0) - 1.0;
+    precise float2 part = float2(r, s);
+    precise float2 squared = part * part;
+    precise float2 w = 1.0 + ((1.8529811 / 136.0) * squared - 1.8529811 * 8.0 / 17.0) * c;
     w = 1.0 + ((1.0 / 105.0) * squared - 7.0 / 15.0) * (c * w);
     w = 1.0 + ((1.0 / 78.0) * squared - 6.0 / 13.0) * (c * w);
     w = 1.0 + ((1.0 / 55.0) * squared - 5.0 / 11.0) * (c * w);
@@ -446,335 +446,335 @@ float3 SdfCore_InterpolateTransform(float3 p, float t, float3 fromPosition, floa
     w = 1.0 + ((1.0 / 10.0) * squared - 2.0 / 5.0) * (c * w);
     w = 1.0 + ((1.0 / 3.0) * squared - 1.0 / 3.0) * (c * w);
     w = w * part;
-    float wa = w.x * aUnit;
-    float wb = w.y * bUnit;
-    float3 qv = float3(-(ax * wa + bx * wb), -(ay * wa + by * wb), -(az * wa + bz * wb));
-    float qw = aw * wa + bw * wb;
-    float3 at = float3(fromPosition.x * r + toPosition.x * s, fromPosition.y * r + toPosition.y * s, fromPosition.z * r + toPosition.z * s);
-    float3 scale = float3(fromScale.x * r + toScale.x * s, fromScale.y * r + toScale.y * s, fromScale.z * r + toScale.z * s);
-    float3 v = p - at;
-    float3 u = (2.0 / (qv.x * qv.x + qv.y * qv.y + qv.z * qv.z + qw * qw)) * cross(qv, v);
-    float3 rotated = v + qw * u + cross(qv, u);
-    return rotated / scale;
+    precise float wa = w.x * aUnit;
+    precise float wb = w.y * bUnit;
+    precise float3 qv = float3(-(ax * wa + bx * wb), -(ay * wa + by * wb), -(az * wa + bz * wb));
+    precise float qw = aw * wa + bw * wb;
+    precise float3 at = float3(fromPosition.x * r + toPosition.x * s, fromPosition.y * r + toPosition.y * s, fromPosition.z * r + toPosition.z * s);
+    precise float3 scale = float3(fromScale.x * r + toScale.x * s, fromScale.y * r + toScale.y * s, fromScale.z * r + toScale.z * s);
+    precise float3 v = p - at;
+    precise float3 u = (2.0 / (qv.x * qv.x + qv.y * qv.y + qv.z * qv.z + qw * qw)) * cross(qv, v);
+    precise float3 rotated = v + qw * u + cross(qv, u);
+    { precise float3 _yeroketPreciseReturn = rotated / scale; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Intersect(float a, float b) {
-    return max(a, b);
+    { precise float _yeroketPreciseReturn = max(a, b); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Subtract(float a, float b) {
-    return max(a, -b);
+    { precise float _yeroketPreciseReturn = max(a, -b); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Xor(float a, float b) {
-    return max(min(a, b), -max(a, b));
+    { precise float _yeroketPreciseReturn = max(min(a, b), -max(a, b)); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_SmoothIntersect(float a, float b, float k) {
-    float h = saturate(0.5 - 0.5 * (b - a) / k);
-    return lerp(b, a, h) + k * h * (1.0 - h);
+    precise float h = saturate(0.5 - 0.5 * (b - a) / k);
+    { precise float _yeroketPreciseReturn = lerp(b, a, h) + k * h * (1.0 - h); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_SmoothSubtract(float a, float b, float k) {
-    float h = saturate(0.5 - 0.5 * (b + a) / k);
-    return lerp(a, -b, h) + k * h * (1.0 - h);
+    precise float h = saturate(0.5 - 0.5 * (b + a) / k);
+    { precise float _yeroketPreciseReturn = lerp(a, -b, h) + k * h * (1.0 - h); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_SmoothMax(float a, float b, float k) {
-    float h = max(k - abs(a - b), 0.0) / k;
-    return max(a, b) + h * h * h * k * (1.0 / 6.0);
+    precise float h = max(k - abs(a - b), 0.0) / k;
+    { precise float _yeroketPreciseReturn = max(a, b) + h * h * h * k * (1.0 / 6.0); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_SmoothUnionCubic(float a, float b, float k) {
-    float h = max(k - abs(a - b), 0.0) / k;
-    return min(a, b) - h * h * h * k * (1.0 / 6.0);
+    precise float h = max(k - abs(a - b), 0.0) / k;
+    { precise float _yeroketPreciseReturn = min(a, b) - h * h * h * k * (1.0 / 6.0); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_SmoothIntersectCubic(float a, float b, float k) {
-    float h = max(k - abs(a - b), 0.0) / k;
-    return max(a, b) + h * h * h * k * (1.0 / 6.0);
+    precise float h = max(k - abs(a - b), 0.0) / k;
+    { precise float _yeroketPreciseReturn = max(a, b) + h * h * h * k * (1.0 / 6.0); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_SmoothSubtractCubic(float a, float b, float k) {
-    float h = max(k - abs(-b - a), 0.0) / k;
-    return max(a, -b) + h * h * h * k * (1.0 / 6.0);
+    precise float h = max(k - abs(-b - a), 0.0) / k;
+    { precise float _yeroketPreciseReturn = max(a, -b) + h * h * h * k * (1.0 / 6.0); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Round(float d, float r) {
-    return d - r;
+    { precise float _yeroketPreciseReturn = d - r; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Onion(float d, float r) {
-    return abs(d) - r;
+    { precise float _yeroketPreciseReturn = abs(d) - r; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_BoxRounded(float3 p, float3 halfExtents, float roundRadius) {
-    float3 q = abs(p) - halfExtents + roundRadius;
-    return length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - roundRadius;
+    precise float3 q = abs(p) - halfExtents + roundRadius;
+    { precise float _yeroketPreciseReturn = length(max(q, 0.0)) + min(max(q.x, max(q.y, q.z)), 0.0) - roundRadius; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Capsule(float3 p, float height, float radius) {
-    float3 localP = p;
+    precise float3 localP = p;
     localP.y -= clamp(localP.y, -height, height);
-    return length(localP) - radius;
+    { precise float _yeroketPreciseReturn = length(localP) - radius; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Cylinder(float3 p, float height, float radius) {
-    float2 d = float2(length(float2(p.x, p.z)) - radius, abs(p.y) - height);
-    return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
+    precise float2 d = float2(length(float2(p.x, p.z)) - radius, abs(p.y) - height);
+    { precise float _yeroketPreciseReturn = min(max(d.x, d.y), 0.0) + length(max(d, 0.0)); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Plane(float3 p, float3 normal, float distance) {
-    return dot(p, normal) + distance;
+    { precise float _yeroketPreciseReturn = dot(p, normal) + distance; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Torus(float3 p, float majorRadius, float minorRadius) {
-    float2 q = float2(length(float2(p.x, p.z)) - majorRadius, p.y);
-    return length(q) - minorRadius;
+    precise float2 q = float2(length(float2(p.x, p.z)) - majorRadius, p.y);
+    { precise float _yeroketPreciseReturn = length(q) - minorRadius; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Ellipsoid(float3 p, float3 radii) {
-    float3 safeRadii = max(radii, 0.0001);
-    float k0 = length(p / safeRadii);
-    float k1 = length(p / (safeRadii * safeRadii));
-    return k0 * (k0 - 1.0) / max(k1, 0.0001);
+    precise float3 safeRadii = max(radii, 0.0001);
+    precise float k0 = length(p / safeRadii);
+    precise float k1 = length(p / (safeRadii * safeRadii));
+    { precise float _yeroketPreciseReturn = k0 * (k0 - 1.0) / max(k1, 0.0001); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_HollowCylinder(float3 p, float halfLen, float outerR, float wall) {
-    float2 d = float2(length(float2(p.x, p.z)) - outerR, abs(p.y) - halfLen);
-    float cyl = min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
-    return abs(cyl) - wall;
+    precise float2 d = float2(length(float2(p.x, p.z)) - outerR, abs(p.y) - halfLen);
+    precise float cyl = min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
+    { precise float _yeroketPreciseReturn = abs(cyl) - wall; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_TaperedCylinder(float3 p, float height, float r1, float r2) {
-    float2 q = float2(length(float2(p.x, p.z)), p.y);
-    float2 k1 = float2(r2, height);
-    float2 k2 = float2(r2 - r1, 2.0 * height);
-    float2 ca = float2(q.x - min(q.x, ((q.y < 0.0) ? r1 : r2)), abs(q.y) - height);
-    float2 cb = q - k1 + k2 * saturate(dot(k1 - q, k2) / dot(k2, k2));
-    float s = ((cb.x < 0.0 && ca.y < 0.0) ? -1.0 : 1.0);
-    return s * sqrt(min(dot(ca, ca), dot(cb, cb)));
+    precise float2 q = float2(length(float2(p.x, p.z)), p.y);
+    precise float2 k1 = float2(r2, height);
+    precise float2 k2 = float2(r2 - r1, 2.0 * height);
+    precise float2 ca = float2(q.x - min(q.x, ((q.y < 0.0) ? r1 : r2)), abs(q.y) - height);
+    precise float2 cb = q - k1 + k2 * saturate(dot(k1 - q, k2) / dot(k2, k2));
+    precise float s = ((cb.x < 0.0 && ca.y < 0.0) ? -1.0 : 1.0);
+    { precise float _yeroketPreciseReturn = s * sqrt(min(dot(ca, ca), dot(cb, cb))); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Cone(float3 p, float2 angle, float height) {
-    float2 q = height * float2(angle.x / angle.y, -1.0);
-    float2 w = float2(length(float2(p.x, p.z)), p.y);
-    float2 a = w - q * saturate(dot(w, q) / dot(q, q));
-    float2 b = w - q * float2(saturate(w.x / q.x), 1.0);
-    float k = sign(q.y);
-    float d = min(dot(a, a), dot(b, b));
-    float s = max(k * (w.x * q.y - w.y * q.x), k * (w.y - q.y));
-    return sqrt(d) * sign(s);
+    precise float2 q = height * float2(angle.x / angle.y, -1.0);
+    precise float2 w = float2(length(float2(p.x, p.z)), p.y);
+    precise float2 a = w - q * saturate(dot(w, q) / dot(q, q));
+    precise float2 b = w - q * float2(saturate(w.x / q.x), 1.0);
+    precise float k = sign(q.y);
+    precise float d = min(dot(a, a), dot(b, b));
+    precise float s = max(k * (w.x * q.y - w.y * q.x), k * (w.y - q.y));
+    { precise float _yeroketPreciseReturn = sqrt(d) * sign(s); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_CappedTorus(float3 p, float2 sc, float majorRadius, float minorRadius) {
-    float3 localP = p;
+    precise float3 localP = p;
     localP.x = abs(localP.x);
-    float k = ((sc.y * localP.x > sc.x * localP.z) ? dot(float2(localP.x, localP.z), sc) : length(float2(localP.x, localP.z)));
-    return sqrt(dot(localP, localP) + majorRadius * majorRadius - 2.0 * majorRadius * k) - minorRadius;
+    precise float k = ((sc.y * localP.x > sc.x * localP.z) ? dot(float2(localP.x, localP.z), sc) : length(float2(localP.x, localP.z)));
+    { precise float _yeroketPreciseReturn = sqrt(dot(localP, localP) + majorRadius * majorRadius - 2.0 * majorRadius * k) - minorRadius; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Link(float3 p, float halfLength, float majorRadius, float minorRadius) {
-    float3 q = float3(p.x, max(abs(p.y) - halfLength, 0.0), p.z);
-    return length(float2(length(float2(q.x, q.y)) - majorRadius, q.z)) - minorRadius;
+    precise float3 q = float3(p.x, max(abs(p.y) - halfLength, 0.0), p.z);
+    { precise float _yeroketPreciseReturn = length(float2(length(float2(q.x, q.y)) - majorRadius, q.z)) - minorRadius; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_TriangularPrism(float3 p, float2 h) {
-    float3 q = abs(p);
-    return max(q.z - h.y, max(q.x * 0.866025 + p.y * 0.5, -p.y) - h.x * 0.5);
+    precise float3 q = abs(p);
+    { precise float _yeroketPreciseReturn = max(q.z - h.y, max(q.x * 0.866025 + p.y * 0.5, -p.y) - h.x * 0.5); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_HexPrism(float3 p, float2 h) {
-    float k0 = 0.8660254;
-    float kz = 0.57735;
-    float3 q = abs(p);
-    float dotVal = min(dot(float2(-k0, 0.5), float2(q.x, q.z)), 0.0);
+    precise float k0 = 0.8660254;
+    precise float kz = 0.57735;
+    precise float3 q = abs(p);
+    precise float dotVal = min(dot(float2(-k0, 0.5), float2(q.x, q.z)), 0.0);
     q.x -= 2.0 * dotVal * (-k0);
     q.z -= 2.0 * dotVal * 0.5;
-    float2 d = float2(length(float2(q.x, q.z) - float2(clamp(q.x, -kz * h.x, kz * h.x), h.x)) * sign(q.z - h.x), q.y - h.y);
-    return min(max(d.x, d.y), 0.0) + length(max(d, 0.0));
+    precise float2 d = float2(length(float2(q.x, q.z) - float2(clamp(q.x, -kz * h.x, kz * h.x), h.x)) * sign(q.z - h.x), q.y - h.y);
+    { precise float _yeroketPreciseReturn = min(max(d.x, d.y), 0.0) + length(max(d, 0.0)); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Pyramid(float3 p, float height) {
-    float m2 = height * height + 0.25;
-    float3 q = float3(abs(p.x), p.y, abs(p.z));
+    precise float m2 = height * height + 0.25;
+    precise float3 q = float3(abs(p.x), p.y, abs(p.z));
     q = ((q.z > q.x) ? float3(q.z, q.y, q.x) : q);
     q.x -= 0.5;
     q.z -= 0.5;
-    float3 a = float3(q.z, height * q.y - 0.5 * q.x, height * q.x + 0.5 * q.y);
-    float s = max(-a.x, 0.0);
-    float t = saturate((a.y - 0.5 * q.z) / (m2 + 0.25));
-    float da = m2 * (a.x + s) * (a.x + s) + a.y * a.y;
-    float db = m2 * (a.x + 0.5 * t) * (a.x + 0.5 * t) + (a.y - m2 * t) * (a.y - m2 * t);
-    float d2 = ((min(a.y, -a.x * m2 - a.y * 0.5) > 0.0) ? 0.0 : min(da, db));
-    return sqrt((d2 + a.z * a.z) / m2) * sign(max(a.z, -q.y));
+    precise float3 a = float3(q.z, height * q.y - 0.5 * q.x, height * q.x + 0.5 * q.y);
+    precise float s = max(-a.x, 0.0);
+    precise float t = saturate((a.y - 0.5 * q.z) / (m2 + 0.25));
+    precise float da = m2 * (a.x + s) * (a.x + s) + a.y * a.y;
+    precise float db = m2 * (a.x + 0.5 * t) * (a.x + 0.5 * t) + (a.y - m2 * t) * (a.y - m2 * t);
+    precise float d2 = ((min(a.y, -a.x * m2 - a.y * 0.5) > 0.0) ? 0.0 : min(da, db));
+    { precise float _yeroketPreciseReturn = sqrt((d2 + a.z * a.z) / m2) * sign(max(a.z, -q.y)); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Segment(float3 p, float3 a, float3 b, float radius) {
-    float3 pa = p - a;
-    float3 ba = b - a;
-    float h = saturate(dot(pa, ba) / dot(ba, ba));
-    return length(pa - ba * h) - radius;
+    precise float3 pa = p - a;
+    precise float3 ba = b - a;
+    precise float h = saturate(dot(pa, ba) / dot(ba, ba));
+    { precise float _yeroketPreciseReturn = length(pa - ba * h) - radius; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_FakeRoundCone(float3 p, float r1, float r2, float height) {
-    float2 q = float2(length(float2(p.x, p.z)), p.y);
-    float h = saturate(q.y / height);
-    float r = lerp(r1, r2, h);
-    return length(float2(q.x, q.y - height * h)) - r;
+    precise float2 q = float2(length(float2(p.x, p.z)), p.y);
+    precise float h = saturate(q.y / height);
+    precise float r = lerp(r1, r2, h);
+    { precise float _yeroketPreciseReturn = length(float2(q.x, q.y - height * h)) - r; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_RoundCone(float3 p, float r1, float r2, float height) {
-    float2 q = float2(length(float2(p.x, p.z)), p.y);
-    float b = (r1 - r2) / height;
-    float a = sqrt(1.0 - b * b);
-    float k = dot(q, float2(-b, a));
-    float regionA = length(q) - r1;
-    float regionB = length(q - float2(0.0, height)) - r2;
-    float regionC = dot(q, float2(a, b)) - r1;
-    float d = ((k < 0.0) ? regionA : regionC);
+    precise float2 q = float2(length(float2(p.x, p.z)), p.y);
+    precise float b = (r1 - r2) / height;
+    precise float a = sqrt(1.0 - b * b);
+    precise float k = dot(q, float2(-b, a));
+    precise float regionA = length(q) - r1;
+    precise float regionB = length(q - float2(0.0, height)) - r2;
+    precise float regionC = dot(q, float2(a, b)) - r1;
+    precise float d = ((k < 0.0) ? regionA : regionC);
     d = ((k > a * height) ? regionB : d);
-    return d;
+    { precise float _yeroketPreciseReturn = d; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathSin(float x, float frequency, float phase, float amplitude) {
-    return sin(x * frequency + phase) * amplitude;
+    { precise float _yeroketPreciseReturn = sin(x * frequency + phase) * amplitude; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathCos(float x, float frequency, float phase, float amplitude) {
-    return cos(x * frequency + phase) * amplitude;
+    { precise float _yeroketPreciseReturn = cos(x * frequency + phase) * amplitude; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathSmoothstep(float x, float edge0, float edge1) {
-    return smoothstep(edge0, edge1, x);
+    { precise float _yeroketPreciseReturn = smoothstep(edge0, edge1, x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathRemap(float x, float inMin, float inMax, float outMin, float outMax) {
-    return outMin + (x - inMin) / max(inMax - inMin, 1e-8) * (outMax - outMin);
+    { precise float _yeroketPreciseReturn = outMin + (x - inMin) / max(inMax - inMin, 1e-8) * (outMax - outMin); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathClamp(float x, float lo, float hi) {
-    return clamp(x, lo, hi);
+    { precise float _yeroketPreciseReturn = clamp(x, lo, hi); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathAbs(float x) {
-    return abs(x);
+    { precise float _yeroketPreciseReturn = abs(x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathFrac(float x) {
-    return frac(x);
+    { precise float _yeroketPreciseReturn = frac(x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathPow(float x, float power) {
-    return pow(abs(x), power) * sign(x);
+    { precise float _yeroketPreciseReturn = pow(abs(x), power) * sign(x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathSqrt(float x) {
-    return sqrt(abs(x));
+    { precise float _yeroketPreciseReturn = sqrt(abs(x)); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathNegate(float x) {
-    return -x;
+    { precise float _yeroketPreciseReturn = -x; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathStep(float x, float edge) {
-    return step(edge, x);
+    { precise float _yeroketPreciseReturn = step(edge, x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathSign(float x) {
-    return sign(x);
+    { precise float _yeroketPreciseReturn = sign(x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathSaturate(float x) {
-    return saturate(x);
+    { precise float _yeroketPreciseReturn = saturate(x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathExp(float x) {
-    return exp(x);
+    { precise float _yeroketPreciseReturn = exp(x); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathLog(float x) {
-    return log(max(x, 1e-30));
+    { precise float _yeroketPreciseReturn = log(max(x, 1e-30)); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathLog2(float x) {
-    return log2(max(x, 1e-30));
+    { precise float _yeroketPreciseReturn = log2(max(x, 1e-30)); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathAdd(float a, float b) {
-    return a + b;
+    { precise float _yeroketPreciseReturn = a + b; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathSub(float a, float b) {
-    return a - b;
+    { precise float _yeroketPreciseReturn = a - b; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathMul(float a, float b) {
-    return a * b;
+    { precise float _yeroketPreciseReturn = a * b; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathDiv(float a, float b) {
-    return (b != 0.0 ? a / b : 0.0);
+    { precise float _yeroketPreciseReturn = (b != 0.0 ? a / b : 0.0); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathMin(float a, float b) {
-    return min(a, b);
+    { precise float _yeroketPreciseReturn = min(a, b); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathMax(float a, float b) {
-    return max(a, b);
+    { precise float _yeroketPreciseReturn = max(a, b); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_MathLerp(float a, float b, float t) {
-    return lerp(a, b, t);
+    { precise float _yeroketPreciseReturn = lerp(a, b, t); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Select(float cond, float a, float b, float thr) {
-    return (cond > thr ? a : b);
+    { precise float _yeroketPreciseReturn = (cond > thr ? a : b); return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Displacement(float sdf, float disp, float scale) {
-    return sdf + disp * scale;
+    { precise float _yeroketPreciseReturn = sdf + disp * scale; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_InterpolateFloat3(float t, float3 from, float3 to) {
-    float s = ((t > 0.0) ? min(t, 1.0) : 0.0);
-    float r = 1.0 - s;
-    return float3(from.x * r + to.x * s, from.y * r + to.y * s, from.z * r + to.z * s);
+    precise float s = ((t > 0.0) ? min(t, 1.0) : 0.0);
+    precise float r = 1.0 - s;
+    { precise float3 _yeroketPreciseReturn = float3(from.x * r + to.x * s, from.y * r + to.y * s, from.z * r + to.z * s); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Float3Add(float3 a, float3 b) {
-    return a + b;
+    { precise float3 _yeroketPreciseReturn = a + b; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Float3Sub(float3 a, float3 b) {
-    return a - b;
+    { precise float3 _yeroketPreciseReturn = a - b; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Float3MulComponentWise(float3 a, float3 b) {
-    return a * b;
+    { precise float3 _yeroketPreciseReturn = a * b; return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Float3Min(float3 a, float3 b) {
-    return min(a, b);
+    { precise float3 _yeroketPreciseReturn = min(a, b); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Float3Max(float3 a, float3 b) {
-    return max(a, b);
+    { precise float3 _yeroketPreciseReturn = max(a, b); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Float3ScalarMul(float3 v, float s) {
-    return v * s;
+    { precise float3 _yeroketPreciseReturn = v * s; return _yeroketPreciseReturn; }
 }
 
 float SdfCore_Float3Dot(float3 a, float3 b) {
-    return dot(a, b);
+    { precise float _yeroketPreciseReturn = dot(a, b); return _yeroketPreciseReturn; }
 }
 
 float3 SdfCore_Float3Normalize(float3 v) {
-    float lenSq = v.x * v.x + v.y * v.y + v.z * v.z;
-    float invLen = (lenSq < 1e-14 ? 0.0 : 1.0 / sqrt(lenSq));
-    return v * invLen;
+    precise float lenSq = v.x * v.x + v.y * v.y + v.z * v.z;
+    precise float invLen = (lenSq < 1e-14 ? 0.0 : 1.0 / sqrt(lenSq));
+    { precise float3 _yeroketPreciseReturn = v * invLen; return _yeroketPreciseReturn; }
 }
 
 uint SdfCore_Hash32(uint valueBits) {
@@ -965,12 +965,12 @@ int SdfCore_FloatToQ16(float value) {
     uint magnitude = 0;
     if (shift >= 0)
     {
-        magnitude = mantissa << (uint)shift;
+        magnitude = mantissa << shift;
     }
     else
     {
-        uint rightShift = (uint)(-shift);
-        if (rightShift > 24u)
+        int rightShift = -shift;
+        if (rightShift > 24)
         {
             magnitude = 0u;
         }
@@ -978,7 +978,7 @@ int SdfCore_FloatToQ16(float value) {
         {
             uint quotient = mantissa >> rightShift;
             uint remainder = mantissa & ((1u << rightShift) - 1u);
-            uint halfway = 1u << (rightShift - 1u);
+            uint halfway = 1u << (rightShift - 1);
             if (remainder > halfway || (remainder == halfway && (quotient & 1u) != 0u))
             {
                 quotient++;
@@ -998,7 +998,7 @@ int SdfCore_FloatToQ16(float value) {
 }
 
 float SdfCore_Q16ToFloat(int value) {
-    return (float)value * (1.0 / 65536.0);
+    { precise float _yeroketPreciseReturn = (float)value * (1.0 / 65536.0); return _yeroketPreciseReturn; }
 }
 
 int SdfCore_U32ToQ16(uint value) {
@@ -1028,7 +1028,7 @@ uint SdfCore_Q16ToU32(int value) {
 }
 
 float SdfCore_U32ToFloat(uint value) {
-    return (float)value;
+    { precise float _yeroketPreciseReturn = (float)value; return _yeroketPreciseReturn; }
 }
 
 

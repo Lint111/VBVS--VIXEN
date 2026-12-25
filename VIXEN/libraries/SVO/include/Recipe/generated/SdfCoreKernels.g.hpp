@@ -921,12 +921,12 @@ inline int32_t SdfCore_FloatToQ16(float value) noexcept {
     uint32_t magnitude = 0;
     if (shift >= 0)
     {
-        magnitude = mantissa << (uint32_t)shift;
+        magnitude = mantissa << shift;
     }
     else
     {
-        uint32_t rightShift = (uint32_t)(-shift);
-        if (rightShift > 24u)
+        int32_t rightShift = -shift;
+        if (rightShift > 24)
         {
             magnitude = 0u;
         }
@@ -934,7 +934,7 @@ inline int32_t SdfCore_FloatToQ16(float value) noexcept {
         {
             uint32_t quotient = mantissa >> rightShift;
             uint32_t remainder = mantissa & ((1u << rightShift) - 1u);
-            uint32_t halfway = 1u << (rightShift - 1u);
+            uint32_t halfway = 1u << (rightShift - 1);
             if (remainder > halfway || (remainder == halfway && (quotient & 1u) != 0u))
             {
                 quotient++;

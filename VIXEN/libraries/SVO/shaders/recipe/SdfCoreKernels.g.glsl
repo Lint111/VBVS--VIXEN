@@ -180,12 +180,12 @@ int SdfCore_FloatToQ16(float value) {
     uint magnitude = 0;
     if (shift >= 0)
     {
-        magnitude = mantissa << uint(shift);
+        magnitude = mantissa << shift;
     }
     else
     {
-        uint rightShift = uint((-shift));
-        if (rightShift > 24u)
+        int rightShift = -shift;
+        if (rightShift > 24)
         {
             magnitude = 0u;
         }
@@ -193,7 +193,7 @@ int SdfCore_FloatToQ16(float value) {
         {
             uint quotient = mantissa >> rightShift;
             uint remainder = mantissa & ((1u << rightShift) - 1u);
-            uint halfway = 1u << (rightShift - 1u);
+            uint halfway = 1u << (rightShift - 1);
             if (remainder > halfway || (remainder == halfway && (quotient & 1u) != 0u))
             {
                 quotient++;

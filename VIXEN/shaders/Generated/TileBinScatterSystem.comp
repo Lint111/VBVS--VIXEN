@@ -1,6 +1,6 @@
 #version 450
 
-layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
+layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 #ifndef INSTANCEBOUND_GLSL
 #define INSTANCEBOUND_GLSL
@@ -100,10 +100,15 @@ layout(std430, binding = 5) buffer statsBlock
     TileBinStats values[];
 } stats;
 layout(r32f, set = 0, binding = 2) uniform readonly image2D viewDepth_previous;
+layout(std430, binding = 6) buffer _workBlock
+{
+    uvec4 values[];
+} _work;
 layout(push_constant, std430) uniform TileBinScatterSystemPushConstants
 {
     uint _ExtentX;
     uint _ExtentY;
+    uint _Part;
 } pc;
 
 int ScatterLanes(TileBinView view) {
@@ -167,12 +172,24 @@ int TileWords(TileBinView view) {
 }
 
 
-void TileBinScatterSystem_Body(in TileBinView view, int i) {
+uint _Count(int count) { return count > 0 ? uint(count) : 0u; }
+uint _Count(uint count) { return count; }
+void _Launch(uint part, uint count) {
+    uint groups = count / 64u + (count % 64u != 0u ? 1u : 0u);
+    uint row = ((pc._ExtentX + 63u) / 64u);
+    if (groups <= row) { _work.values[part] = uvec4(groups, 1u, 1u, count); return; }
+    uint rows = (groups + row - 1u) / row;
+    _work.values[part] = uvec4(row, rows, 1u, count);
+}
+
+void TileBinScatterSystem_Size(in TileBinView view) {
     int lanes = ScatterLanes(view);
-    if (i >= view.instanceCount * lanes)
-    {
-        return;
-    }
+    uint _extent = pc._ExtentX * pc._ExtentY;
+    _Launch(0u, min(_extent, _Count(view.instanceCount * lanes)));
+}
+
+void TileBinScatterSystem_Part1(in TileBinView view, int i) {
+    int lanes = ScatterLanes(view);
     if (imageLoad(viewDepth_previous, ivec2(int(0) % imageSize(viewDepth_previous).x, int(0) / imageSize(viewDepth_previous).x)).x < -3.402823e38)
     {
         return;
@@ -234,12 +251,18 @@ void TileBinScatterSystem_Body(in TileBinView view, int i) {
         atomicAdd(stats.values[0].listed, listed);
     }
 }
+
 void main()
 {
-    uint axisX = gl_GlobalInvocationID.x;
-    uint axisY = gl_GlobalInvocationID.y;
-    if (axisX >= pc._ExtentX) return;
-    if (axisY >= pc._ExtentY) return;
-    uint linearId = (axisX + axisY * pc._ExtentX);
-    TileBinScatterSystem_Body(view.values[0], int(linearId));
+    if (pc._Part == 0u)
+    {
+        if (gl_LocalInvocationIndex == 0u) TileBinScatterSystem_Size(view.values[0]);
+        return;
+    }
+    uint linearId = (gl_WorkGroupID.x + gl_WorkGroupID.y * ((pc._ExtentX + 63u) / 64u)) * 64u + gl_LocalInvocationIndex;
+    if (linearId >= _work.values[pc._Part - 1u].w) return;
+    if (pc._Part == 1u)
+    {
+        TileBinScatterSystem_Part1(view.values[0], int(linearId));
+    }
 }

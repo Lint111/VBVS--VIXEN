@@ -49,6 +49,11 @@
         "kind": "frame_targets",
         "member": "SceneRadianceHistoryOutput"
       },
+      "work": {
+        "transform": "T20",
+        "verdict": "no gain",
+        "reason": "every element has work"
+      },
       "push": {
         "size": 8,
         "fields": [
@@ -219,6 +224,11 @@
         "kind": "frame_targets",
         "member": "ResolvedRadiance"
       },
+      "work": {
+        "transform": "T20",
+        "verdict": "no gain",
+        "reason": "every element has work"
+      },
       "push": {
         "size": 12,
         "fields": [
@@ -308,8 +318,8 @@
       "relaxed": false,
       "axes": 2,
       "localSize": [
-        8,
-        8,
+        64,
+        1,
         1
       ],
       "cost": {
@@ -335,8 +345,23 @@
         "kind": "frame_targets",
         "member": "ViewDepth"
       },
+      "work": {
+        "transform": "T20",
+        "verdict": "applied",
+        "binding": 8,
+        "parts": [
+          {
+            "line": 153,
+            "waits": false
+          },
+          {
+            "line": 170,
+            "waits": false
+          }
+        ]
+      },
       "push": {
-        "size": 8,
+        "size": 12,
         "fields": [
           {
             "name": "_ExtentX",
@@ -349,6 +374,12 @@
             "offset": 4,
             "size": 4,
             "source": "extent"
+          },
+          {
+            "name": "_Part",
+            "offset": 8,
+            "size": 4,
+            "source": "part"
           }
         ]
       },
@@ -461,8 +492,8 @@
       "relaxed": false,
       "axes": 2,
       "localSize": [
-        8,
-        8,
+        64,
+        1,
         1
       ],
       "cost": {
@@ -488,8 +519,19 @@
         "kind": "frame_targets",
         "member": "ViewDepth"
       },
+      "work": {
+        "transform": "T20",
+        "verdict": "applied",
+        "binding": 6,
+        "parts": [
+          {
+            "line": 217,
+            "waits": false
+          }
+        ]
+      },
       "push": {
-        "size": 8,
+        "size": 12,
         "fields": [
           {
             "name": "_ExtentX",
@@ -502,6 +544,12 @@
             "offset": 4,
             "size": 4,
             "source": "extent"
+          },
+          {
+            "name": "_Part",
+            "offset": 8,
+            "size": 4,
+            "source": "part"
           }
         ]
       },
