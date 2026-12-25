@@ -245,6 +245,52 @@ TEST(RecipeBounds, ApplyDefaultsNeverOverwritesAuthoredValues) {
     EXPECT_FLOAT_EQ(entry.stepRelaxation, 0.5f);
 }
 
+// --- The editor's own bound: numbers added to and taken from a distance ----
+
+SdfInstruction number(SdfOpCode op, float value) {  // PushParam: the number; ReadParam: the index of the input
+    SdfInstruction in{};
+    in.opCode = (uint8_t)op;
+    in.data[0] = value;
+    return in;
+}
+
+RecipeBoundsResult BoundOf(const std::vector<SdfInstruction>& program, const std::vector<float>& largestInputs = {}) {
+    return DeriveConservativeBounds(program.data(), (uint32_t)program.size(), largestInputs);
+}
+
+TEST(RecipeBounds, OnlyANumberThatMovesTheSurfaceOutwardGrowsTheBound) {
+    const auto with = [](SdfOpCode op, float value) {
+        return BoundOf({ sphere({0,0,0}, 2.f), number(SdfOpCode::PushParam, value), combine(op) });
+    };
+    for (const auto& [bound, radius] : { std::pair{with(SdfOpCode::MathAdd, 0.5f), 2.f}, {with(SdfOpCode::MathAdd, -0.5f), 2.5f},
+                                         {with(SdfOpCode::MathSub, 0.5f), 2.5f}, {with(SdfOpCode::MathSub, -0.5f), 2.f} }) {
+        ASSERT_TRUE(bound.ok);
+        EXPECT_FLOAT_EQ(bound.radius, radius);
+    }
+}
+
+TEST(RecipeBounds, AnInputGrowsTheBoundByItsLargestValueForBothSigns) {
+    for (const SdfOpCode op : {SdfOpCode::MathAdd, SdfOpCode::MathSub})
+        for (const float largest : {3.f, -3.f}) {
+            const auto bound = BoundOf({ sphere({0,0,0}, 2.f), number(SdfOpCode::ReadParam, 0.f), combine(op) }, {largest});
+            ASSERT_TRUE(bound.ok);
+            EXPECT_FLOAT_EQ(bound.radius, 5.f);
+        }
+}
+
+// "Number minus distance" is solid everywhere outside the part, so no ball around the part holds it. The bound was
+// that of the part, radius 2 here, and a point at distance 10 is solid.
+TEST(RecipeBounds, ANumberMinusADistanceHasNoBoundAndIsSampled) {
+    const std::vector<SdfInstruction> program = {
+        number(SdfOpCode::PushParam, 0.5f), sphere({0,0,0}, 2.f), combine(SdfOpCode::MathSub) };
+    const glm::vec3 outside(10.f, 0.f, 0.f);
+    ASSERT_LT(evalRecipe(program.data(), (uint32_t)program.size(), outside, {}), 0.f);
+    EXPECT_FALSE(BoundOf(program).ok);
+    const auto sampled = DeriveSampledBounds(program.data(), (uint32_t)program.size(), {}, 64);
+    ASSERT_TRUE(sampled.ok);
+    EXPECT_GE(sampled.radius, glm::length(outside - sampled.center));
+}
+
 // --- RecipeRegistry::Register validation of the new fields ----------------
 
 TEST(RecipeRegistry, RegisterRejectsNonPositiveBoundRadius) {
