@@ -2,10 +2,11 @@
 # This candidate integrates upstream main through 5fca8a09 with the audited Lint111 fork fixes. It
 # supports 31 SoA members and 65535-byte SoA members, and repacks the
 # raw Component::value() bits (size 13 -> 16 bits, alignment stored as log2+1).
+# On top of that it holds upstream fb80b66c: without it a query with two open pair terms can miss rows.
 #
 # Same flat form as undertow's toolchain/providers/*.pin: 'sha:', 'branch:' and 'remote:' lines,
 # '#' comments ignored. VIXEN's CMake reads this file; undertow and the kernel keep a byte-identical
 # copy at toolchain/providers/gaia.pin. Change all three in one batch.
-sha: 12429d17ff7ec43d74aa17407dd845897e5604d3
-branch: pin/soa31-upstream-2026-11-28
+sha: b15dd122d0797267dc855852ff1a48fbd74c9bac
+branch: pin/soa31-upstream-2026-11-28-links
 remote: https://github.com/Lint111/gaia-ecs.git
