@@ -1611,16 +1611,25 @@ TEST(EditorDocumentModelGraph, RealUndertowLayersRoundTripArgumentsAndGeneratedR
 
     struct LayerSpec {
         const char* path;
+        const char* text;
         std::initializer_list<const char*> names;
     };
     const LayerSpec documents[] = {
-        {VXD_ASTEROID_PATH, {"body", "ring"}},
-        {VXD_BOULDER_PATH, {"body", "lump", "chip"}},
+        {VXD_ASTEROID_PATH, "core/content/core/recipes/asteroid.vxdt", {"body", "ring"}},
+        {VXD_BOULDER_PATH, "modpacks/_templates/render_recipe/boulder.vxdt", {"body", "lump", "chip"}},
     };
-    for (const auto& document : documents)
-        if (!std::filesystem::exists(document.path))
-            GTEST_SKIP() << document.path << " was not built: configure with UNDERTOW_ROOT set to an undertow checkout "
-                         << "that has its recipes as .vxdt";
+    const std::filesystem::path undertow = VXD_NAMED_UNDERTOW_ROOT;
+    for (const auto& document : documents) {
+        if (undertow.empty()) {
+            if (!std::filesystem::exists(document.path))
+                GTEST_SKIP() << document.path << " was not built: configure with UNDERTOW_ROOT set to an undertow checkout";
+            continue;
+        }
+        ASSERT_TRUE(std::filesystem::exists(undertow / document.text))
+            << "UNDERTOW_ROOT " << undertow << " has no " << document.text
+            << ": name an undertow checkout that has it, or give this test its new place (cmake/VixenRecipeText.cmake too)";
+        ASSERT_TRUE(std::filesystem::exists(document.path)) << document.path << " was not built from " << document.text;
+    }
 
     for (const auto& document : documents) {
         EditorDocumentModel model;

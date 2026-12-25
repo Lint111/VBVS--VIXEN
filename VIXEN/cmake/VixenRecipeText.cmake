@@ -13,7 +13,7 @@ set(VIXEN_RECIPE_DOCUMENT_DIR "${CMAKE_BINARY_DIR}/recipe-documents")
 set(VIXEN_RECIPE_TEXTS
     "${VIXEN_ROOT}/BuiltAssets/documents/sample_tri_layer.vxdt"
     "${VIXEN_ROOT}/libraries/VoxelDocument/tests/fixtures/rivet_plate-editor.vxdt")
-# Two of undertow's recipes are test inputs where its checkout is known; their tests skip without them.
+# Two of undertow's recipes are test inputs where its checkout is known. Their test skips without them, and fails when UNDERTOW_ROOT named the checkout.
 if(NOT "$ENV{UNDERTOW_ROOT}" STREQUAL "")
     file(TO_CMAKE_PATH "$ENV{UNDERTOW_ROOT}" _vixen_recipe_undertow)
     foreach(_text core/content/core/recipes/asteroid.vxdt modpacks/_templates/render_recipe/boulder.vxdt)
