@@ -43,14 +43,16 @@ inline void SelectCountedPart(VkCommandBuffer cmd, VkPipelineLayout layout, cons
 /// Computes the counts. Record it once, before any part. The pipeline, the descriptor set and every
 /// push value other than `_Part` are already bound, here and for the parts.
 inline void RecordLaunchCounts(VkCommandBuffer cmd, VkPipelineLayout layout, const CountedLaunch& launch) {
-    constexpr VkPipelineStageFlags users = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT;
+    // Transfer: Dozen copies the launch sizes out of the buffer before it launches (dzn_CmdDispatchIndirect).
+    constexpr VkPipelineStageFlags users = VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT |
+                                           VK_PIPELINE_STAGE_TRANSFER_BIT;
     // The previous frame's launches may still read the counts.
     CountedLaunchBarrier(cmd, users, VK_ACCESS_SHADER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                          VK_ACCESS_SHADER_WRITE_BIT);
     SelectCountedPart(cmd, layout, launch, 0u);
     vkCmdDispatch(cmd, 1, 1, 1);
     CountedLaunchBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT, users,
-                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT);
+                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_INDIRECT_COMMAND_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
 }
 
 /// Runs the parts in order: with the counted sizes, or over `tile` of the full grid when the pass has
