@@ -232,6 +232,44 @@ TEST(GeneratedSystemStage, APreviousFrameBindingNeedsAPreviousRegistration) {
     }
 }
 
+TEST(GeneratedSystemStage, ACountedLaunchCarriesItsPartsToTheStage) {
+    std::string text = kManifest;
+    ReplaceFirst(text, R"("push": { "size": 8,)", R"("work": { "transform": "T20", "verdict": "applied", "binding": 3,
+      "parts": [ { "line": 4, "waits": false }, { "line": 9, "waits": true } ] },
+    "push": { "size": 12,)");
+    ReplaceFirst(text, R"("size": 4, "source": "extent" } ] })",
+                 R"("size": 4, "source": "extent" }, { "name": "_Part", "offset": 8, "size": 4, "source": "part" } ] })");
+    const auto manifest = GpuSystemManifest::Parse(text);
+    const GpuSystemWork& work = manifest.systems[0].work;
+    EXPECT_EQ(work.parts, 2u);
+    EXPECT_EQ(work.binding, 3u);
+    EXPECT_EQ(work.waits, 0b10u);
+    EXPECT_EQ(work.partPushOffset, 8u);
+
+    NodeTypeRegistry types;
+    RegisterAllNodes(types);
+    RenderGraph graph(&types);
+    GeneratedSystemStages systems;
+    systems.Instantiate(&graph, manifest);
+    auto* counts = graph.GetInstance(systems.Stages()[0].workCounts);
+    ASSERT_NE(counts, nullptr);
+    EXPECT_EQ(counts->GetParameterValue<uint32_t>(StorageBufferNodeConfig::PARAM_SIZE_BYTES, 0u), 32u);
+    EXPECT_EQ(counts->GetParameterValue<uint32_t>(StorageBufferNodeConfig::PARAM_EXTRA_USAGE_FLAGS, 0u),
+              static_cast<uint32_t>(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT));
+
+    // Without the part number the shader cannot be told which part to run.
+    ReplaceFirst(text, R"("source": "part")", R"("source": "extent")");
+    EXPECT_THROW(GpuSystemManifest::Parse(text), std::runtime_error);
+}
+
+TEST(GeneratedSystemStage, AManifestWithoutAnAppliedTransformLaunchesTheWholeExtent) {
+    EXPECT_EQ(GpuSystemManifest::Parse(kManifest).systems[0].work.parts, 0u);
+    std::string text = kManifest;
+    ReplaceFirst(text, R"("push": {)",
+                 R"("work": { "transform": "T20", "verdict": "refused", "reason": "count", "line": 4 }, "push": {)");
+    EXPECT_EQ(GpuSystemManifest::Parse(text).systems[0].work.parts, 0u);
+}
+
 TEST(GeneratedSystemStage, AllocateMakesAHistoryPairAndARenderTargetFromTheManifest) {
     NodeTypeRegistry types;
     RegisterAllNodes(types);

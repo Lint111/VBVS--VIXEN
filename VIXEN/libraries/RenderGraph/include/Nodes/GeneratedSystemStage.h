@@ -26,6 +26,8 @@
 #include "Nodes/AccumulationHistoryNode.h"
 #include "Nodes/RenderTargetNode.h"
 #include "Nodes/SamplerNode.h"
+#include "Nodes/StorageBufferNode.h"
+#include "Nodes/Common/CountedLaunch.h"
 #include "Data/Nodes/ComputeStageNodeConfig.h"
 #include "Data/Nodes/BufferSyncGathererNodeConfig.h"
 #include "Data/Nodes/ImageSyncGathererNodeConfig.h"
@@ -121,7 +123,16 @@ struct GpuSystemPushField {
     uint32_t offset = 0;
     uint32_t size = 0;
     bool extent = false;
-    SchemaIdentity identity;  // when !extent
+    bool part = false;        // the part number of a counted launch; the stage pushes it
+    SchemaIdentity identity;  // when neither
+};
+
+/// The manifest's applied `work` entry: the shader counts its own invocations and runs in parts.
+struct GpuSystemWork {
+    uint32_t binding = 0;         // the counts buffer
+    uint32_t parts = 0;           // 0: launched for the whole extent
+    uint32_t waits = 0;           // bit N: part N+1 follows an earlier part's writes
+    uint32_t partPushOffset = 0;
 };
 
 struct GpuSystemEntry {
@@ -131,6 +142,7 @@ struct GpuSystemEntry {
     uint32_t axes = 1;
     std::array<uint32_t, 3> localSize{1, 1, 1};
     std::string extentSource;
+    GpuSystemWork work;
     std::vector<GpuSystemPushField> push;
     std::vector<GpuSystemArgument> arguments;
 };
@@ -166,11 +178,27 @@ struct GpuSystemManifest {
                 push.name = field.at("name").get<std::string>();
                 push.offset = field.at("offset").get<uint32_t>();
                 push.size = field.at("size").get<uint32_t>();
-                push.extent = field.at("source").get<std::string>() == "extent";
-                if (!push.extent) {
+                const std::string source = field.at("source").get<std::string>();
+                push.extent = source == "extent";
+                push.part = source == "part";
+                if (push.part) entry.work.partPushOffset = push.offset;
+                if (!push.extent && !push.part) {
                     push.identity = {field.at("kind").get<std::string>(), field.at("member").get<std::string>()};
                 }
                 entry.push.push_back(std::move(push));
+            }
+            if (const auto work = system.find("work"); work != system.end() && work->at("verdict") == "applied") {
+                entry.work.binding = work->at("binding").get<uint32_t>();
+                for (const auto& part : work->at("parts")) {
+                    if (part.at("waits").get<bool>()) entry.work.waits |= 1u << entry.work.parts;
+                    ++entry.work.parts;
+                }
+                const bool selectable = std::any_of(entry.push.begin(), entry.push.end(),
+                                                    [](const GpuSystemPushField& field) { return field.part; });
+                if (entry.work.parts == 0 || entry.work.parts > 32 || !selectable) {
+                    throw std::runtime_error("GpuSystemManifest: " + entry.className +
+                                             " launches by count but has no usable parts or no part push value");
+                }
             }
             for (const auto& argument : system.at("arguments")) {
                 GpuSystemArgument arg;
@@ -457,6 +485,7 @@ public:
         size_t bufferWriteCount = 0;
         NodeHandle imageReads{};
         size_t imageReadCount = 0;
+        NodeHandle workCounts{};  // when entry->work.parts > 0
     };
 
     /// `enabled` lets a module host leave out the systems of providers it did not select (an
@@ -497,6 +526,14 @@ public:
                 stage.imageReads = graph->AddNode<ImageSyncGathererNodeType>(entry.className + "_image_reads");
                 static_cast<ImageSyncGathererNode*>(graph->GetInstance(stage.imageReads))
                     ->PreRegisterImageSlots(stage.imageReadCount);
+            }
+            if (entry.work.parts > 0) {
+                stage.workCounts = graph->AddNode<StorageBufferNodeType>(entry.className + "_work_counts");
+                auto* counts = graph->GetInstance(stage.workCounts);
+                counts->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
+                                     entry.work.parts * static_cast<uint32_t>(sizeof(CountedLaunchRow)));
+                counts->SetParameter(StorageBufferNodeConfig::PARAM_EXTRA_USAGE_FLAGS,
+                                     static_cast<uint32_t>(VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT));
             }
             stages_.push_back(stage);
         }
@@ -581,6 +618,14 @@ public:
                                   SlotRoleModifier(SlotRole::Execute));
                 }
             }
+            if (entry.work.parts > 0) {
+                batch.Connect(common.device, DeviceNodeConfig::VULKAN_DEVICE_OUT,
+                              stage.workCounts, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
+                batch.Connect(stage.workCounts, StorageBufferNodeConfig::STORAGE_BUFFER, descGatherer,
+                              entry.work.binding, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
+                batch.Connect(stage.workCounts, StorageBufferNodeConfig::STORAGE_BUFFER,
+                              stage.stage, ComputeStageNodeConfig::WORK_COUNTS);
+            }
             // Storage-buffer inputs are real GPU reads. Register every generated storage read
             // with the same physical Resource* that the descriptor provider binds. This makes a
             // declared producer-to-consumer edge (for example scatter -> sort) carry the Vulkan
@@ -619,7 +664,7 @@ public:
                     const auto& [connect, value] = registry.Extent(entry.extentSource, axis, entry.className);
                     connect(batch, pushGatherer, ordinal);
                     extent[axis++] = value;
-                } else {
+                } else if (!field.part) {
                     registry.ApplyDescriptor(field.identity, entry.className, batch, pushGatherer, ordinal);
                 }
             }
@@ -663,6 +708,9 @@ public:
 
             auto* compute = static_cast<ComputeStageNode*>(graph->GetInstance(stage.stage));
             compute->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
+            compute->SetParameter(ComputeStageNodeConfig::PARAM_WORK_PARTS, entry.work.parts);
+            compute->SetParameter(ComputeStageNodeConfig::PARAM_WORK_PART_OFFSET, entry.work.partPushOffset);
+            compute->SetParameter(ComputeStageNodeConfig::PARAM_WORK_WAITS, entry.work.waits);
             compute->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, (extent[0] + entry.localSize[0] - 1u) / entry.localSize[0]);
             compute->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, (extent[1] + entry.localSize[1] - 1u) / entry.localSize[1]);
             compute->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, (extent[2] + entry.localSize[2] - 1u) / entry.localSize[2]);

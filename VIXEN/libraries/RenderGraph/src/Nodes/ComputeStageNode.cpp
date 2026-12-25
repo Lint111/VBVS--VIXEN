@@ -18,6 +18,7 @@
 //     transitions the image GENERAL→PRESENT_SRC.
 
 #include "Nodes/ComputeStageNode.h"
+#include "Nodes/Common/CountedLaunch.h"
 #include "Core/NodeRegistration.h"
 #include "Core/RenderGraph.h"
 #include "Data/Nodes/ComputeStageNodeConfig.h"
@@ -362,6 +363,7 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
     Vixen::Vulkan::Resources::IRenderTarget* swapchainInfo = nullptr;
     Vixen::Vulkan::Resources::IRenderTarget* imageWriteTarget = nullptr;
     std::vector<Vixen::Vulkan::Resources::IRenderTarget*> imageWriteArrayTargets;
+    CountedLaunch counted;
     if (standardDispatch) {
         pipeline = ctx.In(ComputeStageNodeConfig::COMPUTE_PIPELINE);
         layout = ctx.In(ComputeStageNodeConfig::PIPELINE_LAYOUT);
@@ -426,9 +428,18 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
             return reportFault("dispatch dims unresolved (set dispatchX/Y/Z or connect SWAPCHAIN_INFO/IMAGE_WRITE)");
         }
 
-        // R861: tile count and submission budget come from this pass's measured cost.
+        counted.parts = GetParameterValue<uint32_t>(ComputeStageNodeConfig::PARAM_WORK_PARTS, 0u);
+        if (counted.parts > 0) {
+            counted.partPushOffset = GetParameterValue<uint32_t>(ComputeStageNodeConfig::PARAM_WORK_PART_OFFSET, 0u);
+            counted.waits = GetParameterValue<uint32_t>(ComputeStageNodeConfig::PARAM_WORK_WAITS, 0u);
+            counted.counts = ctx.In(ComputeStageNodeConfig::WORK_COUNTS);
+            if (counted.counts == VK_NULL_HANDLE) return reportFault("counted launch has no WORK_COUNTS buffer");
+        }
+
+        // R861: tile count and submission budget come from this pass's measured cost. A counted
+        // launch stays one command: its size is only known on the GPU.
         std::string tileFailure;
-        if (!tiles_.Plan(frameIndex, cmd, {dispatchX, dispatchY, dispatchZ}, capacity, tileFailure)) {
+        if (counted.parts == 0 && !tiles_.Plan(frameIndex, cmd, {dispatchX, dispatchY, dispatchZ}, capacity, tileFailure)) {
             tiles_.PlanOpaque(frameIndex, cmd, capacity);
             return reportFault(tileFailure);
         }
@@ -514,7 +525,7 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
         return endRecording("dispatch-disabled vkEndCommandBuffer");
     }
 
-    tiles_.OpenFirst(cmd);
+    if (counted.parts == 0) tiles_.OpenFirst(cmd);
 
     // Consumer: acquire-side transition of the swapchain image into GENERAL for the
     // storage write (WSI lifecycle — node-managed in Tier-1).
@@ -565,7 +576,9 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
     // Every tile is the same pipeline, sets and push constants launched from its own base
     // workgroup; `cmd` leaves as the last tile's command buffer.
     std::string tileFailure;
-    if (!tiles_.Dispatch(cmd, [&](VkCommandBuffer tile) {
+    if (counted.parts > 0) {
+        RecordCountedLaunch(cmd, layout, counted);
+    } else if (!tiles_.Dispatch(cmd, [&](VkCommandBuffer tile) {
             BindComputePipeline(tile, pipeline, layout, descriptorSet);
             SetPushConstants(ctx, tile, layout);
         }, tileFailure)) {
@@ -589,7 +602,7 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
     // presentation-only blit node reading it via TRANSFER_SRC) owns whatever comes
     // next — this pass's job ends at GENERAL.
 
-    tiles_.CloseLast(cmd);
+    if (counted.parts == 0) tiles_.CloseLast(cmd);
     return endRecording("vkEndCommandBuffer");
 }
 

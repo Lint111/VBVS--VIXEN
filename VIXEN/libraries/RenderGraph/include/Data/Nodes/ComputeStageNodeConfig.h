@@ -21,7 +21,7 @@ namespace Vixen::RenderGraph {
 // ============================================================================
 
 namespace ComputeStageNodeCounts {
-    static constexpr size_t INPUTS  = 26;  // External temporal recorder inputs (23-25)
+    static constexpr size_t INPUTS  = 27;  // External temporal recorder inputs (23-25), counted launch (26)
     static constexpr size_t OUTPUTS = 3;
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
@@ -190,6 +190,13 @@ CONSTEXPR_NODE_CONFIG(ComputeStageNodeConfig,
     // producer-role middle passes only (the caller is responsible for that
     // invariant -- see BuildRenderGraph.cpp's wiring for the two current uses).
     static constexpr const char* PARAM_DISPATCH_ENABLED = "dispatchEnabled";
+
+    // A generated pass that launches only the invocations with work (Nodes/Common/CountedLaunch.h).
+    // 0 parts = one launch of dispatchX/Y/Z. Otherwise WORK_COUNTS must be connected, and the shader
+    // decides the sizes; dispatchX/Y/Z still name the full extent.
+    static constexpr const char* PARAM_WORK_PARTS       = "workParts";
+    static constexpr const char* PARAM_WORK_PART_OFFSET = "workPartOffset";  // push offset of `_Part`
+    static constexpr const char* PARAM_WORK_WAITS       = "workWaits";       // bit N: part N+1 waits
 
     // ===== INPUTS (20, indices 0-19 — Sampled Lighting Inc3 M5 collapsed the old 3
     // fixed buffer slots [14,15,16] into 2 array slots [14,15], renumbering every slot
@@ -465,6 +472,13 @@ CONSTEXPR_NODE_CONFIG(ComputeStageNodeConfig,
         SlotMutability::ReadOnly,
         SlotScope::NodeLevel);
 
+    /** @brief Launch sizes a counted pass writes and reads back (see PARAM_WORK_PARTS). */
+    INPUT_SLOT(WORK_COUNTS, VkBuffer, 26,
+        SlotNullability::Optional,
+        SlotRole::Execute,
+        SlotMutability::ReadOnly,
+        SlotScope::NodeLevel);
+
     // ===== OUTPUTS (3) =====
 
     /** @brief renderComplete semaphore for Present to wait on (consumer role). */
@@ -584,6 +598,8 @@ CONSTEXPR_NODE_CONFIG(ComputeStageNodeConfig,
                         ResourceLifetime::Transient, uint32Desc);
         INIT_INPUT_DESC(EXTERNAL_CAMERA_DATA, "external_camera_data",
                         ResourceLifetime::Transient, HandleDescriptor{"CameraDataPtr"});
+        INIT_INPUT_DESC(WORK_COUNTS, "work_counts",
+                        ResourceLifetime::Transient, HandleDescriptor{"VkBuffer"});
 
         // Outputs.
         HandleDescriptor semaphoreDesc{"VkSemaphore"};

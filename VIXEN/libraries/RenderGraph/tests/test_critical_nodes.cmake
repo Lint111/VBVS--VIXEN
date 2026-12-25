@@ -994,23 +994,28 @@ if(VIXEN_GLSLC)
     message(STATUS "[RenderGraph Tests] Added: test_instance_occlusion_cull_device (Raster-proxy B1 M3 device gate)")
 
     # GB1 device gate: dispatch the shipped tile scatter; a body in open sky must be listed.
-    set(_tile_bin_scatter_src "${_brm_shader_dir}/Generated/TileBinScatterSystem.comp")
-    set(_tile_bin_scatter_spv "${CMAKE_CURRENT_BINARY_DIR}/TileBinScatterSystem.spv")
-    add_custom_command(
-        OUTPUT  ${_tile_bin_scatter_spv}
-        COMMAND ${VIXEN_GLSLC} -fshader-stage=compute --target-env=vulkan1.2
-                ${_tile_bin_scatter_src} -o ${_tile_bin_scatter_spv}
-        DEPENDS ${_tile_bin_scatter_src}
-        COMMENT "Compiling TileBinScatterSystem.comp -> SPIR-V (GB1 device gate)"
-        VERBATIM)
-    add_custom_target(tile_bin_scatter_spv DEPENDS ${_tile_bin_scatter_spv})
+    set(_tile_bin_spvs)
+    foreach(_tile_bin_system TileBinPrepareSystem TileBinScatterSystem)
+        set(_tile_bin_src "${_brm_shader_dir}/Generated/${_tile_bin_system}.comp")
+        set(_tile_bin_spv "${CMAKE_CURRENT_BINARY_DIR}/${_tile_bin_system}.spv")
+        add_custom_command(
+            OUTPUT  ${_tile_bin_spv}
+            COMMAND ${VIXEN_GLSLC} -fshader-stage=compute --target-env=vulkan1.2
+                    ${_tile_bin_src} -o ${_tile_bin_spv}
+            DEPENDS ${_tile_bin_src}
+            COMMENT "Compiling ${_tile_bin_system}.comp -> SPIR-V (GB1 device gate)"
+            VERBATIM)
+        list(APPEND _tile_bin_spvs ${_tile_bin_spv})
+    endforeach()
+    add_custom_target(tile_bin_spv DEPENDS ${_tile_bin_spvs})
     add_executable(test_tile_binning_device
         Nodes/test_tile_binning_device.cpp
     )
-    add_dependencies(test_tile_binning_device tile_bin_scatter_spv)
+    add_dependencies(test_tile_binning_device tile_bin_spv)
     target_link_libraries(test_tile_binning_device PRIVATE ${RENDERGRAPH_TEST_COMMON_LIBS})
     target_compile_definitions(test_tile_binning_device PRIVATE
-        TILE_BIN_SCATTER_SPV="${_tile_bin_scatter_spv}")
+        TILE_BIN_SPV_DIR="${CMAKE_CURRENT_BINARY_DIR}"
+        GPU_SYSTEM_MANIFEST="${_brm_shader_dir}/Generated/GpuSystems.manifest.json")
     if(VIXEN_WSL_DZN_ICD)
         target_compile_definitions(test_tile_binning_device PRIVATE VIXEN_WSL_DZN_ICD="${VIXEN_WSL_DZN_ICD}")
     endif()
