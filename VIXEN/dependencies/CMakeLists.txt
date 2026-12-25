@@ -384,6 +384,10 @@ FetchContent_Declare(rmlui
     GIT_SHALLOW    TRUE)
 set(RMLUI_SAMPLES        OFF CACHE BOOL "" FORCE)
 set(RMLUI_LUA_BINDINGS   OFF CACHE BOOL "" FORCE)
+# RmlUi bundles robin_hood 3.9.0 and Gaia bundles 3.11.5 under the same names and include guard, so a
+# program with both holds mismatched tables and hash functions. With the standard containers only Gaia's
+# copy is left. The definition is PUBLIC on rmlui_core, so every consumer sees the same container types.
+set(RMLUI_THIRDPARTY_CONTAINERS OFF CACHE BOOL "" FORCE)
 # Suppress RmlUi's own test suite without permanently clobbering the global
 # BUILD_TESTING cache var: the root CMakeLists.txt forces it ON (for VIXEN's
 # own libraries, e.g. GaiaVoxelWorld/GaiaArchetypes, which gate on the
