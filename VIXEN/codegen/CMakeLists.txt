@@ -198,6 +198,8 @@ set(_out_channel_vocabulary_cpp "${VIXEN_ROOT}/libraries/SVO/include/Generated/V
 set(_out_channel_vocabulary_glsl "${VIXEN_ROOT}/shaders/Generated/VoxelChannelVocabulary.glsl")
 set(_recipe_simd_build_output
     "${CMAKE_BINARY_DIR}/generated/include/Recipe/generated/RecipeSimd.g.hpp")
+set(_recipe_eval_dispatch_build_output
+    "${CMAKE_BINARY_DIR}/generated/include/Recipe/generated/SdfRecipeEvalDispatch.g.inc")
 set(_recipe_tape_committed "${VIXEN_ROOT}/libraries/SVO/shaders/recipe/RecipeTapeEval.g.glsl")
 set(_recipe_tape_build_dir "${CMAKE_CURRENT_BINARY_DIR}/recipe-tape")
 set(_recipe_tape_build_output "${_recipe_tape_build_dir}/RecipeTapeEval.g.glsl")
@@ -513,7 +515,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/shaders/recipe/SdfCoreKernels.g.glsl" _out_sdf_core_glsl_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfOpCodes.g.h" _out_sdf_opcodes_run)
         _codegen_to_wsl_path("${_recipe_simd_build_output}" _out_recipe_simd_run)
-        _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeEvalDispatch.g.inc" _out_recipe_eval_dispatch_run)
+        _codegen_to_wsl_path("${_recipe_eval_dispatch_build_output}" _out_recipe_eval_dispatch_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeCodegenGlslDispatch.g.inc" _out_recipe_glsl_dispatch_run)
         _codegen_to_wsl_path("${_recipe_tape_build_output}" _out_recipe_tape_glsl_run)
         _codegen_to_wsl_path("${_recipe_tape_build_dir}/RecipeSimd.g.hpp" _out_recipe_tape_simd_run)
@@ -637,7 +639,7 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_out_sdf_core_glsl_run "${VIXEN_ROOT}/libraries/SVO/shaders/recipe/SdfCoreKernels.g.glsl")
         set(_out_sdf_opcodes_run "${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfOpCodes.g.h")
         set(_out_recipe_simd_run "${_recipe_simd_build_output}")
-        set(_out_recipe_eval_dispatch_run "${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeEvalDispatch.g.inc")
+        set(_out_recipe_eval_dispatch_run "${_recipe_eval_dispatch_build_output}")
         set(_out_recipe_glsl_dispatch_run "${VIXEN_ROOT}/libraries/SVO/include/Recipe/generated/SdfRecipeCodegenGlslDispatch.g.inc")
         set(_out_recipe_tape_glsl_run "${_recipe_tape_build_output}")
         set(_out_recipe_tape_simd_run "${_recipe_tape_build_dir}/RecipeSimd.g.hpp")
@@ -1159,8 +1161,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         JOB_POOL msbuild
         VERBATIM)
 
-    # RecipeSimd.g.hpp is runtime input, so materialize it in the build tree from the pinned
-    # kernel snapshot. Keep the other recipe artifacts source-owned and untouched by this target.
+    # RecipeSimd.g.hpp and SdfRecipeEvalDispatch.g.inc are compiled, so materialize both in the build tree from the
+    # pinned kernel snapshot. This target writes nothing into the source tree.
     set(_recipe_simd_build_args
         "${_yk_dll_run}"
         --recipe-simd-cpp
@@ -1182,13 +1184,14 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         --out-eval-dispatch "${_out_recipe_eval_dispatch_run}")
     add_custom_command(
         OUTPUT "${_recipe_simd_build_output}"
+        BYPRODUCTS "${_recipe_eval_dispatch_build_output}"
         COMMAND "${CMAKE_COMMAND}" -E make_directory
             "${CMAKE_BINARY_DIR}/generated/include/Recipe/generated"
         COMMAND ${_CODEGEN_RUNNER} ${_recipe_simd_build_args}
         DEPENDS engine_codegen_tool
             "${_yk_root}/.archive-complete"
             ${_recipe_simd_input_files}
-        COMMENT "[codegen] generate build-tree RecipeSimd.g.hpp from pinned kernel"
+        COMMENT "[codegen] generate build-tree RecipeSimd.g.hpp and SdfRecipeEvalDispatch.g.inc from pinned kernel"
         JOB_POOL vixen_codegen
         VERBATIM)
     add_custom_target(recipe_simd_codegen DEPENDS "${_recipe_simd_build_output}")

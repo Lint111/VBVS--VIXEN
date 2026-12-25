@@ -67,7 +67,7 @@ add_library(SVO STATIC
 # ------------------------------------------------------------------------------
 
 target_compile_features(SVO PUBLIC cxx_std_23)
-# RecipeSimd.g.hpp is generated into the build tree from the pinned kernel. Keep
+# RecipeSimd.g.hpp and SdfRecipeEvalDispatch.g.inc are generated into the build tree from the pinned kernel. Keep
 # build-generated include roots first; the source tree still owns the other recipe
 # generated headers consumed by SVO.
 target_include_directories(SVO SYSTEM PUBLIC
