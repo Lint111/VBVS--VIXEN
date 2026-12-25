@@ -614,7 +614,7 @@ else()
 endif()
 
 # ===========================================================================
-# UI startup phase timing + cached/uncached fingerprint (needs a Vulkan device: queued GPU job)
+# UI startup phase timing + cached/uncached fingerprint (needs a Vulkan device)
 # ===========================================================================
 if(TARGET GTest::gtest_main)
     add_executable(test_ui_startup_cache
@@ -626,14 +626,17 @@ if(TARGET GTest::gtest_main)
     target_include_directories(test_ui_startup_cache PRIVATE ${CMAKE_SOURCE_DIR}/application/main/include)
     vixen_stage_assets(test_ui_startup_cache ${CMAKE_CURRENT_SOURCE_DIR}/../assets DEST assets)
     set_target_properties(test_ui_startup_cache PROPERTIES FOLDER "Tests/RenderGraph Tests")
+    vixen_gtest_discover_tests(RenderGraph test_ui_startup_cache GPU)
 endif()
 
-# qa-perf-20261218-007: steady HUD frames make zero device allocations (needs a Vulkan device: queued GPU job)
+# qa-perf-20261218-007: steady HUD frames make zero device allocations (needs a Vulkan device)
 if(TARGET GTest::gtest_main)
     add_executable(test_ui_alloc_steady test_ui_alloc_steady.cpp)
     target_link_libraries(test_ui_alloc_steady PRIVATE GTest::gtest_main RenderGraph)
     vixen_stage_assets(test_ui_alloc_steady ${CMAKE_CURRENT_SOURCE_DIR}/../assets DEST assets)
     set_target_properties(test_ui_alloc_steady PROPERTIES FOLDER "Tests/RenderGraph Tests")
+    vixen_gtest_discover_tests(RenderGraph test_ui_alloc_steady
+        GPU_TESTS "^UiAllocSteady\\..*$")
 endif()
 
 # ===========================================================================
