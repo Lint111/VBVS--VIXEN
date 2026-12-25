@@ -880,13 +880,9 @@ inline std::vector<SdfInstruction> Make_M5_CompositionAll_IndependentOracle() {
     };
 }
 
-// Recipe-Parameterization M2 Task 5b: ReadParam/ReadParamFloat3 corpus coverage. Evaluated
-// with an EMPTY params span by the shared corpus consumers (evalRecipe defaults to {}), same
-// as every other corpus program — bounds-check fail-safe (SdfRecipeEval.h Task 3) means an
-// out-of-range read is well-defined (0.0f), not undefined behavior, so these still produce a
-// deterministic CPU/GPU-comparable value even with no params supplied. The actual "params
-// VARY without recompile" claim is exercised separately in Task 7's dedicated sweep test,
-// which supplies real non-empty params arrays against one of these same programs.
+// Recipe-Parameterization M2 Task 5b: ReadParam/ReadParamFloat3 corpus coverage. The CPU consumers of
+// the corpus give no inputs; an input that is not there reads as 0.0f, so the value is still
+// defined. The GPU parity test runs every program with zeros and with inputs that all differ.
 inline std::vector<SdfInstruction> Make_M2_ReadParam_MatchesIndexedRead() {
     // A sphere whose radius is read from params[0] rather than baked — index 0 chosen to
     // land inside the fixed params[6] carrier's valid range for the Task 7 sweep test reuse.
@@ -937,6 +933,11 @@ inline std::vector<SdfInstruction> Make_InterpolateTransform_OneValue() {
 }
 inline std::vector<SdfInstruction> Make_InterpolateTransform_ValueFromPosition() {
     return { posChannelOp(1), interpolateTransformExample(), boxOp(glm::vec3(0.6f, 0.2f, 0.4f)), restorePosOp() };
+}
+// An input of the recipe moves the part from one transform to the other. It is input 3, so a test with inputs of its own reads
+// past the first three.
+inline std::vector<SdfInstruction> Make_InterpolateTransform_ValueFromParameter() {
+    return { readParamOp(3), interpolateTransformExample(), boxOp(glm::vec3(0.6f, 0.2f, 0.4f)), restorePosOp() };
 }
 inline std::vector<SdfInstruction> Make_InterpolateFloat3_ValueFromPosition() {
     return { posChannelOp(1), interpolateFloat3Op(glm::vec3(1.0f, -2.0f, 0.5f), glm::vec3(3.0f, 5.0f, -4.0f)), decomposeFloat3Op(1) };
@@ -1091,6 +1092,7 @@ inline std::vector<CorpusProgram> GetAll() {
         { "TypedRecipeValues_OpcodeCoverage", Make_TypedRecipeValues_OpcodeCoverage() },
         { "InterpolateTransform_OneValue", Make_InterpolateTransform_OneValue() },
         { "InterpolateTransform_ValueFromPosition", Make_InterpolateTransform_ValueFromPosition() },
+        { "InterpolateTransform_ValueFromParameter", Make_InterpolateTransform_ValueFromParameter() },
         { "InterpolateFloat3_ValueFromPosition", Make_InterpolateFloat3_ValueFromPosition() },
     };
 }

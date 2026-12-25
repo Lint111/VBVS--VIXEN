@@ -1009,6 +1009,10 @@ protected:
 
 } // namespace
 
+// The second set of inputs for the corpus: no two are equal and none is zero. The fixture exporter's kTierParams holds the
+// same numbers.
+constexpr std::array<float, 6> kDistinctInputs = {1.5f, -2.25f, 7.5f, 0.75f, 42.0f, -0.5f};
+
 // ---------------------------------------------------------------------------
 // THE TEST — one program at a time (loop over the whole corpus inside a single
 // TEST_F so a single SetUp/TearDown device lifetime is reused for all 88 programs).
@@ -1031,19 +1035,8 @@ TEST_F(RecipeGlslNumericalParityTest, GlslMatchesCpuEvalAcrossCorpus) {
     for (const auto& entry : corpus) {
         SCOPED_TRACE("corpus program: " + entry.name);
 
-        // (1) CPU reference values — needed as the comparison baseline for this
-        // fixture's GPU dispatch below. (Gate B — CPU-eval + emit + glslang-compile
-        // for every corpus program, no GPU required — lives in the standalone
-        // RecipeGlslCompiles test in this file, which runs on every machine.)
-        std::vector<float> cpuRef(samplePoints.size());
-        for (size_t i = 0; i < samplePoints.size(); ++i) {
-            cpuRef[i] = Vixen::SVO::Recipe::evalRecipe(
-                entry.program.data(),
-                static_cast<uint32_t>(entry.program.size()),
-                samplePoints[i]);
-        }
-
-        // (2) Emit GLSL field function + compile it for this dispatch.
+        // (1) Emit the GLSL field function and compile it once. (Gate B, every corpus program evaluated on the CPU, emitted and
+        // compiled without a GPU, is the RecipeGlslCompiles test in this file.)
         const std::string fieldFn = Vixen::SVO::Recipe::RecipeGpuField(
             entry.program.data(),
             static_cast<uint32_t>(entry.program.size()),
@@ -1061,19 +1054,21 @@ TEST_F(RecipeGlslNumericalParityTest, GlslMatchesCpuEvalAcrossCorpus) {
             << shaderSrc.substr(0, 3000);
         ASSERT_FALSE(compOut.spirv.empty());
 
-        // (3) GPU dispatch + compare — only if a real GPU fixture is active (SetUp
-        // didn't GTEST_SKIP; if it did, this whole TEST_F body never runs at all —
-        // gtest reports the test as SKIPPED before reaching here).
-        std::vector<float> gpuValues;
-        ASSERT_NO_FATAL_FAILURE(DispatchAndReadback(compOut.spirv, samplePoints, gpuValues));
-        ASSERT_EQ(gpuValues.size(), cpuRef.size());
-
-        for (size_t i = 0; i < samplePoints.size(); ++i) {
-            EXPECT_TRUE(NearlyEqual(gpuValues[i], cpuRef[i]))
-                << "Mismatch for corpus program '" << entry.name << "' at point ("
-                << samplePoints[i].x << ", " << samplePoints[i].y << ", " << samplePoints[i].z
-                << "): gpu=" << gpuValues[i] << " cpu=" << cpuRef[i]
-                << " |diff|=" << std::fabs(gpuValues[i] - cpuRef[i]);
+        // (2) Compare the GPU with the CPU, first with every input at zero and then with inputs that all differ.
+        for (const auto& params : {std::array<float, 6>{}, kDistinctInputs}) {
+            SCOPED_TRACE("first input: " + std::to_string(params[0]));
+            std::vector<float> gpuValues;
+            ASSERT_NO_FATAL_FAILURE(DispatchAndReadback(compOut.spirv, samplePoints, gpuValues, params));
+            ASSERT_EQ(gpuValues.size(), samplePoints.size());
+            for (size_t i = 0; i < samplePoints.size(); ++i) {
+                const float cpu = Vixen::SVO::Recipe::evalRecipe(
+                    entry.program.data(), static_cast<uint32_t>(entry.program.size()), samplePoints[i], params);
+                EXPECT_TRUE(NearlyEqual(gpuValues[i], cpu))
+                    << "Mismatch for corpus program '" << entry.name << "' at point ("
+                    << samplePoints[i].x << ", " << samplePoints[i].y << ", " << samplePoints[i].z
+                    << "): gpu=" << gpuValues[i] << " cpu=" << cpu
+                    << " |diff|=" << std::fabs(gpuValues[i] - cpu);
+            }
         }
     }
 }
@@ -1527,8 +1522,8 @@ TEST_F(RecipeGlslNumericalParityTest, TypedRecipeValueGoldenVectorsMatchCpuAndGp
 // values through the SAME compiled SPIR-V module (never recompiling between them),
 // confirming CPU evalRecipe(prog, p, params) and GPU sdfRecipe_0(p, params) agree at
 // EACH value. This is the actual claim under test — param values vary without a shader
-// recompile — which GlslMatchesCpuEvalAcrossCorpus above (one fixed zero-filled params
-// buffer per program) does not exercise.
+// recompile. GlslMatchesCpuEvalAcrossCorpus above does the same for every program, with
+// two sets of values only.
 // ---------------------------------------------------------------------------
 TEST_F(RecipeGlslNumericalParityTest, ReadParamSweepAcrossValuesWithoutRecompile) {
     const std::vector<glm::vec3> samplePoints = BuildSamplePoints();
@@ -1963,9 +1958,7 @@ TEST_F(RecipeGlslNumericalParityTest, KernelEmittedGlslMatchesCpuEval_BothParamT
     const auto corpus = Vixen::SVO::Recipe::ParityCorpus::GetAll();
     ASSERT_FALSE(corpus.empty());
 
-    // Mirrors the schema-2 fixture exporter's kTierParams EXACTLY (see the
-    // coupling note in the header comment above).
-    const std::array<float, 6> kTierParams = {1.5f, -2.25f, 7.5f, 0.75f, 42.0f, -0.5f};
+    const std::array<float, 6>& kTierParams = kDistinctInputs;
     const std::array<float, 6> kZeroParams = {};
 
     ShaderManagement::ShaderCompiler compiler;
