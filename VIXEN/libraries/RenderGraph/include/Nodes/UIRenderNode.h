@@ -236,8 +236,12 @@ private:
         MountHandle handle = 0;
         IView* view = nullptr;
         std::string documentPath;
+        bool reported = false;
     };
     std::vector<PendingMount_> pendingMounts_;
+    uint64_t lastRealizedMountFrame_ = 0;
+    // Names each queued document once when frames go by and the host mounts none: nothing else would show it.
+    void ReportStuckMounts();
     // Do the actual RmlUi CreateDataModel + LoadDocument + validation for one view; returns false
     // (leaving no partial state) on a namespace/degenerate-layout failure. Requires context_ != null.
     // A view already mounted by another panel shares that panel's model (R766).

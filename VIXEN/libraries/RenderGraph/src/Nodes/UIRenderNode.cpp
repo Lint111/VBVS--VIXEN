@@ -453,6 +453,7 @@ void UIRenderNode::DrawTextShaderCapture(float timeSeconds) {
 
 void UIRenderNode::RecordFrame(VkCommandBuffer cmd, VkFramebuffer framebuffer, uint32_t frameIndex) {
     ++renderedFrameCounter_;
+    ReportStuckMounts();
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
     vkBeginCommandBuffer(cmd, &bi);
 
@@ -718,9 +719,25 @@ void UIRenderNode::RealizeNextPendingMount() {
     if (pendingMounts_.empty() || !context_) return;
     PendingMount_ pending = std::move(pendingMounts_.front());
     pendingMounts_.erase(pendingMounts_.begin());
+    lastRealizedMountFrame_ = renderedFrameCounter_;
     // One document per completed frame gives the host's AppFlow update/render cycle a chance to
     // progress between panel mounts. The caller runs outside RenderGraph::RenderFrame.
     if (pending.view) MountNow(pending.handle, *pending.view, pending.documentPath);
+}
+
+void UIRenderNode::ReportStuckMounts() {
+    // A host that mounts between frames realizes one document per frame, so a queue that waits its turn keeps moving.
+    constexpr uint64_t kFramesWithoutMount = 8;
+    if (renderedFrameCounter_ - lastRealizedMountFrame_ <= kFramesWithoutMount) return;
+    for (auto& pending : pendingMounts_) {
+        if (pending.reported) continue;
+        pending.reported = true;
+        std::fprintf(stderr,
+            "[ui-host] '%s' is still queued after %llu frames and is not shown (document '%s'): the host does not "
+            "call RealizePendingMountBetweenFrames()\n",
+            pending.view ? pending.view->ModelName() : "", static_cast<unsigned long long>(renderedFrameCounter_),
+            pending.documentPath.c_str());
+    }
 }
 
 bool UIRenderNode::RealizePendingMountBetweenFrames() {
@@ -748,6 +765,8 @@ UIRenderNode::MountHandle UIRenderNode::Mount(IView& view, const char* documentP
         // Context not built yet (Mount called before the first CompileImpl) — park it for the host's
         // between-frame realization pump. Report the handle optimistically (mirrors the HUD's
         // SetView-before-compile deferral); IsMounted() reflects the real state later.
+        // The queue is used again after a device release: its frames count from here, not from the last mount.
+        if (pendingMounts_.empty()) lastRealizedMountFrame_ = renderedFrameCounter_;
         pendingMounts_.push_back({handle, &view, path});
     }
     return handle;
