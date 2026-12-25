@@ -20,6 +20,10 @@
 #include <RmlUi/Core/SystemInterface.h>
 
 #include <cstdint>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
 
 #include "EditorLayersView.h"
 #include "GaiaLayerReconcileTestBridge.h"
@@ -156,3 +160,27 @@ TEST(ViewEditorLayersReconcile, ReadU32FalseCaseIsHandledNotSilentlyZeroed) {
 
     Vixen::App::DestroyGaiaLayerReconcileFixture(fixture);
 }
+
+#if defined(__linux__)
+// This program links Gaia and RmlUi, which each bundle a version of robin_hood under the same names. The two versions
+// have different tables and hash functions, so a program may hold only one. Gaia's tables compare keys with
+// gaia::core::equal_to, any other copy's with std::equal_to; the symbol table names both.
+TEST(ViewEditorLayersReconcile, TheProgramHoldsOneCopyOfRobinHood) {
+    std::ifstream program("/proc/self/exe", std::ios::binary);
+    const std::string bytes((std::istreambuf_iterator<char>(program)), std::istreambuf_iterator<char>());
+    std::size_t gaiaTables = 0, otherTables = 0;
+    std::string firstOther;
+    for (std::size_t at = 0; (at = bytes.find("robin_hood6detail5Table", at)) != std::string::npos;) {
+        const std::size_t end = bytes.find('\0', at);
+        const std::string_view symbol(bytes.data() + at, (end == std::string::npos ? bytes.size() : end) - at);
+        if (symbol.find("St8equal_to") != std::string_view::npos) {
+            if (otherTables++ == 0) firstOther = symbol;
+        } else if (symbol.find("4gaia4core8equal_to") != std::string_view::npos) {
+            ++gaiaTables;
+        }
+        at += symbol.size() + 1;
+    }
+    EXPECT_GT(gaiaTables, 0u) << "Gaia's tables are not in the symbol table, so this check sees nothing";
+    EXPECT_EQ(otherTables, 0u) << "a second copy of robin_hood is linked: " << firstOther;
+}
+#endif
