@@ -1,0 +1,22 @@
+#version 460
+// A counted pass (Nodes/Common/CountedLaunch.h) that reports how it was launched: `ran` counts every
+// invocation of the part, with or without work, so a launch by count and a launch cut into tiles of
+// the full grid give different totals while `marks` stays the same.
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer Work { uvec4 rows[]; };
+layout(std430, binding = 1) buffer Ran { uint ran; };
+layout(std430, binding = 2) buffer Marks { uint marks[]; };
+layout(push_constant) uniform Push { uint items; uint rowGroups; uint part; };
+
+void main() {
+    if (part == 0u) {
+        if (gl_LocalInvocationIndex != 0u) return;
+        const uint groups = (items + 63u) / 64u;
+        rows[0] = uvec4(min(groups, rowGroups), (groups + rowGroups - 1u) / rowGroups, 1u, items);
+        return;
+    }
+    atomicAdd(ran, 1u);
+    const uint i = (gl_WorkGroupID.x + gl_WorkGroupID.y * rowGroups) * 64u + gl_LocalInvocationIndex;
+    if (i >= items) return;
+    atomicAdd(marks[i], 1u);
+}

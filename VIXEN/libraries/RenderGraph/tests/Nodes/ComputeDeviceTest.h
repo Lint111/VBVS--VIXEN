@@ -141,8 +141,23 @@ protected:
         qInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
         qInfo.queueFamilyIndex = queueFamily_; qInfo.queueCount = 1; qInfo.pQueuePriorities = &priority;
 
+        // What a render graph needs to submit a node's work; a device without them still runs the
+        // tests that submit by themselves.
+        VkPhysicalDeviceProperties props{};
+        vkGetPhysicalDeviceProperties(physicalDevice_, &props);
+        VkPhysicalDeviceSynchronization2Features sync2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_SYNCHRONIZATION_2_FEATURES};
+        VkPhysicalDeviceTimelineSemaphoreFeatures timeline{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES, &sync2};
+        VkPhysicalDeviceFeatures2 supported{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &timeline};
+        vkGetPhysicalDeviceFeatures2(physicalDevice_, &supported);
+        const char* sync2Extension = VK_KHR_SYNCHRONIZATION_2_EXTENSION_NAME;
+
         VkDeviceCreateInfo dInfo{};
         dInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
+        dInfo.pNext = &timeline;
+        if (sync2.synchronization2 && props.apiVersion < VK_API_VERSION_1_3) {
+            dInfo.enabledExtensionCount = 1;
+            dInfo.ppEnabledExtensionNames = &sync2Extension;
+        }
         dInfo.queueCreateInfoCount = 1; dInfo.pQueueCreateInfos = &qInfo;
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);

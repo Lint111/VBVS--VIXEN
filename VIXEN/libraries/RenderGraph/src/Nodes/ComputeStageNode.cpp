@@ -437,8 +437,8 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
         }
 
         // R861: tile count and submission budget come from this pass's measured cost. A counted
-        // launch is planned as the full launch, which it never exceeds: while the full one fits one
-        // command the counted one does too, otherwise the full one is cut as for any other pass.
+        // launch is planned on the full grid but measured on what it ran, so a pass that suddenly
+        // counts far more work is seen one frame later, as for any pass whose cost depends on content.
         std::string tileFailure;
         if (!tiles_.Plan(frameIndex, cmd, {dispatchX, dispatchY, dispatchZ}, capacity, tileFailure)) {
             tiles_.PlanOpaque(frameIndex, cmd, capacity);

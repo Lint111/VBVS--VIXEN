@@ -1007,6 +1007,16 @@ if(VIXEN_GLSLC)
             VERBATIM)
         list(APPEND _tile_bin_spvs ${_tile_bin_spv})
     endforeach()
+    set(_counted_probe_src "${CMAKE_CURRENT_SOURCE_DIR}/Nodes/CountedLaunchProbe.comp")
+    set(_counted_probe_spv "${CMAKE_CURRENT_BINARY_DIR}/CountedLaunchProbe.spv")
+    add_custom_command(
+        OUTPUT  ${_counted_probe_spv}
+        COMMAND ${VIXEN_GLSLC} -fshader-stage=compute --target-env=vulkan1.2
+                ${_counted_probe_src} -o ${_counted_probe_spv}
+        DEPENDS ${_counted_probe_src}
+        COMMENT "Compiling CountedLaunchProbe.comp -> SPIR-V (counted stage launch test)"
+        VERBATIM)
+    list(APPEND _tile_bin_spvs ${_counted_probe_spv})
     add_custom_target(tile_bin_spv DEPENDS ${_tile_bin_spvs})
     add_executable(test_tile_binning_device
         Nodes/test_tile_binning_device.cpp

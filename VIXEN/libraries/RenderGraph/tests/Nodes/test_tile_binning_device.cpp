@@ -7,8 +7,15 @@
 // shaders, launched for every pixel: point VIXEN_WHOLE_EXTENT_SPV_DIR at a directory that holds
 // TileBinPrepareSystem.spv and TileBinScatterSystem.spv made before the passes launched by count.
 #include "ComputeDeviceTest.h"
+#include "TestVulkanDeviceShell.h"
 #include "TileBinningMirror.h"
+#include "Core/NodeTypeRegistry.h"
+#include "Core/RenderGraph.h"
+#include "DeviceIdentifier.h"
 #include "Generated/InstanceRecipe.g.h"
+#include "GpuChunkCostCacher.h"
+#include "MainCacher.h"
+#include "Nodes/ComputeStageNode.h"
 #include "Nodes/Common/CountedLaunch.h"
 #include "Nodes/GeneratedSystemStage.h"
 #include "Nodes/TileBinViewProjection.h"
@@ -23,6 +30,7 @@
 #include <cstring>
 #include <iostream>
 #include <string>
+#include <type_traits>
 #include <vector>
 
 namespace {
@@ -84,8 +92,8 @@ Vixen::RenderGraph::CameraData ForwardCamera(uint32_t width, uint32_t height) {
 }
 
 /// A block of bodies in front of the camera, wider than the view, with its first layer behind it.
-Scene BodyBlock(uint32_t bodies) {
-    Scene scene{1920, 1080};
+Scene BodyBlock(uint32_t bodies, uint32_t width = 1920, uint32_t height = 1080) {
+    Scene scene{width, height};
     uint32_t side = 1;
     while (side * side * side < bodies) ++side;
     for (uint32_t i = 0; i < bodies; ++i) {
@@ -298,10 +306,10 @@ protected:
         passes_.push_back(out);
     }
 
-    /// `pieceRows` > 0 launches a counted pass as the stage does when the pass is too long for one
-    /// command: the full grid, cut into pieces of that many workgroup rows.
+    /// `pieceEdge` > 0 launches a counted pass as the stage does when the pass is too long for one
+    /// command: the full grid, cut into squares of that many workgroups, each with its own base.
     static void RecordPass(VkCommandBuffer commands, const Pass& pass, const Buffer& counts, uint32_t width,
-                           uint32_t height, uint32_t pieceRows) {
+                           uint32_t height, uint32_t pieceEdge) {
         const std::array<uint32_t, 2> extent{width, height};
         vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pass.pipeline);
         vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pass.layout, 0, 1, &pass.set, 0, nullptr);
@@ -309,10 +317,13 @@ protected:
         if (pass.work.parts > 0) {
             const CountedLaunch launch{counts.buffer, pass.work.parts, pass.work.partPushOffset, pass.work.waits};
             RecordLaunchCounts(commands, pass.layout, launch);
-            if (pieceRows == 0) return RecordLaunchParts(commands, pass.layout, launch);
-            for (uint32_t row = 0; row < height; row += pieceRows) {
-                const CountedLaunchTile piece{0, row, (width + 63) / 64, std::min(pieceRows, height - row), 1};
-                RecordLaunchParts(commands, pass.layout, launch, &piece);
+            if (pieceEdge == 0) return RecordLaunchParts(commands, pass.layout, launch);
+            const uint32_t columns = (width + 63) / 64;
+            for (uint32_t y = 0; y < height; y += pieceEdge) {
+                for (uint32_t x = 0; x < columns; x += pieceEdge) {
+                    const CountedLaunchTile piece{x, y, std::min(pieceEdge, columns - x), std::min(pieceEdge, height - y), 1};
+                    RecordLaunchParts(commands, pass.layout, launch, &piece);
+                }
             }
         } else {
             vkCmdDispatch(commands, (width + 7) / 8, (height + 7) / 8, 1);
@@ -323,7 +334,7 @@ protected:
     /// reported times are the medians.
     void Run(const Scene& scene, const std::vector<float>& depth, const std::string& prepareSpirv,
              const GpuSystemWork& prepareWork, const std::string& scatterSpirv, const GpuSystemWork& scatterWork,
-             uint32_t repeats, Outputs& out, uint32_t pieceRows = 0) {
+             uint32_t repeats, Outputs& out, uint32_t pieceEdge = 0) {
         const size_t bodies = scene.bounds.size();
         const size_t slab = static_cast<size_t>(scene.view.tilesX) * scene.view.tilesY * scene.view.wordCapacity;
         const size_t ranks = std::max(bodies, static_cast<size_t>(scene.view.wordCapacity) * 32u);
@@ -426,7 +437,7 @@ protected:
 
             const auto timed = [&](const Pass& pass, const Buffer& counts, uint32_t firstQuery) {
                 vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, firstQuery);
-                RecordPass(commands, pass, counts, scene.width, scene.height, pieceRows);
+                RecordPass(commands, pass, counts, scene.width, scene.height, pieceEdge);
                 barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT);
@@ -470,9 +481,9 @@ protected:
     }
 
     void RunShipped(const Scene& scene, const std::vector<float>& depth, uint32_t repeats, Outputs& out,
-                    uint32_t pieceRows = 0) {
+                    uint32_t pieceEdge = 0) {
         Run(scene, depth, ShippedSpirv("TileBinPrepareSystem"), ShippedWork("TileBinPrepareSystem"),
-            ShippedSpirv("TileBinScatterSystem"), ShippedWork("TileBinScatterSystem"), repeats, out, pieceRows);
+            ShippedSpirv("TileBinScatterSystem"), ShippedWork("TileBinScatterSystem"), repeats, out, pieceEdge);
     }
 
     std::vector<Pass> passes_;
@@ -548,15 +559,139 @@ TEST_F(TileBinningDeviceTest, OnlyInvocationsWithWorkAreLaunched) {
 TEST_F(TileBinningDeviceTest, APassCutIntoPiecesWritesTheSameBytes) {
     for (const uint32_t bodies : {3u, 192u, 2197u}) {
         SCOPED_TRACE(std::to_string(bodies) + " bodies");
-        const Scene scene = BodyBlock(bodies);
+        // 1000 is not a multiple of the 64 invocations in a workgroup: 15.6 groups, so 16 a row.
+        const Scene scene = BodyBlock(bodies, 1000, 600);
         const std::vector<float> depth(static_cast<size_t>(scene.width) * scene.height, kSkyDepth);
         Outputs whole, pieces;
         ASSERT_NO_FATAL_FAILURE(RunShipped(scene, depth, 1, whole));
-        ASSERT_NO_FATAL_FAILURE(RunShipped(scene, depth, 1, pieces, 100));
+        ASSERT_NO_FATAL_FAILURE(RunShipped(scene, depth, 1, pieces, 7));
+        EXPECT_NE(whole.prepareWork[0].invocations % (16u * 64u), 0u) << "the count should end inside a row";
+        EXPECT_EQ(DifferentBytes(whole.prepareWork, pieces.prepareWork), 0u) << "counts of Prepare";
+        EXPECT_EQ(DifferentBytes(whole.scatterWork, pieces.scatterWork), 0u) << "counts of Scatter";
+        EXPECT_GT(whole.stats[0].listed, 0u) << "an empty screen would compare nothing";
         EXPECT_EQ(DifferentBytes(whole.order, pieces.order), 0u) << "order";
         EXPECT_EQ(DifferentBytes(whole.words, pieces.words), 0u) << "words";
         EXPECT_EQ(DifferentBytes(whole.bands, pieces.bands), 0u) << "bands";
         EXPECT_EQ(DifferentBytes(whole.stats, pieces.stats), 0u) << "stats";
+    }
+}
+
+// The stage itself chooses: launched by count while its measured cost fits one command, cut into tiles
+// of the full grid when the cost is over the budget.
+TEST_F(TileBinningDeviceTest, AStageOverItsTimeBudgetIsCutIntoTiles) {
+    using C = Vixen::RenderGraph::ComputeStageNodeConfig;
+    using Vixen::RenderGraph::Resource;
+    constexpr uint32_t kGroupsX = 16, kGroupsY = 40, kInvocations = kGroupsX * kGroupsY * 64;
+    constexpr uint32_t kItems = 100;  // two workgroups
+    constexpr VkMemoryPropertyFlags kHost = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    struct Case { const char* name; double nanosecondsPerGroup; uint32_t ran; };
+    for (const Case& run : {Case{"cheap", 10.0, 2u * 64u}, Case{"over_budget", 1.0e6, kInvocations}}) {
+        SCOPED_TRACE(run.name);
+        Buffer counts, ran, marks;
+        ASSERT_NO_FATAL_FAILURE(CreateBuffer(sizeof(CountedLaunchRow),
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT, kHost, counts));
+        ASSERT_NO_FATAL_FAILURE(CreateBuffer(sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, kHost, ran));
+        ASSERT_NO_FATAL_FAILURE(CreateBuffer(kInvocations * sizeof(uint32_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, kHost, marks));
+        const std::vector<uint32_t> zeros(kInvocations, 0u);
+        UploadBuffer(ran.memory, zeros.data(), ran.bytes);
+        UploadBuffer(marks.memory, zeros.data(), marks.bytes);
+
+        const std::string spirv = TILE_BIN_SPV_DIR "/CountedLaunchProbe.spv";
+        GpuSystemWork work;
+        work.parts = 1;
+        work.partPushOffset = 8;
+        Pass pass;
+        ASSERT_NO_FATAL_FAILURE(CreatePass(spirv, work, {counts.buffer, ran.buffer, marks.buffer}, VK_NULL_HANDLE, pass));
+
+        auto shell = MakeTestDeviceShell(physicalDevice_, logicalDevice_, queue_, queueFamily_);
+        shell->fpQueueSubmit2 = reinterpret_cast<PFN_vkQueueSubmit2KHR>(vkGetDeviceProcAddr(logicalDevice_, "vkQueueSubmit2KHR"));
+        if (!shell->fpQueueSubmit2)
+            shell->fpQueueSubmit2 = reinterpret_cast<PFN_vkQueueSubmit2KHR>(vkGetDeviceProcAddr(logicalDevice_, "vkQueueSubmit2"));
+        ASSERT_NE(shell->fpQueueSubmit2, nullptr);
+        {
+            CashSystem::MainCacher cacher;
+            Vixen::RenderGraph::NodeTypeRegistry registry;
+            Vixen::RenderGraph::RenderGraph graph(&registry, nullptr, nullptr, &cacher);
+            Vixen::RenderGraph::ComputeStageNodeType type;
+            auto instance = type.CreateInstance(run.name);
+            auto* stage = static_cast<Vixen::RenderGraph::ComputeStageNode*>(instance.get());
+            stage->SetOwningGraph(&graph);
+            stage->SetParameter(C::PARAM_DISPATCH_X, kGroupsX);
+            stage->SetParameter(C::PARAM_DISPATCH_Y, kGroupsY);
+            stage->SetParameter(C::PARAM_DISPATCH_Z, 1u);
+            stage->SetParameter(C::PARAM_WORK_PARTS, work.parts);
+            stage->SetParameter(C::PARAM_WORK_PART_OFFSET, work.partPushOffset);
+
+            const std::shared_ptr<ShaderManagement::ShaderDataBundle> bundle =
+                std::make_shared<ShaderManagement::ShaderDataBundle>();
+            ShaderManagement::CompiledShaderStage compiled{};
+            compiled.stage = ShaderManagement::ShaderStage::Compute;
+            compiled.spirvCode = ReadSpirv(spirv.c_str());
+            compiled.entryPoint = "main";
+            bundle->program.stages.push_back(compiled);
+            const uint32_t pushed[2] = {kItems, kGroupsX};
+            const auto* pushBytes = reinterpret_cast<const uint8_t*>(pushed);
+
+            std::vector<std::unique_ptr<Resource>> inputs;
+            // A slot of reference type keeps the address of what it is given.
+            const auto connect = [&]<typename Slot>(Slot, std::type_identity_t<typename Slot::Type> value) {
+                inputs.push_back(std::make_unique<Resource>());
+                inputs.back()->template SetHandle<typename Slot::Type>(std::forward<typename Slot::Type>(value));
+                stage->SetInput(Slot::index, 0, inputs.back().get());
+            };
+            const std::vector<VkDescriptorSet> sets(1, pass.set);
+            connect(C::VULKAN_DEVICE_IN, shell.get());
+            connect(C::COMMAND_POOL, commandPool_);
+            connect(C::COMPUTE_PIPELINE, pass.pipeline);
+            connect(C::PIPELINE_LAYOUT, pass.layout);
+            connect(C::DESCRIPTOR_SETS, sets);
+            connect(C::IMAGE_INDEX, 0u);
+            connect(C::CURRENT_FRAME_INDEX, 0u);
+            connect(C::SHADER_DATA_BUNDLE, bundle);
+            connect(C::PUSH_CONSTANT_DATA, std::vector<uint8_t>(pushBytes, pushBytes + sizeof(pushed)));
+            connect(C::PUSH_CONSTANT_RANGES,
+                    std::vector<VkPushConstantRange>{{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pushed)}});
+            connect(C::WORK_COUNTS, counts.buffer);
+            stage->Setup();
+            stage->Compile();
+
+            // The cost the stage starts from, as an earlier run of this pass would have stored it.
+            auto* costs = cacher.GetDeviceDependentCacher<CashSystem::GpuChunkCostCacher, CashSystem::GpuChunkCostCalibration,
+                                                          CashSystem::GpuChunkCostCacheCreateInfo>(
+                typeid(CashSystem::GpuChunkCostCalibration), shell.get());
+            ASSERT_NE(costs, nullptr);
+            CashSystem::GpuChunkCostCacheCreateInfo key;
+            key.sceneIdentity = graph.GetSceneCostConfiguration().sceneIdentity;
+            key.qualityProfile = graph.GetSceneCostConfiguration().qualityProfile;
+            key.passIdentity = run.name;
+            key.extentX = kGroupsX;
+            key.extentY = kGroupsY;
+            key.extentZ = 1;
+            key.deviceIdentity = CashSystem::DeviceIdentifier(shell.get()).GetHash();
+            CashSystem::GpuChunkCostCalibration cost;
+            cost.anchorUnits = 49;
+            cost.unitNs = run.nanosecondsPerGroup;
+            costs->Store(key, cost);
+
+            stage->Execute();
+            ASSERT_EQ(vkDeviceWaitIdle(logicalDevice_), VK_SUCCESS);
+            stage->Cleanup(Vixen::RenderGraph::CleanupReason::FinalTeardown);
+        }
+        shell->device = VK_NULL_HANDLE;
+
+        const auto read = [&](const Buffer& buffer) {
+            std::vector<uint32_t> values(static_cast<size_t>(buffer.bytes) / sizeof(uint32_t));
+            void* mapped = nullptr;
+            EXPECT_EQ(vkMapMemory(logicalDevice_, buffer.memory, 0, VK_WHOLE_SIZE, 0, &mapped), VK_SUCCESS);
+            if (!mapped) return values;
+            std::memcpy(values.data(), mapped, static_cast<size_t>(buffer.bytes));
+            vkUnmapMemory(logicalDevice_, buffer.memory);
+            return values;
+        };
+        EXPECT_EQ(read(ran)[0], run.ran) << "invocations launched";
+        std::vector<uint32_t> expected(kInvocations, 0u);
+        std::fill_n(expected.begin(), kItems, 1u);
+        EXPECT_EQ(DifferentBytes(expected, read(marks)), 0u) << "each item is worked on once";
     }
 }
 
