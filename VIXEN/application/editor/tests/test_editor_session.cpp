@@ -17,6 +17,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -136,39 +137,52 @@ protected:
         std::filesystem::last_write_time(path, before + std::chrono::seconds(1));
     }
 
-    // Ticks until `done`. A driver may need minutes for a new shader, so only CTest's limit guards against a hang.
-    template<class Done>
-    bool TicksUntil(const Done& done) {
-        while (!done()) {
-            if (Ticks(1) != TickStatus::Running) return false;
-        }
-        return true;
+    // What a wait depends on. Work may take minutes on a loaded machine and still end well; when none of it has run
+    // for many frames, what the test waits for will not come any more.
+    struct Work {
+        const char* name;
+        std::function<bool()> running;
+        std::function<bool()> failed;
+    };
+    Work ShaderBuilds() {
+        return {"shader build", [this] { return app_->IsProceduralShaderBuildRunning(); }, [this] {
+            const uint64_t edit = app_->RecipeEditSerial();
+            return edit != 0 && app_->RecipePreviewSerial() == edit && !app_->RecipePreviewSucceeded(edit);
+        }};
+    }
+    // The editor looks at the pack's texts every 15 frames in which none of this runs.
+    Work PackTexts() {
+        return {"save or compile of a text", [this] { return PackState("saving") || PackState("compiling"); },
+                [] { return false; }};
     }
 
+    // Ticks until `done`, or until it is certain that it will not come.
+    template<class Done>
+    testing::AssertionResult TicksUntil(const Done& done, const Work& work) {
+        constexpr int kFramesWithoutWork = 600;
+        for (int idle = 0; !done(); idle = work.running() ? 0 : idle + 1) {
+            if (work.failed())
+                return testing::AssertionFailure() << "a " << work.name << " failed: " << app_->LastEditorError();
+            if (idle >= kFramesWithoutWork)
+                return testing::AssertionFailure() << "no " << work.name << " has run for " << idle
+                    << " frames, and what the test waits for did not come: " << app_->LastEditorError();
+            if (Ticks(1) != TickStatus::Running)
+                return testing::AssertionFailure() << "the session ended: " << app_->GetLastError();
+        }
+        return testing::AssertionSuccess();
+    }
+
+    bool PackState(const char* state) {
+        return Request("appflow.read", Json::object()).at("result").at("pack").at(state).get<bool>();
+    }
     Json EditorState() { return Request("appflow.read", Json::object()).at("result").at("editor"); }
 
-    // Ticks until the picture of the latest edit is on the screen, or until it is certain that it will not come:
-    // its compile failed, or nothing is being built any more.
+    // Ticks until the picture of the latest edit is on the screen.
     testing::AssertionResult PictureIsLive() {
-        const char* problem = "the session ended";
-        int framesWithoutWork = 0;
-        const bool ended = TicksUntil([&] {
+        return TicksUntil([this] {
             const Json state = EditorState();
-            if (state.at("previewRevisionPresented") == state.at("previewRevisionRequested")) {
-                problem = nullptr;
-                return true;
-            }
-            const uint64_t edit = app_->RecipeEditSerial();
-            if (edit != 0 && app_->RecipePreviewSerial() == edit && !app_->RecipePreviewSucceeded(edit)) {
-                problem = "the latest edit failed to compile";
-                return true;
-            }
-            framesWithoutWork = app_->IsRecipePicturePending() ? 0 : framesWithoutWork + 1;
-            if (framesWithoutWork > 600) problem = "nothing is being built, and the picture did not come";
-            return framesWithoutWork > 600;
-        });
-        if (ended && !problem) return testing::AssertionSuccess();
-        return testing::AssertionFailure() << problem << ": " << app_->LastEditorError();
+            return state.at("previewRevisionPresented") == state.at("previewRevisionRequested");
+        }, ShaderBuilds());
     }
 
     // Opens a recipe that needs a new shader. The view shows the previous picture until ShowNextPicture.
@@ -180,9 +194,9 @@ protected:
         ASSERT_TRUE(app_->IsProceduralShaderSwapPending()) << "opening " << recipe << " started no compile";
     }
     // Ticks up to the first frame that shows the recipe.
-    bool ShowNextPicture() {
+    testing::AssertionResult ShowNextPicture() {
         app_->HoldProceduralShaderSwapForTest(false);
-        return TicksUntil([this] { return !app_->IsProceduralShaderSwapPending(); });
+        return TicksUntil([this] { return !app_->IsProceduralShaderSwapPending(); }, ShaderBuilds());
     }
 
     // Where the document's body is in the picture: x, y, width, height.
@@ -490,7 +504,7 @@ TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothingWhileEdit
         ASSERT_NO_FATAL_FAILURE(Dispatch("GrowNodeByInput", {{"layerIndex", layer}, {"afterNode", 0}, {"parameterIndex", 1}}));
     EXPECT_TRUE(app_->LastEditorError().empty()) << app_->LastEditorError();
 
-    ASSERT_TRUE(TicksUntil([&] { return !app_->IsProceduralShaderSwapPending(); }));
+    ASSERT_TRUE(TicksUntil([&] { return !app_->IsProceduralShaderSwapPending(); }, ShaderBuilds()));
     ASSERT_EQ(app_->LiveProceduralEditRecipeCount(), 1u) << "the recipe is not in edit mode";
     const uint64_t revision = app_->DocumentModel().Revision();
     app_->HoldProceduralShaderSwapForTest(true);   // a compile stays pending: one from the cache cannot come and go unseen
@@ -561,13 +575,13 @@ TEST_F(EditorSession, ATextSavedByAnotherProgramIsShown) {
     ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
     const float distance = CameraDistance();
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
-    ASSERT_TRUE(TicksUntil([&] { return app_->DocumentModel().LayerName(1) == "knob"; })) << app_->LastEditorError();
+    ASSERT_TRUE(TicksUntil([&] { return app_->DocumentModel().LayerName(1) == "knob"; }, PackTexts())) << app_->LastEditorError();
     EXPECT_FALSE(app_->DocumentModel().HasUnsavedChanges());
     EXPECT_FLOAT_EQ(CameraDistance(), distance);
 
     // A text that does not compile is reported, and the last good document stays.
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: knob,", "name: ,"));
-    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("first.vxdt:") != std::string::npos; }));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("first.vxdt:") != std::string::npos; }, PackTexts()));
     EXPECT_EQ(app_->DocumentModel().LayerName(1), "knob");
 }
 
@@ -577,7 +591,7 @@ TEST_F(EditorSession, ATextSavedByAnotherProgramDoesNotDiscardChanges) {
     ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
     ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
-    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("changed outside the editor") != std::string::npos; }));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("changed outside the editor") != std::string::npos; }, PackTexts()));
     EXPECT_EQ(app_->DocumentModel().LayerName(1), "bulge");
     EXPECT_TRUE(app_->DocumentModel().HasUnsavedChanges());
 }
@@ -590,13 +604,10 @@ TEST_F(EditorSession, SavingWhileATextCompilesKeepsTheChanges) {
     ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
     ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
     const uint32_t mask = app_->DocumentModel().EnabledMask();
-    const auto pack = [&](const char* state) {
-        return Request("appflow.read", Json::object()).at("result").at("pack").at(state).get<bool>();
-    };
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
-    ASSERT_TRUE(TicksUntil([&] { return pack("compiling"); }));
+    ASSERT_TRUE(TicksUntil([&] { return PackState("compiling"); }, PackTexts()));
     ASSERT_NO_FATAL_FAILURE(Dispatch("Save", Json::object()));
-    ASSERT_TRUE(TicksUntil([&] { return !pack("saving"); }));
+    ASSERT_TRUE(TicksUntil([&] { return !PackState("saving"); }, PackTexts()));
     ASSERT_EQ(Ticks(2), TickStatus::Running);
     EXPECT_EQ(app_->DocumentModel().LayerName(1), "bulge");
     EXPECT_EQ(app_->DocumentModel().EnabledMask(), mask);
@@ -640,11 +651,11 @@ TEST_F(EditorSession, ABrokenReferenceDoesNotHideTheOpenRecipesChange) {
 
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("second", "name: bulge,", "name: ,"));
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
-    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("second.vxdt:") != std::string::npos; }));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().find("second.vxdt:") != std::string::npos; }, PackTexts()));
     EXPECT_EQ(app_->DocumentModel().LayerName(1), "knob");
 
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("second", "name: ,", "name: bulge,"));
-    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().empty(); })) << app_->LastEditorError();
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().empty(); }, PackTexts())) << app_->LastEditorError();
     EXPECT_EQ(app_->DocumentModel().LayerName(1), "knob");
 }
 

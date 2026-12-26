@@ -904,6 +904,14 @@ void VulkanGraphApplication::RecompileProceduralShader() {
     }
 }
 
+bool VulkanGraphApplication::IsProceduralShaderBuildRunning() const {
+    if (!pendingRecipeAnalyses_.empty() || recompileAfterAnalysis_) return true;
+    return std::ranges::any_of(proceduralShaderLibNodes_, [this](const auto handle) {
+        const auto* lib = dynamic_cast<const ShaderLibraryNode*>(renderGraph->GetInstance(handle));
+        return lib && !lib->IsPrecompileReady();
+    });
+}
+
 void VulkanGraphApplication::PollProceduralShaderSwap() {
     if (!renderGraph) return;
     if (!pendingRecipeAnalyses_.empty()) {

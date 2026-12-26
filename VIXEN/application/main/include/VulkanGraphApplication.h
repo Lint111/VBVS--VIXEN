@@ -854,6 +854,8 @@ public:
     void SetLockstepProceduralRecompile(bool lockstep) { lockstepProceduralRecompile_ = lockstep; }
     // True while an off-thread procedural shader compile is running and its swap has not happened yet.
     [[nodiscard]] bool IsProceduralShaderSwapPending() const { return proceduralSwapPending_; }
+    // True while a worker still analyses a recipe or builds its shader and pipelines, also while the swap is held.
+    [[nodiscard]] bool IsProceduralShaderBuildRunning() const;
     // True while the frame still shows a recipe as it was before the latest edit: its new shader or its new tables are
     // not live yet, or the graph could not take them.
     [[nodiscard]] bool IsRecipePicturePending() const {
