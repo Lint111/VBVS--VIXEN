@@ -136,24 +136,39 @@ protected:
         std::filesystem::last_write_time(path, before + std::chrono::seconds(1));
     }
 
-    // Ticks until `done`. The recipe program runs beside the frames, so the limit is only a guard against a hang.
+    // Ticks until `done`. A driver may need minutes for a new shader, so only CTest's limit guards against a hang.
     template<class Done>
     bool TicksUntil(const Done& done) {
-        const auto limit = std::chrono::steady_clock::now() + std::chrono::minutes(5);
         while (!done()) {
-            if (Ticks(1) != TickStatus::Running || std::chrono::steady_clock::now() > limit) return false;
+            if (Ticks(1) != TickStatus::Running) return false;
         }
         return true;
     }
 
     Json EditorState() { return Request("appflow.read", Json::object()).at("result").at("editor"); }
 
-    // Ticks until the picture of the latest edit is on the screen.
-    bool PictureIsLive() {
-        return TicksUntil([this] {
+    // Ticks until the picture of the latest edit is on the screen, or until it is certain that it will not come:
+    // its compile failed, or nothing is being built any more.
+    testing::AssertionResult PictureIsLive() {
+        const char* problem = "the session ended";
+        int framesWithoutWork = 0;
+        const bool ended = TicksUntil([&] {
             const Json state = EditorState();
-            return state.at("previewRevisionPresented") == state.at("previewRevisionRequested");
+            if (state.at("previewRevisionPresented") == state.at("previewRevisionRequested")) {
+                problem = nullptr;
+                return true;
+            }
+            const uint64_t edit = app_->RecipeEditSerial();
+            if (edit != 0 && app_->RecipePreviewSerial() == edit && !app_->RecipePreviewSucceeded(edit)) {
+                problem = "the latest edit failed to compile";
+                return true;
+            }
+            framesWithoutWork = app_->IsRecipePicturePending() ? 0 : framesWithoutWork + 1;
+            if (framesWithoutWork > 600) problem = "nothing is being built, and the picture did not come";
+            return framesWithoutWork > 600;
         });
+        if (ended && !problem) return testing::AssertionSuccess();
+        return testing::AssertionFailure() << problem << ": " << app_->LastEditorError();
     }
 
     // Opens a recipe that needs a new shader. The view shows the previous picture until ShowNextPicture.
@@ -365,9 +380,8 @@ TEST_F(EditorSession, AnEditGoesLiveBeforeItsRecipeLeavesEditMode) {
     ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
 
     bool editWentLive = false;
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
     bool pending = true;
-    while (!editWentLive && pending && std::chrono::steady_clock::now() < deadline) {
+    while (!editWentLive && pending) {
         ASSERT_EQ(Ticks(2), TickStatus::Running);
         editWentLive = app_->LiveProceduralEditRecipeCount() != 0;
         pending = app_->IsProceduralShaderSwapPending();
@@ -384,10 +398,8 @@ TEST_F(EditorSession, AddingALayerLeavesNothingForTheFrameThreadToCompile) {
     ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
     ASSERT_EQ(Ticks(2), TickStatus::Running);
     ASSERT_TRUE(app_->IsProceduralShaderSwapPending()) << "the edit started no compile";
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(5);
-    while (app_->IsProceduralShaderSwapPending() && std::chrono::steady_clock::now() < deadline)
+    while (app_->IsProceduralShaderSwapPending())
         ASSERT_EQ(Ticks(2), TickStatus::Running);
-    ASSERT_FALSE(app_->IsProceduralShaderSwapPending()) << "the compile did not finish in five minutes";
     std::string blockers;
     for (const std::string& blocker : app_->RecipeSwapBlockers()) blockers += "\n  " + blocker;
     EXPECT_TRUE(blockers.empty()) << blockers;
