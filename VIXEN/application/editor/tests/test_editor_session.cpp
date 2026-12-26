@@ -393,14 +393,11 @@ TEST_F(EditorSession, AnEditGoesLiveBeforeItsRecipeLeavesEditMode) {
     ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
     ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
 
-    bool editWentLive = false;
-    bool pending = true;
-    while (!editWentLive && pending) {
-        ASSERT_EQ(Ticks(2), TickStatus::Running);
-        editWentLive = app_->LiveProceduralEditRecipeCount() != 0;
-        pending = app_->IsProceduralShaderSwapPending();
-    }
-    EXPECT_TRUE(editWentLive) << "the settled compile replaced the edit's compile before its swap";
+    ASSERT_EQ(Ticks(2), TickStatus::Running);
+    ASSERT_TRUE(TicksUntil([this] {
+        return app_->LiveProceduralEditRecipeCount() != 0 || !app_->IsProceduralShaderSwapPending();
+    }, ShaderBuilds()));
+    EXPECT_NE(app_->LiveProceduralEditRecipeCount(), 0u) << "the settled compile replaced the edit's compile before its swap";
 }
 
 // A new layer changes the generated shader and, with it, the shader's descriptor interface. The workers used to
@@ -412,8 +409,7 @@ TEST_F(EditorSession, AddingALayerLeavesNothingForTheFrameThreadToCompile) {
     ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
     ASSERT_EQ(Ticks(2), TickStatus::Running);
     ASSERT_TRUE(app_->IsProceduralShaderSwapPending()) << "the edit started no compile";
-    while (app_->IsProceduralShaderSwapPending())
-        ASSERT_EQ(Ticks(2), TickStatus::Running);
+    ASSERT_TRUE(TicksUntil([this] { return !app_->IsProceduralShaderSwapPending(); }, ShaderBuilds()));
     std::string blockers;
     for (const std::string& blocker : app_->RecipeSwapBlockers()) blockers += "\n  " + blocker;
     EXPECT_TRUE(blockers.empty()) << blockers;
