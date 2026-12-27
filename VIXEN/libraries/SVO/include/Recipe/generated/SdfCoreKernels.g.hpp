@@ -11,6 +11,27 @@ namespace Yeroket::Sdf::Generated {}
 namespace Yeroket::Sdf::Kernels {
 using namespace Yeroket::Sdf::Generated;
 
+inline float RecipeRootProbe(float beforeD, float d, float afterD, float span) noexcept {
+    float slope = (afterD - beforeD) / (2.0f * span);
+    float curvature = (afterD - 2.0f * d + beforeD) / (span * span);
+    if (curvature > 1e-8f && slope < 0.0f) {
+        float disc = slope * slope - 2.0f * curvature * d;
+        if (disc >= 0.0f) return (-slope - std::sqrt(disc)) / curvature;
+    }
+    return 0.0f;
+}
+inline float RecipeBracketRoot(float loT, float hiT, float loD, float hiD) noexcept {
+    float t = glm::clamp(loD / (loD - hiD), 0.0f, 1.0f);
+    return glm::mix(loT, hiT, t);
+}
+inline float RecipeLength(glm::vec2 v) noexcept {
+    float squared = v.x * v.x + v.y * v.y;
+    return std::sqrt(squared);
+}
+inline float RecipeLength(glm::vec3 v) noexcept {
+    float squared = v.x * v.x + v.y * v.y + v.z * v.z;
+    return std::sqrt(squared);
+}
 inline float SdfCore_GlyphOutline(glm::vec3 p, GlyphOutlineInstance glyph) noexcept {
     float minimumDistance = 1.0e20f;
     uint32_t crossings = 0u;
@@ -59,7 +80,7 @@ inline float SdfCore_GlyphOutline(glm::vec3 p, GlyphOutlineInstance glyph) noexc
                     projection = 1.0f;
                 }
                 glm::vec2 closest = previous + edge * projection;
-                float distance = glm::length(glm::vec2(p.x - closest.x, p.y - closest.y));
+                float distance = RecipeLength(glm::vec2(p.x - closest.x, p.y - closest.y));
                 if (distance < minimumDistance)
                 {
                     minimumDistance = distance;
@@ -219,7 +240,7 @@ inline float SdfCore_PathDistance(glm::vec3 p, PathInstance path) noexcept {
         }
     }
     glm::vec3 nearestDifference = query - bestPoint;
-    float minimumDistance = glm::length(nearestDifference);
+    float minimumDistance = RecipeLength(nearestDifference);
     if (path.Dimension != 2u || path.Closed == 0u)
     {
         return minimumDistance;
@@ -290,7 +311,7 @@ inline float SdfCore_PathDistance(glm::vec3 p, PathInstance path) noexcept {
 }
 
 inline float SdfCore_Sphere(glm::vec3 p, glm::vec3 center, float radius) noexcept {
-    return glm::length(p - center) - radius;
+    return RecipeLength(p - center) - radius;
 }
 
 inline float SdfCore_Union(float a, float b) noexcept {
@@ -299,7 +320,7 @@ inline float SdfCore_Union(float a, float b) noexcept {
 
 inline float SdfCore_Box(glm::vec3 p, glm::vec3 b) noexcept {
     glm::vec3 q = glm::abs(p) - b;
-    return glm::length(glm::max(q, 0.0f)) + glm::min(glm::max(q.x, glm::max(q.y, q.z)), 0.0f);
+    return RecipeLength(glm::max(q, 0.0f)) + glm::min(glm::max(q.x, glm::max(q.y, q.z)), 0.0f);
 }
 
 inline float SdfCore_SmoothUnion(float a, float b, float k) noexcept {
@@ -325,7 +346,7 @@ inline glm::vec3 SdfCore_Elongate(glm::vec3 p, glm::vec3 h) noexcept {
 
 inline glm::vec3 SdfCore_Revolution(glm::vec3 p, glm::vec3 center, float offset) noexcept {
     glm::vec3 pp = p - center;
-    glm::vec2 q = glm::vec2(glm::length(glm::vec2(pp.x, pp.z)) - offset, pp.y);
+    glm::vec2 q = glm::vec2(RecipeLength(glm::vec2(pp.x, pp.z)) - offset, pp.y);
     return glm::vec3(q.x, q.y, 0) + center;
 }
 
@@ -466,18 +487,18 @@ inline float SdfCore_Onion(float d, float r) noexcept {
 
 inline float SdfCore_BoxRounded(glm::vec3 p, glm::vec3 halfExtents, float roundRadius) noexcept {
     glm::vec3 q = glm::abs(p) - halfExtents + roundRadius;
-    return glm::length(glm::max(q, 0.0f)) + glm::min(glm::max(q.x, glm::max(q.y, q.z)), 0.0f) - roundRadius;
+    return RecipeLength(glm::max(q, 0.0f)) + glm::min(glm::max(q.x, glm::max(q.y, q.z)), 0.0f) - roundRadius;
 }
 
 inline float SdfCore_Capsule(glm::vec3 p, float height, float radius) noexcept {
     glm::vec3 localP = p;
     localP.y -= glm::clamp(localP.y, -height, height);
-    return glm::length(localP) - radius;
+    return RecipeLength(localP) - radius;
 }
 
 inline float SdfCore_Cylinder(glm::vec3 p, float height, float radius) noexcept {
-    glm::vec2 d = glm::vec2(glm::length(glm::vec2(p.x, p.z)) - radius, glm::abs(p.y) - height);
-    return glm::min(glm::max(d.x, d.y), 0.0f) + glm::length(glm::max(d, 0.0f));
+    glm::vec2 d = glm::vec2(RecipeLength(glm::vec2(p.x, p.z)) - radius, glm::abs(p.y) - height);
+    return glm::min(glm::max(d.x, d.y), 0.0f) + RecipeLength(glm::max(d, 0.0f));
 }
 
 inline float SdfCore_Plane(glm::vec3 p, glm::vec3 normal, float distance) noexcept {
@@ -485,25 +506,25 @@ inline float SdfCore_Plane(glm::vec3 p, glm::vec3 normal, float distance) noexce
 }
 
 inline float SdfCore_Torus(glm::vec3 p, float majorRadius, float minorRadius) noexcept {
-    glm::vec2 q = glm::vec2(glm::length(glm::vec2(p.x, p.z)) - majorRadius, p.y);
-    return glm::length(q) - minorRadius;
+    glm::vec2 q = glm::vec2(RecipeLength(glm::vec2(p.x, p.z)) - majorRadius, p.y);
+    return RecipeLength(q) - minorRadius;
 }
 
 inline float SdfCore_Ellipsoid(glm::vec3 p, glm::vec3 radii) noexcept {
     glm::vec3 safeRadii = glm::max(radii, 0.0001f);
-    float k0 = glm::length(p / safeRadii);
-    float k1 = glm::length(p / (safeRadii * safeRadii));
+    float k0 = RecipeLength(p / safeRadii);
+    float k1 = RecipeLength(p / (safeRadii * safeRadii));
     return k0 * (k0 - 1.0f) / glm::max(k1, 0.0001f);
 }
 
 inline float SdfCore_HollowCylinder(glm::vec3 p, float halfLen, float outerR, float wall) noexcept {
-    glm::vec2 d = glm::vec2(glm::length(glm::vec2(p.x, p.z)) - outerR, glm::abs(p.y) - halfLen);
-    float cyl = glm::min(glm::max(d.x, d.y), 0.0f) + glm::length(glm::max(d, 0.0f));
+    glm::vec2 d = glm::vec2(RecipeLength(glm::vec2(p.x, p.z)) - outerR, glm::abs(p.y) - halfLen);
+    float cyl = glm::min(glm::max(d.x, d.y), 0.0f) + RecipeLength(glm::max(d, 0.0f));
     return glm::abs(cyl) - wall;
 }
 
 inline float SdfCore_TaperedCylinder(glm::vec3 p, float height, float r1, float r2) noexcept {
-    glm::vec2 q = glm::vec2(glm::length(glm::vec2(p.x, p.z)), p.y);
+    glm::vec2 q = glm::vec2(RecipeLength(glm::vec2(p.x, p.z)), p.y);
     glm::vec2 k1 = glm::vec2(r2, height);
     glm::vec2 k2 = glm::vec2(r2 - r1, 2.0f * height);
     glm::vec2 ca = glm::vec2(q.x - glm::min(q.x, ((q.y < 0.0f) ? r1 : r2)), glm::abs(q.y) - height);
@@ -514,7 +535,7 @@ inline float SdfCore_TaperedCylinder(glm::vec3 p, float height, float r1, float 
 
 inline float SdfCore_Cone(glm::vec3 p, glm::vec2 angle, float height) noexcept {
     glm::vec2 q = height * glm::vec2(angle.x / angle.y, -1.0f);
-    glm::vec2 w = glm::vec2(glm::length(glm::vec2(p.x, p.z)), p.y);
+    glm::vec2 w = glm::vec2(RecipeLength(glm::vec2(p.x, p.z)), p.y);
     glm::vec2 a = w - q * glm::clamp(glm::dot(w, q) / glm::dot(q, q), 0.0f, 1.0f);
     glm::vec2 b = w - q * glm::vec2(glm::clamp(w.x / q.x, 0.0f, 1.0f), 1.0f);
     float k = glm::sign(q.y);
@@ -526,13 +547,13 @@ inline float SdfCore_Cone(glm::vec3 p, glm::vec2 angle, float height) noexcept {
 inline float SdfCore_CappedTorus(glm::vec3 p, glm::vec2 sc, float majorRadius, float minorRadius) noexcept {
     glm::vec3 localP = p;
     localP.x = glm::abs(localP.x);
-    float k = ((sc.y * localP.x > sc.x * localP.z) ? glm::dot(glm::vec2(localP.x, localP.z), sc) : glm::length(glm::vec2(localP.x, localP.z)));
+    float k = ((sc.y * localP.x > sc.x * localP.z) ? glm::dot(glm::vec2(localP.x, localP.z), sc) : RecipeLength(glm::vec2(localP.x, localP.z)));
     return glm::sqrt(glm::dot(localP, localP) + majorRadius * majorRadius - 2.0f * majorRadius * k) - minorRadius;
 }
 
 inline float SdfCore_Link(glm::vec3 p, float halfLength, float majorRadius, float minorRadius) noexcept {
     glm::vec3 q = glm::vec3(p.x, glm::max(glm::abs(p.y) - halfLength, 0.0f), p.z);
-    return glm::length(glm::vec2(glm::length(glm::vec2(q.x, q.y)) - majorRadius, q.z)) - minorRadius;
+    return RecipeLength(glm::vec2(RecipeLength(glm::vec2(q.x, q.y)) - majorRadius, q.z)) - minorRadius;
 }
 
 inline float SdfCore_TriangularPrism(glm::vec3 p, glm::vec2 h) noexcept {
@@ -547,8 +568,8 @@ inline float SdfCore_HexPrism(glm::vec3 p, glm::vec2 h) noexcept {
     float dotVal = glm::min(glm::dot(glm::vec2(-k0, 0.5f), glm::vec2(q.x, q.z)), 0.0f);
     q.x -= 2.0f * dotVal * (-k0);
     q.z -= 2.0f * dotVal * 0.5f;
-    glm::vec2 d = glm::vec2(glm::length(glm::vec2(q.x, q.z) - glm::vec2(glm::clamp(q.x, -kz * h.x, kz * h.x), h.x)) * glm::sign(q.z - h.x), q.y - h.y);
-    return glm::min(glm::max(d.x, d.y), 0.0f) + glm::length(glm::max(d, 0.0f));
+    glm::vec2 d = glm::vec2(RecipeLength(glm::vec2(q.x, q.z) - glm::vec2(glm::clamp(q.x, -kz * h.x, kz * h.x), h.x)) * glm::sign(q.z - h.x), q.y - h.y);
+    return glm::min(glm::max(d.x, d.y), 0.0f) + RecipeLength(glm::max(d, 0.0f));
 }
 
 inline float SdfCore_Pyramid(glm::vec3 p, float height) noexcept {
@@ -570,23 +591,23 @@ inline float SdfCore_Segment(glm::vec3 p, glm::vec3 a, glm::vec3 b, float radius
     glm::vec3 pa = p - a;
     glm::vec3 ba = b - a;
     float h = glm::clamp(glm::dot(pa, ba) / glm::dot(ba, ba), 0.0f, 1.0f);
-    return glm::length(pa - ba * h) - radius;
+    return RecipeLength(pa - ba * h) - radius;
 }
 
 inline float SdfCore_FakeRoundCone(glm::vec3 p, float r1, float r2, float height) noexcept {
-    glm::vec2 q = glm::vec2(glm::length(glm::vec2(p.x, p.z)), p.y);
+    glm::vec2 q = glm::vec2(RecipeLength(glm::vec2(p.x, p.z)), p.y);
     float h = glm::clamp(q.y / height, 0.0f, 1.0f);
     float r = glm::mix(r1, r2, h);
-    return glm::length(glm::vec2(q.x, q.y - height * h)) - r;
+    return RecipeLength(glm::vec2(q.x, q.y - height * h)) - r;
 }
 
 inline float SdfCore_RoundCone(glm::vec3 p, float r1, float r2, float height) noexcept {
-    glm::vec2 q = glm::vec2(glm::length(glm::vec2(p.x, p.z)), p.y);
+    glm::vec2 q = glm::vec2(RecipeLength(glm::vec2(p.x, p.z)), p.y);
     float b = (r1 - r2) / height;
     float a = glm::sqrt(1.0f - b * b);
     float k = glm::dot(q, glm::vec2(-b, a));
-    float regionA = glm::length(q) - r1;
-    float regionB = glm::length(q - glm::vec2(0.0f, height)) - r2;
+    float regionA = RecipeLength(q) - r1;
+    float regionB = RecipeLength(q - glm::vec2(0.0f, height)) - r2;
     float regionC = glm::dot(q, glm::vec2(a, b)) - r1;
     float d = ((k < 0.0f) ? regionA : regionC);
     d = ((k > a * height) ? regionB : d);
