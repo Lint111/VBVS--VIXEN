@@ -51,7 +51,7 @@ namespace Vixen::SVO { struct BodyInstanceGpu; }  // M-wire: per-body GPU instan
 namespace Vixen::SVO { struct BodyInstanceRowDelta; }  // RE5: one edited row of the staged instance list
 namespace Vixen::SVO { struct ConcatenatedOctrees; }  // Spec B I3: boot-baked recipe pool (SetRecipePool)
 #include "Recipe/RecipeRegistry.h"  // Lazy-Procedural-Delta-Baseline Inc0 M5: zero-bake uber-shader recipes.
-#include "Recipe/RecipeGpuTables.h" // R864.1 edit-mode operand/meta/occupancy tables
+#include "Recipe/RecipeGpuTables.h" // versioned recipe code and parameters
 // Real include (not forward-declared like the two lines above) -- RecipeEntry is a NESTED type of
 // RecipeRegistry, and RegisterProceduralRecipe below takes one by value; a forward-declared class
 // cannot name its own nested type. Safe here: RecipeRegistry.h's own include chain (SdfInstruction.h,
@@ -179,13 +179,9 @@ public:
     virtual void BuildRenderGraph();
 
     // Editor documents keep one material-capable procedural shader variant alive from the
-    // first graph build, so assigning a layer material only updates the recipe operand tape.
+    // first graph build, so assigning a layer material only updates the recipe parameters.
     virtual bool ForceProceduralMaterialVariant() const { return false; }
 
-    // R894: the GPU recipe tape, edit-table metadata and live operand refresh exist ONLY for the editor
-    // preview (live edits before the bake/compile completes). Production, the game app and look-dev
-    // captures keep literal unrolled per-recipe operands and never splice or bind the tape.
-    virtual bool EditorRecipeTapeRoute() const { return false; }
 
     // Production graph construction is split by graph family.  These seams keep the
     // registration order in BuildRenderGraph while letting the expensive recipe/SVO
@@ -550,17 +546,16 @@ private:
     std::vector<std::string> recipeSwapBlockers_;
     bool proceduralSwapPending_ = false;             // precompiles running; swap at the next update tick when done
     bool proceduralShaderPrecompileBuilding_ = false;
-    bool proceduralShapeDirty_ = false;
-    bool refreshRecipeTablesAfterAnalysis_ = false;
     bool holdProceduralSwap_ = false;   // tests only
-    bool deferProceduralRecipeTables_ = false;
-    Vixen::SVO::Recipe::RecipeEditSet proceduralEditMode_;
-    std::unordered_map<uint32_t, std::chrono::steady_clock::time_point> proceduralLastEdit_;
-    double proceduralEditIdleSeconds_ = 10.0;
-    Vixen::SVO::Recipe::RecipeEditSet pendingProceduralEditMode_;
-    Vixen::SVO::Recipe::RecipeEditSet liveProceduralEditMode_;
+    Vixen::SVO::Recipe::RecipePublication recipePrograms_;
+    uint64_t recipeRequest_ = 0;
+    uint64_t recipeShaderBuildCount_ = 0;
+    bool recipePublicationFailed_ = false;
+    std::future<Vixen::SVO::Recipe::CompiledRecipes> lowering_;
+    std::vector<std::future<Vixen::SVO::Recipe::CompiledRecipes>> retiredLowerings_;
+    const Vixen::SVO::Recipe::CompiledRecipes& RecipeProgramsForBuild();
+    void AdvanceRecipePublication(bool wait);
     void PublishProceduralRecipeTables();
-    void ExpireProceduralRecipeEdits();
     void MarkProceduralShaderLibsDirty();            // drain GPU, then mark the libraries for recompile
     void PollProceduralShaderSwap();                 // per update tick: swap when every precompile finished
 
@@ -593,6 +588,7 @@ private:
         std::future<Vixen::SVO::RecipeRegistry::RecipeEntry> analysed;
     };
     std::unordered_map<uint32_t, PendingRecipeAnalysis> pendingRecipeAnalyses_;
+    std::vector<PendingRecipeAnalysis> retiredAnalyses_;
     uint64_t recipeAnalysisGeneration_ = 0;
     bool recompileAfterAnalysis_ = false;
     Vixen::SVO::RecipeRegistry::RegisterResult SubmitRecipeMutation(
@@ -831,15 +827,8 @@ public:
     // shader after a successful bytecode change. Runtime parameter edits stay in recipeParams.
     Vixen::SVO::RecipeRegistry::RegisterResult ReplaceProceduralRecipe(
         uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry);
-    // Refreshes the generated recipe tape SSBO after a material-only edit. This path deliberately
-    // does not mark any shader library dirty: MaterialRef data is runtime operand data.
-    void RefreshProceduralRecipeOperands();
-    void StageProceduralRecipeOperands();
-    // Forces BodyInstanceRayMarch.comp to be re-spliced from the CURRENT proceduralRecipes_
-    // contents and recompiled (MarkNodeNeedsRecompile on the stored compute_shader_lib node
-    // handle). No-op (logs a warning) if the graph hasn't been compiled yet -- there is
-    // nothing to mark dirty before the first Compile(), which will pick up whatever is
-    // registered at that point anyway.
+    // Value changes publish only a new parameter range. A different field or
+    // dependency set starts a precompile shared by march and visibility consumers.
     // The shader compile runs OFF the frame thread: the call starts the compile of every procedural
     // shader library on worker threads (filling the shader cache) and returns; the old pipelines
     // keep rendering. The first update tick after all compiles have finished marks the libraries
@@ -859,7 +848,7 @@ public:
     // True while the frame still shows a recipe as it was before the latest edit: its new shader or its new tables are
     // not live yet, or the graph could not take them.
     [[nodiscard]] bool IsRecipePicturePending() const {
-        return graphCompiled && (proceduralSwapPending_ || refreshRecipeTablesAfterAnalysis_ || !renderGraph->IsCompiled());
+        return graphCompiled && (proceduralSwapPending_ || recipePublicationFailed_ || !renderGraph->IsCompiled());
     }
     // Keeps a finished compile from being swapped in, so a test can look at the frames before the swap.
     void HoldProceduralShaderSwapForTest(bool hold) { holdProceduralSwap_ = hold; }
@@ -868,12 +857,8 @@ public:
     [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
         return proceduralShaderPrecompileBuilding_;
     }
-    void EndProceduralRecipeEdits();
-    void SetProceduralEditIdleSeconds(double seconds) { proceduralEditIdleSeconds_ = seconds; }
-    [[nodiscard]] bool IsProceduralRecipeInEditMode(uint32_t recipeId) const {
-        return proceduralEditMode_.count(recipeId) != 0;
-    }
-    [[nodiscard]] size_t LiveProceduralEditRecipeCount() const { return liveProceduralEditMode_.size(); }
+    [[nodiscard]] uint64_t RecipeShaderBuildCount() const { return recipeShaderBuildCount_; }
+    [[nodiscard]] uint64_t RecipeProgramVersion() const { return recipePrograms_.Version(); }
     // Ready-fence channel API. Wait is bounded and may be called by non-frame hosts; the editor
     // channel itself uses the same serial as a non-blocking request so it never stalls rendering.
     [[nodiscard]] uint64_t RecipeEditSerial() const noexcept { return recipeEditSerial_; }

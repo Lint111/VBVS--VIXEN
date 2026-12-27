@@ -135,6 +135,7 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
     if (shaderBuilderFuncs.empty()) {
         return;
     }
+    acceptedPrecompile_ = false;
     if (precompile_.valid()) {
         retiredPrecompiles_.push_back(std::move(precompile_));
     }
@@ -157,7 +158,7 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
         PrecompileResult prepared;
         {
             VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "spirv:" + name);
-            // A failed build yields null: the swap-time Compile builds again and reports the message.
+            // A failed build prevents publication of the entire generation.
             auto result = builder->Build();
             if (!result.success) {
                 prepared.skips.push_back("the shader build failed: " + result.errorMessage);
@@ -180,6 +181,11 @@ void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
 
 std::vector<std::string> ShaderLibraryNode::PrecompileSkips() const {
     return precompile_.valid() && IsPrecompileReady() ? precompile_.get().skips : std::vector<std::string>{};
+}
+
+bool ShaderLibraryNode::PrecompileSucceeded() const {
+    return precompile_.valid() && IsPrecompileReady() && precompile_.get().bundle &&
+           precompileVulkan_ == deviceVulkanVersion && precompileSpirv_ == deviceSpirvVersion;
 }
 
 bool ShaderLibraryNode::IsPrecompileReady() const {
@@ -256,7 +262,8 @@ void ShaderLibraryNode::CompileShaderBundle(int targetVulkan, int targetSpirv) {
     NODE_LOG_DEBUG("ShaderLibraryNode: Compiling shader bundle (first of " +
                    std::to_string(shaderBuilderFuncs.size()) + " registered)");
 
-    if (precompile_.valid()) {
+    if (acceptedPrecompile_ && precompile_.valid()) {
+        acceptedPrecompile_ = false;
         if (precompile_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
             retiredPrecompiles_.push_back(std::move(precompile_));  // not finished: never used, waited for before the device goes away
         } else {

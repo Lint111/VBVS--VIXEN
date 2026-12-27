@@ -422,6 +422,54 @@ void VulkanGraphApplication::SelectNativeUpscalerForModulelessGraph() {
     selectedUpscalerHasRealContext_ = selection.selected != nullptr;
 }
 
+// Shader builders run synchronously before each worker starts. An unrelated graph
+// rebuild continues to see the live snapshot during a pending structural edit.
+const Vixen::SVO::Recipe::CompiledRecipes& VulkanGraphApplication::RecipeProgramsForBuild() {
+    if (proceduralShaderPrecompileBuilding_) return recipePrograms_.Staged();
+    if (!recipePrograms_.Version()) {
+        recipePrograms_.Stage(++recipeRequest_, Vixen::SVO::Recipe::CompileRecipes(
+            proceduralRecipes_, ForceProceduralMaterialVariant()));
+        PublishProceduralRecipeTables();
+    }
+    return recipePrograms_.Live();
+}
+
+void VulkanGraphApplication::PublishProceduralRecipeTables() {
+    auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+        renderGraph->GetInstance(bodyOctreeSceneNode_));
+    if (!bodyScene) throw std::runtime_error("Recipe publication requires the scene node");
+    // R892.14: the walk reads baked rows only. A row registered without an imported
+    // font, or a band no bake covers, stops the shader build with the reason.
+    std::vector<std::uint32_t> glyphBakeStream;
+    std::string glyphBakeError;
+    const std::vector<std::uint32_t> unbakedGlyphRows = proceduralRecipes_.UnbakedGlyphRows();
+    if (!unbakedGlyphRows.empty())
+        glyphBakeError = std::to_string(unbakedGlyphRows.size()) + " GlyphOutline row(s) were registered "
+            "without a baked glyph (first: row " + std::to_string(unbakedGlyphRows.front()) +
+            "). Fix: give the recipe entry glyphBakedRows from a font imported by glyph-bake";
+    if (!glyphBakeError.empty() || !proceduralRecipes_.BuildGlyphBakeStream(glyphBakeStream, &glyphBakeError)) {
+        if (mainLogger && mainLogger->IsEnabled())
+            mainLogger->Error("[BuildRenderGraph] glyph rows cannot be rendered: " + glyphBakeError);
+        throw std::runtime_error("glyph rows cannot be rendered: " + glyphBakeError);
+    }
+    const auto glyphs = proceduralRecipes_.GlyphOutlineBlob();
+    std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphOutlineBlob(glyphs.begin(), glyphs.end());
+    bodyScene->PublishRecipeWords(recipePrograms_.Staged().words);
+    bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
+        ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
+        : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
+    bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob), std::move(glyphBakeStream));
+    bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
+    // GB1: the tile scatter bins each body by the bound sphere this splice bakes.
+    bodyScene->SetRecipeBoundSpheres(
+        Vixen::RenderGraph::CollectRecipeBoundSpheres(proceduralRecipes_));
+    // R860 RL0: the band table names only recipes this splice evaluates.
+    bodyScene->SetRecipeLodBands(Vixen::RenderGraph::BuildRecipeLodBandTable(
+        proceduralRecipes_, renderPathConfig_.shellTolerancePx));
+    if (!recipePrograms_.Publish(recipeRequest_))
+        throw std::logic_error("Superseded recipe version at publication");
+}
+
 void VulkanGraphApplication::BuildRenderGraph() {
     upscalerPerfPasses_.clear();
     proceduralShaderLibNodes_.clear();
@@ -657,7 +705,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // INSTANCE_BUFFER (binding 10) and INSTANCE_COUNT.
     NodeHandle bodyOctreeSceneNode = renderGraph->AddNode<BodyOctreeSceneNodeType>("body_octree_scene");
     static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))->SetMotionGuidesEnabled(reconstructionInputsEnabled);
-    static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))->SetEditorRecipeTapeRoute(EditorRecipeTapeRoute());
     bodyOctreeSceneNode_ = bodyOctreeSceneNode;      // store so SetBodyInstances() can forward to it
     NodeHandle tileBinViewNode = renderGraph->AddNode<TileBinViewNodeType>("tile_bin_view");
     // GB1: the hand-authored march reads the generated tile outputs through
@@ -1879,137 +1926,15 @@ void VulkanGraphApplication::BuildRenderGraph() {
             compBuf << compFile.rdbuf();
             std::string rawSource = compBuf.str();
 
-            // R768: the production uber shader routes GlyphOutline through the packed binding
-            // 52 helper from RecipeGlyphBindings.glsl. Strip the unreachable generated typed
-            // glyph helper from this one source assembly so the driver does not compile the
-            // fixed-capacity aggregate in parallel with the live packed path. The canonical
-            // generated file remains untouched for specialized shaders and its codegen drift
-            // gate; this is a production-source composition choice, not a second kernel.
-            constexpr std::string_view sdfInclude =
-                "#include \"recipe/SdfCoreKernels.g.glsl\"";
-            std::filesystem::path sdfKernelPath;
-#ifdef VIXEN_SVO_SHADER_SOURCE_DIR
-            sdfKernelPath = std::filesystem::path(VIXEN_SVO_SHADER_SOURCE_DIR) /
-                            "recipe" / "SdfCoreKernels.g.glsl";
-#else
-            sdfKernelPath = std::filesystem::path("libraries/SVO/shaders/recipe/SdfCoreKernels.g.glsl");
-#endif
-            if (std::filesystem::exists(sdfKernelPath)) {
-                std::ifstream sdfFile(sdfKernelPath);
-                std::ostringstream sdfBuf;
-                sdfBuf << sdfFile.rdbuf();
-                const std::string compactSdfCore =
-                    Vixen::SVO::Recipe::WithoutGlyphOutlineKernel(sdfBuf.str());
-                const std::size_t includePos = rawSource.find(sdfInclude);
-                if (!compactSdfCore.empty() && includePos != std::string::npos) {
-                    rawSource.replace(includePos, sdfInclude.size(), compactSdfCore);
-                }
-            }
-
-            std::string splicedSource;
-            std::vector<float> occupancyGridBlob;
-            std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphOutlineBlob;
-            std::vector<YkRecipeGpuTapeInstruction> recipeTapeBlob;
-            try {
-                const bool materialVariant = ForceProceduralMaterialVariant() ||
-                    Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
-                splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                    rawSource, proceduralRecipes_, &occupancyGridBlob, &glyphOutlineBlob, &recipeTapeBlob,
-                    materialVariant,
-                    pendingProceduralEditMode_,
-                    EditorRecipeTapeRoute());
-                if (Vixen::PrepareCompileProbe::Enabled()) {
-                    const auto recipeIds = proceduralRecipes_.Ids();
-                    std::fprintf(stderr,
-                        "[PREP_SPLICE] consumer=BodyInstanceRayMarch recipes=%zu material=%d "
-                        "tape_axis=%d edit_axis=%d lod_band_axis=0 source_bytes=%zu splice_delta_bytes=%lld "
-                        "tape_instructions=%zu occupancy_floats=%zu glyph_instances=%zu\n",
-                        recipeIds.size(), materialVariant ? 1 : 0, EditorRecipeTapeRoute() ? 1 : 0,
-                        pendingProceduralEditMode_.empty() ? 0 : 1,
-                        splicedSource.size(),
-                        static_cast<long long>(splicedSource.size()) - static_cast<long long>(rawSource.size()),
-                        recipeTapeBlob.size(), occupancyGridBlob.size(), glyphOutlineBlob.size());
-                }
-            } catch (const std::exception& e) {
-                if (mainLogger && mainLogger->IsEnabled()) {
-                    VIXEN_LOG_ERROR(mainLogger, std::string("[BuildRenderGraph] procedural recipe splice failed: ") + e.what());
-                }
-                throw;
-            }
-            if (Vixen::Core::Env::Enabled("VIXEN_EDITOR_MARCH_DIAGNOSTICS")) {
-                uint64_t spliceHash = 1469598103934665603ull;
-                for (const unsigned char value : splicedSource) {
-                    spliceHash ^= value;
-                    spliceHash *= 1099511628211ull;
-                }
-                const auto registryIds = proceduralRecipes_.Ids();
-                std::string recipeIds;
-                for (const uint32_t recipeId : registryIds) {
-                    if (!recipeIds.empty()) recipeIds += ",";
-                    recipeIds += std::to_string(recipeId);
-                }
-                std::fprintf(stderr,
-                    "[MarchDiag] recipeSplice registryCount=%zu recipeIds=%s materialVariant=%d sourceBytes=%zu fnv64=%016llx\n",
-                    registryIds.size(), recipeIds.c_str(),
-                    ForceProceduralMaterialVariant() ||
-                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_),
-                    splicedSource.size(), static_cast<unsigned long long>(spliceHash));
-            }
-            if (auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
-                    renderGraph->GetInstance(bodyOctreeSceneNode_))) {
-                if (!EditorRecipeTapeRoute()) {
-                    // R894: production and look-dev publish only the baked occupancy grid; no GPU tape.
-                    bodyScene->SetOccupancyGrid(std::move(occupancyGridBlob));
-                } else {
-                auto tableBuffered = pendingProceduralEditMode_;
-                if (ForceProceduralMaterialVariant() ||
-                    Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
-                    for (const uint32_t id : proceduralRecipes_.Ids()) tableBuffered.insert(id);
-                }
-                auto recipeTables = Vixen::SVO::Recipe::BuildRecipeGpuTables(
-                    proceduralRecipes_, tableBuffered);
-                recipeTables.operands.resize(recipeTapeBlob.size());
-                if (!recipeTapeBlob.empty()) {
-                    static_assert(sizeof(Vixen::SVO::Recipe::SdfInstruction) ==
-                                  sizeof(YkRecipeGpuTapeInstruction));
-                    std::memcpy(recipeTables.operands.data(), recipeTapeBlob.data(),
-                                recipeTapeBlob.size() * sizeof(YkRecipeGpuTapeInstruction));
-                }
-                // BeginPrecompile invokes this source provider synchronously before its worker
-                // starts. Keep that complete generation private until MarkProceduralShaderLibsDirty
-                // has drained the device; the matching shader, descriptors and buffers then cross
-                // the same idle-boundary swap together.
-                if (IsProceduralShaderPrecompileBuilding()) {
-                    bodyScene->StageRecipeGpuTables(std::move(recipeTables));
-                } else {
-                    bodyScene->SetRecipeGpuTables(std::move(recipeTables));
-                }
-                }
-                bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
-                    ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
-                    : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
-                // R892.14: the walk reads baked rows only. A row registered without an imported
-                // font, or a band no bake covers, stops the shader build with the reason.
-                std::vector<std::uint32_t> glyphBakeStream;
-                std::string glyphBakeError;
-                const std::vector<std::uint32_t> unbakedGlyphRows = proceduralRecipes_.UnbakedGlyphRows();
-                if (!unbakedGlyphRows.empty())
-                    glyphBakeError = std::to_string(unbakedGlyphRows.size()) + " GlyphOutline row(s) were registered "
-                        "without a baked glyph (first: row " + std::to_string(unbakedGlyphRows.front()) +
-                        "). Fix: give the recipe entry glyphBakedRows from a font imported by glyph-bake";
-                if (!glyphBakeError.empty() || !proceduralRecipes_.BuildGlyphBakeStream(glyphBakeStream, &glyphBakeError)) {
-                    if (mainLogger && mainLogger->IsEnabled())
-                        mainLogger->Error("[BuildRenderGraph] glyph rows cannot be rendered: " + glyphBakeError);
-                    throw std::runtime_error("glyph rows cannot be rendered: " + glyphBakeError);
-                }
-                bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob), std::move(glyphBakeStream));
-                bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
-                // GB1: the tile scatter bins each body by the bound sphere this splice bakes.
-                bodyScene->SetRecipeBoundSpheres(
-                    Vixen::RenderGraph::CollectRecipeBoundSpheres(proceduralRecipes_));
-                // R860 RL0: the band table names only recipes this splice evaluates.
-                bodyScene->SetRecipeLodBands(Vixen::RenderGraph::BuildRecipeLodBandTable(
-                    proceduralRecipes_, renderPathConfig_.shellTolerancePx));
+            const auto& recipes = RecipeProgramsForBuild();
+            std::string splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
+                rawSource, recipes);
+            if (Vixen::PrepareCompileProbe::Enabled()) {
+                std::fprintf(stderr, "[PREP_SPLICE] consumer=march recipes=%zu material=%d "
+                    "source_bytes=%zu splice_delta_bytes=%lld parameter_words=%zu\n",
+                    recipes.slots, recipes.material, splicedSource.size(),
+                    static_cast<long long>(splicedSource.size()) - static_cast<long long>(rawSource.size()),
+                    recipes.words.size());
             }
 
             // Round 11 (far-field dispatch attribution): tag this shader as the
@@ -2460,23 +2385,14 @@ void VulkanGraphApplication::BuildRenderGraph() {
                     else source.insert(fnl2 + 1, noMipDef);
                 }
                 if (source.find("// VIXEN_UBER_RECIPE_SPLICE_MARKER") != std::string::npos) {
-                    // Every traversal consumer compiles the registry's same emitted
-                    // fields and grid offsets. The march owns the shared grid upload.
-                    const std::size_t sourceBytesBeforeSplice = source.size();
-                    const bool materialVariant = ForceProceduralMaterialVariant() ||
-                        Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
-                    source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                        source, proceduralRecipes_, nullptr, nullptr, nullptr,
-                        materialVariant,
-                        Vixen::SVO::Recipe::RecipeEditSet{}, EditorRecipeTapeRoute());
+                    const auto& recipes = RecipeProgramsForBuild();
+                    const auto before = source.size();
+                    source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(std::move(source), recipes);
                     if (Vixen::PrepareCompileProbe::Enabled()) {
-                        const auto recipeIds = proceduralRecipes_.Ids();
-                        std::fprintf(stderr,
-                            "[PREP_SPLICE] consumer=%s program=%s recipes=%zu material=%d "
-                            "tape_axis=%d edit_axis=0 lod_band_axis=0 source_bytes=%zu splice_delta_bytes=%lld\n",
-                            shaderName.c_str(), programName.c_str(), recipeIds.size(),
-                            materialVariant ? 1 : 0, EditorRecipeTapeRoute() ? 1 : 0, source.size(),
-                            static_cast<long long>(source.size()) - static_cast<long long>(sourceBytesBeforeSplice));
+                        std::fprintf(stderr, "[PREP_SPLICE] consumer=%s program=%s recipes=%zu material=%d "
+                            "source_bytes=%zu splice_delta_bytes=%lld\n", shaderName.c_str(), programName.c_str(),
+                            recipes.slots, recipes.material, source.size(),
+                            static_cast<long long>(source.size()) - static_cast<long long>(before));
                     }
                 }
                 return source;
@@ -4252,13 +4168,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER, kSceneRoles);
     sceneProviders.Provide("RecipeChunkAabbBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
-    // R894: the tape and edit-metadata providers exist only for the editor preview variant.
-    if (EditorRecipeTapeRoute()) {
-    sceneProviders.Provide("RecipeTapeBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::RECIPE_TAPE_BUFFER, kSceneRoles);
-    sceneProviders.Provide("RecipeMetaBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::RECIPE_META_BUFFER, kSceneRoles);
-    }
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
@@ -4421,18 +4330,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
         marchFeatures.Enable(kFeaturePolicyStencilTiles);
     }
 
-    // R896: the recipe tape and edit metadata are declared, generated members
-    // (RecipeEditBindings.glsl, sdi-variants axes VIXEN_UBER_RECIPE_TAPE/_EDIT), wired by name
-    // from the RecipeTapeBuffer/RecipeMetaBuffer providers above. Recipe edit mode can start
-    // after graph construction (the editor and the benchmark register their recipes before
-    // BuildRenderGraph, then enter edit mode on a later frame), so both stay wired from the
-    // initial graph and a later shader swap never introduces a binding without a provider; a
-    // binding the active shader does not declare keeps its gatherer placeholder entry. The
-    // MATERIAL axis follows the march splice: editor override or a registered material need.
-    if (EditorRecipeTapeRoute()) {
-        marchFeatures.Enable(kFeatureRecipeTape);
-        marchFeatures.Enable(kFeatureRecipeEdit);
-    }
     if (ForceProceduralMaterialVariant() ||
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_)) {
         marchFeatures.Enable(kFeatureRecipeMaterial);
@@ -4651,15 +4548,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // providing a real buffer is the capture path's own future slice.
     const SdiStageCommon lightingCommon{deviceNode, commandPoolNode,
                                         presentationTargetNode, frameSyncNode};
-    // R896: every lighting splice consumer compiles the material-capable recipe variant when
-    // the registry needs it (its splice has no editor override), and then declares the
-    // RecipeTapeBuffer member. The registry can gain material recipes after graph construction
-    // (the editor loads its document later), so like the march the tape stays wired from the
-    // initial graph; a binding the active shader does not declare keeps its gatherer placeholder.
     SdiFeatureSet lightingRecipeFeatures;
-    const bool lightingRecipeMaterial =
+    const bool lightingRecipeMaterial = ForceProceduralMaterialVariant() ||
         Vixen::SVO::Recipe::RegistryRequiresMaterialVariant(proceduralRecipes_);
-    if (EditorRecipeTapeRoute()) lightingRecipeFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) lightingRecipeFeatures.Enable(kFeatureRecipeMaterial);
     if (mainLogger && mainLogger->IsEnabled()) {
         mainLogger->Info(std::string("[BuildRenderGraph] R896 recipe material variant: march=") +
@@ -4790,7 +4681,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // the providers-before-synthesis rule, third application.
     SdiFeatureSet srsSdiFeatures;
     srsSdiFeatures.Enable(kFeatureMiningBeam);
-    if (EditorRecipeTapeRoute()) srsSdiFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) srsSdiFeatures.Enable(kFeatureRecipeMaterial);
     if (testIndirectLightingProvider.group.IsValid()) {
         batch.Connect(testIndirectLightingProvider.group,
@@ -5720,7 +5610,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // VIXEN_POLICY_STENCIL_TILES define or the compiled variant and the wire
     // plan disagree.
     SdiFeatureSet waveSdiFeatures;
-    if (EditorRecipeTapeRoute()) waveSdiFeatures.Enable(kFeatureRecipeTape);
     if (lightingRecipeMaterial) waveSdiFeatures.Enable(kFeatureRecipeMaterial);
     if (rtLightingMode != RtLightingMode::Off) {
         waveSdiFeatures.Enable(kFeatureRayQueryLighting);
@@ -5814,7 +5703,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
 
         SdiFeatureSet waveReservoirSdiFeatures;
         waveReservoirSdiFeatures.Enable(kFeatureWaveReservoirPhase);
-        if (EditorRecipeTapeRoute()) waveReservoirSdiFeatures.Enable(kFeatureRecipeTape);
         if (lightingRecipeMaterial) waveReservoirSdiFeatures.Enable(kFeatureRecipeMaterial);
         if (rtLightingMode != RtLightingMode::Off) {
             waveReservoirSdiFeatures.Enable(kFeatureRayQueryLighting);

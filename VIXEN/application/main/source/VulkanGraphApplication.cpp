@@ -2830,7 +2830,6 @@ void VulkanGraphApplication::Update() {
             }
             // A window close was handled just now: the graph has released its device, so this tick has nothing left to update.
             if (shutdownRequested) return;
-            ExpireProceduralRecipeEdits();
             PollProceduralShaderSwap();  // swap point: a finished off-thread shader compile is applied here
             {
                 VIXEN_FRAME_TRACE_SCOPE("update", "recompile-dirty");
@@ -2843,7 +2842,7 @@ void VulkanGraphApplication::Update() {
                 PublishRecipeCompileFailure();
             } else {
                 recipeCompilePendingSerial_ = 0;
-                if (pendingRecipeAnalyses_.empty() && !recompileAfterAnalysis_ && !proceduralSwapPending_) {
+                if (pendingRecipeAnalyses_.empty() && !recompileAfterAnalysis_ && !proceduralSwapPending_ && !recipePublicationFailed_) {
                     // EditorApplication applies its dirty-tail mutation after this base update
                     // snapshots updateEditSerial. A single action can advance the shared edit
                     // ledger twice (shader replacement, then the instance-row publication), so

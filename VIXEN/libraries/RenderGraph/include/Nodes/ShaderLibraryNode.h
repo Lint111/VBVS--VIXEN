@@ -123,6 +123,8 @@ public:
 
     /// True when no precompile is running (none started, or the latest one finished).
     [[nodiscard]] bool IsPrecompileReady() const;
+    [[nodiscard]] bool PrecompileSucceeded() const;
+    void AcceptPrecompile() { acceptedPrecompile_ = true; }
 
     /// Why the latest finished precompile left pipelines to the frame thread; empty when it left none.
     /// Call between IsPrecompileReady() and the swap Compile, which consumes the result.
@@ -177,6 +179,7 @@ private:
         std::shared_ptr<::ShaderManagement::ShaderDataBundle> bundle;
         std::vector<std::string> skips;
     };
+    bool acceptedPrecompile_ = false;
     std::shared_future<PrecompileResult> precompile_;
     std::vector<std::shared_future<PrecompileResult>> retiredPrecompiles_;
     std::shared_ptr<std::atomic<bool>> stopWarming_ = std::make_shared<std::atomic<bool>>(false);

@@ -79,7 +79,6 @@ public:
 
     void BuildRenderGraph() override;
     bool ForceProceduralMaterialVariant() const override { return true; }
-    bool EditorRecipeTapeRoute() const override { return true; }
     void DeInitialize() override;  // frees the channel's readback ring before the device goes
     void PreTick() override;   // attaches the event bus; parses the capture-fixture env once
     void Update() override;
@@ -316,7 +315,6 @@ private:
     Vixen::Editor::DocumentBakeSnapshot lastBakeSnapshot_{};
     std::array<float, 6> lastPreviewParameterValues_{};
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralProgram_;
-    std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralPlanProgram_;
     uint32_t lastProceduralMaterialDefault_ = 0;
     bool proceduralPreviewRegistered_ = false;
     uint64_t previewRevisionRequested_ = 0;

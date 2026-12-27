@@ -124,7 +124,7 @@ public:
         edits_ << "edit,class,frame_call,t_call,t_mutated,t_call_end,frame_swap,t_swap_begin,t_swap_end,t_submit,"
                   "tier,instances,registered_recipes,edited_rows,tlas_epoch_delta\n";
         frames_.open(out_ / "frames.csv");
-        frames_ << "frame,update_ms,render_ms,swap_pending,edit_in_flight,live_edit_recipes\n";
+        frames_ << "frame,update_ms,render_ms,swap_pending,edit_in_flight,live_recipe_version\n";
     }
 
     void BuildRenderGraph() override {
@@ -213,7 +213,7 @@ public:
         }
         frames_ << frame_ << ',' << updateMs_ << ',' << static_cast<double>(r1 - r0) / 1e6 << ','
                 << (IsProceduralShaderSwapPending() ? 1 : 0) << ',' << (inFlight_ ? 1 : 0) << ','
-                << LiveProceduralEditRecipeCount() << '\n';
+                << RecipeProgramVersion() << '\n';
         swapThisFrame_ = false;
         ++frame_;
         if (doneFrame_ != 0 && frame_ >= doneFrame_) done_ = true;

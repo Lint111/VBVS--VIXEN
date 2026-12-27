@@ -5,6 +5,7 @@
 // whose std::hash<> specialisations must be visible BEFORE RmlUi's bundled robin_hood.h wraps
 // them, or robin_hood's Table<> instantiations fail with "std::hash<T> has no operator()".
 #include "Recipe/RecipeRegistry.h"
+#include "Recipe/RecipeServices.h"
 #include "Recipe/RecipeBaker.h"
 #include "Recipe/SdfRecipeEval.h"
 #include "RuntimeMaterialTable.h"
@@ -489,25 +490,6 @@ bool SameProgram(const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& a,
         std::memcmp(a.data(), b.data(), a.size() * sizeof(a.front())) == 0);
 }
 
-// MaterialRef/Attach are carried by the runtime tape, not by generated shader source. Keep
-// edits to an existing material suffix on the data-only path, but treat adding/removing that
-// suffix as structural: the generated tape and its descriptor allocation grow or shrink. The
-// instruction shape must therefore remain identical; only the operand bytes of an existing
-// MaterialRef/Attach pair may differ.
-bool SameProceduralShaderProgram(
-    const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& a,
-    const std::vector<Yeroket::Sdf::Generated::SdfInstruction>& b) {
-    if (a.size() != b.size()) return false;
-    for (size_t i = 0; i < a.size(); ++i) {
-        const auto op = static_cast<Vixen::SVO::Recipe::SdfOpCode>(a[i].opCode);
-        if (a[i].opCode != b[i].opCode || a[i].inputMask != b[i].inputMask ||
-            a[i].paramMask != b[i].paramMask || a[i]._pad1 != b[i]._pad1) return false;
-        if (op != Vixen::SVO::Recipe::SdfOpCode::MaterialRef &&
-            op != Vixen::SVO::Recipe::SdfOpCode::Attach &&
-            std::memcmp(a[i].data, b[i].data, sizeof(a[i].data)) != 0) return false;
-    }
-    return true;
-}
 }  // namespace
 
 EditorApplication::EditorApplication(std::string documentPath)
@@ -2645,8 +2627,7 @@ void EditorApplication::BuildRenderGraph() {
             const auto result = RegisterProceduralRecipe(kEditorProceduralRecipeId, entry);
             if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
                 proceduralPreviewRegistered_ = true;
-                lastProceduralProgram_ = entry.bytecode;
-                lastProceduralPlanProgram_ = entry.planProgram;
+                lastProceduralProgram_ = Vixen::SVO::Recipe::DrawnProgram(entry);
                 lastProceduralMaterialDefault_ = entry.defaultMaterialId;
             } else {
                 ReportEditorError("RegisterProceduralRecipe failed (code " +
@@ -2986,43 +2967,25 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         }
         proceduralPreviewRegistered_ = true;
         pictureChanges = true;
-        lastProceduralProgram_ = entry.bytecode;
-        lastProceduralPlanProgram_ = entry.planProgram;
+        lastProceduralProgram_ = Vixen::SVO::Recipe::DrawnProgram(entry);
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
         TraceEditorLatency("shader_request", "begin", updateTick_);
         RecompileProceduralShader();
         TraceEditorLatency("shader_request", "end", updateTick_);
-    } else if (!SameProgram(entry.bytecode, lastProceduralProgram_) ||
-               !SameProgram(entry.planProgram, lastProceduralPlanProgram_) ||
+    } else if (!SameProgram(Vixen::SVO::Recipe::DrawnProgram(entry), lastProceduralProgram_) ||
                entry.defaultMaterialId != lastProceduralMaterialDefault_) {
-        const bool defaultMaterialChanged = entry.defaultMaterialId != lastProceduralMaterialDefault_;
-        const bool tapeOnlyMaterialEdit = !defaultMaterialChanged &&
-            SameProgram(entry.planProgram, lastProceduralPlanProgram_) &&
-            SameProceduralShaderProgram(entry.bytecode, lastProceduralProgram_);
         const auto result = ReplaceProceduralRecipe(kEditorProceduralRecipeId, entry);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
             ReportEditorError("ReplaceProceduralRecipe failed (code " +
                 std::to_string(static_cast<int>(result)) + ")");
             return false;
         }
-        lastProceduralProgram_ = entry.bytecode;
-        lastProceduralPlanProgram_ = entry.planProgram;
+        lastProceduralProgram_ = Vixen::SVO::Recipe::DrawnProgram(entry);
         lastProceduralMaterialDefault_ = entry.defaultMaterialId;
-        pictureChanges = !tapeOnlyMaterialEdit;
-        if (tapeOnlyMaterialEdit) {
-            RefreshProceduralRecipeOperands();
-            logger_->Info("[EditorApplication] material edit refreshed procedural tape without shader compile");
-        } else {
-            // A first material (or clearing the last one) changes the instruction shape. Keep
-            // the old tape live until the replacement shader is installed; publishing the new
-            // tape while the old source is still bound can make the viewport read mismatched
-            // instruction/register layout and expose the cleared grey target.
-            StageProceduralRecipeOperands();
-            logger_->Info("[EditorApplication] structural recipe edit staged procedural tape for shader swap");
-            TraceEditorLatency("shader_request", "begin", updateTick_);
-            RecompileProceduralShader();
-            TraceEditorLatency("shader_request", "end", updateTick_);
-        }
+        pictureChanges = true;
+        TraceEditorLatency("shader_request", "begin", updateTick_);
+        RecompileProceduralShader();
+        TraceEditorLatency("shader_request", "end", updateTick_);
     }
 
     TraceEditorLatency("registry", "end", updateTick_);
@@ -3349,7 +3312,6 @@ bool EditorApplication::SaveDocument() {
     lastSavedPath_ = outPath;
     doc_.MarkSaved();
     // R864.1 fallback: saving ends the edit session; the active recipe re-bakes in the background.
-    EndProceduralRecipeEdits();
     lastSavedProgram_ = std::move(canonical.bytecode);
     lastSavedParameters_ = snapshot.parameterValues;
     lastSavedMask_ = doc_.EnabledMask();
@@ -3772,7 +3734,7 @@ bool EditorApplication::ConvertMaterialHandlesToRuntimeRows(
 }
 
 std::string EditorApplication::StatusMessage() const {
-    std::string message = heldView_ ? "The view shows the previous picture; the new one is not ready." : "";
+    std::string message = heldView_ ? "Update pending. The view shows the previous picture." : "";
     const std::string rest = !lastEditorError_.empty()
         ? "[" + lastEditorDiagnosticCode_ + "] " + lastEditorError_ : statusMessage_;
     if (!message.empty() && !rest.empty()) message += " · ";
