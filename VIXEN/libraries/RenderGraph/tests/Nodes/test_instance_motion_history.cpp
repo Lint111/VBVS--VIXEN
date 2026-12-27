@@ -48,3 +48,29 @@ TEST(InstanceMotionHistory, ReuseDeletionDeformationAndDuplicateRefsInvalidateCo
     history.Reset();
     EXPECT_EQ(history.ResolveFrame(rows)[0].motion.valid, 0u);
 }
+
+TEST(InstanceMotionHistory, FrameArgumentsFollowIdentityAndNeverAuthorizeUnprovedDeformation) {
+    InstanceMotionHistory<std::string> history;
+    std::vector<BodyInstanceSource<std::string>> rows{{"a", 7u, {}}, {"b", 1u, {}}};
+    auto& m = rows.front().instance.material;
+    m.providerKind = 1;
+    m.recipeId = 77;
+    m.recipeParams[4] = 6;
+    m.recipeFrame = 1;
+    history.ResolveFrame(rows);
+    m.recipeParams[4] = 19;
+    m.recipeFrame = 2;
+    std::swap(rows[0], rows[1]);
+    const auto changed = history.ResolveFrame(rows);
+    EXPECT_FLOAT_EQ(changed[1].material.previousRecipeParams[4], 6);
+    EXPECT_EQ(changed[1].motion.valid, 0u);
+    ++rows[1].instance.material.recipeFrame;
+    const auto steady = history.ResolveFrame(rows);
+    EXPECT_EQ(steady[1].motion.valid, 1u);
+    EXPECT_FLOAT_EQ(steady[1].material.previousRecipeParams[4], 19);
+    rows[1].instance.material.recipeParams[4] = 20;
+    ++rows[1].generation;
+    const auto reused = history.ResolveFrame(rows);
+    EXPECT_FLOAT_EQ(reused[1].material.previousRecipeParams[4], 20);
+    EXPECT_EQ(reused[1].motion.valid, 0u);
+}

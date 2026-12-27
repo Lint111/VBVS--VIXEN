@@ -120,3 +120,32 @@ TEST(InstanceBoundDerivation, LegacyAndStoredBodiesCoverTheirTracedVolume) {
         ExpectEncloses(bound, RecipeBoundSphere{local, 0.0f}, stored, "stored octree corner");
     }
 }
+
+TEST(InstanceBoundDerivation, OneFrameOfArgumentsMovesTheBoundAndRetainsPreviousBits) {
+    auto inst = Procedural(8, glm::scale(glm::mat4(1.0f), glm::vec3(2, 3, 4)));
+    inst.material.recipeParams[0] = -0.f;
+    using namespace Vixen::SVO;
+    RecipeFrameState start{{2, 0, 0, 4, 1, std::bit_cast<float>(0xff801234u)}, {2, 0, 0}, 4};
+    auto end = start;
+    end.arguments[0] = end.center.x = 10;
+    end.arguments[3] = end.radius = 8;
+    end.arguments[5] = std::bit_cast<float>(0x80000000u);
+    ASSERT_TRUE(AdvanceRecipeFrame(inst, 17, start, end, 0.5f, 0x1fu));
+    EXPECT_FALSE(AdvanceRecipeFrame(inst, 17, start, end, 1.0f, 0x1fu));
+    EXPECT_FALSE(AdvanceRecipeFrame(inst, 16, start, end, 1.0f, 0x1fu));
+    EXPECT_EQ(inst.material.recipeFrame, 17u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(inst.material.previousRecipeParams[0]), 0x80000000u);
+    EXPECT_EQ(std::bit_cast<uint32_t>(inst.material.recipeParams[5]), 0xff801234u);
+    const Vixen::RenderGraph::RecipeBoundSpheres recipes{{8u, {{0,0,0}, 35}}};
+    auto bound = DeriveInstanceBound(inst, recipes);
+    EXPECT_FLOAT_EQ(bound.centerX, 12);
+    EXPECT_FLOAT_EQ(bound.radius, 24);
+    ASSERT_TRUE(AdvanceRecipeFrame(inst, 18, start, end, 1.0f, 0x1fu));
+    EXPECT_FLOAT_EQ(inst.material.previousRecipeParams[0], 6);
+    EXPECT_EQ(std::bit_cast<uint32_t>(inst.material.recipeParams[5]), 0x80000000u);
+    EXPECT_FLOAT_EQ(DeriveInstanceBound(inst, recipes).centerX, 20);
+    // No certificate for the interpolation between these shapes. Retain the range hull.
+    end.radius = 0;
+    ASSERT_TRUE(AdvanceRecipeFrame(inst, 19, start, end, 0.5f, 0x1fu));
+    EXPECT_FLOAT_EQ(DeriveInstanceBound(inst, recipes).radius, 140);
+}

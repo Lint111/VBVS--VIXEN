@@ -150,6 +150,28 @@ TEST(BodyInstanceRtTransform, CopiesLocalToWorldRowsWithoutTranspose) {
         << "VkTransformMatrixKHR must receive localToWorld's row-major 3x4 bytes directly";
 }
 
+TEST(BodyOctreeRecipeGeneration, ParameterOnlyDeltaInvalidatesOffCameraGeometry) {
+    BodyOctreeSceneNodeType type("BodyOctreeScene");
+    auto base = type.CreateInstance("animated_caster");
+    auto* node = dynamic_cast<BodyOctreeSceneNode*>(base.get());
+    ASSERT_NE(node, nullptr);
+    Vixen::SVO::BodyInstanceGpu caster{};
+    Vixen::SVO::SetInstanceTranslationScale(caster, {20000,0,0}, 1.0f);
+    caster.material.providerKind = 1u;
+    caster.material.recipeId = 7u;
+    node->SetInstances({caster});
+    node->ClearNeedsRecompile();
+    const auto epoch = node->GetInstanceEpoch();
+    caster.material.recipeParams[3] = 21;
+    const Vixen::SVO::BodyInstanceRowDelta delta{0, caster};
+    ASSERT_TRUE(node->UpdateInstanceRows({&delta, 1}));
+    EXPECT_NE(node->GetInstanceEpoch(), epoch);
+    EXPECT_FALSE(node->NeedsRecompile());
+    const auto after = node->GetInstanceEpoch();
+    ASSERT_TRUE(node->UpdateInstanceRows({&delta, 1}));
+    EXPECT_EQ(node->GetInstanceEpoch(), after);
+}
+
 TEST(BodyOctreeRecipeGeneration, OnlyTheLatestCompleteProgramCanBePublished) {
     using namespace Vixen::SVO::Recipe;
     RecipePublication versions;
