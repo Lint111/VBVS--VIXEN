@@ -673,6 +673,14 @@ protected:
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyBricks, dummyBricksMem, true);
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyMats, dummyMatsMem, true);
         CreateHostBuffer(432, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyConfig, dummyConfigMem, true);
+        const auto compiled = registry ? Vixen::SVO::Recipe::CompileRecipes(*registry)
+                                       : Vixen::SVO::Recipe::CompiledRecipes{};
+        VkBuffer recipeWords{};
+        VkDeviceMemory recipeWordsMem{};
+        const auto wordBytes = compiled.words.size() * sizeof(float);
+        CreateHostBuffer(std::max<size_t>(wordBytes, sizeof(float)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                         recipeWords, recipeWordsMem, true);
+        if (wordBytes) UploadHostBuffer(recipeWordsMem, compiled.words.data(), wordBytes);
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummySdf, dummySdfMem, true);
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyLookup, dummyLookupMem, true);
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyMip, dummyMipMem, true);
@@ -1039,6 +1047,7 @@ protected:
         VkDescriptorBufferInfo counterInfo{counterBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo instInfo{instBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo transformInfo{transformBuf, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo wordsInfo{recipeWords, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo sdfInfo{dummySdf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo lookupInfo{dummyLookup, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo mipInfo{dummyMip, 0, VK_WHOLE_SIZE};
@@ -1111,7 +1120,7 @@ protected:
             wBuf(marchDescSet, MarchBinding::HitRecordBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &hitRecordInfo),  // HitRecordBuffer (real slot, not 17)
             wBuf(marchDescSet, MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &skipMaskInfo),
             wBuf(marchDescSet, MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &transformInfo),
-            wBuf(marchDescSet, MarchBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &sdfInfo),
+            wBuf(marchDescSet, MarchBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &wordsInfo),
         };
         const auto marchDeclared = WritesForDeclaredBindings(marchLayout, marchWrites.data(), marchWrites.size());
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(marchDeclared.size()), marchDeclared.data(), 0, nullptr);
@@ -1166,7 +1175,7 @@ protected:
             wBuf(waveDescSet, WaveBinding::ShadowConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &shadowInfo),
             wBuf(waveDescSet, WaveBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &skipMaskInfo),
             wBuf(waveDescSet, WaveBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &transformInfo),
-            wBuf(waveDescSet, WaveBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &sdfInfo),
+            wBuf(waveDescSet, WaveBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &wordsInfo),
         };
         const auto waveDeclared = WritesForDeclaredBindings(waveLayout, waveWrites.data(), waveWrites.size());
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(waveDeclared.size()), waveDeclared.data(), 0, nullptr);
@@ -1360,6 +1369,8 @@ protected:
         vkDestroyBuffer(logicalDevice_, dummyBricks, nullptr);  vkFreeMemory(logicalDevice_, dummyBricksMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyMats, nullptr);    vkFreeMemory(logicalDevice_, dummyMatsMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyConfig, nullptr);  vkFreeMemory(logicalDevice_, dummyConfigMem, nullptr);
+        vkDestroyBuffer(logicalDevice_, recipeWords, nullptr);
+        vkFreeMemory(logicalDevice_, recipeWordsMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummySdf, nullptr);     vkFreeMemory(logicalDevice_, dummySdfMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyLookup, nullptr);  vkFreeMemory(logicalDevice_, dummyLookupMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyMip, nullptr);     vkFreeMemory(logicalDevice_, dummyMipMem, nullptr);
