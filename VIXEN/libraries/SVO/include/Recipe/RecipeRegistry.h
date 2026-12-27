@@ -145,12 +145,17 @@ public:
         std::vector<DerivedShell> derivedShells;
         float derivedShellBoundRadius = 0.0f;
 
+        [[nodiscard]] const Recipe::SdfLayerOp* PlacementOperation() const {
+            const auto* op = Recipe::FindSdfLayerOp(planLayerOp);
+            return op && Recipe::FindSdfOpInfo(op->opcode) ? op : nullptr;
+        }
+
         // Both placement operands and the combining operator participate in
         // bounds, glyph band requirements, CPU queries and shader generation.
         [[nodiscard]] std::vector<Recipe::SdfInstruction> DrawnProgram() const {
             if (planProgram.empty()) return bytecode;
-            const auto* op = Recipe::FindSdfLayerOp(planLayerOp);
-            if (!op || !Recipe::FindSdfOpInfo(op->opcode))
+            const auto* op = PlacementOperation();
+            if (!op)
                 throw std::runtime_error("unsupported recipe placement layer operator " + std::to_string(planLayerOp));
             std::vector<Recipe::SdfInstruction> program;
             program.reserve(bytecode.size() + planProgram.size() + 1);
@@ -212,6 +217,7 @@ public:
         if (recipeId >= kFirstDerivedShellKey && !registeringDerivedShell_) return RegisterResult::ReservedId;
         if (entries_.count(recipeId)) return RegisterResult::DuplicateId;
         if (entry.bytecode.empty())   return RegisterResult::EmptyProgram;
+        if (!entry.planProgram.empty() && !entry.PlacementOperation()) return RegisterResult::BadOpCode;
         // "0 = engine default" — anything nonzero must be a valid conservative value.
         if (entry.boundRadius != 0.f && !(entry.boundRadius > 0.f))
             return RegisterResult::BadBoundRadius;

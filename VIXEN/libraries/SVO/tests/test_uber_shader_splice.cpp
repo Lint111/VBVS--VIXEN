@@ -300,8 +300,13 @@ TEST(UberShaderSplice, PlanDataAndTopologyHaveDistinctInvalidations) {
     EXPECT_NE(first.words, changed.words);
     entry.planLayerOp = 2;
     EXPECT_NE(compile().functions, changed.functions);
-    entry.planLayerOp = 255;
-    EXPECT_THROW((void)compile(), std::runtime_error);
+    for (uint8_t invalid : {4, 255}) { // Provide has no binary field operator.
+        entry.planLayerOp = invalid;
+        EXPECT_THROW((void)DrawnProgram(entry), std::runtime_error);
+        RecipeRegistry rejected;
+        EXPECT_EQ(rejected.Register(4, entry), RecipeRegistry::RegisterResult::BadOpCode);
+        EXPECT_TRUE(rejected.Ids().empty());
+    }
 }
 
 TEST(UberShaderSplice, ElevenPlacementsStayUnrolledAcrossColdAndWarmBuilds) {
