@@ -124,7 +124,20 @@ public:
     /// True when no precompile is running (none started, or the latest one finished).
     [[nodiscard]] bool IsPrecompileReady() const;
     [[nodiscard]] bool PrecompileSucceeded() const;
-    void AcceptPrecompile() { acceptedPrecompile_ = true; }
+    // Keep the old bundle through downstream pipeline compilation. A rejected
+    // wave can rebind the exact same shaders without invoking a compiler.
+    void AcceptPrecompile() noexcept {
+        previousBundle_ = shaderBundle_;
+        acceptedPrecompile_ = true;
+        restoringBundle_ = false;
+    }
+    void CommitAcceptance() noexcept { previousBundle_.reset(); }
+    void CancelAcceptance() noexcept {
+        acceptedPrecompile_ = false;
+        shaderBundle_ = std::move(previousBundle_);
+        restoringBundle_ = true;
+    }
+    [[nodiscard]] bool AwaitingActivation() const noexcept { return acceptedPrecompile_; }
 
     /// Why the latest finished precompile left pipelines to the frame thread; empty when it left none.
     /// Call between IsPrecompileReady() and the swap Compile, which consumes the result.
@@ -179,6 +192,8 @@ private:
         std::shared_ptr<::ShaderManagement::ShaderDataBundle> bundle;
         std::vector<std::string> skips;
     };
+    std::shared_ptr<::ShaderManagement::ShaderDataBundle> previousBundle_;
+    bool restoringBundle_ = false;
     bool acceptedPrecompile_ = false;
     std::shared_future<PrecompileResult> precompile_;
     std::vector<std::shared_future<PrecompileResult>> retiredPrecompiles_;

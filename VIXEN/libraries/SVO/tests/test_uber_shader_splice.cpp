@@ -55,6 +55,37 @@ std::size_t CountOccurrences(const std::string& haystack, const std::string& nee
     return count;
 }
 
+std::uint64_t Fnv1a(std::string_view text) {
+    std::uint64_t hash = 1469598103934665603ull;
+    for (const unsigned char byte : text) {
+        hash ^= byte;
+        hash *= 1099511628211ull;
+    }
+    return hash;
+}
+
+// Pin the entire neutral march, including its output writes, the RecipeChannels
+// include and the closed field's word addressing. Feature checks alone also
+// accept a shader that writes black to every hit.
+bool NeutralShaderMatches(std::string_view source) {
+    return Fnv1a(source) == 0x69c422d0ab69fb7aull;
+}
+
+// Interned fields share code, never directory entries or operand bases.
+void ExpectSharedFieldRoutes(const std::string& source, const RecipeRegistry& registry) {
+    const auto ids = registry.Ids();
+    ASSERT_FALSE(ids.empty());
+    EXPECT_EQ(CountOccurrences(source, "float sdfRecipe_"), 1u);
+    for (size_t slot = 0; slot < ids.size(); ++slot) {
+        const auto row = slot * RecipeDirectoryStride;
+        const auto base = row + offsetof(RecipeMetaRowGpu, operandBase) / sizeof(float);
+        const auto label = "case " + std::to_string(ids[slot]) + "u: return ";
+        EXPECT_EQ(CountOccurrences(source, label + std::to_string(row) + "u;"), 1u);
+        EXPECT_EQ(CountOccurrences(source, label + "sdfRecipe_" + std::to_string(ids.front()) +
+            "(p, params, floatBitsToUint(recipeWord(" + std::to_string(base) + "u))"), 1u);
+    }
+}
+
 SdfInstruction sphere(glm::vec3 c, float r) {
     SdfInstruction in{};
     in.opCode = (uint8_t)SdfOpCode::Sphere;
@@ -198,6 +229,17 @@ TEST(UberShaderSplice, NeutralRecipeEmitsOnlyGeometry) {
     EXPECT_EQ(spliced.find("EvalRecipeTape"), std::string::npos);
     EXPECT_NE(spliced.find("recipeWord("), std::string::npos);
     EXPECT_EQ(spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1"), std::string::npos);
+    EXPECT_TRUE(NeutralShaderMatches(spliced)) << std::hex << Fnv1a(spliced);
+
+    // A valid, compiling mutation that used to pass the feature checks.
+    std::string black = spliced;
+    constexpr std::string_view color = "worldHit.color";
+    const auto hit = black.find(color, black.find("PAYLOAD_ALBEDO(rec)"));
+    ASSERT_NE(hit, std::string::npos);
+    black.replace(hit, color.size(), "vec3(0.0)");
+    const auto result = CompileSource(black);
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    EXPECT_FALSE(NeutralShaderMatches(black));
 }
 
 TEST(UberShaderSplice, MaterialRecipeUsesParameterWordsAndCompiles) {
@@ -215,9 +257,23 @@ TEST(UberShaderSplice, MaterialRecipeUsesParameterWordsAndCompiles) {
     const size_t definePos = spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1");
     EXPECT_NE(definePos, std::string::npos);
     EXPECT_EQ(spliced.find("VIXEN_UBER_RECIPE_TAPE"), std::string::npos);  // R894: production never selects the tape variant
-    EXPECT_LT(definePos, spliced.find("#include \"RecipeChannels.glsl\""));
+    const auto includePos = spliced.find("#include \"RecipeChannels.glsl\"");
+    ASSERT_NE(includePos, std::string::npos);
+    EXPECT_LT(definePos, includePos);
     EXPECT_EQ(spliced.find("binding = 53"), std::string::npos);
     EXPECT_NE(spliced.find("recipeWord("), std::string::npos);
+    const auto compiled = CompileRecipes(registry);
+    const auto meta = compiled.Metadata(0);
+    const auto width = std::size(entry.bytecode.front().data);
+    ASSERT_EQ(meta.gridOffset, meta.operandBase + 1 + entry.bytecode.size() * width);
+    ASSERT_EQ(meta.gridOffset, compiled.words.size());
+    EXPECT_EQ(static_cast<SdfOpCode>(registry.Get(2u)->bytecode.at(1).opCode), SdfOpCode::MaterialRef);
+    for (size_t i = 0; i < entry.bytecode.size(); ++i)
+        EXPECT_EQ(std::memcmp(&compiled.words.at(meta.operandBase + 1 + i * width),
+                              entry.bytecode[i].data, sizeof(entry.bytecode[i].data)), 0);
+    EXPECT_NE(spliced.find("recipeWord(recipeOperandBase + " + std::to_string(1 + width) + "u)"),
+              std::string::npos) << compiled.functions;
+    EXPECT_NE(compiled.fields.at(2u)->function.find("materialId = "), std::string::npos);
     const auto result = CompileSource(spliced);
     ASSERT_TRUE(result.success) << result.errorMessage;
     // The CPU/editor witness remains available, but the GPU material variant must not expose
@@ -257,11 +313,20 @@ TEST(UberShaderSplice, PlacementIsPartOfTheSameClosedField) {
     ASSERT_EQ(registry.Register(3771822081u, entry), RecipeRegistry::RegisterResult::Ok);
 
     const auto spliced = SpliceProceduralRecipesIntoSource(raw, registry);
+    EXPECT_EQ(spliced.find("VIXEN_UBER_RECIPE_TAPE"), std::string::npos);
+    EXPECT_EQ(spliced.find("RecipeTapePositionStackBuffer"), std::string::npos);
     EXPECT_EQ(spliced.find("RecipeTapeEval"), std::string::npos);
     EXPECT_EQ(spliced.find("EvalRecipeTape("), std::string::npos);
     EXPECT_NE(spliced.find("SdfCore_Transform("), std::string::npos);
     EXPECT_NE(spliced.find("SdfCore_Cylinder("), std::string::npos);
     EXPECT_NE(spliced.find("SdfCore_Union("), std::string::npos);
+    const auto field = CompileRecipes(registry).fields.at(3771822081u)->function;
+    const auto transform = field.find("SdfCore_Transform(");
+    const auto cylinder = field.find("SdfCore_Cylinder(");
+    const auto join = field.find("SdfCore_Union(");
+    EXPECT_LT(transform, cylinder);
+    EXPECT_LT(cylinder, join);
+    EXPECT_NE(join, std::string::npos);
     const auto result = CompileSource(spliced);
     ASSERT_TRUE(result.success) << result.errorMessage;
     ASSERT_TRUE(result.bundle && result.bundle->reflectionData);
@@ -436,6 +501,7 @@ TEST(UberShaderSplice, SharedGlyphRowsUseOneDeduplicatedRuntimeBuffer) {
     constexpr std::size_t legacyBytes = 3u * sizeof(Yeroket::Sdf::Kernels::GlyphOutlineInstance);
     EXPECT_LT(registry.GlyphOutlineBytes(), legacyBytes);
     EXPECT_EQ(CountOccurrences(spliced, "SdfCore_GlyphOutlineBounded(p, floatBitsToUint(recipeWord("), 1u);
+    ExpectSharedFieldRoutes(spliced, registry);
     auto compiled = CompileRecipes(registry);
     for (size_t slot = 0; slot < 3; ++slot) {
         const auto operand = compiled.Metadata(slot).operandBase + 1;
@@ -469,9 +535,7 @@ TEST(UberShaderSplice, TenRegisteredRecipesCompile) {
     ASSERT_EQ(registry.Ids().size(), 10u);
 
     const std::string spliced = SpliceProceduralRecipesIntoSource(raw, registry);
-    EXPECT_EQ(CountOccurrences(spliced, "float sdfRecipe_"), 1u);
-    for (uint32_t i = 2; i < 12; ++i)
-        EXPECT_NE(spliced.find("case " + std::to_string(i) + "u:"), std::string::npos);
+    ExpectSharedFieldRoutes(spliced, registry);
     auto result = CompileSource(spliced);
     EXPECT_TRUE(result.success) << result.errorMessage;
 }
@@ -525,9 +589,7 @@ TEST(UberShaderSplice, OneHundredDeclarePositionRecipesCompile) {
     ASSERT_EQ(registry.Ids().size(), 100u);
 
     const std::string spliced = SpliceProceduralRecipesIntoSource(raw, registry);
-    EXPECT_EQ(CountOccurrences(spliced, "float sdfRecipe_"), 1u);
-    EXPECT_NE(spliced.find("case 50u:"), std::string::npos);
-
+    ExpectSharedFieldRoutes(spliced, registry);
     auto result = CompileSource(spliced);
     EXPECT_TRUE(result.success) << result.errorMessage;
 }
@@ -565,6 +627,7 @@ TEST(UberShaderSplice, BoundsAndOccupancyKeepAuthoredBits) {
     const auto compiled = CompileRecipes(registry);
     auto meta = compiled.Metadata(0);
     EXPECT_EQ(std::memcmp(meta.boundCenter, &entry.boundCenter, sizeof meta.boundCenter), 0);
+    EXPECT_EQ(std::memcmp(meta.gridAabbMin, &entry.occupancyGridAabbMin, sizeof meta.gridAabbMin), 0);
     EXPECT_EQ(meta.boundRadius, entry.boundRadius);
     EXPECT_EQ(meta.stepRelaxation, entry.stepRelaxation);
     EXPECT_EQ(meta.gridCellSize, entry.occupancyGridCellSize);
@@ -584,7 +647,12 @@ TEST(UberShaderSplice, FirstValueEditPreservesGeneratedSource) {
     const auto sourceBefore = SpliceProceduralRecipesIntoSource(raw, before);
     const auto sourceChanged = SpliceProceduralRecipesIntoSource(raw, changed);
     EXPECT_EQ(sourceBefore, sourceChanged);
-    EXPECT_NE(CompileRecipes(before).words, CompileRecipes(changed).words);
+    const auto original = CompileRecipes(before);
+    const auto edited = CompileRecipes(changed);
+    const auto delta = ChangedRecipeWords(original.words, edited.words);
+    ASSERT_EQ(delta.size(), 1u);
+    EXPECT_EQ(delta.data(), edited.words.data() + edited.Metadata(0).operandBase + 1);
+    EXPECT_EQ(delta.front(), 4.f);
 }
 
 TEST(UberShaderSplice, GridOffsetsAddressTheSameGeneration) {
@@ -598,8 +666,10 @@ TEST(UberShaderSplice, GridOffsetsAddressTheSameGeneration) {
         ASSERT_EQ(registry.Register(id, entry), RecipeRegistry::RegisterResult::Ok);
     }
     const auto compiled = CompileRecipes(registry);
+    ExpectSharedFieldRoutes(compiled.functions, registry);
     for (uint32_t slot = 0; slot < 3; ++slot) {
         const auto meta = compiled.Metadata(slot);
+        EXPECT_EQ(meta.gridDim, 1u);
         ASSERT_LT(meta.gridOffset, compiled.words.size());
         EXPECT_EQ(compiled.words[meta.gridOffset], float(slot + 2));
     }

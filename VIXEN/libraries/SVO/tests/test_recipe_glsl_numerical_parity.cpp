@@ -1299,12 +1299,16 @@ TEST_F(RecipeGlslNumericalParityTest, BakedGlyphRowsMatchTheCpuFace) {
     std::ostringstream bindings;
     bindings << bindingsFile.rdbuf();
     const std::string bindingsText = bindings.str();
-    const size_t walkBegin = bindingsText.find("float VixenGlyphBakeBlock(");
+    // Compile the same guarded walk as a specialized recipe. Starting at the
+    // function declaration would copy the closing #endif without its #if.
+    const size_t walkBegin = bindingsText.find("#if !defined(YK_RECIPE_SPECIALIZED)");
     const size_t walkEnd = bindingsText.find("// Rename the fixed-capacity generated helper below.");
     ASSERT_NE(walkBegin, std::string::npos);
     ASSERT_NE(walkEnd, std::string::npos);
+    ASSERT_LT(walkBegin, walkEnd);
     const std::string shaderSource = std::string("#version 450\n#extension GL_EXT_control_flow_attributes : enable\n") +
         "layout(set = 0, binding = 3, std430) readonly buffer GlyphOutlineFlatBuffer { uint glyphOutlineWords[]; };\n" +
+        "#define YK_RECIPE_SPECIALIZED 1\n#define YK_RECIPE_NEEDS_SdfCore_GlyphOutlineBounded 1\n" +
         bindingsText.substr(walkBegin, walkEnd - walkBegin) + R"GLSL(
 layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, std430) readonly buffer InPoints { vec4 points[]; };

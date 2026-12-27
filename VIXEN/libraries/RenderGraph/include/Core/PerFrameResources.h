@@ -62,6 +62,11 @@ public:
     PerFrameResources() = default;
     ~PerFrameResources() = default;
 
+    void Swap(PerFrameResources& other) noexcept {
+        std::swap(device, other.device);
+        frames.swap(other.frames);
+    }
+
     /**
      * @brief Initialize per-frame resources
      * @param device Vulkan device pointer

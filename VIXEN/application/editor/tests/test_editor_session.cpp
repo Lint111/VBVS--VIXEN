@@ -6,6 +6,7 @@
 #include "EditorChannelClient.h"
 
 #include "Core/RenderGraph.h"
+#include "Data/Nodes/ShaderLibraryNodeConfig.h"
 #include "Message.h"
 #include "MessageBus.h"
 #include "graph/LookdevSceneDefinition.h"
@@ -13,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <chrono>
 #include <cstdlib>
 #include <filesystem>
@@ -199,13 +201,21 @@ protected:
         return TicksUntil([this] { return !app_->IsProceduralShaderSwapPending(); }, ShaderBuilds());
     }
 
+    Json ReceiveReadback(Sock socket) {
+        int remaining = 600;
+        return client_.Receive(socket, [&] {
+            return remaining-- > 0 && Ticks(1) == TickStatus::Running;
+        });
+    }
+
     // Where the document's body is in the picture: x, y, width, height.
     Json BodyRectangle() {
         const Sock s = client_.Send("appflow.readback", {{"format", "raw"}, {"selection",
             {{"type", "sceneInstance"}, {"reference", {{"type", "bodyInstance"}, {"index", 0}}}}}});
         EXPECT_NE(s, kBadSock);
+        if (s == kBadSock) return {};
         EXPECT_EQ(Ticks(30), TickStatus::Running);
-        const Json reply = client_.Receive(s);
+        const Json reply = ReceiveReadback(s);
         if (!reply.value("ok", false)) {
             ADD_FAILURE() << reply.dump().substr(0, 400);
             return {};
@@ -219,7 +229,7 @@ protected:
         const Sock s = client_.Send("appflow.readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "raw"}});
         ASSERT_NE(s, kBadSock);
         ASSERT_EQ(Ticks(30), TickStatus::Running);
-        const Json reply = client_.Receive(s);
+        const Json reply = ReceiveReadback(s);
         ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
     }
 
@@ -690,6 +700,62 @@ TEST_F(EditorSession, ThePreviousRecipeKeepsItsBoundsAndCameraUntilTheNextIsLive
     EXPECT_GT(glm::length(CameraPosition() - camera), 1.0f);
     ASSERT_TRUE(PictureIsLive());
     EXPECT_EQ(EditorState().value("statusLine", "").find("previous picture"), std::string::npos);
+}
+
+TEST_F(EditorSession, FailedShaderActivationKeepsThePreviousPictureAndAllowsRetry) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_TRUE(PictureIsLive());
+    const auto version = app_->RecipeProgramVersion();
+    const auto epoch = app_->BodyInstanceEpoch();
+    const auto shown = BodyRectangle();
+    ASSERT_FALSE(shown.is_null());
+
+    // The body rectangle alone would miss a shadow reader left on new code.
+    using Bundle = std::shared_ptr<ShaderManagement::ShaderDataBundle>;
+    const auto bundle = [&](const char* name) -> Bundle {
+        using C = Vixen::RenderGraph::ShaderLibraryNodeConfig;
+        auto* node = app_->GetRenderGraph()->GetInstanceByName(name);
+        auto* output = node ? node->GetOutput(C::SHADER_DATA_BUNDLE.index, 0) : nullptr;
+        return output && output->IsValid() ? output->GetHandle<C::SHADER_DATA_BUNDLE_Slot::Type>() : nullptr;
+    };
+    const auto shaders = [&] {
+        return std::array{bundle("compute_shader_lib"), bundle("shadow_ray_trace_shader_lib"),
+                          bundle("shadow_visibility_wave_shader_lib")};
+    };
+    const auto previous = shaders();
+    for (const auto& reader : previous) ASSERT_NE(reader, nullptr);
+
+    ASSERT_NO_FATAL_FAILURE(OpenRecipeBehindTheView("probe:boulder"));
+    for (const auto step : {"bake stream", "outline rows", "chunk boxes", "emitters",
+                            "bounds", "LOD rows", "acceptance", "activation"}) {
+        SCOPED_TRACE(step);
+        app_->FailNextRecipePublicationForTest(step);
+        if (app_->IsProceduralShaderSwapPending()) {
+            ASSERT_TRUE(ShowNextPicture());
+        } else {
+            // Retry this same edit. Its preview fence already records the
+            // previous rejection, so wait for the new request itself.
+            app_->RecompileProceduralShader();
+            app_->FlushProceduralShaderSwap();
+            ASSERT_FALSE(app_->IsProceduralShaderSwapPending());
+        }
+        ASSERT_TRUE(app_->RecipeFaultFiredForTest());
+        EXPECT_EQ(app_->RecipeProgramVersion(), version);
+        EXPECT_EQ(app_->BodyInstanceEpoch(), epoch);
+        EXPECT_EQ(shaders(), previous);
+        EXPECT_FALSE(app_->RecipePreviewSucceeded(app_->RecipeEditSerial()));
+        EXPECT_EQ(BodyRectangle(), shown);
+    }
+
+    ASSERT_NO_FATAL_FAILURE(Dispatch("CreatePrimitiveLayer", {{"primitive", "Sphere"}}));
+    ASSERT_TRUE(PictureIsLive());
+    EXPECT_GT(app_->RecipeProgramVersion(), version);
+    const auto current = shaders();
+    for (size_t i = 0; i < current.size(); ++i) {
+        EXPECT_NE(current[i], nullptr);
+        EXPECT_NE(current[i], previous[i]);
+    }
 }
 
 // A cut-out of the body has to fit the body in the picture, not the document that is still compiling.

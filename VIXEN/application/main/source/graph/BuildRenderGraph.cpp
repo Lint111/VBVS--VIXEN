@@ -429,12 +429,13 @@ const Vixen::SVO::Recipe::CompiledRecipes& VulkanGraphApplication::RecipeProgram
     if (!recipePrograms_.Version()) {
         recipePrograms_.Stage(++recipeRequest_, Vixen::SVO::Recipe::CompileRecipes(
             proceduralRecipes_, ForceProceduralMaterialVariant()));
-        PublishProceduralRecipeTables();
+        PublishProceduralRecipeTables(proceduralRecipes_);
     }
     return recipePrograms_.Live();
 }
 
-void VulkanGraphApplication::PublishProceduralRecipeTables() {
+void VulkanGraphApplication::PublishProceduralRecipeTables(
+    const Vixen::SVO::RecipeRegistry& registry, const std::function<void()>& activate) {
     auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
         renderGraph->GetInstance(bodyOctreeSceneNode_));
     if (!bodyScene) throw std::runtime_error("Recipe publication requires the scene node");
@@ -442,32 +443,32 @@ void VulkanGraphApplication::PublishProceduralRecipeTables() {
     // font, or a band no bake covers, stops the shader build with the reason.
     std::vector<std::uint32_t> glyphBakeStream;
     std::string glyphBakeError;
-    const std::vector<std::uint32_t> unbakedGlyphRows = proceduralRecipes_.UnbakedGlyphRows();
+    const std::vector<std::uint32_t> unbakedGlyphRows = registry.UnbakedGlyphRows();
     if (!unbakedGlyphRows.empty())
         glyphBakeError = std::to_string(unbakedGlyphRows.size()) + " GlyphOutline row(s) were registered "
             "without a baked glyph (first: row " + std::to_string(unbakedGlyphRows.front()) +
             "). Fix: give the recipe entry glyphBakedRows from a font imported by glyph-bake";
-    if (!glyphBakeError.empty() || !proceduralRecipes_.BuildGlyphBakeStream(glyphBakeStream, &glyphBakeError)) {
+    if (!glyphBakeError.empty() || !registry.BuildGlyphBakeStream(glyphBakeStream, &glyphBakeError)) {
         if (mainLogger && mainLogger->IsEnabled())
             mainLogger->Error("[BuildRenderGraph] glyph rows cannot be rendered: " + glyphBakeError);
         throw std::runtime_error("glyph rows cannot be rendered: " + glyphBakeError);
     }
-    const auto glyphs = proceduralRecipes_.GlyphOutlineBlob();
-    std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphOutlineBlob(glyphs.begin(), glyphs.end());
-    bodyScene->PublishRecipeWords(recipePrograms_.Staged().words);
-    bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
-        ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
-        : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
-    bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob), std::move(glyphBakeStream));
-    bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
-    // GB1: bin by the frame sphere where available, otherwise the compiled range bound.
-    bodyScene->SetRecipeBoundSpheres(
-        Vixen::RenderGraph::CollectRecipeBoundSpheres(proceduralRecipes_));
-    // R860 RL0: the band table names only recipes this splice evaluates.
-    bodyScene->SetRecipeLodBands(Vixen::RenderGraph::BuildRecipeLodBandTable(
-        proceduralRecipes_, renderPathConfig_.shellTolerancePx));
-    if (!recipePrograms_.Publish(recipeRequest_))
-        throw std::logic_error("Superseded recipe version at publication");
+    CheckRecipePublication("bake stream");
+    const auto glyphs = registry.GlyphOutlineBlob();
+    Vixen::RenderGraph::BodyOctreeSceneNode::RecipeTables tables;
+    tables.glyphs.assign(glyphs.begin(), glyphs.end());
+    tables.bake = std::move(glyphBakeStream);
+    CheckRecipePublication("outline rows");
+    if (Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL"))
+        tables.chunks = Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(registry);
+    CheckRecipePublication("chunk boxes");
+    tables.emitters = Vixen::SVO::BuildRecipeEmitterShapes(registry);
+    CheckRecipePublication("emitters");
+    tables.bounds = Vixen::RenderGraph::CollectRecipeBoundSpheres(registry);
+    CheckRecipePublication("bounds");
+    tables.bands = Vixen::RenderGraph::BuildRecipeLodBandTable(registry, renderPathConfig_.shellTolerancePx);
+    CheckRecipePublication("LOD rows");
+    bodyScene->PublishRecipes(recipePrograms_, recipeRequest_, std::move(tables), activate);
 }
 
 void VulkanGraphApplication::BuildRenderGraph() {

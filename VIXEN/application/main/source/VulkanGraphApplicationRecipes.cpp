@@ -777,10 +777,12 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
         if (!pendingRecipeAnalyses_.empty()) return;
         if (recompileAfterAnalysis_) {
             recompileAfterAnalysis_ = false;
+            // Lowering and every derived scene table must see the same immutable input.
+            pendingRecipeRegistry_ = std::make_shared<const Vixen::SVO::RecipeRegistry>(proceduralRecipes_);
             lowering_ = std::async(std::launch::async,
-                [registry = proceduralRecipes_, material = ForceProceduralMaterialVariant(),
+                [registry = pendingRecipeRegistry_, material = ForceProceduralMaterialVariant(),
                  cache = recipePrograms_.Pending() ? recipePrograms_.Staged().fields : recipePrograms_.Live().fields] {
-                    return Vixen::SVO::Recipe::CompileRecipes(registry, material, cache);
+                    return Vixen::SVO::Recipe::CompileRecipes(*registry, material, cache);
                 });
         }
         if (lowering_.valid()) {
@@ -807,7 +809,8 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
                 }
             }
         }
-        MarkProceduralShaderLibsDirty();
+        CommitProceduralRecipes();
+        pendingRecipeRegistry_.reset();
         proceduralSwapPending_ = false;
     } catch (const std::exception& error) {
         proceduralShaderPrecompileBuilding_ = false;
@@ -815,13 +818,20 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
         recompileAfterAnalysis_ = false;
         recipePublicationFailed_ = true;
         recipePrograms_.Discard();
+        pendingRecipeRegistry_.reset();
         recipeCompilePendingSerial_ = recipeEditSerial_;
         PublishRecipeCompileFailure();
         if (mainLogger) mainLogger->Error("Recipe version rejected: " + std::string(error.what()));
     }
 }
 
-void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
+void VulkanGraphApplication::CheckRecipePublication(std::string_view step) {
+    if (recipeFaultForTest_ != step) return;
+    recipeFaultForTest_.clear();
+    throw std::runtime_error("Injected recipe publication failure at " + std::string(step));
+}
+
+void VulkanGraphApplication::CommitProceduralRecipes() {
     VIXEN_FRAME_TRACE_SCOPE("update", "procedural-swap-mark");
     const bool structural = !recipePrograms_.Staged().SameCode(recipePrograms_.Live());
     recipeSwapBlockers_.clear();
@@ -833,18 +843,47 @@ void VulkanGraphApplication::MarkProceduralShaderLibsDirty() {
             const VkResult waitResult = vkDeviceWaitIdle(device->device);
             if (waitResult == VK_ERROR_DEVICE_LOST) {
                 renderGraph->NotifyDeviceLost(
-                    "VulkanGraphApplication::MarkProceduralShaderLibsDirty vkDeviceWaitIdle");
+                    "VulkanGraphApplication::CommitProceduralRecipes vkDeviceWaitIdle");
             }
             if (waitResult != VK_SUCCESS) throw std::runtime_error("Recipe publication wait failed");
         }
     }
-    PublishProceduralRecipeTables();
-    if (!structural) return;
+    if (!structural) {
+        PublishProceduralRecipeTables(*pendingRecipeRegistry_);
+        return;
+    }
+
+    // Collect diagnostics and resolve every reader (including the shadow
+    // libraries) before accepting any bundle. A dirty wave can fail internally
+    // or be deferred without throwing. Neither case may advance the version.
+    std::vector<ShaderLibraryNode*> readers;
     for (const auto handle : proceduralShaderLibNodes_) {
         auto* lib = static_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
         for (const auto& skip : lib->PrecompileSkips())
             recipeSwapBlockers_.push_back(lib->GetInstanceName() + ": " + skip);
-        lib->AcceptPrecompile();
-        renderGraph->MarkNodeNeedsRecompile(handle);
+        readers.push_back(lib);
+    }
+    bool activating = false;
+    try {
+        PublishProceduralRecipeTables(*pendingRecipeRegistry_, [&] {
+            for (const auto handle : proceduralShaderLibNodes_) renderGraph->MarkNodeNeedsRecompile(handle);
+            activating = true;
+            for (auto* lib : readers) lib->AcceptPrecompile();
+            CheckRecipePublication("acceptance");
+            renderGraph->RecompileDirtyNodes();
+            if (!renderGraph->IsCompiled() || std::ranges::any_of(readers, &ShaderLibraryNode::AwaitingActivation))
+                throw std::runtime_error("Recipe shader wave did not finish");
+            CheckRecipePublication("activation");
+        });
+        for (auto* lib : readers) lib->CommitAcceptance();
+    } catch (...) {
+        if (activating) {
+            // The graph can have consumed only part of its prepared bundles.
+            // Rebind the last complete set before the next frame can draw.
+            for (auto* lib : readers) lib->CancelAcceptance();
+            for (const auto handle : proceduralShaderLibNodes_) renderGraph->MarkNodeNeedsRecompile(handle);
+            renderGraph->RecompileDirtyNodes();
+        }
+        throw;
     }
 }

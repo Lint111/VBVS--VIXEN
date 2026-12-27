@@ -262,19 +262,17 @@ void ShaderLibraryNode::CompileShaderBundle(int targetVulkan, int targetSpirv) {
     NODE_LOG_DEBUG("ShaderLibraryNode: Compiling shader bundle (first of " +
                    std::to_string(shaderBuilderFuncs.size()) + " registered)");
 
-    if (acceptedPrecompile_ && precompile_.valid()) {
+    if (acceptedPrecompile_) {
+        if (!PrecompileSucceeded() || precompileVulkan_ != targetVulkan || precompileSpirv_ != targetSpirv)
+            throw std::runtime_error("Recipe shader precompile is no longer usable");
+        shaderBundle_ = precompile_.get().bundle;
+        precompile_ = {};
         acceptedPrecompile_ = false;
-        if (precompile_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) {
-            retiredPrecompiles_.push_back(std::move(precompile_));  // not finished: never used, waited for before the device goes away
-        } else {
-            const auto prepared = precompile_.get().bundle;
-            precompile_ = {};  // consume once
-            if (prepared && precompileVulkan_ == targetVulkan && precompileSpirv_ == targetSpirv) {
-                NODE_LOG_INFO("ShaderLibraryNode: using the precompiled shader bundle (no frame-thread rebuild)");
-                shaderBundle_ = prepared;
-                return;
-            }
-        }
+        return;
+    }
+    if (restoringBundle_) {
+        restoringBundle_ = false;
+        if (shaderBundle_) return;
     }
 
     ShaderManagement::ShaderBundleBuilder builder = shaderBuilderFuncs[0](targetVulkan, targetSpirv);

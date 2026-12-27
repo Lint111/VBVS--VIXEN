@@ -88,8 +88,11 @@ public:
         requested_ = serial;
         pending_ = std::move(snapshot);
     }
-    [[nodiscard]] bool Publish(uint64_t serial) {
-        if (!pending_ || serial != requested_) return false;
+    [[nodiscard]] bool CanPublish(uint64_t serial) const noexcept {
+        return pending_ && serial == requested_;
+    }
+    [[nodiscard]] bool Publish(uint64_t serial) noexcept {
+        if (!CanPublish(serial)) return false;
         live_ = std::move(*pending_);
         pending_.reset();
         version_ = serial;

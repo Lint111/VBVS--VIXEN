@@ -66,10 +66,77 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <tuple>
 #include <vector>
 
 using namespace Vixen::RenderGraph;
 using Vixen::Vulkan::Resources::VulkanDevice;
+
+namespace Vixen::RenderGraph {
+
+// Check the device bytes as well as the host copies. A rollback that only resets
+// the serial, or restores a handle after overwriting its memory, must fail.
+struct RecipeSceneProbe {
+    static auto Handles(const BodyOctreeSceneNode& scene) {
+        return std::tuple{scene.occupancyGridBuffer_, scene.recipeChunkBuffer_,
+                          scene.glyphOutlineBuffer_, scene.glyphOutlineFlatBuffer_,
+                          scene.rtQueryGeometryEpoch_, scene.recipeLodBandGeneration_,
+                          scene.pendingRetire_.size(), scene.uploadLedger_.size(),
+                          scene.rtQuery_.tlas, scene.lodBandTablePerFrame_.GetUniformBuffer(0)};
+    }
+
+    template<class T>
+    static void CheckBuffer(VkDevice device, VkDeviceMemory memory, Resource* output,
+                            VkBuffer handle, const std::vector<T>& expected) {
+        ASSERT_NE(output, nullptr);
+        ASSERT_EQ(output->GetHandle<VkBuffer>(), handle);
+        void* mapped = nullptr;
+        const auto bytes = expected.size() * sizeof(T);
+        ASSERT_EQ(vkMapMemory(device, memory, 0, bytes, 0, &mapped), VK_SUCCESS);
+        EXPECT_EQ(std::memcmp(mapped, expected.data(), bytes), 0);
+        vkUnmapMemory(device, memory);
+    }
+
+    static void CheckFrame(BodyOctreeSceneNode& scene, uint32_t slot, uint32_t value) {
+        using C = BodyOctreeSceneNodeConfig;
+        ASSERT_NO_THROW(scene.Execute());
+        EXPECT_EQ(scene.GetOutput(C::INSTANCE_BOUND_BUFFER.index, 0)->GetHandle<VkBuffer>(),
+                  scene.boundPerFrame_.GetUniformBuffer(slot));
+        EXPECT_EQ(scene.GetOutput(C::RECIPE_LOD_BAND_BUFFER.index, 0)->GetHandle<VkBuffer>(),
+                  scene.lodBandTablePerFrame_.GetUniformBuffer(slot));
+        const auto* bound = static_cast<const Vixen::Codegen::Gpu::InstanceBound*>(
+            scene.boundPerFrame_.GetUniformBufferMapped(slot));
+        const auto* band = static_cast<const Vixen::Codegen::Gpu::RecipeLodBand*>(
+            scene.lodBandTablePerFrame_.GetUniformBufferMapped(slot));
+        ASSERT_NE(bound, nullptr);
+        ASSERT_NE(band, nullptr);
+        EXPECT_EQ(bound->radius, float(value));
+        EXPECT_EQ(band->variantRecipeId, value);
+    }
+
+    static void Check(BodyOctreeSceneNode& scene, VkDevice device, uint32_t value, size_t words) {
+        using C = BodyOctreeSceneNodeConfig;
+        const std::vector<float> expected(words, float(value));
+        EXPECT_EQ(scene.occupancyGrid_, expected);
+        ASSERT_EQ(scene.recipeChunkBoxes_.size(), 1u);
+        EXPECT_EQ(scene.recipeChunkBoxes_.front().recipeId, value);
+        EXPECT_EQ(scene.glyphOutlineInstances_.at(0).SegmentCount, value);
+        EXPECT_EQ(scene.glyphOutlineFlatWords_.at(0), value);
+        EXPECT_EQ(scene.emitterShapes_.surfaceCells.at(0), value);
+        EXPECT_EQ(scene.recipeBoundSpheres_.at(7).radius, float(value));
+        EXPECT_EQ(scene.recipeLodBands_.rows.at(0).variantRecipeId, value);
+        CheckBuffer(device, scene.occupancyGridMemory_, scene.GetOutput(C::OCTREE_OCCUPANCYGRID_BUFFER.index, 0),
+                    scene.occupancyGridBuffer_, expected);
+        CheckBuffer(device, scene.recipeChunkMemory_, scene.GetOutput(C::RECIPE_CHUNK_BUFFER.index, 0),
+                    scene.recipeChunkBuffer_, scene.recipeChunkBoxes_);
+        CheckBuffer(device, scene.glyphOutlineMemory_, scene.GetOutput(C::GLYPH_OUTLINE_BUFFER.index, 0),
+                    scene.glyphOutlineBuffer_, scene.glyphOutlineInstances_);
+        CheckBuffer(device, scene.glyphOutlineFlatMemory_, scene.GetOutput(C::GLYPH_OUTLINE_FLAT_BUFFER.index, 0),
+                    scene.glyphOutlineFlatBuffer_, scene.glyphOutlineFlatWords_);
+    }
+};
+
+} // namespace Vixen::RenderGraph
 
 namespace {
 
@@ -693,6 +760,101 @@ TEST_F(BodyOctreeLifetimeTest, RealNodeRingLifecycleHasNoValidationErrors) {
 }
 
 // ---------------------------------------------------------------------------
+TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastCompleteGeneration) {
+    using namespace Vixen::SVO::Recipe;
+    using C = BodyOctreeSceneNodeConfig;
+    BodyOctreeSceneNodeType type("BodyOctreeScene");
+    auto base = type.CreateInstance("atomic_recipe");
+    auto& scene = dynamic_cast<BodyOctreeSceneNode&>(*base);
+    Resource device, pool, frame;
+    SetHandleVal<VulkanDevice*>(device, deviceShell_.get());
+    SetHandleVal<VkCommandPool>(pool, commandPool_);
+    SetHandleVal<uint32_t>(frame, 0);
+    scene.SetInput(C::VULKAN_DEVICE_IN_Slot::index, 0, &device);
+    scene.SetInput(C::COMMAND_POOL_Slot::index, 0, &pool);
+    scene.SetInput(C::CURRENT_FRAME_INDEX_Slot::index, 0, &frame);
+    auto instances = MakeInstances(1, 0);
+    instances.front().material.providerKind = 1;
+    instances.front().material.recipeId = 7;
+    scene.SetInstances(instances);
+    scene.Setup();
+    scene.Compile();
+
+    RecipePublication programs;
+    uint64_t request = 0;
+    uint32_t shader = 0;
+    const auto publish = [&](uint32_t value, size_t words, std::string_view fault = {}) {
+        CompiledRecipes code;
+        code.functions = std::to_string(value);
+        code.words.assign(words, float(value));
+        programs.Stage(++request, std::move(code));
+        BodyOctreeSceneNode::RecipeTables tables;
+        tables.chunks.push_back(MakeRecipeChunkAabb(value, {}, glm::vec3(float(value))));
+        tables.glyphs.resize(1);
+        tables.glyphs.front().SegmentCount = value;
+        tables.bake.push_back(value);
+        tables.emitters.surfaceCells.push_back(value);
+        tables.bounds[7].radius = float(value);
+        tables.bands.rows.assign(words * kLodBandsPerRecipe, {1.f, value});
+        const auto failAt = [&](std::string_view step) {
+            if (fault == "superseded" && step == "retirement") programs.Stage(request + 1, {});
+            if (fault == step) throw std::runtime_error("injected recipe failure");
+        };
+        const auto activate = [&] {
+            failAt("shader");
+            shader = value;
+        };
+        scene.PublishRecipes(programs, request, std::move(tables), activate, failAt);
+    };
+
+    publish(1, 2);
+    publish(2, 2);
+    // Exercise the frame's actual binning inputs and drain normal retirements
+    // before checking that rejected generations retire nothing.
+    const auto checkFrames = [&](uint32_t value) {
+        for (uint32_t slot = 0; slot < FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT; ++slot) {
+            SetHandleVal<uint32_t>(frame, slot);
+            RecipeSceneProbe::CheckFrame(scene, slot, value);
+        }
+    };
+    checkFrames(2);
+    const auto stable = RecipeSceneProbe::Handles(scene);
+    // Cover both the in-place range update and an allocation for a larger directory.
+    for (const auto words : {2u, 4u}) {
+        for (const auto fault : {"parameters", "chunks", "glyphs", "bake",
+                                 "bands", "shadows", "retirement", "shader"}) {
+            SCOPED_TRACE(fault);
+            SCOPED_TRACE(words);
+            EXPECT_THROW(publish(3, words, fault), std::runtime_error);
+            programs.Discard();
+            EXPECT_EQ(programs.Version(), 2u);
+            EXPECT_EQ(programs.Live().functions, "2");
+            EXPECT_EQ(programs.Live().words, std::vector<float>(2, 2.f));
+            EXPECT_EQ(shader, 2u);
+            EXPECT_EQ(RecipeSceneProbe::Handles(scene), stable);
+            RecipeSceneProbe::Check(scene, logicalDevice_, 2, 2);
+            checkFrames(2);
+        }
+    }
+    EXPECT_THROW(publish(3, 4, "superseded"), std::logic_error);
+    EXPECT_EQ(RecipeSceneProbe::Handles(scene), stable);
+    RecipeSceneProbe::Check(scene, logicalDevice_, 2, 2);
+    EXPECT_EQ(shader, 2u);
+    EXPECT_EQ(programs.Version(), 2u);
+    ++request;
+    publish(3, 4);
+    EXPECT_EQ(programs.Version(), request);
+    EXPECT_EQ(shader, 3u);
+    RecipeSceneProbe::Check(scene, logicalDevice_, 3, 4);
+    checkFrames(3);
+    vkDeviceWaitIdle(logicalDevice_);
+    scene.Cleanup(CleanupReason::FinalTeardown);
+    base.reset();
+    ReleaseDeviceShell();
+    DestroyDeviceAndCommandPool();
+    ExpectNoValidationErrors("recipe publication including discarded buffers");
+}
+
 // Recipe-Parameterization M3 Task 9 — THE MOST IMPORTANT CLAIM IN THIS PLAN:
 // pure recipeParams[] value updates (same registered bytecode, same instance count) must
 // NEVER trigger BodyOctreeSceneNode::SetInstances's recompile-avoidance logic to fire

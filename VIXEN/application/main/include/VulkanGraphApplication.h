@@ -546,6 +546,8 @@ private:
     std::vector<std::string> recipeSwapBlockers_;
     bool proceduralSwapPending_ = false;             // precompiles running; swap at the next update tick when done
     bool proceduralShaderPrecompileBuilding_ = false;
+    std::string recipeFaultForTest_;
+    void CheckRecipePublication(std::string_view step);
     bool holdProceduralSwap_ = false;   // tests only
     Vixen::SVO::Recipe::RecipePublication recipePrograms_;
     uint64_t recipeRequest_ = 0;
@@ -555,8 +557,10 @@ private:
     std::vector<std::future<Vixen::SVO::Recipe::CompiledRecipes>> retiredLowerings_;
     const Vixen::SVO::Recipe::CompiledRecipes& RecipeProgramsForBuild();
     void AdvanceRecipePublication(bool wait);
-    void PublishProceduralRecipeTables();
-    void MarkProceduralShaderLibsDirty();            // drain GPU, then mark the libraries for recompile
+    std::shared_ptr<const Vixen::SVO::RecipeRegistry> pendingRecipeRegistry_;
+    void PublishProceduralRecipeTables(const Vixen::SVO::RecipeRegistry& registry,
+                                       const std::function<void()>& activate = {});
+    void CommitProceduralRecipes();
     void PollProceduralShaderSwap();                 // per update tick: swap when every precompile finished
 
     // Ready-fence state: an edit serial is covered only after analysis and the worker-side shader
@@ -850,6 +854,8 @@ public:
     [[nodiscard]] bool IsRecipePicturePending() const {
         return graphCompiled && (proceduralSwapPending_ || recipePublicationFailed_ || !renderGraph->IsCompiled());
     }
+    void FailNextRecipePublicationForTest(std::string step) { recipeFaultForTest_ = std::move(step); }
+    [[nodiscard]] bool RecipeFaultFiredForTest() const { return recipeFaultForTest_.empty(); }
     // Keeps a finished compile from being swapped in, so a test can look at the frames before the swap.
     void HoldProceduralShaderSwapForTest(bool hold) { holdProceduralSwap_ = hold; }
     // What the latest recipe swap left for the frame thread to compile; empty when the workers did it all.

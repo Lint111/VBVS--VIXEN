@@ -78,7 +78,8 @@ VkBuffer PerFrameResources::CreateBufferImpl(uint32_t frameIndex, VkDeviceSize b
     }
 
     // Bind buffer to memory
-    vkBindBufferMemory(device->device, frame.uniformBuffer, frame.uniformMemory, 0);
+    VK_CHECK_THROW(vkBindBufferMemory(device->device, frame.uniformBuffer, frame.uniformMemory, 0),
+                   "PerFrameResources::CreateBufferImpl - vkBindBufferMemory failed");
 
     // Map memory persistently (HOST_COHERENT means no need to flush/invalidate)
     result = vkMapMemory(device->device, frame.uniformMemory, 0, bufferSize, 0, &frame.uniformMappedData);

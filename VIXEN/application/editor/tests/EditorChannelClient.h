@@ -5,6 +5,7 @@
 
 #include <cstdint>
 #include <fstream>
+#include <functional>
 #include <string>
 
 #if defined(_WIN32)
@@ -14,6 +15,7 @@
 #  include <arpa/inet.h>
 #  include <netinet/in.h>
 #  include <sys/socket.h>
+#  include <sys/select.h>
 #  include <unistd.h>
 #endif
 
@@ -69,12 +71,30 @@ public:
     }
 
     // Reads the one-line answer and closes the connection.
-    Json Receive(Sock s) {
+    Json Receive(Sock s, const std::function<bool()>& pump = {}) {
         std::string line;
-        char c = 0;
-        while (::recv(s, &c, 1, 0) == 1) {
-            if (c == '\n') break;
-            line.push_back(c);
+        char buffer[16384];
+        while (line.empty() || line.back() != '\n') {
+            // A raw frame can exceed both socket buffers. After WouldBlock the
+            // channel only resumes the send on the next editor tick.
+            if (pump) {
+#if !defined(_WIN32)
+                if (s >= FD_SETSIZE) break;
+#endif
+                fd_set readable;
+                FD_ZERO(&readable);
+                FD_SET(s, &readable);
+                timeval now{};
+                const int ready = ::select(static_cast<int>(s + 1), &readable, nullptr, nullptr, &now);
+                if (ready < 0) break;
+                if (!ready) {
+                    if (!pump()) break;
+                    continue;
+                }
+            }
+            const auto bytes = ::recv(s, buffer, sizeof buffer, 0);
+            if (bytes <= 0) break;
+            line.append(buffer, static_cast<size_t>(bytes));
         }
         CloseSock(s);
         return Json::parse(line, nullptr, false);
