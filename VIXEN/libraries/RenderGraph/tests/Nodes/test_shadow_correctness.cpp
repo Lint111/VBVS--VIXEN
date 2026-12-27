@@ -49,6 +49,8 @@
 #include "RenderGraphHeavyTestFixtures.h"
 #include "TestVulkanDeviceShell.h"
 #include "Generated/LightingConfig.g.h"
+#include "Generated/InstanceBand.g.h"
+#include "Nodes/InstanceBoundDerivation.h"
 #include "Generated/RenderSystems.g.h"
 #include "Recipe/UberShaderSplice.h"
 #include <sstream>
@@ -68,6 +70,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <limits>
 #include <set>
 #include <string>
 #include <vector>
@@ -604,8 +607,7 @@ protected:
         // tile-list producer. Keep the march on the full-instance stream contract
         // (the same opt-out test_baked_vs_virtual_parity and the precompiled
         // fixtures in test_critical_nodes.cmake use); production stays tile-driven.
-        if (std::string_view(filename) == "BodyInstanceRayMarch.comp" ||
-            std::string_view(filename) == "ShadowVisibilityWave.comp") {
+        if (std::string_view(filename) == "BodyInstanceRayMarch.comp") {
             const size_t versionEnd = text.find('\n');
             if (versionEnd != std::string::npos)
                 text.insert(versionEnd + 1, "#define VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES 1\n");
@@ -675,6 +677,29 @@ protected:
         CreateHostBuffer(432, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyConfig, dummyConfigMem, true);
         const auto compiled = registry ? Vixen::SVO::Recipe::CompileRecipes(*registry)
                                        : Vixen::SVO::Recipe::CompiledRecipes{};
+        // The fixture has no tile dispatch. Publish the same single terminal
+        // range as Prepare for these small scenes, including off-camera casters.
+        ASSERT_FALSE(instances.empty());
+        ASSERT_LT(instances.size(), 32u);
+        const auto spheres = registry ? Vixen::RenderGraph::CollectRecipeBoundSpheres(*registry, compiled.fields)
+                                      : Vixen::RenderGraph::RecipeBoundSpheres{};
+        std::vector<Vixen::Codegen::Gpu::InstanceBand> bands(instances.size());
+        glm::vec3 low(std::numeric_limits<float>::max()), high(-low);
+        for (size_t i = 0; i < instances.size(); ++i) {
+            bands[i].variantRecipeId = instances[i].material.recipeId;
+            const auto bound = Vixen::RenderGraph::DeriveInstanceBound(instances[i], spheres);
+            const glm::vec3 center(bound.centerX, bound.centerY, bound.centerZ);
+            low = glm::min(low, center - bound.radius);
+            high = glm::max(high, center + bound.radius);
+        }
+        auto& root = bands.front();
+        root.shadowMinX = low.x; root.shadowMinY = low.y; root.shadowMinZ = low.z;
+        root.shadowMaxX = high.x; root.shadowMaxY = high.y; root.shadowMaxZ = high.z;
+        VkBuffer bandBuffer{};
+        VkDeviceMemory bandMemory{};
+        const auto bandBytes = bands.size() * sizeof(bands[0]);
+        CreateHostBuffer(bandBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bandBuffer, bandMemory, false);
+        UploadHostBuffer(bandMemory, bands.data(), bandBytes);
         VkBuffer recipeWords{};
         VkDeviceMemory recipeWordsMem{};
         const auto wordBytes = compiled.words.size() * sizeof(float);
@@ -1047,6 +1072,7 @@ protected:
         VkDescriptorBufferInfo counterInfo{counterBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo instInfo{instBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo transformInfo{transformBuf, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo bandInfo{bandBuffer, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo wordsInfo{recipeWords, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo sdfInfo{dummySdf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo lookupInfo{dummyLookup, 0, VK_WHOLE_SIZE};
@@ -1125,7 +1151,8 @@ protected:
         const auto marchDeclared = WritesForDeclaredBindings(marchLayout, marchWrites.data(), marchWrites.size());
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(marchDeclared.size()), marchDeclared.data(), 0, nullptr);
 
-        const std::array<VkWriteDescriptorSet, 28> shadeWrites = {
+        const std::array<VkWriteDescriptorSet, 29> shadeWrites = {
+            wBuf(shadeDescSet, ShadeBinding::InstanceBandBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bandInfo),
             wImg(shadeDescSet, ShadeBinding::sceneRadianceImage, &colorInfo),
             wBuf(shadeDescSet, ShadeBinding::ESVOBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
             wBuf(shadeDescSet, ShadeBinding::BrickBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bricksInfo),
@@ -1158,7 +1185,8 @@ protected:
         const auto shadeDeclared = WritesForDeclaredBindings(shadeLayout, shadeWrites.data(), shadeWrites.size());
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(shadeDeclared.size()), shadeDeclared.data(), 0, nullptr);
 
-        const std::array<VkWriteDescriptorSet, 17> waveWrites = {
+        const std::array<VkWriteDescriptorSet, 18> waveWrites = {
+            wBuf(waveDescSet, WaveBinding::InstanceBandBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bandInfo),
             wBuf(waveDescSet, WaveBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
             wBuf(waveDescSet, WaveBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bricksInfo),
             wBuf(waveDescSet, WaveBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &matsInfo),
@@ -1369,6 +1397,8 @@ protected:
         vkDestroyBuffer(logicalDevice_, dummyBricks, nullptr);  vkFreeMemory(logicalDevice_, dummyBricksMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyMats, nullptr);    vkFreeMemory(logicalDevice_, dummyMatsMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyConfig, nullptr);  vkFreeMemory(logicalDevice_, dummyConfigMem, nullptr);
+        vkDestroyBuffer(logicalDevice_, bandBuffer, nullptr);
+        vkFreeMemory(logicalDevice_, bandMemory, nullptr);
         vkDestroyBuffer(logicalDevice_, recipeWords, nullptr);
         vkFreeMemory(logicalDevice_, recipeWordsMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummySdf, nullptr);     vkFreeMemory(logicalDevice_, dummySdfMem, nullptr);

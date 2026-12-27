@@ -66,6 +66,9 @@ GPUQueryManager::GPUQueryManager(GPUQueryManager&& other) noexcept
     , maxConsumers_(other.maxConsumers_)
     , slots_(std::move(other.slots_))
     , frameData_(std::move(other.frameData_))
+    , traceFrame_(other.traceFrame_)
+    , traceGeneration_(other.traceGeneration_)
+    , retiredFlight_(other.retiredFlight_)
     , query_(std::move(other.query_))
 {
     other.device_ = nullptr;
@@ -82,6 +85,9 @@ GPUQueryManager& GPUQueryManager::operator=(GPUQueryManager&& other) noexcept {
         maxConsumers_ = other.maxConsumers_;
         slots_ = std::move(other.slots_);
         frameData_ = std::move(other.frameData_);
+        traceFrame_ = other.traceFrame_;
+        traceGeneration_ = other.traceGeneration_;
+        retiredFlight_ = other.retiredFlight_;
         query_ = std::move(other.query_);
 
         other.device_ = nullptr;
@@ -129,8 +135,7 @@ void GPUQueryManager::FreeQuerySlot(QuerySlotHandle slot) {
 
     // Clear per-frame tracking for this slot
     for (auto& frame : frameData_) {
-        frame.slots[slot].startWritten = false;
-        frame.slots[slot].endWritten = false;
+        frame.slots[slot] = {};
     }
 }
 
@@ -162,9 +167,11 @@ void GPUQueryManager::BeginFrame(VkCommandBuffer cmdBuffer, uint32_t frameIndex,
         throw std::invalid_argument("GPUQueryManager::BeginFrame: invalid or unallocated slot");
     }
 
-    // Clear this slot's written-flags. The collected pool results (resultsRead) are NOT touched
-    // here: they are the last retired frame's data, read once per frame by CollectFrameResults.
+    // Retire only this consumer's snapshot. Other passes may still need theirs.
     auto& frame = frameData_[frameIndex];
+    frame.slots[slot].retired.reset();
+    frame.slots[slot].recordingFrame = traceFrame_;
+    frame.slots[slot].recordingGeneration = traceGeneration_;
     frame.slots[slot].startWritten = false;
     frame.slots[slot].endWritten = false;
 
@@ -234,44 +241,55 @@ bool GPUQueryManager::ReadAllResults(uint32_t frameIndex) {
     return CollectFrameResults(frameIndex);
 }
 
+void GPUQueryManager::SetTraceFrame(uint64_t frame, uint64_t generation) {
+    traceFrame_ = frame;
+    traceGeneration_ = generation;
+    retiredFlight_ = INVALID_SLOT;
+}
+
+std::optional<GPUQueryManager::TraceSample> GPUQueryManager::ReadTrace(
+    uint64_t frame, uint64_t generation, std::string_view pass, QuerySlotHandle slot) const {
+    if (frame != traceFrame_ || generation != traceGeneration_ ||
+        !TryReadTimestamps(retiredFlight_, slot) || slots_[slot].consumerName != pass) {
+        return std::nullopt;
+    }
+    const auto& sample = frameData_[retiredFlight_].slots[slot].retired;
+    if (sample->frame != frame || sample->generation != generation) return std::nullopt;
+    return sample;
+}
+
 bool GPUQueryManager::CollectFrameResults(uint32_t frameIndex) {
-    // Frame path: never throws (R213); a bad index or missing pool simply collects nothing.
-    if (frameIndex >= framesInFlight_ || !HasPoolSource()) {
-        return false;
-    }
-
+    if (frameIndex >= framesInFlight_) return false;
     auto& frame = frameData_[frameIndex];
+    retiredFlight_ = frameIndex;
     frame.resultsRead = false;
-
-    // Do not issue vkGetQueryPoolResults until every allocated slot's queries have been reset on the
-    // GPU at least once. ReadResults reads the whole pool, so a single not-yet-reset allocated slot
-    // would trip VUID-vkGetQueryPoolResults-None-09401. This is the startup window (each per-flight
-    // slot's first encounter, before it has completed a reset->submit cycle); once past it, all slots
-    // stay reset every frame and this is always true.
-    if (!AllAllocatedSlotsReset(frameIndex)) {
-        return false;
+    if (HasPoolSource() && AllAllocatedSlotsReset(frameIndex)) {
+        ++poolReadCount_;
+        frame.resultsRead = poolReader_ ? poolReader_(frameIndex) : query_->ReadResults(frameIndex);
     }
 
-    ++poolReadCount_;
-    frame.resultsRead = poolReader_ ? poolReader_(frameIndex) : query_->ReadResults(frameIndex);
-
-    // Snapshot every slot written last cycle NOW. The pool object's own readback validity is cleared
-    // by any timed node's BeginFrame (ResetQueryRange), so reading through it after the retire point
-    // returned 0 for every node but the first of the frame; the snapshot is immune to that.
+    // Consume writes even on a failed read. A skipped dispatch must not inherit
+    // an available pair from an older submission in this physical flight.
     for (uint32_t s = 0; s < slots_.size(); ++s) {
-        auto& slotData = frame.slots[s];
-        slotData.startTicks = slotData.endTicks = slotData.elapsedNs = 0;
-        if (!frame.resultsRead || !slots_[s].allocated || !slotData.startWritten || !slotData.endWritten) {
-            continue;
-        }
+        auto& data = frame.slots[s];
+        data.retired.reset();
+        const bool complete = data.startWritten && data.endWritten;
+        data.startWritten = data.endWritten = false;
+        if (!complete || !frame.resultsRead || !slots_[s].allocated ||
+            data.recordingFrame != traceFrame_ || data.recordingGeneration != traceGeneration_) continue;
+
+        TraceSample sample{data.recordingFrame, data.recordingGeneration, frameIndex, s, 0, 0, 0};
         if (slotReader_) {
-            slotReader_(frameIndex, s, slotData.startTicks, slotData.endTicks, slotData.elapsedNs);
+            slotReader_(frameIndex, s, sample.startTicks, sample.endTicks, sample.elapsedNs);
         } else if (query_) {
-            slotData.startTicks = query_->GetRawTimestampTicks(frameIndex, slots_[s].startQueryIndex);
-            slotData.endTicks = query_->GetRawTimestampTicks(frameIndex, slots_[s].endQueryIndex);
-            slotData.elapsedNs = query_->GetElapsedNs(frameIndex, slots_[s].startQueryIndex,
-                                                      slots_[s].endQueryIndex);
+            const auto start = slots_[s].startQueryIndex;
+            const auto end = slots_[s].endQueryIndex;
+            if (!query_->AllAvailable(frameIndex, start, 2)) continue;
+            sample.startTicks = query_->GetRawTimestampTicks(frameIndex, start);
+            sample.endTicks = query_->GetRawTimestampTicks(frameIndex, end);
+            sample.elapsedNs = query_->GetElapsedNs(frameIndex, start, end);
         }
+        if (sample.endTicks > sample.startTicks && sample.elapsedNs > 0) data.retired = sample;
     }
     return frame.resultsRead;
 }
@@ -283,28 +301,11 @@ void GPUQueryManager::InvalidateFrameResults(uint32_t frameIndex) noexcept {
     frameData_[frameIndex].resultsRead = false;
 }
 
-bool GPUQueryManager::TryReadTimestamps(uint32_t frameIndex, QuerySlotHandle slot) {
-    if (frameIndex >= framesInFlight_) {
-        return false;
-    }
-
-    if (!IsSlotAllocated(slot)) {
-        return false;
-    }
-
-    if (!HasPoolSource()) {
-        return false;
-    }
-
-    // Results are collected once per frame by CollectFrameResults (at the frame retire point); a
-    // timed node only consumes them and never issues a pool read of its own.
-    if (!frameData_[frameIndex].resultsRead) {
-        return false;
-    }
-
-    // Check if both timestamps were written
-    const auto& slotData = frameData_[frameIndex].slots[slot];
-    return slotData.startWritten && slotData.endWritten;
+bool GPUQueryManager::TryReadTimestamps(uint32_t frameIndex, QuerySlotHandle slot) const {
+    if (frameIndex >= framesInFlight_ || !IsSlotAllocated(slot) || !HasPoolSource()) return false;
+    const auto& frame = frameData_[frameIndex];
+    const auto& sample = frame.slots[slot].retired;
+    return frame.resultsRead && sample && sample->generation == traceGeneration_;
 }
 
 // True once EVERY allocated consumer slot for this frame-in-flight has had its queries reset in a
@@ -324,25 +325,7 @@ bool GPUQueryManager::AllAllocatedSlotsReset(uint32_t frameIndex) const {
 }
 
 uint64_t GPUQueryManager::GetElapsedNs(uint32_t frameIndex, QuerySlotHandle slot) const {
-    if (frameIndex >= framesInFlight_) {
-        return 0;
-    }
-
-    if (!IsSlotAllocated(slot)) {
-        return 0;
-    }
-
-    const auto& frame = frameData_[frameIndex];
-    if (!frame.resultsRead) {
-        return 0;  // Results not available yet
-    }
-
-    const auto& slotData = frame.slots[slot];
-    if (!slotData.startWritten || !slotData.endWritten) {
-        return 0;  // Timestamps not written
-    }
-
-    return slotData.elapsedNs;  // snapshot from the frame's one pool read
+    return TryReadTimestamps(frameIndex, slot) ? frameData_[frameIndex].slots[slot].retired->elapsedNs : 0;
 }
 
 float GPUQueryManager::GetElapsedMs(uint32_t frameIndex, QuerySlotHandle slot) const {
@@ -351,17 +334,11 @@ float GPUQueryManager::GetElapsedMs(uint32_t frameIndex, QuerySlotHandle slot) c
 }
 
 uint64_t GPUQueryManager::GetRawStartTicks(uint32_t frameIndex, QuerySlotHandle slot) const {
-    if (frameIndex >= framesInFlight_ || !IsSlotAllocated(slot) || !frameData_[frameIndex].resultsRead) {
-        return 0;
-    }
-    return frameData_[frameIndex].slots[slot].startTicks;
+    return TryReadTimestamps(frameIndex, slot) ? frameData_[frameIndex].slots[slot].retired->startTicks : 0;
 }
 
 uint64_t GPUQueryManager::GetRawEndTicks(uint32_t frameIndex, QuerySlotHandle slot) const {
-    if (frameIndex >= framesInFlight_ || !IsSlotAllocated(slot) || !frameData_[frameIndex].resultsRead) {
-        return 0;
-    }
-    return frameData_[frameIndex].slots[slot].endTicks;
+    return TryReadTimestamps(frameIndex, slot) ? frameData_[frameIndex].slots[slot].retired->endTicks : 0;
 }
 
 void GPUQueryManager::ReleaseGPUResources() {

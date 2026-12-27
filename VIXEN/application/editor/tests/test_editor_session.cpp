@@ -727,7 +727,7 @@ TEST_F(EditorSession, FailedShaderActivationKeepsThePreviousPictureAndAllowsRetr
     for (const auto& reader : previous) ASSERT_NE(reader, nullptr);
 
     ASSERT_NO_FATAL_FAILURE(OpenRecipeBehindTheView("probe:boulder"));
-    for (const auto step : {"bake stream", "outline rows", "chunk boxes", "emitters",
+    for (const auto step : {"bake stream", "outline rows", "readers", "emitters",
                             "bounds", "LOD rows", "acceptance", "activation"}) {
         SCOPED_TRACE(step);
         app_->FailNextRecipePublicationForTest(step);

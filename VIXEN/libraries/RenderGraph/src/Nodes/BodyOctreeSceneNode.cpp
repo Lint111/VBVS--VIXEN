@@ -1,3 +1,4 @@
+#include "Generated/InstanceOrder.g.h"
 #include "error/VulkanError.h"
 
 #include "Nodes/BodyOctreeSceneNode.h"
@@ -248,6 +249,7 @@ void BodyOctreeSceneNode::SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> 
     // force a recompile or the per-frame upload silently truncates (see ExecuteImpl's clamp).
     const int32_t previousInstanceCount = instanceCount_;
     instances_     = std::move(instances);
+    if (instances_.size() > INT32_MAX) throw std::length_error("Instance stream exceeds shader address range");
     instanceCount_ = static_cast<int32_t>(instances_.size());
     RefreshInstanceStreams();
     ++rtQueryInstanceEpoch_;
@@ -325,7 +327,7 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
 }
 
 int32_t BodyOctreeSceneNode::MarchedInstanceCount() const {
-    // Same paired-stream clamp RefreshInstanceStreams applies to the emitted INSTANCE_COUNT.
+    // Execute compares this with the staged size before publishing the full count.
     int32_t capacity = std::min(
         static_cast<int32_t>(transformRingCapacity_ / sizeof(Vixen::SVO::BodyInstanceTransformGpu)),
         static_cast<int32_t>(materialRingCapacity_ / sizeof(Vixen::SVO::BodyInstanceMaterialGpu)));
@@ -545,14 +547,14 @@ void BodyOctreeSceneNode::PublishRecipes(
     auto words = programs.Staged().words;
     const auto changed = Vixen::SVO::Recipe::ChangedRecipeWords(occupancyGrid_, words);
     if (tables.bake.empty()) tables.bake.push_back(0u);
-    const bool newChunks = !same(tables.chunks, recipeChunkBoxes_);
     const bool newGlyphs = !same(tables.glyphs, glyphOutlineInstances_) || tables.bake != glyphOutlineFlatWords_;
     const bool newBands = tables.bands.slotByRecipe != recipeLodBands_.slotByRecipe ||
                           !same(tables.bands.rows, recipeLodBands_.rows);
     const auto bandBytes = std::span(tables.bands.rows).size_bytes();
 
-    RecipeBuffer parameters{device}, chunks{device}, glyphs{device}, bake{device};
-    RtQueryState shadows;
+    RecipeBuffer parameters{device}, glyphs{device}, bake{device};
+    PendingBounds camera;
+    std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
     PerFrameResources bands;
     std::vector<uint64_t> bandGenerations;
     void* mapped = nullptr;
@@ -570,8 +572,6 @@ void BodyOctreeSceneNode::PublishRecipes(
             }
         }
         check("parameters");
-        if (newChunks) chunks.Prepare(GetOutput(C::RECIPE_CHUNK_BUFFER.index), tables.chunks, "recipe chunks");
-        check("chunks");
         if (newGlyphs) glyphs.Prepare(GetOutput(C::GLYPH_OUTLINE_BUFFER.index), tables.glyphs, "glyph outlines");
         check("glyphs");
         if (newGlyphs) bake.Prepare(GetOutput(C::GLYPH_OUTLINE_FLAT_BUFFER.index), tables.bake, "glyph bake");
@@ -582,19 +582,22 @@ void BodyOctreeSceneNode::PublishRecipes(
             bandGenerations.assign(kRingSize, 0);
         }
         check("bands");
-        if (device && newChunks)
-            BuildRtQueryTlas(device, shadows, tables.chunks, rtQueryGeometryEpoch_ + 1);
-        check("shadows");
+        // The world shadow queries use the parent prefix. Camera calls
+        // share the same directory and append their certified child bounds.
+        BuildCameraBounds(instances_, tables.bounds, tables.bands, rows);
+        check("world bounds");
+        const auto bytes = std::span(rows).size_bytes();
+        if (device && bytes > boundRingCapacity_) camera.Allocate(device, bytes);
+        check("camera rings");
 
         const auto retire = [&](const RecipeBuffer& next, VkBuffer old, VkDeviceMemory memory) {
             if (next.buffer && old) retired.buffers.emplace_back(old, memory);
         };
         retire(parameters, occupancyGridBuffer_, occupancyGridMemory_);
-        retire(chunks, recipeChunkBuffer_, recipeChunkMemory_);
         retire(glyphs, glyphOutlineBuffer_, glyphOutlineMemory_);
         retire(bake, glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
         if (!retired.buffers.empty()) pendingRetire_.reserve(pendingRetire_.size() + 1);
-        uploadLedger_.reserve(uploadLedger_.size() + 4);
+        uploadLedger_.reserve(uploadLedger_.size() + 3);
         check("retirement");
         if (!programs.CanPublish(serial)) throw std::logic_error("Superseded recipe version");
         if (activate) activate();
@@ -602,12 +605,6 @@ void BodyOctreeSceneNode::PublishRecipes(
     } catch (...) {
         if (mapped) vkUnmapMemory(device->device, occupancyGridMemory_);
         bands.Cleanup();
-        if (device && newChunks) {
-            // An allocation may exist even if the first AS creation failed.
-            if (!shadows.blas.empty() || !shadows.recipeBlas.empty() || shadows.tlas)
-                vkDeviceWaitIdle(device->device);
-            DestroyRtQueryTlas(shadows);
-        }
         throw;
     }
 
@@ -620,9 +617,7 @@ void BodyOctreeSceneNode::PublishRecipes(
     }
     if (!retired.buffers.empty()) pendingRetire_.push_back(std::move(retired));
     if (parameters.buffer) occupancyGridCapacity_ = parameters.size;
-    if (chunks.buffer) recipeChunkCapacity_ = chunks.size;
     parameters.Commit(occupancyGridBuffer_, occupancyGridMemory_);
-    chunks.Commit(recipeChunkBuffer_, recipeChunkMemory_);
     glyphs.Commit(glyphOutlineBuffer_, glyphOutlineMemory_);
     bake.Commit(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
     occupancyGrid_.swap(words);
@@ -631,6 +626,19 @@ void BodyOctreeSceneNode::PublishRecipes(
     emitterShapes_ = std::move(tables.emitters);
     emitterTableDirty_ = true;
     recipeBoundSpheres_.swap(tables.bounds);
+    cameraBounds_.swap(rows);
+    if (camera.capacity) {
+        camera.Install(*this);
+        // Retiring the old rings must leave no graph output pointing at them.
+        const auto bind = [&](const auto& slot, const PerFrameResources& ring) {
+            if (Resource* output = GetOutput(slot.index))
+                output->SetHandle<VkBuffer>(ring.GetUniformBuffer(0));
+        };
+        bind(C::INSTANCE_BOUND_BUFFER, boundPerFrame_);
+        bind(C::CALL_ORDER_BUFFER, callOrderPerFrame_);
+        bind(C::INSTANCE_RECIPE_BUFFER, recipePerFrame_);
+        bind(C::INSTANCE_BAND_BUFFER, bandPerFrame_);
+    }
     if (newBands) {
         recipeLodBands_ = std::move(tables.bands);
         ++recipeLodBandGeneration_;
@@ -643,17 +651,8 @@ void BodyOctreeSceneNode::PublishRecipes(
             output->SetHandle<VkBuffer>(lodBandTablePerFrame_.GetUniformBuffer(0));
         bands.Cleanup();
     }
-    if (newChunks) {
-        recipeChunkBoxes_.swap(tables.chunks);
-        recipeChunkCount_ = static_cast<uint32_t>(recipeChunkBoxes_.size());
-        ++rtQueryGeometryEpoch_;
-        std::swap(rtQuery_, shadows);
-        if (auto* output = GetOutput(C::RTQUERY_TLAS.index))
-            output->SetHandle<VkAccelerationStructureKHR>(VkAccelerationStructureKHR(rtQuery_.tlas));
-        DestroyRtQueryTlas(shadows);
-    }
     if (mapped) RecordWholeBufferUpload(changed.size_bytes());
-    for (const auto* buffer : {&parameters, &chunks, &glyphs, &bake})
+    for (const auto* buffer : {&parameters, &glyphs, &bake})
         if (buffer->size) RecordWholeBufferUpload(buffer->size);
 }
 
@@ -840,9 +839,8 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
         EnsureRingAllocated(devicePtr,
             std::max<VkDeviceSize>(transformBytes, sizeof(Vixen::SVO::BodyInstanceTransformGpu)),
             std::max<VkDeviceSize>(materialBytes, sizeof(Vixen::SVO::BodyInstanceMaterialGpu)));
-        EnsureBoundsAllocated(devicePtr,
-            std::max<VkDeviceSize>(instanceCount_ * sizeof(Vixen::Codegen::Gpu::InstanceBound),
-                                   sizeof(Vixen::Codegen::Gpu::InstanceBound)));
+        BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_);
+        EnsureBoundsAllocated(devicePtr, std::max<size_t>(1, cameraBounds_.size()) * sizeof(cameraBounds_[0]));
         EnsureLodBandTableAllocated(devicePtr, std::max<VkDeviceSize>(
             recipeLodBands_.rows.size() * sizeof(Vixen::Codegen::Gpu::RecipeLodBand),
             kLodBandsPerRecipe * sizeof(Vixen::Codegen::Gpu::RecipeLodBand)));
@@ -856,6 +854,8 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_CONFIG_BUFFER,        configBuffer_);
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BUFFER,    materialPerFrame_.GetUniformBuffer(0));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_TRANSFORM_BUFFER,   transformPerFrame_.GetUniformBuffer(0));
+    ctx.Out(BodyOctreeSceneNodeConfig::CALL_COUNT, static_cast<int32_t>(cameraBounds_.size() - instances_.size()));
+    ctx.Out(BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, callOrderPerFrame_.GetUniformBuffer(0));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BOUND_BUFFER, boundPerFrame_.GetUniformBuffer(0));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_RECIPE_BUFFER, recipePerFrame_.GetUniformBuffer(0));
     ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_LOD_BAND_BUFFER, lodBandTablePerFrame_.GetUniformBuffer(0));
@@ -876,7 +876,6 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // Lazy-Procedural-Delta-Baseline Inc0 M6 Task 13: occupancy grid buffer (binding 16).
     // Always emitted — placeholder for a scene with no derivable procedural recipe grids.
     ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER, occupancyGridBuffer_);
-    ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER,       recipeChunkBuffer_);
     // R631: runtime glyph-outline SSBO (GlyphOutlineBuffer), always emitted with a descriptor-valid
     // one-byte placeholder when the active recipe set contains no glyph data.
     ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
@@ -890,7 +889,7 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // instances. A null handle is an invalid descriptor (no nullDescriptor feature),
     // so a scene with nothing to instance gets an empty TLAS. ExecuteImpl rebuilds on change.
     EnsureRtQueryTlasBuilt(devicePtr);
-    ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS,                rtQuery_.tlas);
+    ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS,                rtQueryTlas_);
     // Raster-proxy B2 binder publishes the exact live count beside its buffer.
     ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER,            proxyAabbBuffer_);
     ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_COUNT,             proxyAabbCount_);
@@ -989,6 +988,10 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_COUNT, proxyAabbCount_);
     }
 
+    if (MarchedInstanceCount() < instanceCount_) {
+        EnsureRingAllocated(device, instanceTransforms_.size() * sizeof(instanceTransforms_[0]),
+                            instanceMaterials_.size() * sizeof(instanceMaterials_[0]));
+    }
     // Each transform stream is one contiguous span copied once per frame. The fence for
     // frameIndex has already completed, so the corresponding in-flight slot is writable.
     Vixen::SVO::BodyInstanceTransformGpu emptyTransform{};
@@ -1055,15 +1058,19 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_TRANSFORM_BUFFER,
             transformPerFrame_.GetUniformBuffer(frameIndex));
 
-    auto* boundMapped = static_cast<Vixen::Codegen::Gpu::InstanceBound*>(
-        boundPerFrame_.GetUniformBufferMapped(frameIndex));
-    if (boundMapped != nullptr) {
-        for (size_t i = 0; i < instances_.size() &&
-             i * sizeof(Vixen::Codegen::Gpu::InstanceBound) < boundRingCapacity_; ++i) {
-            boundMapped[i] = DeriveInstanceBound(instances_[i], recipeBoundSpheres_);
-        }
-        VIXEN_LEDGER_WRITTEN(boundMapped, std::min<size_t>(instances_.size() * sizeof(*boundMapped), boundRingCapacity_));
+    // A value edit can change the certified frontier without changing the
+    // instance count. Grow before publishing either the rows or the count.
+    const int32_t calls = BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_);
+    const auto bytes = cameraBounds_.size() * sizeof(cameraBounds_[0]);
+    EnsureBoundsAllocated(device, std::max<size_t>(bytes, sizeof(cameraBounds_[0])));
+    if (bytes) {
+        void* mapped = boundPerFrame_.GetUniformBufferMapped(frameIndex);
+        if (!mapped) throw std::runtime_error("Camera bounds unavailable");
+        std::memcpy(mapped, cameraBounds_.data(), bytes);
+        VIXEN_LEDGER_WRITTEN(mapped, bytes);
     }
+    ctx.Out(BodyOctreeSceneNodeConfig::CALL_COUNT, calls);
+    ctx.Out(BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, callOrderPerFrame_.GetUniformBuffer(frameIndex));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BOUND_BUFFER,
             boundPerFrame_.GetUniformBuffer(frameIndex));
 
@@ -1074,13 +1081,17 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     if (recipeLodBands_.rows.empty()) AppendRecipeLodBandRows(recipeLodBands_.rows, {});
     if (auto* recipeMapped = static_cast<Vixen::Codegen::Gpu::InstanceRecipe*>(
             recipePerFrame_.GetUniformBufferMapped(frameIndex))) {
-        const size_t rows = std::min<size_t>(instances_.size(),
-            boundRingCapacity_ / sizeof(Vixen::Codegen::Gpu::InstanceBound));
+        const size_t rows = instances_.size();
         const bool anyLadder = !recipeLodBands_.slotByRecipe.empty();
         for (size_t i = 0; i < rows; ++i) {
             const uint32_t recipeId = instances_[i].material.recipeId;
             recipeMapped[i].recipeId = recipeId;
             recipeMapped[i].lodSlot = anyLadder ? recipeLodBands_.SlotOf(recipeId) : 0u;
+            // The camera sphere is for the base field. Preserve visits for variant
+            // ladders, stored-provider diagnostics and noncanonical transforms.
+            const bool uniform = PositiveUniformFrame(instances_[i]);
+            recipeMapped[i].shadowCullable = uniform && instances_[i].material.providerKind == 1u &&
+                recipeMapped[i].lodSlot == 0u ? 1u : 0u;
         }
         VIXEN_LEDGER_WRITTEN(recipeMapped, rows * sizeof(*recipeMapped));
     }
@@ -1100,26 +1111,7 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
             lodBandTablePerFrame_.GetUniformBuffer(frameIndex));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER, bandPerFrame_.GetUniformBuffer(frameIndex));
 
-    // Clamp to the smaller stream capacity so no consumer can read a partial record.
-    const int32_t transformCount = static_cast<int32_t>(
-        transformRingCapacity_ / sizeof(Vixen::SVO::BodyInstanceTransformGpu));
-    const int32_t materialCount = static_cast<int32_t>(
-        materialRingCapacity_ / sizeof(Vixen::SVO::BodyInstanceMaterialGpu));
-    int32_t ringCapacityCount = std::min(transformCount, materialCount);
-    if (motionGuidesEnabled_) ringCapacityCount = std::min(ringCapacityCount,
-        static_cast<int32_t>(motionRingCapacity_ / sizeof(Vixen::Gpu::BodyInstanceMotion)));
-    const int32_t emittedCount = std::min(instanceCount_, ringCapacityCount);
-    if (emittedCount < instanceCount_) {
-        static bool warnedOnce = false;
-        if (!warnedOnce) {
-            warnedOnce = true;
-            NODE_LOG_WARNING("[BodyOctreeSceneNode] instanceCount_ (" + std::to_string(instanceCount_) +
-                              ") exceeds paired stream capacity (" + std::to_string(ringCapacityCount) +
-                              ") — clamping emitted INSTANCE_COUNT until recompile grows both rings");
-        }
-    }
-    // Re-emit the count (it may change each frame if SetInstances was called).
-    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_COUNT, emittedCount);
+    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_COUNT, instanceCount_);
 
     ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
     ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER, glyphOutlineFlatBuffer_);
@@ -1137,7 +1129,6 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_MIPPOOL_BUFFER,     mipPoolBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_TIERREFTABLE_BUFFER, tierRefTableBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER, occupancyGridBuffer_);
-        ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER,       recipeChunkBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER, glyphOutlineFlatBuffer_);
         // Publish shell handles with the config created from the same complete pool.
@@ -1155,7 +1146,7 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     // every frame past the first successful build).
     if (device) {
         EnsureRtQueryTlasBuilt(device);
-        ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS, rtQuery_.tlas);
+        ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS, rtQueryTlas_);
     }
 }
 
@@ -1669,15 +1660,6 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
         occupancyGridBuffer_, occupancyGridMemory_, "occupancy grid SSBO");
     occupancyGridCapacity_ = occupancyGridSize;
 
-    const VkDeviceSize recipeChunkSize = std::max<VkDeviceSize>(
-        recipeChunkBoxes_.size() * sizeof(Vixen::SVO::Recipe::RecipeChunkAabb), 1);
-    recipeChunkCount_ = static_cast<uint32_t>(recipeChunkBoxes_.size());
-    recipeChunkCapacity_ = recipeChunkSize;
-    CreateHostBuffer(device, recipeChunkSize,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-        recipeChunkBoxes_.empty() ? nullptr : recipeChunkBoxes_.data(),
-        recipeChunkBuffer_, recipeChunkMemory_, "recipe chunk AABB SSBO");
-
     // R631: the glyph outline payload is runtime data. Keeping it out of the generated GLSL
     // source prevents the driver from unrolling one large compile-time object per recipe.
     const VkDeviceSize glyphOutlineSize = std::max<VkDeviceSize>(
@@ -1707,7 +1689,6 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
     RecordWholeBufferUpload(static_cast<uint64_t>(mipPoolSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(tierRefTableSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(occupancyGridSize));
-    RecordWholeBufferUpload(static_cast<uint64_t>(recipeChunkSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(glyphOutlineSize));
     RecordWholeBufferUpload(static_cast<uint64_t>(glyphOutlineFlatSize));
 
@@ -1721,8 +1702,7 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
                   std::to_string(static_cast<uint64_t>(mipPoolSize)) + "B, tierRefTable=" +
                   std::to_string(static_cast<uint64_t>(tierRefTableSize)) + "B, occupancyGrid=" +
         std::to_string(static_cast<uint64_t>(occupancyGridSize)) + "B, glyphOutline=" +
-                  std::to_string(static_cast<uint64_t>(glyphOutlineSize)) + "B, recipeChunks=" +
-                  std::to_string(static_cast<uint64_t>(recipeChunkSize)) + "B)");
+                  std::to_string(static_cast<uint64_t>(glyphOutlineSize)) + "B)");
 
     // Batch 10 (validator-requested cheap add): NODE_LOG_INFO above is disabled
     // by default for these nodes and its absence blocked settling the batch-9
@@ -1833,27 +1813,39 @@ void BodyOctreeSceneNode::EnsureRingAllocated(VulkanDevice* device,
                   "B transforms and " + std::to_string(static_cast<uint64_t>(materialCapacity)) + "B materials");
 }
 
+BodyOctreeSceneNode::PendingBounds::~PendingBounds() {
+    for (auto* ring : {&bounds, &order, &recipes, &bands}) ring->Cleanup();
+}
+
+void BodyOctreeSceneNode::PendingBounds::Allocate(VulkanDevice* device, VkDeviceSize bytes) {
+    const auto count = bytes / sizeof(Vixen::Codegen::Gpu::InstanceBound);
+    for (auto* ring : {&bounds, &order, &recipes, &bands}) ring->Initialize(device, kRingSize);
+    for (uint32_t i = 0; i < kRingSize; ++i) {
+        bounds.CreateStorageBuffer(i, bytes);
+        order.CreateStorageBuffer(i, count * sizeof(Vixen::Codegen::Gpu::InstanceOrder));
+        recipes.CreateStorageBuffer(i, count * sizeof(Vixen::Codegen::Gpu::InstanceRecipe));
+        bands.CreateStorageBuffer(i, count * sizeof(Vixen::Codegen::Gpu::InstanceBand));
+    }
+    capacity = bytes;
+}
+
+void BodyOctreeSceneNode::PendingBounds::Install(BodyOctreeSceneNode& scene) noexcept {
+    if (!capacity) return;
+    scene.boundPerFrame_.Swap(bounds);
+    scene.callOrderPerFrame_.Swap(order);
+    scene.recipePerFrame_.Swap(recipes);
+    scene.bandPerFrame_.Swap(bands);
+    scene.boundRingCapacity_ = capacity;
+    scene.lastReportedBands_.clear();
+}
+
 void BodyOctreeSceneNode::EnsureBoundsAllocated(VulkanDevice* device, VkDeviceSize capacity) {
     if (boundPerFrame_.IsInitialized() && capacity <= boundRingCapacity_) return;
-    if (boundPerFrame_.IsInitialized()) {
-        vkDeviceWaitIdle(device->device);
-        boundPerFrame_.Cleanup();
-        boundRingCapacity_ = 0;
-    }
-    boundPerFrame_.Initialize(device, kRingSize);
-    // R860 RL0: InstanceRecipe and InstanceBand rows per instance at the bound ring's capacity.
-    const VkDeviceSize instanceRows = capacity / sizeof(Vixen::Codegen::Gpu::InstanceBound);
-    recipePerFrame_.Cleanup();
-    bandPerFrame_.Cleanup();
-    recipePerFrame_.Initialize(device, kRingSize);
-    bandPerFrame_.Initialize(device, kRingSize);
-    for (uint32_t i = 0; i < kRingSize; ++i) {
-        boundPerFrame_.CreateStorageBuffer(i, capacity);
-        recipePerFrame_.CreateStorageBuffer(i, instanceRows * sizeof(Vixen::Codegen::Gpu::InstanceRecipe));
-        bandPerFrame_.CreateStorageBuffer(i, instanceRows * sizeof(Vixen::Codegen::Gpu::InstanceBand));
-    }
-    boundRingCapacity_ = capacity;
-    lastReportedBands_.clear();
+    PendingBounds next;
+    next.Allocate(device, capacity);
+    if (boundPerFrame_.IsInitialized())
+        VK_CHECK_THROW(vkDeviceWaitIdle(device->device), "Unable to retire camera rings");
+    next.Install(*this);
 }
 
 void BodyOctreeSceneNode::EnsureLodBandTableAllocated(VulkanDevice* device, VkDeviceSize capacity) {
@@ -2103,9 +2095,6 @@ void BodyOctreeSceneNode::RetireOctreeBuffers(uint64_t retiredAtFrame) {
     retire(mipPoolBuffer_,       mipPoolMemory_);
     retire(tierRefTableBuffer_,  tierRefTableMemory_);
     retire(occupancyGridBuffer_, occupancyGridMemory_);
-    retire(recipeChunkBuffer_,   recipeChunkMemory_);
-    recipeChunkCapacity_ = 0;
-    recipeChunkCount_ = 0;
     retire(glyphOutlineBuffer_,  glyphOutlineMemory_);
     retire(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
 
@@ -2113,23 +2102,25 @@ void BodyOctreeSceneNode::RetireOctreeBuffers(uint64_t retiredAtFrame) {
     // Its AS handles and tracked buffer allocations are retired on the SAME clock so a still
     // in-flight shadow wave cannot dereference a freed TLAS (the exact hazard the old
     // vkDeviceWaitIdle-before-DestroyRtQueryTlas guarded).
-    for (RtQueryBlas& blas : rtQuery_.blas) {
+    for (RtQueryBlas& blas : rtQueryBlas_) {
         if (blas.handle != VK_NULL_HANDLE) gen.accelStructures.push_back(blas.handle);
         gen.allocations.push_back(blas.asAllocation);
         gen.allocations.push_back(blas.aabbAllocation);
     }
-    rtQuery_.blas.clear();
-    for (RtQueryBlas& blas : rtQuery_.recipeBlas) {
-        if (blas.handle != VK_NULL_HANDLE) gen.accelStructures.push_back(blas.handle);
-        gen.allocations.push_back(blas.asAllocation);
-        gen.allocations.push_back(blas.aabbAllocation);
-    }
-    rtQuery_.recipeBlas.clear();
-    if (rtQuery_.tlas != VK_NULL_HANDLE) gen.accelStructures.push_back(rtQuery_.tlas);
-    gen.allocations.push_back(rtQuery_.tlasAllocation);
-    gen.allocations.push_back(rtQuery_.scratchAllocation);
-    gen.allocations.push_back(rtQuery_.instanceAllocation);
-    rtQuery_ = {};
+    rtQueryBlas_.clear();
+    if (rtQueryTlas_ != VK_NULL_HANDLE) gen.accelStructures.push_back(rtQueryTlas_);
+    gen.allocations.push_back(rtQueryTlasAllocation_);
+    gen.allocations.push_back(rtQueryScratchAllocation_);
+    gen.allocations.push_back(rtQueryInstanceAllocation_);
+    rtQueryTlas_ = VK_NULL_HANDLE;
+    rtQueryTlasAllocation_ = {};
+    rtQueryScratchAllocation_ = {};
+    rtQueryInstanceAllocation_ = {};
+    rtQueryTlasBuilt_ = false;
+    rtQueryTlasBuiltForInstanceCount_ = -1;
+    rtQueryTlasBuiltForOctreeCount_ = 0;
+    rtQueryTlasBuiltForGeometryEpoch_ = 0;
+    rtQueryTlasBuiltForInstanceEpoch_ = 0;
 
     if (!gen.buffers.empty() || !gen.accelStructures.empty() || !gen.allocations.empty()) {
         pendingRetire_.push_back(std::move(gen));
@@ -2505,9 +2496,6 @@ void BodyOctreeSceneNode::DestroyOctreeBuffers() {
     destroy(mipPoolBuffer_,       mipPoolMemory_);      // Inc1 M3
     destroy(tierRefTableBuffer_,  tierRefTableMemory_); // Tiered-ESVO Inc2 M3
     destroy(occupancyGridBuffer_, occupancyGridMemory_); // Lazy-Procedural-Delta-Baseline Inc0 M6 Task 13
-    recipeChunkCapacity_ = 0;
-    recipeChunkCount_ = 0;
-    destroy(recipeChunkBuffer_, recipeChunkMemory_);
     destroy(glyphOutlineBuffer_,  glyphOutlineMemory_);  // R631
     destroy(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_); // R768
 }
@@ -2527,11 +2515,6 @@ void BodyOctreeSceneNode::DestroyOctreeBuffers() {
 // (same struct fills, same synchronous submit-and-wait -- this runs at most once per
 // scene-identity change, not per frame, so synchronous is fine here too).
 void BodyOctreeSceneNode::EnsureRtQueryTlasBuilt(VulkanDevice* device) {
-    BuildRtQueryTlas(device, rtQuery_, recipeChunkBoxes_, rtQueryGeometryEpoch_);
-}
-
-void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& target,
-    std::span<const Vixen::SVO::Recipe::RecipeChunkAabb> chunks, uint64_t geometryEpoch) {
     const RtLightingMode rtLightingMode = ParseRtLightingMode();
     if (rtLightingMode == RtLightingMode::Off) {
         return;
@@ -2546,11 +2529,11 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
 
     // Rebuild only when the source geometry or instance transform/order epoch has
     // changed. Counts remain diagnostic, not the lifecycle key.
-    if (target.built &&
-        target.instanceCount == instanceCount_ &&
-        target.octreeCount   == concatenated_.count &&
-        target.geometryEpoch == geometryEpoch &&
-        target.instanceEpoch == rtQueryInstanceEpoch_) {
+    if (rtQueryTlasBuilt_ &&
+        rtQueryTlasBuiltForInstanceCount_ == instanceCount_ &&
+        rtQueryTlasBuiltForOctreeCount_   == concatenated_.count &&
+        rtQueryTlasBuiltForGeometryEpoch_ == rtQueryGeometryEpoch_ &&
+        rtQueryTlasBuiltForInstanceEpoch_ == rtQueryInstanceEpoch_) {
         return;
     }
 
@@ -2558,14 +2541,14 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
                    "TLAS (" + std::to_string(concatenated_.count) + " octrees, " +
                    std::to_string(instances_.size()) + " instances)");
 
-    if (target.built) {
+    if (rtQueryTlasBuilt_) {
         // FrameSync guards ordinary buffer hazards, while the AS handle is an
         // opaque graph resource. Wait at this rare epoch transition before
         // retiring it, so a previous in-flight shadow wave cannot dereference
         // the old TLAS during destruction.
         vkDeviceWaitIdle(device->device);
     }
-    DestroyRtQueryTlas(target);
+    DestroyRtQueryTlas();
 
     VkDevice   vkDevice = device->device;
     const auto vkCreateAS = device->fpCreateAccelerationStructure;
@@ -2578,7 +2561,7 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
         return;
     }
 
-    // The pool survives until every submitted build retires, including a partial build.
+    // One-time command pool for the build submits below (destroyed by the last build's release).
     VkCommandPoolCreateInfo poolInfo{};
     poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
     poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
@@ -2590,19 +2573,13 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
     // command buffer (and a BLAS's scratch) is released once the queue timeline reaches it; queue
     // order plus the barriers recorded in the TLAS command order the TLAS after every BLAS and
     // every later frame read after the TLAS.
-    auto pool = std::shared_ptr<VkCommandPool_T>(buildPool, [vkDevice](VkCommandPool handle) {
-        vkDestroyCommandPool(vkDevice, handle, nullptr);
-    });
-    auto submitOneShot = [&](VkCommandBuffer cmd, std::shared_ptr<ResourceManagement::BufferAllocation> scratch = {}) {
-        VK_CHECK_THROW(GetOwningGraph()->SubmitOneShot(this, buildPool, cmd, [pool, scratch] {}),
-                       "[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkQueueSubmit failed");
+    auto submitOneShot = [&](VkCommandBuffer cmd, std::function<void()> release) {
+        VK_CHECK_THROW(GetOwningGraph()->SubmitOneShot(this, buildPool, cmd, std::move(release)), "[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkQueueSubmit failed");
     };
-    auto newScratch = [device] {
-        return std::shared_ptr<ResourceManagement::BufferAllocation>(new ResourceManagement::BufferAllocation{},
-            [device](ResourceManagement::BufferAllocation* allocation) {
-                device->FreeBuffer(*allocation);
-                delete allocation;
-            });
+    // A failure path must not destroy the pool under its still-pending BLAS command buffers.
+    auto releasePool = [&] {
+        (void)GetOwningGraph()->ReleaseAfterIssued(
+            this, [vkDevice, buildPool] { vkDestroyCommandPool(vkDevice, buildPool, nullptr); });
     };
     auto beginOneShot = [&]() {
         VkCommandBufferAllocateInfo allocInfo{};
@@ -2611,88 +2588,18 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
         allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
         allocInfo.commandBufferCount = 1;
         VkCommandBuffer cmd = VK_NULL_HANDLE;
-        VK_CHECK_THROW(vkAllocateCommandBuffers(vkDevice, &allocInfo, &cmd), "RT shadow build: vkAllocateCommandBuffers failed");
+        vkAllocateCommandBuffers(vkDevice, &allocInfo, &cmd);
         VkCommandBufferBeginInfo beginInfo{};
         beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
         beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        VK_CHECK_THROW(vkBeginCommandBuffer(cmd, &beginInfo), "RT shadow build: vkBeginCommandBuffer failed");
+        vkBeginCommandBuffer(cmd, &beginInfo);
         return cmd;
-    };
-
-    auto buildAabbBlas = [&](RtQueryBlas& blas,
-                             const std::vector<VkAabbPositionsKHR>& aabbs,
-                             const char* label) {
-        if (aabbs.empty()) return;
-        blas.aabbBytes = static_cast<VkDeviceSize>(aabbs.size() * sizeof(VkAabbPositionsKHR));
-        CreateDeviceAddressBuffer(device,
-            static_cast<VkDeviceSize>(aabbs.size() * sizeof(VkAabbPositionsKHR)),
-            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-            blas.aabbAllocation, label);
-        void* mapped = device->MapBuffer(blas.aabbAllocation);
-        if (!mapped) throw std::runtime_error("[BodyOctreeSceneNode] failed to map tracked RT AABBs");
-        std::memcpy(mapped, aabbs.data(), aabbs.size() * sizeof(VkAabbPositionsKHR));
-        device->UnmapBuffer(blas.aabbAllocation);
-
-        VkAccelerationStructureGeometryAabbsDataKHR aabbsData{};
-        aabbsData.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_AABBS_DATA_KHR;
-        aabbsData.data.deviceAddress = blas.aabbAllocation.deviceAddress != 0
-            ? blas.aabbAllocation.deviceAddress
-            : GetBufferDeviceAddress(device, blas.aabbAllocation.buffer);
-        aabbsData.stride = sizeof(VkAabbPositionsKHR);
-        VkAccelerationStructureGeometryKHR geometry{};
-        geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-        geometry.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
-        geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
-        geometry.geometry.aabbs = aabbsData;
-        VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
-        buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
-        buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-        buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-        buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-        buildInfo.geometryCount = 1;
-        buildInfo.pGeometries = &geometry;
-        uint32_t primitiveCount = static_cast<uint32_t>(aabbs.size());
-        VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
-        sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-        vkGetASBuildSizes(vkDevice, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-                          &buildInfo, &primitiveCount, &sizeInfo);
-        CreateDeviceAddressBuffer(device, sizeInfo.accelerationStructureSize,
-            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, blas.asAllocation, label);
-        blas.blasBytes = sizeInfo.accelerationStructureSize;
-        auto scratch = newScratch();
-        auto& scratchAllocation = *scratch;
-        CreateDeviceAddressBuffer(device, sizeInfo.buildScratchSize,
-            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-            scratchAllocation, "RTAccelStructures BLAS scratch");
-        VkAccelerationStructureCreateInfoKHR createInfo{};
-        createInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
-        createInfo.buffer = blas.asAllocation.buffer;
-        createInfo.size = sizeInfo.accelerationStructureSize;
-        createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-        VK_CHECK_THROW(vkCreateAS(vkDevice, &createInfo, nullptr, &blas.handle), "[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkCreateAccelerationStructureKHR (BLAS) failed");
-        buildInfo.dstAccelerationStructure = blas.handle;
-        buildInfo.scratchData.deviceAddress = scratchAllocation.deviceAddress != 0
-            ? scratchAllocation.deviceAddress
-            : GetBufferDeviceAddress(device, scratchAllocation.buffer);
-        VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
-        rangeInfo.primitiveCount = primitiveCount;
-        const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
-        VkCommandBuffer cmd = beginOneShot();
-        vkCmdBuildAS(cmd, 1, &buildInfo, &pRangeInfo);
-        VK_CHECK_THROW(vkEndCommandBuffer(cmd), "RT shadow build: vkEndCommandBuffer failed");
-        submitOneShot(cmd, std::move(scratch));
-        VkAccelerationStructureDeviceAddressInfoKHR addrInfo{};
-        addrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
-        addrInfo.accelerationStructure = blas.handle;
-        blas.deviceAddress = vkGetASDeviceAddress(vkDevice, &addrInfo);
     };
 
     // --- Per-octree BLAS: the compact shell proxy AABBs, in octree-local [0,1]^3 space ---
     // Primitive order is deliberately the shell slot order emitted by ShellDerive. The
     // shader uses the primitive index to address the same compact ChannelPool slot.
-    target.blas.assign(concatenated_.count, RtQueryBlas{});
+    rtQueryBlas_.assign(concatenated_.count, RtQueryBlas{});
     const auto& shellPool = shellCache_;
     uint32_t proxyBase = 0u;
 
@@ -2700,7 +2607,7 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
         if (oi >= shellPool.perOctree.size()) continue;
         const auto& proxies = shellPool.perOctree[oi].proxyAabbs;
         if (proxies.empty()) continue;  // non-Stored-SDF octrees have no shell proxy set
-        RtQueryBlas& blas = target.blas[oi];
+        RtQueryBlas& blas = rtQueryBlas_[oi];
         blas.proxyBase = proxyBase;
         blas.proxyCount = static_cast<uint32_t>(proxies.size());
         proxyBase += blas.proxyCount;
@@ -2761,8 +2668,7 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
             VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, blas.asAllocation, "RTAccelStructures BLAS");
 
-        auto scratch = newScratch();
-        auto& scratchAllocation = *scratch;
+        ResourceManagement::BufferAllocation scratchAllocation;
         CreateDeviceAddressBuffer(device, sizeInfo.buildScratchSize,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
             scratchAllocation, "RTAccelStructures BLAS scratch");
@@ -2785,71 +2691,14 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
 
         VkCommandBuffer cmd = beginOneShot();
         vkCmdBuildAS(cmd, 1, &buildInfo, &pRangeInfo);
-        VK_CHECK_THROW(vkEndCommandBuffer(cmd), "RT shadow build: vkEndCommandBuffer failed");
-        submitOneShot(cmd, std::move(scratch));
+        vkEndCommandBuffer(cmd);
+        submitOneShot(cmd, [device, scratchAllocation]() mutable { device->FreeBuffer(scratchAllocation); });
 
         VkAccelerationStructureDeviceAddressInfoKHR addrInfo{};
         addrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
         addrInfo.accelerationStructure = blas.handle;
         blas.deviceAddress = vkGetASDeviceAddress(vkDevice, &addrInfo);
     }
-
-    // Procedural recipes use the same compact shell records, but their boxes are
-    // already in recipe-local space and therefore do not have an octree config.
-    // Keep one BLAS per recipe so TLAS candidates identify both recipe and chunk.
-    target.recipeBlas.clear();
-    for (size_t begin = 0; begin < chunks.size();) {
-        const uint32_t recipeId = chunks[begin].recipeId;
-        size_t end = begin + 1;
-        while (end < chunks.size() && chunks[end].recipeId == recipeId) ++end;
-        auto& blas = target.recipeBlas.emplace_back();
-        blas.procedural = true;
-        blas.recipeId = recipeId;
-        blas.proxyBase = static_cast<uint32_t>(begin);
-        blas.proxyCount = static_cast<uint32_t>(end - begin);
-        std::vector<VkAabbPositionsKHR> aabbs;
-        aabbs.reserve(end - begin);
-        for (size_t i = begin; i < end; ++i) {
-            const auto& chunk = chunks[i];
-            VkAabbPositionsKHR box{};
-            box.minX = chunk.minLocal[0]; box.minY = chunk.minLocal[1]; box.minZ = chunk.minLocal[2];
-            box.maxX = chunk.maxLocal[0]; box.maxY = chunk.maxLocal[1]; box.maxZ = chunk.maxLocal[2];
-            aabbs.push_back(box);
-        }
-        buildAabbBlas(blas, aabbs, "RTAccelStructures recipe BLAS");
-        NODE_LOG_INFO("[RtQuery] BLAS recipe=" + std::to_string(recipeId) +
-                      " chunkBase=" + std::to_string(blas.proxyBase) +
-                      " chunkCount=" + std::to_string(blas.proxyCount));
-        begin = end;
-    }
-#if UNDERSET_NATIVE_BENCHMARK
-    {
-        VkDeviceSize sceneAabbBytes = 0;
-        VkDeviceSize sceneBlasBytes = 0;
-        for (const auto& blas : target.recipeBlas) {
-            sceneAabbBytes += blas.aabbBytes;
-            sceneBlasBytes += blas.blasBytes;
-            NODE_LOG_INFO("[RecipeChunkMetrics] recipe=" + std::to_string(blas.recipeId) +
-                          " chunks=" + std::to_string(blas.proxyCount) +
-                          " aabbBytes=" + std::to_string(blas.aabbBytes) +
-                          " blasBytes=" + std::to_string(blas.blasBytes));
-            std::printf("[RecipeChunkMetrics] recipe=%u chunks=%u aabbBytes=%llu blasBytes=%llu\n",
-                        blas.recipeId, blas.proxyCount,
-                        static_cast<unsigned long long>(blas.aabbBytes),
-                        static_cast<unsigned long long>(blas.blasBytes));
-        }
-        NODE_LOG_INFO("[RecipeChunkMetrics] scene recipes=" +
-                      std::to_string(target.recipeBlas.size()) +
-                      " chunks=" + std::to_string(chunks.size()) +
-                      " aabbBytes=" + std::to_string(sceneAabbBytes) +
-                      " blasBytes=" + std::to_string(sceneBlasBytes));
-        std::printf("[RecipeChunkMetrics] scene recipes=%zu chunks=%zu aabbBytes=%llu blasBytes=%llu\n",
-                    target.recipeBlas.size(), chunks.size(),
-                    static_cast<unsigned long long>(sceneAabbBytes),
-                    static_cast<unsigned long long>(sceneBlasBytes));
-        std::fflush(stdout);
-    }
-#endif  // UNDERSET_NATIVE_BENCHMARK
 
     // --- TLAS: one instance per BodyOctreeSceneNode instance ---
     // The instance owns the parent localToWorld affine; the octree config contributes
@@ -2862,25 +2711,13 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
         Vixen::SVO::Affine3x4Gpu localToWorld{};
         if (inst.material.providerKind == 0u) {
             const uint32_t oi = inst.material.octreeIndex;
-            if (oi >= target.blas.size() || target.blas[oi].handle == VK_NULL_HANDLE) {
+            if (oi >= rtQueryBlas_.size() || rtQueryBlas_[oi].handle == VK_NULL_HANDLE) {
                 continue;  // no brick occupied this octree (or index out of range)
             }
-            sourceBlas = &target.blas[oi];
+            sourceBlas = &rtQueryBlas_[oi];
             localToWorld = Vixen::SVO::ComposeAffine(
                 inst.transform.localToWorld,
                 Vixen::SVO::ToAffine3x4(concatenated_.configs[oi].localToWorld));
-        } else if (inst.material.providerKind == 1u) {
-            for (const auto& candidate : target.recipeBlas) {
-                if (candidate.recipeId == inst.material.recipeId &&
-                    candidate.handle != VK_NULL_HANDLE) {
-                    sourceBlas = &candidate;
-                    break;
-                }
-            }
-            if (!sourceBlas) continue;  // no shell chunks: coarse fallback was not derivable
-            // Recipe chunk boxes are emitted in the recipe's local frame, which is
-            // the same frame the procedural evaluator receives in TraceWorld.
-            localToWorld = inst.transform.localToWorld;
         } else {
             continue;
         }
@@ -2894,6 +2731,7 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
         // second AS metadata buffer.
         const uint32_t proxyBaseForInstance = sourceBlas->proxyBase;
         if (ii > 0xFFu || proxyBaseForInstance > 0xFFFFu) {
+            releasePool();
             throw std::runtime_error(
                 "[BodyOctreeSceneNode] RTAccelStructures proxy metadata exceeds VkAccelerationStructureInstanceKHR custom-index capacity");
         }
@@ -2914,18 +2752,18 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
                                   sizeof(VkAccelerationStructureInstanceKHR)),
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-        target.instanceAllocation, "RTAccelStructures TLAS instances");
-    void* mappedInst = device->MapBuffer(target.instanceAllocation);
+        rtQueryInstanceAllocation_, "RTAccelStructures TLAS instances");
+    void* mappedInst = device->MapBuffer(rtQueryInstanceAllocation_);
     if (!mappedInst) throw std::runtime_error("[BodyOctreeSceneNode] failed to map tracked TLAS instances");
     if (!vkInstances.empty())
         std::memcpy(mappedInst, vkInstances.data(), vkInstances.size() * sizeof(VkAccelerationStructureInstanceKHR));
-    device->UnmapBuffer(target.instanceAllocation);
+    device->UnmapBuffer(rtQueryInstanceAllocation_);
 
     VkAccelerationStructureGeometryInstancesDataKHR instancesData{};
     instancesData.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
-    instancesData.data.deviceAddress = target.instanceAllocation.deviceAddress != 0
-        ? target.instanceAllocation.deviceAddress
-        : GetBufferDeviceAddress(device, target.instanceAllocation.buffer);
+    instancesData.data.deviceAddress = rtQueryInstanceAllocation_.deviceAddress != 0
+        ? rtQueryInstanceAllocation_.deviceAddress
+        : GetBufferDeviceAddress(device, rtQueryInstanceAllocation_.buffer);
 
     VkAccelerationStructureGeometryKHR tlasGeometry{};
     tlasGeometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
@@ -2948,24 +2786,25 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
 
     CreateDeviceAddressBuffer(device, tlasSizeInfo.accelerationStructureSize,
         VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, target.tlasAllocation, "RTAccelStructures TLAS");
+        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, rtQueryTlasAllocation_, "RTAccelStructures TLAS");
     CreateDeviceAddressBuffer(device, tlasSizeInfo.buildScratchSize,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        target.scratchAllocation, "RTAccelStructures TLAS scratch");
+        rtQueryScratchAllocation_, "RTAccelStructures TLAS scratch");
 
     VkAccelerationStructureCreateInfoKHR tlasCreateInfo{};
     tlasCreateInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
-    tlasCreateInfo.buffer = target.tlasAllocation.buffer;
+    tlasCreateInfo.buffer = rtQueryTlasAllocation_.buffer;
     tlasCreateInfo.size = tlasSizeInfo.accelerationStructureSize;
     tlasCreateInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    if (vkCreateAS(vkDevice, &tlasCreateInfo, nullptr, &target.tlas) != VK_SUCCESS) {
+    if (vkCreateAS(vkDevice, &tlasCreateInfo, nullptr, &rtQueryTlas_) != VK_SUCCESS) {
+        releasePool();
         throw std::runtime_error("[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkCreateAccelerationStructureKHR (TLAS) failed");
     }
 
-    tlasBuildInfo.dstAccelerationStructure = target.tlas;
-    tlasBuildInfo.scratchData.deviceAddress = target.scratchAllocation.deviceAddress != 0
-        ? target.scratchAllocation.deviceAddress
-        : GetBufferDeviceAddress(device, target.scratchAllocation.buffer);
+    tlasBuildInfo.dstAccelerationStructure = rtQueryTlas_;
+    tlasBuildInfo.scratchData.deviceAddress = rtQueryScratchAllocation_.deviceAddress != 0
+        ? rtQueryScratchAllocation_.deviceAddress
+        : GetBufferDeviceAddress(device, rtQueryScratchAllocation_.buffer);
 
     VkAccelerationStructureBuildRangeInfoKHR tlasRangeInfo{};
     tlasRangeInfo.primitiveCount = tlasInstanceCount;
@@ -2986,18 +2825,18 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
     tlasBuilt.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
     vkCmdPipelineBarrier(tlasCmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &tlasBuilt, 0, nullptr, 0, nullptr);
-    VK_CHECK_THROW(vkEndCommandBuffer(tlasCmd), "RT shadow build: vkEndCommandBuffer failed");
-    submitOneShot(tlasCmd);
+    vkEndCommandBuffer(tlasCmd);
+    submitOneShot(tlasCmd, [vkDevice, buildPool] { vkDestroyCommandPool(vkDevice, buildPool, nullptr); });
 
-    target.built = true;
-    target.instanceCount = instanceCount_;
-    target.octreeCount   = concatenated_.count;
-    target.geometryEpoch = geometryEpoch;
-    target.instanceEpoch = rtQueryInstanceEpoch_;
+    rtQueryTlasBuilt_ = true;
+    rtQueryTlasBuiltForInstanceCount_ = instanceCount_;
+    rtQueryTlasBuiltForOctreeCount_   = concatenated_.count;
+    rtQueryTlasBuiltForGeometryEpoch_ = rtQueryGeometryEpoch_;
+    rtQueryTlasBuiltForInstanceEpoch_ = rtQueryInstanceEpoch_;
 
     NODE_LOG_INFO("[BodyOctreeSceneNode] RayQueryLighting: TLAS built (" +
                    std::to_string(vkInstances.size()) + " instances over " +
-                   std::to_string(target.blas.size()) + " BLAS)");
+                   std::to_string(rtQueryBlas_.size()) + " BLAS)");
         },
         [&] {
             if (rtLightingMode == RtLightingMode::Force) {
@@ -3013,22 +2852,38 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(VulkanDevice* device, RtQueryState& t
         });
 }
 
-void BodyOctreeSceneNode::DestroyRtQueryTlas(RtQueryState& state) {
-    if (auto* device = GetDevice()) {
-        const auto destroy = device->fpDestroyAccelerationStructure;
-        if (destroy && state.tlas) destroy(device->device, state.tlas, nullptr);
-        device->FreeBuffer(state.tlasAllocation);
-        device->FreeBuffer(state.scratchAllocation);
-        device->FreeBuffer(state.instanceAllocation);
-        for (auto* list : {&state.blas, &state.recipeBlas}) {
-            for (auto& blas : *list) {
-                if (destroy && blas.handle) destroy(device->device, blas.handle, nullptr);
-                device->FreeBuffer(blas.asAllocation);
-                device->FreeBuffer(blas.aabbAllocation);
-            }
-        }
+void BodyOctreeSceneNode::DestroyRtQueryTlas() {
+    if (!GetDevice()) {
+        rtQueryBlas_.clear();
+        rtQueryTlas_ = VK_NULL_HANDLE;
+        rtQueryTlasBuilt_ = false;
+        rtQueryTlasBuiltForInstanceCount_ = -1;
+        rtQueryTlasBuiltForOctreeCount_ = 0;
+        rtQueryTlasBuiltForGeometryEpoch_ = 0;
+        rtQueryTlasBuiltForInstanceEpoch_ = 0;
+        return;
     }
-    state = {};
+    VkDevice vkDevice = GetDevice()->device;
+    const auto vkDestroyAS = GetDevice()->fpDestroyAccelerationStructure;
+
+    for (RtQueryBlas& blas : rtQueryBlas_) {
+        if (vkDestroyAS && blas.handle != VK_NULL_HANDLE) vkDestroyAS(vkDevice, blas.handle, nullptr);
+        GetDevice()->FreeBuffer(blas.asAllocation);
+        GetDevice()->FreeBuffer(blas.aabbAllocation);
+    }
+    rtQueryBlas_.clear();
+
+    if (vkDestroyAS && rtQueryTlas_ != VK_NULL_HANDLE) vkDestroyAS(vkDevice, rtQueryTlas_, nullptr);
+    rtQueryTlas_ = VK_NULL_HANDLE;
+    GetDevice()->FreeBuffer(rtQueryTlasAllocation_);
+    GetDevice()->FreeBuffer(rtQueryScratchAllocation_);
+    GetDevice()->FreeBuffer(rtQueryInstanceAllocation_);
+
+    rtQueryTlasBuilt_ = false;
+    rtQueryTlasBuiltForInstanceCount_ = -1;
+    rtQueryTlasBuiltForOctreeCount_ = 0;
+    rtQueryTlasBuiltForGeometryEpoch_ = 0;
+    rtQueryTlasBuiltForInstanceEpoch_ = 0;
 }
 
 void BodyOctreeSceneNode::DestroyBuffers() {
@@ -3048,12 +2903,13 @@ void BodyOctreeSceneNode::DestroyBuffers() {
     }
 
     DestroyOctreeBuffers();
-    DestroyRtQueryTlas(rtQuery_);  // W-RTQUERY Slice A: no-op when never built (flag off / no capability)
+    DestroyRtQueryTlas();  // W-RTQUERY Slice A: no-op when never built (flag off / no capability)
 
     // Destroy both instance rings via PerFrameResources (mirrors DynamicInstanceBufferNode).
     transformPerFrame_.Cleanup();
     materialPerFrame_.Cleanup();
     motionPerFrame_.Cleanup();
+    callOrderPerFrame_.Cleanup();
     boundPerFrame_.Cleanup();
     recipePerFrame_.Cleanup();
     bandPerFrame_.Cleanup();

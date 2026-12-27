@@ -30,7 +30,8 @@ public static class LodBandKinds
 {
     public static readonly KindSchema InstanceRecipe = Simple(
         F<UInt>("RecipeId").Dynamic(),
-        F<UInt>("LodSlot").Dynamic());
+        F<UInt>("LodSlot").Dynamic(),
+        F<UInt>("ShadowCullable").Dynamic());
 
     public static readonly KindSchema RecipeLodBand = Simple(
         F<Float>("MaxQ").Dynamic(),
@@ -38,5 +39,9 @@ public static class LodBandKinds
 
     public static readonly KindSchema InstanceBand = Simple(
         F<UInt>("VariantRecipeId").Dynamic(),
-        F<UInt>("Band").Dynamic());
+        F<UInt>("Band").Dynamic(),
+        // World-space bounds for contiguous ranges in first-blocker order.
+        F<Float>("ShadowMinX").Dynamic(), F<Float>("ShadowMinY").Dynamic(),
+        F<Float>("ShadowMinZ").Dynamic(), F<Float>("ShadowMaxX").Dynamic(),
+        F<Float>("ShadowMaxY").Dynamic(), F<Float>("ShadowMaxZ").Dynamic());
 }

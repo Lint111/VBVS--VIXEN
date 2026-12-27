@@ -5,11 +5,33 @@
 namespace Vixen::Codegen::Gpu {
 struct InstanceOrder {
     uint32_t instance;
-    uint32_t rank;
+    uint32_t source;
     float depth;
+    int32_t minX;
+    int32_t minY;
+    int32_t maxX;
+    int32_t maxY;
+    int32_t cull;
+    float centerX;
+    float centerY;
+    float centerZ;
+    float halfX;
+    float halfY;
+    float halfZ;
 };
-static_assert(sizeof(InstanceOrder) == 12, "InstanceOrder std430 size");
+static_assert(sizeof(InstanceOrder) == 56, "InstanceOrder std430 size");
 static_assert(offsetof(InstanceOrder, instance) == 0, "instance@0");
-static_assert(offsetof(InstanceOrder, rank) == 4, "rank@4");
+static_assert(offsetof(InstanceOrder, source) == 4, "source@4");
 static_assert(offsetof(InstanceOrder, depth) == 8, "depth@8");
+static_assert(offsetof(InstanceOrder, minX) == 12, "minX@12");
+static_assert(offsetof(InstanceOrder, minY) == 16, "minY@16");
+static_assert(offsetof(InstanceOrder, maxX) == 20, "maxX@20");
+static_assert(offsetof(InstanceOrder, maxY) == 24, "maxY@24");
+static_assert(offsetof(InstanceOrder, cull) == 28, "cull@28");
+static_assert(offsetof(InstanceOrder, centerX) == 32, "centerX@32");
+static_assert(offsetof(InstanceOrder, centerY) == 36, "centerY@36");
+static_assert(offsetof(InstanceOrder, centerZ) == 40, "centerZ@40");
+static_assert(offsetof(InstanceOrder, halfX) == 44, "halfX@44");
+static_assert(offsetof(InstanceOrder, halfY) == 48, "halfY@48");
+static_assert(offsetof(InstanceOrder, halfZ) == 52, "halfZ@52");
 } // namespace Vixen::Codegen::Gpu

@@ -83,13 +83,6 @@ struct FarFieldByTagStats {
     uint32_t colorFallback[2] = {0, 0};
 };
 
-struct RecipeChunkMetrics {
-    uint32_t rays = 0;
-    uint32_t recipes = 0;
-    uint32_t chunks = 0;
-    uint32_t steps = 0;
-};
-
 #if UNDERSET_NATIVE_BENCHMARK
 /// sn-recipecount1 per-frame recipe march census (TraceBufferHeader::recipeEvalCounts and friends).
 struct RecipeEvalCounterStats {
@@ -431,7 +424,6 @@ public:
     /// Read the per-frame fixed-capacity E6-T2 body x mip-level byte ledger.
     MipReadByteCounters ReadMipReadByteCounters(VkDevice device) const;
 
-    RecipeChunkMetrics ReadRecipeChunkMetrics(VkDevice device) const;
     [[nodiscard]] const std::vector<MipReadByteCounters>& GetMipReadSnapshots() const {
         return mipReadSnapshots_;
     }

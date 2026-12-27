@@ -674,17 +674,10 @@ struct alignas(16) TraceBufferHeader {
     // boot-lifetime probes above.  The overflow flag is set if an atomic
     // increment would wrap.
     MipReadByteCounters mipReadByteCounters;
-    // Optional recipe-chunk benchmark ledger. The shader only bumps these
-    // counters when VIXEN_RECIPE_CHUNK_CULL is compiled; the flag-off path
-    // remains zero-cost and byte-identical in its image-producing logic.
-    uint32_t recipeRayCount;
-    uint32_t recipeMarchCount;
-    uint32_t recipeChunkMarchCount;
-    uint32_t recipeStepCount;
-    uint32_t _recipeChunkMetricsPadding[3];
+    uint32_t _reservedTraceWords[7];
     // sn-recipecount1: per-frame recipe march census, written only when the shader is compiled with
     // VIXEN_RECIPE_EVAL_COUNTERS (diagnostic build, env VIXEN_RECIPE_EVAL_COUNTERS) and zeroed by
-    // RayTraceBuffer::Reset(); all-zero otherwise.  Appended after the recipe chunk ledger so every
+    // RayTraceBuffer::Reset(); all-zero otherwise.  Appended after the reserved words so every
     // earlier offset is unchanged.  Mirrors SceneBindings.glsl's RayTraceBuffer field order.
     //   recipeEvalCounts: field evaluations by class, see RecipeEvalClass.
     //   recipeStepsToHitLog2: marches that certified a hit, nearest-hit (primary) marches only, by log2(stepsUsed) bucket

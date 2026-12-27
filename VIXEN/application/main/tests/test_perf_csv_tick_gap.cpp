@@ -3,9 +3,12 @@
 #include <gtest/gtest.h>
 
 #include "PerfCsvWriter.h"
+#include "Core/GPUPerformanceLogger.h"
+#include "VulkanDevice.h"
 #include "ScopedEnvironment.h"
 #include "VulkanApplicationBase.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <filesystem>
@@ -76,7 +79,7 @@ const char* const kNewColumns[] = {"tick_pre_ms",        "tick_update_ms",   "ti
 constexpr size_t kNewColumnCount = sizeof(kNewColumns) / sizeof(kNewColumns[0]);
 
 // Appended by sn-recipecount1 after untraced_ms: the scene input hash, then the sub-pixel jitter that tells a
-// scene-static frame from a fully static one. Pinned in their final positions.
+// scene-static frame from a fully static one. Keep their original positions.
 const char* const kRecipeCountColumns[] = {"frame_input_hash", "jitter_x_px", "jitter_y_px"};
 constexpr size_t kRecipeCountColumnCount = sizeof(kRecipeCountColumns) / sizeof(kRecipeCountColumns[0]);
 
@@ -101,7 +104,7 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
         counters.frameInputHash = 0x0123456789abcdefull;
         counters.jitterXPx = -0.25f;
         counters.jitterYPx = 0.5f;
-        writer.RecordFrame(61.5, {}, 0, 0, 0.0, window, {}, counters, gap);
+        writer.RecordFrame(0, 9, 61.5, {}, 0, 0, window, {}, counters, gap);
         writer.Flush();
     }
 
@@ -109,7 +112,7 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
     ASSERT_EQ(lines.size(), 2u);
     const auto header = Split(lines[0]);
     const auto row = Split(lines[1]);
-    ASSERT_EQ(header.size(), kOldColumnCount + kNewColumnCount + kRecipeCountColumnCount);
+    ASSERT_EQ(header.size(), kOldColumnCount + kNewColumnCount + kRecipeCountColumnCount + 2);
     ASSERT_EQ(row.size(), header.size());
 
     for (size_t i = 0; i < kOldColumnCount; ++i) EXPECT_EQ(header[i], kOldColumns[i]) << "column " << (i + 1);
@@ -120,7 +123,7 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
         const size_t position = kOldColumnCount + kNewColumnCount + i;
         EXPECT_EQ(header[position], kRecipeCountColumns[i]) << "appended column " << (position + 1);
     }
-    // The last three cells carry the values in the pinned order (hash exact, jitter exact in binary).
+    // The three recipe cells carry the values in the pinned order (hash exact, jitter exact in binary).
     const size_t hashAt = kOldColumnCount + kNewColumnCount;
     EXPECT_EQ(std::stoull(row[hashAt]), 0x0123456789abcdefull);
     EXPECT_EQ(std::stod(row[hashAt + 1]), -0.25);
@@ -140,6 +143,93 @@ TEST(PerfCsvTickGap, NewColumnsAreAppendedAndPeriodAddsUp) {
     EXPECT_NEAR(period - timed, cell("untraced_ms"), 1e-6);
     EXPECT_NEAR(cell("untraced_ms"), 61.5 - 50.0, 1e-6);
     EXPECT_NEAR(cell("frame_timer_ms"), 6.0, 1e-9);  // reported, but not summed a second time
+}
+
+
+TEST(PerfCsvTickGap, MissingTraceKeepsCpuFrameAndDoesNotShiftLaterPasses) {
+    const auto path = UniqueTempCsv();
+    TempCsvCleanup cleanup{path};
+    {
+        Vixen::Core::Env::ScopedEnvironment perfCsv("VIXEN_PERF_CSV", path.string().c_str());
+        PerfCsvWriter writer;
+        writer.RecordFrame(0, 9, 13.25, {{"march"}, {"shadow"}}, 0, 0, {}, {}, {}, {});
+        writer.RecordFrame(41, 12, 18.5, {{"shadow"}}, 0, 0, {}, {}, {}, {});
+        writer.Flush();
+    }
+    std::ifstream stream(path);
+    std::string line;
+    ASSERT_TRUE(std::getline(stream, line));
+    const auto header = Split(line);
+    for (const auto frame : {0, 41}) {
+        ASSERT_TRUE(std::getline(stream, line));
+        const auto row = Split(line);
+        ASSERT_EQ(row.size(), header.size());
+        auto cell = [&](std::string name) {
+            return row.at(std::find(header.begin(), header.end(), name) - header.begin());
+        };
+        EXPECT_EQ(cell("frame"), std::to_string(frame));
+        EXPECT_EQ(cell("generation"), frame == 0 ? "9" : "12");
+        EXPECT_EQ(cell("cpu_frame_time_ms"), frame == 0 ? "13.25" : "18.5");
+        EXPECT_TRUE(cell("march_ms").empty());
+        EXPECT_TRUE(cell("shadow_ms").empty());
+        EXPECT_TRUE(cell("whole_frame_gpu_span_ms").empty());
+        EXPECT_EQ(cell("gpu_valid"), "0");
+    }
+}
+
+TEST(PerfCsvTickGap, RetiredPassValuesFollowNamesThroughSlotReuseAndReordering) {
+    using namespace Vixen::RenderGraph;
+    VkPhysicalDevice physical = VK_NULL_HANDLE;
+    Vixen::Vulkan::Resources::VulkanDevice device(&physical);
+    auto manager = std::make_shared<GPUQueryManager>(&device, 1, 2);
+    manager->SetPoolReaderForTesting([](uint32_t) { return true; });
+    manager->SetSlotReaderForTesting([](auto, auto slot, auto& start, auto& end, auto& ns) {
+        start = 100;
+        ns = 1'000'000 * (slot + 1);
+        end = start + ns;
+    });
+    auto record = [&](GPUPerformanceLogger& logger) {
+        const auto slot = logger.GetQuerySlot();
+        manager->BeginFrame(VK_NULL_HANDLE, 0, slot);
+        manager->WriteTimestamp(VK_NULL_HANDLE, 0, slot, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT);
+        manager->WriteTimestamp(VK_NULL_HANDLE, 0, slot, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
+    };
+    const auto path = UniqueTempCsv();
+    TempCsvCleanup cleanup{path};
+    Vixen::Core::Env::ScopedEnvironment perfCsv("VIXEN_PERF_CSV", path.string().c_str());
+    PerfCsvWriter writer;
+    GPUPerformanceLogger march("march", manager);
+    {
+        GPUPerformanceLogger shadow("shadow", manager);
+        manager->SetTraceFrame(10, 7);
+        record(march);
+        record(shadow);
+        ASSERT_TRUE(manager->CollectFrameResults(0));
+        writer.RecordFrame(10, 7, 15, {{"march", &march}, {"shadow", &shadow}}, 0, 0, {}, {}, {}, {});
+    }
+    GPUPerformanceLogger next("shadow", manager);
+    manager->SetTraceFrame(11, 8);
+    record(next);
+    ASSERT_TRUE(manager->CollectFrameResults(0));
+    writer.RecordFrame(11, 8, 16, {{"shadow", &next}, {"march", &march}}, 0, 0, {}, {}, {}, {});
+    writer.Flush();
+    std::ifstream stream(path);
+    std::string line;
+    ASSERT_TRUE(std::getline(stream, line));
+    const auto header = Split(line);
+    for (const auto frame : {10, 11}) {
+        ASSERT_TRUE(std::getline(stream, line));
+        const auto row = Split(line);
+        ASSERT_EQ(row.size(), header.size());
+        auto cell = [&](std::string name) {
+            return row.at(std::find(header.begin(), header.end(), name) - header.begin());
+        };
+        EXPECT_EQ(cell("frame"), std::to_string(frame));
+        EXPECT_EQ(cell("march_ms"), frame == 10 ? "1" : "");
+        EXPECT_EQ(cell("march_slot"), frame == 10 ? "0" : "");
+        EXPECT_EQ(cell("shadow_ms"), "2");
+        EXPECT_EQ(cell("shadow_slot"), "1");
+    }
 }
 
 // The loop itself must time the gap between two ticks, not just the ticks.

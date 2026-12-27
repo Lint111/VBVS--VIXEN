@@ -25,9 +25,11 @@ struct TileBinView {
     int32_t tilesX;
     int32_t tilesY;
     int32_t wordCapacity;
+    int32_t pageSize;
+    int32_t callCount;
     int32_t instanceCount;
 };
-static_assert(sizeof(TileBinView) == 88, "TileBinView std430 size");
+static_assert(sizeof(TileBinView) == 96, "TileBinView std430 size");
 static_assert(offsetof(TileBinView, viewXx) == 0, "viewXx@0");
 static_assert(offsetof(TileBinView, viewXy) == 4, "viewXy@4");
 static_assert(offsetof(TileBinView, viewXz) == 8, "viewXz@8");
@@ -49,5 +51,7 @@ static_assert(offsetof(TileBinView, tileSize) == 68, "tileSize@68");
 static_assert(offsetof(TileBinView, tilesX) == 72, "tilesX@72");
 static_assert(offsetof(TileBinView, tilesY) == 76, "tilesY@76");
 static_assert(offsetof(TileBinView, wordCapacity) == 80, "wordCapacity@80");
-static_assert(offsetof(TileBinView, instanceCount) == 84, "instanceCount@84");
+static_assert(offsetof(TileBinView, pageSize) == 84, "pageSize@84");
+static_assert(offsetof(TileBinView, callCount) == 88, "callCount@88");
+static_assert(offsetof(TileBinView, instanceCount) == 92, "instanceCount@92");
 } // namespace Vixen::Codegen::Gpu

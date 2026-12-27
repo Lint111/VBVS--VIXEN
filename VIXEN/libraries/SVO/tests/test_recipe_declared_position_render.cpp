@@ -31,6 +31,7 @@
 #include "Recipe/SdfInstruction.h"
 #include "Recipe/SdfRecipeEval.h"
 #include "Recipe/RecipeRegistry.h"
+#include "Recipe/UberShaderSplice.h"
 #include "ShaderCompiler.h"
 #include <spirv/unified1/spirv.hpp>
 #include <unordered_set>
@@ -2245,4 +2246,82 @@ TEST_F(DeclaredPositionRenderTest, PositionTapePipelineCompileScaling) {
                 << ",\"gpuMs\":" << gpuMilliseconds << "}\n";
         }
     }
+}
+
+TEST_F(DeclaredPositionRenderTest, LocalUnionCertificatesPreserveGpuSamplesAndMaterial) {
+    using namespace Vixen::SVO::Recipe;
+    using Vixen::SVO::RecipeRegistry;
+    RecipeRegistry registry;
+    RecipeRegistry::RecipeEntry entry;
+    SdfInstruction smooth{}, ellipsoid{}, box{};
+    smooth.opCode = static_cast<uint8_t>(SdfOpCode::SmoothUnion);
+    smooth.data[2] = 0.5f;
+    ellipsoid.opCode = static_cast<uint8_t>(SdfOpCode::Ellipsoid);
+    ellipsoid.data[0] = 1.5f;
+    ellipsoid.data[1] = .25f;
+    ellipsoid.data[2] = .75f;
+    ellipsoid.data[4] = 1.f;
+    box.opCode = static_cast<uint8_t>(SdfOpCode::RoundedBox);
+    std::fill_n(box.data, 3, 1.f);
+    box.data[3] = .25f;
+    box.data[4] = -3.f;
+    entry.bytecode = {ParityCorpus::sphere({-1,0,0}, 1), ParityCorpus::sphere({1,0,0}, 1),
+        ParityCorpus::unionOp(), ellipsoid, ParityCorpus::sphere({2,0,0}, 1), smooth,
+        ParityCorpus::unionOp(), box, ParityCorpus::unionOp()};
+    entry.defaultMaterialId = 37;
+    ASSERT_EQ(registry.Register(7u, entry), RecipeRegistry::RegisterResult::Ok);
+    const auto fields = CompileRecipes(registry, true);
+    ASSERT_EQ(fields.fields.at(7)->calls.size(), 4u);
+    std::string requirements;
+    const auto whole = RecipeGpuField(entry.bytecode, 9, false, {}, 0, true, false, true,
+                                      entry.defaultMaterialId, false, &requirements);
+    ASSERT_FALSE(whole.empty());
+    // This harness's binding 1 is a byte upload. Bind the production parameter
+    // directory directly and evaluate both functions against exactly those bits.
+    const size_t bytes = fields.words.size() * sizeof(float);
+    std::vector<GpuRecipeTapeInstruction> upload((bytes + sizeof(GpuRecipeTapeInstruction) - 1) /
+                                                  sizeof(GpuRecipeTapeInstruction));
+    std::memcpy(upload.data(), fields.words.data(), bytes);
+    std::ostringstream shader;
+    shader << "#version 450\n" << WithPathInstanceBuffer(
+            WithGlyphOutlineBuffer(ReadWholeFile(SDF_CORE_KERNELS_GLSL_PATH), 31), 32)
+        << R"(
+layout(set=0,binding=0,rgba32f) uniform image2D outImage;
+layout(set=0,binding=1,std430) readonly buffer Parameters { float occupancyGrid[]; };
+layout(set=0,binding=3,std430) writeonly buffer Results { uint mismatches[]; };
+layout(local_size_x=8,local_size_y=8) in;
+)" << fields.functions << whole << "\nconst uint operands = " << fields.Metadata(0).operandBase << R"(u;
+void main() {
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+    vec3 p = vec3((vec2(pixel) - vec2(64,32)) * 0.078125, 0.0);
+    float params[6] = float[6](0,0,0,0,0,0);
+    uint bad = 0;
+    vec4 reference, reduced;
+    for (int tap = 0; tap < 4; ++tap) {
+        vec3 q = p;
+        if (tap > 0) q[tap - 1] += 0.0001;
+        uint a, b;
+        float emission;
+        reference[tap] = sdfRecipe_9(q, params, operands, a);
+        reduced[tap] = evalRecipeField(7u, q, params, b, emission);
+        if (a != 37u || a != b || emission != 0.0 ||
+            floatBitsToUint(reference[tap]) != floatBitsToUint(reduced[tap])) ++bad;
+    }
+    imageStore(outImage, pixel, reduced);
+    mismatches[pixel.x + 128 * pixel.y] = bad;
+}
+)";
+    ShaderManagement::ShaderCompiler compiler;
+    ShaderManagement::CompilationOptions options;
+    options.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
+    const auto compiled = compiler.Compile(ShaderManagement::ShaderStage::Compute, shader.str(), "main", options);
+    ASSERT_TRUE(compiled.success) << compiled.GetFullLog();
+    std::vector<float> pixels;
+    std::vector<std::uint32_t> differences;
+    double elapsed = 0;
+    ASSERT_NO_FATAL_FAILURE(RenderRecipeTape(compiled.spirv, upload, {}, 128, 64, pixels, differences, elapsed));
+    ASSERT_EQ(differences.size(), 128u * 64u);
+    EXPECT_EQ(std::count(differences.begin(), differences.end(), 0u), differences.size());
+    EXPECT_LT(*std::min_element(pixels.begin(), pixels.end()), 0.f);
+    EXPECT_GT(*std::max_element(pixels.begin(), pixels.end()), 0.f);
 }

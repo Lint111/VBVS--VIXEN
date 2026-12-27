@@ -4,5 +4,11 @@
 struct InstanceBand {
     uint variantRecipeId;
     uint band;
+    float shadowMinX;
+    float shadowMinY;
+    float shadowMinZ;
+    float shadowMaxX;
+    float shadowMaxY;
+    float shadowMaxZ;
 };
 #endif // INSTANCEBAND_GLSL

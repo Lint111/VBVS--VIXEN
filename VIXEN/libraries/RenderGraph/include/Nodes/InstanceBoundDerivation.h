@@ -2,17 +2,24 @@
 
 #include "Generated/InstanceBound.g.h"
 #include "Recipe/RecipeRegistry.h"
+#include "Recipe/RecipeGpuTables.h"
+#include "Nodes/RecipeLodBandTable.h"
 #include "ShellOctreeGpu.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <glm/glm.hpp>
+#include <limits>
+#include <memory>
+#include <span>
+#include <stdexcept>
 #include <unordered_map>
+#include <vector>
 
 namespace Vixen::RenderGraph {
 
-// GB1 (R857): the world-space bound sphere the tile scatter bins for one body. It must
+// The world-space bound sphere used for a parent and for world queries must
 // enclose everything the primary march (TraceWorld.glsl) can hit for that instance,
 // otherwise the march never visits the instance in the tiles it covers:
 //   - registry recipes (procedural, recipeId >= 2) are traced inside
@@ -25,15 +32,20 @@ namespace Vixen::RenderGraph {
 struct RecipeBoundSphere {
     glm::vec3 center{0.0f};
     float radius = 0.0f;
+    std::shared_ptr<const Vixen::SVO::Recipe::CompiledRecipeField> field{};
 };
 using RecipeBoundSpheres = std::unordered_map<uint32_t, RecipeBoundSphere>;
 
 // The range spheres published with the compiled recipe directory.
-inline RecipeBoundSpheres CollectRecipeBoundSpheres(const Vixen::SVO::RecipeRegistry& registry) {
+inline RecipeBoundSpheres CollectRecipeBoundSpheres(const Vixen::SVO::RecipeRegistry& registry,
+    const Vixen::SVO::Recipe::RecipeFieldCache& fields = {}) {
     RecipeBoundSpheres spheres;
     for (uint32_t id : registry.Ids()) {
-        if (const auto* entry = registry.Get(id))
-            spheres[id] = RecipeBoundSphere{entry->boundCenter, entry->boundRadius};
+        if (const auto* entry = registry.Get(id)) {
+            const auto field = fields.find(id);
+            spheres[id] = {entry->boundCenter, entry->boundRadius,
+                           field != fields.end() ? field->second : nullptr};
+        }
     }
     return spheres;
 }
@@ -53,7 +65,7 @@ inline Vixen::Codegen::Gpu::InstanceBound DeriveInstanceBound(const Vixen::SVO::
         const float displacement = material.recipeId == 1u ? std::fabs(material.recipeParams[1]) : 0.0f;
         local.radius = material.recipeParams[0] + displacement + 0.01f;
     } else if (const auto found = recipes.find(material.recipeId); found != recipes.end()) {
-        local = found->second;
+        local = {found->second.center, found->second.radius};
         if (material.recipeFrame && material.recipeBoundRadius > 0.0f) {
             local = {{material.recipeBoundCenterX, material.recipeBoundCenterY, material.recipeBoundCenterZ},
                      material.recipeBoundRadius};
@@ -70,6 +82,54 @@ inline Vixen::Codegen::Gpu::InstanceBound DeriveInstanceBound(const Vixen::SVO::
     bound.centerZ = center.z;
     bound.radius = std::max(local.radius, 0.0f) * Vixen::SVO::MaximumAxisScale(localToWorld);
     return bound;
+}
+
+inline bool PositiveUniformFrame(const Vixen::SVO::BodyInstanceGpu& instance) {
+    const auto& m = instance.transform.localToWorld.rows;
+    return m[0][0] > 0.f && m[0][0] == m[1][1] && m[0][0] == m[2][2] &&
+        m[0][1] == 0.f && m[0][2] == 0.f && m[1][0] == 0.f &&
+        m[1][2] == 0.f && m[2][0] == 0.f && m[2][1] == 0.f;
+}
+
+// Keep source order within a parent. One prefix feeds every world query,
+// independently of camera rejection. The suffix has no per-instance cap.
+inline int32_t BuildCameraBounds(std::span<const Vixen::SVO::BodyInstanceGpu> instances,
+    const RecipeBoundSpheres& recipes, const RecipeLodBandTable& ladders,
+    std::vector<Vixen::Codegen::Gpu::InstanceBound>& rows) {
+    rows.resize(instances.size());
+    for (size_t i = 0; i < instances.size(); ++i) {
+        const auto& instance = instances[i];
+        const auto& material = instance.material;
+        const auto parent = DeriveInstanceBound(instance, recipes);
+        rows[i] = parent;
+        const auto field = recipes.find(material.recipeId);
+        std::span<const Vixen::SVO::Recipe::RecipeCall> calls;
+        // Shells and animated parameters need their own proof. Keep the
+        // original march for transforms outside the certified frame.
+        if (material.providerKind == 1u && material.recipeId >= 2u && !material.recipeFrame &&
+            ladders.SlotOf(material.recipeId) == 0 && PositiveUniformFrame(instance) &&
+            field != recipes.end() && field->second.field && parent.radius > 0.f)
+            calls = field->second.field->calls;
+        const auto count = std::max<size_t>(1, calls.size());
+        if (rows.size() + count > INT32_MAX) throw std::length_error("camera call address overflow");
+        for (size_t j = 0; j < count; ++j) {
+            auto row = parent;
+            row.parent = static_cast<int32_t>(i);
+            if (!calls.empty()) {
+                const auto& frame = instance.transform.localToWorld;
+                const auto& call = calls[j];
+                const auto center = Vixen::SVO::TransformPoint(frame, 0.5f * (call.low + call.high));
+                const auto reach = 0.5f * (call.high - call.low) * frame.rows[0][0];
+                // Round outwards through the affine transform and world translation.
+                const auto half = reach + 16.f * std::numeric_limits<float>::epsilon() *
+                    (glm::abs(center) + glm::vec3(parent.radius + 1.f));
+                row.centerX = center.x; row.centerY = center.y; row.centerZ = center.z;
+                row.halfX = half.x; row.halfY = half.y; row.halfZ = half.z;
+            }
+            rows.push_back(row);
+        }
+    }
+    return static_cast<int32_t>(rows.size() - instances.size());
 }
 
 } // namespace Vixen::RenderGraph

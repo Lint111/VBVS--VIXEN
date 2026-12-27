@@ -6,5 +6,9 @@ struct InstanceBound {
     float centerY;
     float centerZ;
     float radius;
+    float halfX;
+    float halfY;
+    float halfZ;
+    int parent;
 };
 #endif // INSTANCEBOUND_GLSL

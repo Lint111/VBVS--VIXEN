@@ -23,6 +23,8 @@ struct TileBinView {
     int tilesX;
     int tilesY;
     int wordCapacity;
+    int pageSize;
+    int callCount;
     int instanceCount;
 };
 #endif // TILEBINVIEW_GLSL

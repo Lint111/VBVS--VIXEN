@@ -12,7 +12,6 @@
 #include "ShellDerive.h"      // Vixen::SVO::{DeriveShell, RevalidateShellBricks, ShellDeriveResult}
 #include "BrickConfigUpload.h" // generation-keyed brick/config dirty ranges
 #include "Recipe/SdfInstruction.h"  // Vixen::SVO::Recipe::SdfInstruction
-#include "Recipe/RecipeChunkBounds.h" // optional procedural RT/software chunk candidates
 #include "Recipe/RecipeGpuTables.h"   // R864.1 operand/metadata/occupancy tables
 #include "Recipe/RecipeServices.h" // material-capable procedural operand tape ABI
 #include "Recipe/generated/GlyphOutlineInstance.g.hpp"
@@ -138,7 +137,7 @@ public:
 
     /// Instances the host asked for (the size of the last SetInstances list).
     int32_t RequestedInstanceCount() const { return instanceCount_; }
-    /// Instances the march loop actually iterates after the paired stream capacity clamp.
+    /// Instance rows currently backed by both streams. Execute grows the rings before publishing.
     int32_t MarchedInstanceCount() const;
 
     /**
@@ -213,7 +212,6 @@ public:
 
     // Frame-boundary publication after all readers of the previous version finish.
     struct RecipeTables {
-        std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> chunks;
         std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphs;
         std::vector<uint32_t> bake;
         Vixen::SVO::RecipeEmitterShapes emitters;
@@ -314,8 +312,7 @@ public:
             padded(concatenated_.mipPool.size()) +
             padded(concatenated_.tierRefTable.size() * sizeof(Vixen::SVO::TierRef)) +
             padded(occupancyGrid_.size() * sizeof(float)) +
-            padded(glyphOutlineInstances_.size() * sizeof(Yeroket::Sdf::Kernels::GlyphOutlineInstance)) +
-            padded(static_cast<size_t>(recipeChunkCapacity_));
+            padded(glyphOutlineInstances_.size() * sizeof(Yeroket::Sdf::Kernels::GlyphOutlineInstance));
         total += static_cast<uint64_t>(shellDataCapacity_ + shellLookupCapacity_ +
                                        proxyAabbCapacity_);
         return total;
@@ -373,6 +370,14 @@ private:
     void EnsureRingAllocated(Vixen::Vulkan::Resources::VulkanDevice* device,
                              VkDeviceSize transformCapacity,
                              VkDeviceSize materialCapacity);           // allocate/grow both instance rings
+    // Build all four rings before replacing any live camera input.
+    struct PendingBounds {
+        PerFrameResources bounds, order, recipes, bands;
+        VkDeviceSize capacity = 0;
+        ~PendingBounds();
+        void Allocate(Vixen::Vulkan::Resources::VulkanDevice* device, VkDeviceSize bytes);
+        void Install(BodyOctreeSceneNode& scene) noexcept;
+    };
     void EnsureBoundsAllocated(Vixen::Vulkan::Resources::VulkanDevice* device,
                                VkDeviceSize capacity);
     void EnsureLodBandTableAllocated(Vixen::Vulkan::Resources::VulkanDevice* device, VkDeviceSize capacity);
@@ -414,10 +419,7 @@ private:
     // per BodyOctreeSceneNode instance with its own local-to-world transform and
     // proxy-base metadata). Rebuilt whenever the source or instance epoch changes.
     void EnsureRtQueryTlasBuilt(Vixen::Vulkan::Resources::VulkanDevice* device);
-    struct RtQueryState;
-    void BuildRtQueryTlas(Vixen::Vulkan::Resources::VulkanDevice* device, RtQueryState& target,
-                          std::span<const Vixen::SVO::Recipe::RecipeChunkAabb> chunks, uint64_t geometryEpoch);
-    void DestroyRtQueryTlas(RtQueryState& state);
+    void DestroyRtQueryTlas();
 
     // --- Surface-Shell ESVO cache ---
     struct ShellGenerationMetrics {
@@ -599,11 +601,6 @@ private:
     // recipes, or one with only non-whitelisted-opcode recipes).
     VkBuffer       occupancyGridBuffer_  = VK_NULL_HANDLE;
     VkDeviceMemory occupancyGridMemory_  = VK_NULL_HANDLE;
-    VkBuffer       recipeChunkBuffer_    = VK_NULL_HANDLE;
-    VkDeviceMemory recipeChunkMemory_    = VK_NULL_HANDLE;
-    VkDeviceSize   recipeChunkCapacity_ = 0;
-    uint32_t       recipeChunkCount_    = 0;
-    std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> recipeChunkBoxes_;
     // R631: flattened GlyphOutlineInstance SSBO (binding 51 in the shared recipe shaders).
     VkBuffer       glyphOutlineBuffer_   = VK_NULL_HANDLE;
     VkDeviceMemory glyphOutlineMemory_   = VK_NULL_HANDLE;
@@ -666,6 +663,8 @@ private:
     PerFrameResources transformPerFrame_;
     PerFrameResources materialPerFrame_;
     PerFrameResources motionPerFrame_;
+    std::vector<Vixen::Codegen::Gpu::InstanceBound> cameraBounds_;
+    PerFrameResources callOrderPerFrame_;
     PerFrameResources boundPerFrame_;
     // R860 RL0: InstanceRecipe and InstanceBand share the bound ring's instance capacity; the band
     // table ring re-uploads a slot only when its generation is older than the table's.
@@ -696,25 +695,19 @@ private:
         VkDeviceAddress deviceAddress = 0;
         uint32_t proxyBase = 0;
         uint32_t proxyCount = 0;
-        bool procedural = false;
-        uint32_t recipeId = 0;
-        VkDeviceSize aabbBytes = 0;
-        VkDeviceSize blasBytes = 0;
     };
-    struct RtQueryState {
-        std::vector<RtQueryBlas> blas;
-        std::vector<RtQueryBlas> recipeBlas;
-        VkAccelerationStructureKHR tlas = VK_NULL_HANDLE;
-        ResourceManagement::BufferAllocation tlasAllocation{}, scratchAllocation{}, instanceAllocation{};
-        bool built = false;
-        int32_t instanceCount = -1;
-        uint32_t octreeCount = 0;
-        uint64_t geometryEpoch = 0;
-        uint64_t instanceEpoch = 0;
-    };
-    RtQueryState rtQuery_;
-    uint64_t rtQueryGeometryEpoch_ = 1;
-    uint64_t rtQueryInstanceEpoch_ = 1;
+    std::vector<RtQueryBlas>    rtQueryBlas_;           // one per octree (concatenated_.count)
+    VkAccelerationStructureKHR  rtQueryTlas_        = VK_NULL_HANDLE;
+    ResourceManagement::BufferAllocation rtQueryTlasAllocation_{};
+    ResourceManagement::BufferAllocation rtQueryScratchAllocation_{};
+    ResourceManagement::BufferAllocation rtQueryInstanceAllocation_{};
+    bool                         rtQueryTlasBuilt_    = false;
+    int32_t                      rtQueryTlasBuiltForInstanceCount_ = -1;
+    uint32_t                     rtQueryTlasBuiltForOctreeCount_   = 0;
+    uint64_t                     rtQueryGeometryEpoch_ = 1;
+    uint64_t                     rtQueryInstanceEpoch_ = 1;
+    uint64_t                     rtQueryTlasBuiltForGeometryEpoch_ = 0;
+    uint64_t                     rtQueryTlasBuiltForInstanceEpoch_ = 0;
 };
 
 } // namespace Vixen::RenderGraph

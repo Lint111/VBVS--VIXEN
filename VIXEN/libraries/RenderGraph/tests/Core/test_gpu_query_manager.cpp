@@ -533,6 +533,11 @@ TEST_F(GPUQueryManagerTest, SteadyFrameIssuesExactlyOnePoolRead) {
 TEST_F(GPUQueryManagerTest, NodeReadsAreServedFromTheFrameCollect) {
     GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
     manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    manager.SetSlotReaderForTesting([](auto, auto, auto& start, auto& end, auto& ns) {
+        start = 10;
+        end = 20;
+        ns = 10;
+    });
     const auto slot = manager.AllocateQuerySlot("Node");
     const uint32_t frameIndex = 0;
     RunTimedNodeFrame(manager, frameIndex, {slot});  // warm-up: reset + both timestamps written
@@ -551,6 +556,11 @@ TEST_F(GPUQueryManagerTest, NodeReadsAreServedFromTheFrameCollect) {
 TEST_F(GPUQueryManagerTest, SkippedCollectDoesNotServePreviousCycleData) {
     GPUQueryManager manager(mockDevice, kDefaultFramesInFlight, kDefaultMaxConsumers);
     manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    manager.SetSlotReaderForTesting([](auto, auto, auto& start, auto& end, auto& ns) {
+        start = 10;
+        end = 20;
+        ns = 10;
+    });
     const auto slot = manager.AllocateQuerySlot("Node");
     const uint32_t frameIndex = 0;
     RunTimedNodeFrame(manager, frameIndex, {slot});  // warm-up
@@ -632,4 +642,91 @@ TEST_F(GPUQueryManagerTest, CollectedElapsedTimesSurviveEarlierNodesBeginFrame) 
         manager.WriteTimestamp(VK_NULL_HANDLE, frameIndex, slot, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT);
     }
     EXPECT_EQ(manager.GetPoolReadCount(), 1u);
+}
+
+TEST_F(GPUQueryManagerTest, AReusedSlotCannotResurrectThePreviousPass) {
+    GPUQueryManager manager(mockDevice, 2, 1);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    manager.SetSlotReaderForTesting([](auto, auto, auto& start, auto& end, auto& ns) {
+        start = 10;
+        end = 30;
+        ns = 20;
+    });
+    const auto old = manager.AllocateQuerySlot("march");
+    for (uint32_t flight : {0u, 1u}) {
+        RunTimedNodeFrame(manager, flight, {old});
+        ASSERT_TRUE(manager.CollectFrameResults(flight));
+        ASSERT_EQ(manager.GetRawEndTicks(flight, old), 30u);
+    }
+    manager.FreeQuerySlot(old);
+    const auto replacement = manager.AllocateQuerySlot("shadow");
+    ASSERT_EQ(replacement, old);
+    for (uint32_t flight : {0u, 1u}) {
+        EXPECT_EQ(manager.GetRawEndTicks(flight, replacement), 0u);
+        RunTimedNodeFrame(manager, flight, {replacement});
+        EXPECT_FALSE(manager.TryReadTimestamps(flight, replacement));
+        EXPECT_EQ(manager.GetElapsedNs(flight, replacement), 0u);
+    }
+}
+
+TEST_F(GPUQueryManagerTest, MissingOrSkippedPairsDoNotRepeat) {
+    GPUQueryManager manager(mockDevice, 1, 2);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    const auto march = manager.AllocateQuerySlot("march");
+    const auto shadow = manager.AllocateQuerySlot("shadow");
+    manager.SetSlotReaderForTesting([=](auto, auto slot, auto& start, auto& end, auto& ns) {
+        start = 100;
+        if (slot == shadow) return;
+        end = 125;
+        ns = 25;
+    });
+    RunTimedNodeFrame(manager, 0, {march, shadow});
+    ASSERT_TRUE(manager.CollectFrameResults(0));
+    EXPECT_TRUE(manager.TryReadTimestamps(0, march));
+    EXPECT_FALSE(manager.TryReadTimestamps(0, shadow));
+    EXPECT_EQ(manager.GetRawStartTicks(0, shadow), 0u);
+    RunTimedNodeFrame(manager, 0, {march});
+    EXPECT_FALSE(manager.TryReadTimestamps(0, march));
+    ASSERT_TRUE(manager.CollectFrameResults(0));
+    RunTimedNodeFrame(manager, 0, {shadow});
+    ASSERT_TRUE(manager.CollectFrameResults(0));
+    EXPECT_FALSE(manager.TryReadTimestamps(0, march));
+    EXPECT_EQ(manager.GetRawEndTicks(0, march), 0u);
+}
+
+TEST_F(GPUQueryManagerTest, TraceRequiresTheProducingFrameGenerationPassAndSlot) {
+    GPUQueryManager manager(mockDevice, 2, 2);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    manager.SetSlotReaderForTesting([](auto, auto, auto& start, auto& end, auto& ns) {
+        start = 30;
+        end = 50;
+        ns = 20;
+    });
+    const auto march = manager.AllocateQuerySlot("march");
+    const auto shadow = manager.AllocateQuerySlot("shadow");
+    manager.SetTraceFrame(42, 7);
+    RunTimedNodeFrame(manager, 1, {march, shadow});
+    ASSERT_TRUE(manager.CollectFrameResults(1));
+    const auto sample = manager.ReadTrace(42, 7, "shadow", shadow);
+    ASSERT_TRUE(sample);
+    EXPECT_EQ(sample->startTicks, 30u);
+    EXPECT_EQ(sample->endTicks, 50u);
+    EXPECT_EQ(sample->flight, 1u);
+    EXPECT_FALSE(manager.ReadTrace(41, 7, "shadow", shadow));
+    EXPECT_FALSE(manager.ReadTrace(42, 6, "shadow", shadow));
+    EXPECT_FALSE(manager.ReadTrace(42, 7, "march", shadow));
+    EXPECT_FALSE(manager.ReadTrace(42, 7, "shadow", march));
+    manager.SetTraceFrame(43, 8);
+    EXPECT_FALSE(manager.ReadTrace(42, 7, "shadow", shadow));
+    EXPECT_FALSE(manager.ReadTrace(43, 8, "shadow", shadow));
+    RunTimedNodeFrame(manager, 1, {shadow});
+    // Simulate a lost submit and a generation switch before the read.
+    manager.SetTraceFrame(44, 9);
+    manager.CollectFrameResults(1);
+    EXPECT_FALSE(manager.ReadTrace(44, 9, "shadow", shadow));
+    RunTimedNodeFrame(manager, 0, {march, shadow});
+    ASSERT_TRUE(manager.CollectFrameResults(0));
+    ASSERT_TRUE(manager.ReadTrace(44, 9, "shadow", shadow));
+    manager.InvalidateFrameResults(0);
+    EXPECT_FALSE(manager.ReadTrace(44, 9, "shadow", shadow));
 }

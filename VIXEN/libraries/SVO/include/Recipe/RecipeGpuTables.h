@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Recipe/RecipeCalls.h"
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -43,6 +44,7 @@ struct CompiledRecipeField {
     std::string input;
     std::string function;
     std::string requirements;
+    std::vector<RecipeCall> calls;
 };
 using RecipeFieldCache = std::map<uint32_t, std::shared_ptr<const CompiledRecipeField>>;
 

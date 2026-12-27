@@ -8,10 +8,18 @@ struct InstanceBound {
     float centerY;
     float centerZ;
     float radius;
+    float halfX;
+    float halfY;
+    float halfZ;
+    int32_t parent;
 };
-static_assert(sizeof(InstanceBound) == 16, "InstanceBound std430 size");
+static_assert(sizeof(InstanceBound) == 32, "InstanceBound std430 size");
 static_assert(offsetof(InstanceBound, centerX) == 0, "centerX@0");
 static_assert(offsetof(InstanceBound, centerY) == 4, "centerY@4");
 static_assert(offsetof(InstanceBound, centerZ) == 8, "centerZ@8");
 static_assert(offsetof(InstanceBound, radius) == 12, "radius@12");
+static_assert(offsetof(InstanceBound, halfX) == 16, "halfX@16");
+static_assert(offsetof(InstanceBound, halfY) == 20, "halfY@20");
+static_assert(offsetof(InstanceBound, halfZ) == 24, "halfZ@24");
+static_assert(offsetof(InstanceBound, parent) == 28, "parent@28");
 } // namespace Vixen::Codegen::Gpu

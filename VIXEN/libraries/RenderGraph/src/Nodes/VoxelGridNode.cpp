@@ -499,19 +499,6 @@ void VoxelGridNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
             for (size_t frame = 0; frame < recipeEvalFrames.size(); ++frame) printRecipeEval("", frame, recipeEvalFrames[frame]);
             printRecipeEval("Tail", recipeEvalFrames.size(), debugCaptureResource_->ReadRecipeEvalCounterStats(vulkanDevice->device));
         }
-        {
-            const auto recipeMetrics = debugCaptureResource_->ReadRecipeChunkMetrics(vulkanDevice->device);
-            std::cout << "[RecipeChunkMetrics] rays=" << recipeMetrics.rays
-                      << " recipes=" << recipeMetrics.recipes
-                      << " chunks=" << recipeMetrics.chunks
-                      << " recipesPerRay=" << (recipeMetrics.rays ?
-                          static_cast<double>(recipeMetrics.recipes) / recipeMetrics.rays : 0.0)
-                      << " chunksPerRay=" << (recipeMetrics.rays ?
-                          static_cast<double>(recipeMetrics.chunks) / recipeMetrics.rays : 0.0)
-                      << " stepsPerRay=" << (recipeMetrics.rays ?
-                          static_cast<double>(recipeMetrics.steps) / recipeMetrics.rays : 0.0)
-                      << std::endl;
-        }
 #endif  // UNDERSET_NATIVE_BENCHMARK
 
         // Round-6 blocker-1 probe: min/max of both far-field gate operands.

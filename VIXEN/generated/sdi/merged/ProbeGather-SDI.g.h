@@ -191,19 +191,19 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding25 {
+    struct Binding24 {
         static constexpr const char* NAME = "ShadowRayRequestBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 25;
+        static constexpr uint32_t BINDING = 24;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding26 {
+    struct Binding25 {
         static constexpr const char* NAME = "TierRefTableBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 26;
+        static constexpr uint32_t BINDING = 25;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
@@ -231,8 +231,8 @@ using OctreeConfigsSSBO = Set0::Binding16;
 using ProbeGridConfigSSBO = Set0::Binding18;
 using ProbeRayPayloadBuffer = Set0::Binding19;
 using RayTraceBuffer = Set0::Binding20;
-using ShadowRayRequestBuffer = Set0::Binding25;
-using TierRefTableBuffer = Set0::Binding26;
+using ShadowRayRequestBuffer = Set0::Binding24;
+using TierRefTableBuffer = Set0::Binding25;
 } // namespace Bind
 
 namespace Push {
@@ -386,8 +386,8 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"ProbeGridConfigSSBO", false, 0, 18, 0, Access::ReadOnly, 0, nullptr},
     {"ProbeRayPayloadBuffer", false, 0, 19, 0, Access::WriteOnly, 0, nullptr},
     {"RayTraceBuffer", false, 0, 20, 0, Access::ReadWrite, 0, nullptr},
-    {"ShadowRayRequestBuffer", false, 0, 25, 0, Access::WriteOnly, 0, nullptr},
-    {"TierRefTableBuffer", false, 0, 26, 0, Access::ReadOnly, 0, nullptr},
+    {"ShadowRayRequestBuffer", false, 0, 24, 0, Access::WriteOnly, 0, nullptr},
+    {"TierRefTableBuffer", false, 0, 25, 0, Access::ReadOnly, 0, nullptr},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
     {"time", true, 0, 0, 12, Access::ReadOnly, 0, nullptr},
     {"cameraDir", true, 0, 0, 16, Access::ReadOnly, 0, nullptr},

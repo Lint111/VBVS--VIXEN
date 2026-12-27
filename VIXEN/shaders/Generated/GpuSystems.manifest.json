@@ -325,18 +325,22 @@
       "cost": {
         "per": "invocation",
         "source": "body",
-        "lopsFixed": 205,
-        "lopsUnit": 253,
-        "depth": 1,
-        "unboundedLoops": 2,
+        "lopsFixed": 48,
+        "lopsUnit": 808,
+        "depth": 2,
+        "unboundedLoops": 5,
         "terms": [
           {
             "domains": "",
-            "lops": 205
+            "lops": 48
           },
           {
             "domains": "?",
-            "lops": 48
+            "lops": 596
+          },
+          {
+            "domains": "?*?",
+            "lops": 164
           }
         ]
       },
@@ -351,11 +355,11 @@
         "binding": 8,
         "parts": [
           {
-            "line": 153,
+            "line": 181,
             "waits": false
           },
           {
-            "line": 170,
+            "line": 188,
             "waits": false
           }
         ]
@@ -392,7 +396,7 @@
           "access": "in",
           "binding": 0,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 16,
+          "stride": 32,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },
@@ -404,7 +408,7 @@
           "access": "in",
           "binding": 1,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 88,
+          "stride": 96,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },
@@ -416,7 +420,7 @@
           "access": "in",
           "binding": 3,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 8,
+          "stride": 12,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },
@@ -440,7 +444,7 @@
           "access": "ref",
           "binding": 5,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 12,
+          "stride": 56,
           "singleton": false,
           "accessKind": "ComputeStorageReadWrite"
         },
@@ -464,7 +468,7 @@
           "access": "ref",
           "binding": 7,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 8,
+          "stride": 32,
           "singleton": false,
           "accessKind": "ComputeStorageReadWrite"
         },
@@ -499,18 +503,22 @@
       "cost": {
         "per": "invocation",
         "source": "body",
-        "lopsFixed": 249,
-        "lopsUnit": 267,
-        "depth": 1,
-        "unboundedLoops": 1,
+        "lopsFixed": 70,
+        "lopsUnit": 151,
+        "depth": 2,
+        "unboundedLoops": 2,
         "terms": [
           {
             "domains": "",
-            "lops": 249
+            "lops": 70
           },
           {
             "domains": "?",
-            "lops": 18
+            "lops": 44
+          },
+          {
+            "domains": "?*?",
+            "lops": 37
           }
         ]
       },
@@ -525,7 +533,7 @@
         "binding": 6,
         "parts": [
           {
-            "line": 217,
+            "line": 308,
             "waits": false
           }
         ]
@@ -562,7 +570,7 @@
           "access": "in",
           "binding": 0,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 16,
+          "stride": 32,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },
@@ -574,7 +582,7 @@
           "access": "in",
           "binding": 1,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 88,
+          "stride": 96,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },
@@ -586,7 +594,7 @@
           "access": "in",
           "binding": 3,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 12,
+          "stride": 56,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },

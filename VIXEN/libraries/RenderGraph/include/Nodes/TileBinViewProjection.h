@@ -10,11 +10,18 @@
 
 namespace Vixen::RenderGraph {
 
-// GB1 (z-bin) rank words per 8x8 tile, shared by the view record and the buffers: 32 ranks a
-// word, so 128 words rank 4,096 instances (16.6 MB of words at 1080p, 66 MB at 4K). Above that
-// every tile reports itself incomplete and the camera march falls back to the bounded instance
-// loop (R861.1).
+// This is a storage budget, independent of the number of calls. Each
+// occupied bit addresses an ordered range, not a fixed-size append queue.
 inline constexpr uint32_t kTileRankWordCapacity = 128u;
+static_assert(kTileRankWordCapacity <= 32u * 32u);
+constexpr uint32_t TileSlabCapacity(uint32_t leaves) {
+    return leaves + (leaves + 31u) / 32u + 1u;
+}
+
+inline void SetCameraCallCount(Vixen::Codegen::Gpu::TileBinView& view, int32_t calls) {
+    view.callCount = calls;
+    view.pageSize = calls > 0 ? 1 + (calls - 1) / (32 * view.wordCapacity) : 1;
+}
 
 // GB1 (R857): the tile scatter's camera record, in the exact pixel convention of
 // the primary rays (CameraRay.glsl getRayDir):
@@ -49,6 +56,7 @@ inline Vixen::Codegen::Gpu::TileBinView MakeTileBinView(const CameraData& camera
     view.tilesY = static_cast<int32_t>((height + 7u) / 8u);
     view.wordCapacity = static_cast<int32_t>(kTileRankWordCapacity);
     view.instanceCount = std::max(instanceCount, 0);
+    SetCameraCallCount(view, view.instanceCount);
     return view;
 }
 

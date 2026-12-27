@@ -78,11 +78,13 @@ namespace Vixen::RenderGraph {
 // the serial, or restores a handle after overwriting its memory, must fail.
 struct RecipeSceneProbe {
     static auto Handles(const BodyOctreeSceneNode& scene) {
-        return std::tuple{scene.occupancyGridBuffer_, scene.recipeChunkBuffer_,
+        return std::tuple{scene.occupancyGridBuffer_, scene.boundPerFrame_.GetUniformBuffer(0),
                           scene.glyphOutlineBuffer_, scene.glyphOutlineFlatBuffer_,
                           scene.rtQueryGeometryEpoch_, scene.recipeLodBandGeneration_,
                           scene.pendingRetire_.size(), scene.uploadLedger_.size(),
-                          scene.rtQuery_.tlas, scene.lodBandTablePerFrame_.GetUniformBuffer(0)};
+                          scene.rtQueryTlas_, scene.lodBandTablePerFrame_.GetUniformBuffer(0),
+                          scene.callOrderPerFrame_.GetUniformBuffer(0),
+                          scene.recipePerFrame_.GetUniformBuffer(0), scene.bandPerFrame_.GetUniformBuffer(0)};
     }
 
     template<class T>
@@ -111,6 +113,9 @@ struct RecipeSceneProbe {
         ASSERT_NE(bound, nullptr);
         ASSERT_NE(band, nullptr);
         EXPECT_EQ(bound->radius, float(value));
+        EXPECT_EQ(bound[1].centerX, float(value));
+        EXPECT_EQ(scene.GetOutput(C::CALL_ORDER_BUFFER.index, 0)->GetHandle<VkBuffer>(),
+                  scene.callOrderPerFrame_.GetUniformBuffer(slot));
         EXPECT_EQ(band->variantRecipeId, value);
     }
 
@@ -118,8 +123,10 @@ struct RecipeSceneProbe {
         using C = BodyOctreeSceneNodeConfig;
         const std::vector<float> expected(words, float(value));
         EXPECT_EQ(scene.occupancyGrid_, expected);
-        ASSERT_EQ(scene.recipeChunkBoxes_.size(), 1u);
-        EXPECT_EQ(scene.recipeChunkBoxes_.front().recipeId, value);
+        ASSERT_NE(scene.recipeBoundSpheres_.at(7).field, nullptr);
+        EXPECT_EQ(scene.recipeBoundSpheres_.at(7).field->calls.size(), words);
+        ASSERT_EQ(scene.cameraBounds_.size(), words + 1);
+        EXPECT_EQ(scene.cameraBounds_[1].centerX, float(value));
         EXPECT_EQ(scene.glyphOutlineInstances_.at(0).SegmentCount, value);
         EXPECT_EQ(scene.glyphOutlineFlatWords_.at(0), value);
         EXPECT_EQ(scene.emitterShapes_.surfaceCells.at(0), value);
@@ -127,8 +134,6 @@ struct RecipeSceneProbe {
         EXPECT_EQ(scene.recipeLodBands_.rows.at(0).variantRecipeId, value);
         CheckBuffer(device, scene.occupancyGridMemory_, scene.GetOutput(C::OCTREE_OCCUPANCYGRID_BUFFER.index, 0),
                     scene.occupancyGridBuffer_, expected);
-        CheckBuffer(device, scene.recipeChunkMemory_, scene.GetOutput(C::RECIPE_CHUNK_BUFFER.index, 0),
-                    scene.recipeChunkBuffer_, scene.recipeChunkBoxes_);
         CheckBuffer(device, scene.glyphOutlineMemory_, scene.GetOutput(C::GLYPH_OUTLINE_BUFFER.index, 0),
                     scene.glyphOutlineBuffer_, scene.glyphOutlineInstances_);
         CheckBuffer(device, scene.glyphOutlineFlatMemory_, scene.GetOutput(C::GLYPH_OUTLINE_FLAT_BUFFER.index, 0),
@@ -787,9 +792,13 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
         CompiledRecipes code;
         code.functions = std::to_string(value);
         code.words.assign(words, float(value));
+        auto field = std::make_shared<CompiledRecipeField>();
+        const glm::vec3 center(float(value), 0.f, 0.f);
+        field->calls.assign(words, {0u, 1u, center - 0.5f, center + 0.5f, 1.f});
+        code.fields[7] = field;
         programs.Stage(++request, std::move(code));
         BodyOctreeSceneNode::RecipeTables tables;
-        tables.chunks.push_back(MakeRecipeChunkAabb(value, {}, glm::vec3(float(value))));
+        tables.bounds[7].field = programs.Staged().fields.at(7);
         tables.glyphs.resize(1);
         tables.glyphs.front().SegmentCount = value;
         tables.bake.push_back(value);
@@ -821,8 +830,8 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     const auto stable = RecipeSceneProbe::Handles(scene);
     // Cover both the in-place range update and an allocation for a larger directory.
     for (const auto words : {2u, 4u}) {
-        for (const auto fault : {"parameters", "chunks", "glyphs", "bake",
-                                 "bands", "shadows", "retirement", "shader"}) {
+        for (const auto fault : {"parameters", "glyphs", "bake",
+                                 "bands", "world bounds", "camera rings", "retirement", "shader"}) {
             SCOPED_TRACE(fault);
             SCOPED_TRACE(words);
             EXPECT_THROW(publish(3, words, fault), std::runtime_error);

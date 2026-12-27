@@ -18,13 +18,12 @@
 #define VXB_OctreeConfigsSSBO 12
 #define VXB_PolicyStencilTileBuffer 13
 #define VXB_RayTraceBuffer 14
-#define VXB_RecipeChunkAabbBuffer 15
-#define VXB_RtQueryProxyAabbBuffer 16
-#define VXB_SdfTraceProbeBuffer 17
-#define VXB_ShaderCountersBuffer 18
-#define VXB_TierRefTableBuffer 19
-#define VXB_TileBinViewBuffer 20
-#define VXB_TileRankWordBuffer 21
-#define VXB_outputImage 22
-#define VXB_rtQueryTlas 23
+#define VXB_RtQueryProxyAabbBuffer 15
+#define VXB_SdfTraceProbeBuffer 16
+#define VXB_ShaderCountersBuffer 17
+#define VXB_TierRefTableBuffer 18
+#define VXB_TileBinViewBuffer 19
+#define VXB_TileRankWordBuffer 20
+#define VXB_outputImage 21
+#define VXB_rtQueryTlas 22
 #endif
