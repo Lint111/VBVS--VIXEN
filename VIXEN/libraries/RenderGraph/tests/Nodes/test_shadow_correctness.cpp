@@ -1631,6 +1631,44 @@ void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
     std::printf("[SHADOW-CORRECTNESS] target with shadows DISABLED luma=%d\n", targetLumaNoShadow);
     EXPECT_GT(targetLumaNoShadow, targetLuma + 20)
         << "disabling shadows did not brighten the previously-occluded pixel";
+
+    if (!registeredRecipes) return;
+    // Both positions are outside the one-degree camera frustum. Move the caster
+    // onto the light ray without changing the instance transform or program.
+    using namespace Vixen::SVO;
+    Recipe::SdfInstruction read{}, position{};
+    read.opCode = static_cast<uint8_t>(Recipe::SdfOpCode::ReadParamFloat3);
+    read.paramMask = 1;
+    position.opCode = static_cast<uint8_t>(Recipe::SdfOpCode::DeclarePosition);
+    auto& caster = instances[1];
+    const uint32_t id = caster.material.recipeId;
+    auto animated = *registry.Get(id);
+    animated.bytecode.insert(animated.bytecode.begin(), {read, position});
+    animated.boundRadius += 8.0f; // range hull for unproven frames
+    ASSERT_EQ(registry.Replace(id, animated), RecipeRegistry::RegisterResult::Ok);
+    RecipeFrameState away{{8,0,0}, {8,0,0}, occluderRadius + 0.01f};
+    RecipeFrameState overTarget{{}, {}, occluderRadius + 0.01f};
+    const auto transform = caster.transform;
+    for (uint32_t frame = 1; frame <= 2; ++frame) {
+        ASSERT_TRUE(AdvanceRecipeFrame(caster, frame, away, overTarget, float(frame - 1)));
+        ASSERT_EQ(std::memcmp(&caster.transform, &transform, sizeof transform), 0);
+        auto moved = centers;
+        moved[1].x += caster.material.recipeParams[0];
+        const bool blocked = ReferenceOccluded(targetSurfacePoint, targetNormal, lightDir, biasEps,
+                                               maxDist, moved, radii, 0);
+        ASSERT_EQ(blocked, frame == 2);
+        std::vector<uint8_t> rgba;
+        ASSERT_NO_FATAL_FAILURE(RenderSceneShaded(instances, lighting, shadowOn,
+            makeCamera(eyeTarget, dirTarget, static_cast<int32_t>(instances.size())),
+            kW, kH, rgba, nullptr, nullptr, recipes));
+        const int luma = luminance(rgba, centerX, centerY, kW);
+        if (blocked) {
+            EXPECT_LT(luma, litLuma - 20);
+        } else {
+            EXPECT_GT(luma, targetLuma + 20);
+        }
+    }
+
 }
 
 TEST_F(ShadowCorrectnessTest, OccludedPixelMatchesCpuReferenceShadowRay) {
