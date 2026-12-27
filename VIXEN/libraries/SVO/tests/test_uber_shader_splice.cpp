@@ -391,6 +391,22 @@ TEST(UberShaderSplice, SdfTraceProbeCompilesWhenEnabled) {
     EXPECT_TRUE(withoutProbe.success) << withoutProbe.errorMessage;
 }
 
+TEST(UberShaderSplice, PlacementGlyphUsesTheRegistryIndexAndRejectsMissingRows) {
+    RecipeRegistry registry;
+    RecipeRegistry::RecipeEntry first{};
+    first.bytecode = {glyph(0)};
+    first.glyphInstances.emplace_back();
+    ASSERT_EQ(registry.Register(20, first), RecipeRegistry::RegisterResult::Ok);
+    RecipeRegistry::RecipeEntry placed{};
+    placed.bytecode = {sphere({0,0,0}, 1)};
+    placed.planProgram = {glyph(0)};
+    EXPECT_EQ(registry.Register(23, placed), RecipeRegistry::RegisterResult::InvalidGlyphIndex);
+    placed.glyphInstances.emplace_back();
+    placed.glyphInstances.front().SegmentCount = 1;
+    ASSERT_EQ(registry.Register(23, placed), RecipeRegistry::RegisterResult::Ok);
+    EXPECT_EQ(std::bit_cast<uint32_t>(registry.Get(23)->planProgram.front().data[0]), 1u);
+}
+
 TEST(UberShaderSplice, SharedGlyphRowsUseOneDeduplicatedRuntimeBuffer) {
     const std::string raw = ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH);
     ASSERT_FALSE(raw.empty());
@@ -414,8 +430,12 @@ TEST(UberShaderSplice, SharedGlyphRowsUseOneDeduplicatedRuntimeBuffer) {
     EXPECT_EQ(registry.GlyphOutlineBytes(), 2u * sizeof(Yeroket::Sdf::Kernels::GlyphOutlineInstance));
     constexpr std::size_t legacyBytes = 3u * sizeof(Yeroket::Sdf::Kernels::GlyphOutlineInstance);
     EXPECT_LT(registry.GlyphOutlineBytes(), legacyBytes);
-    EXPECT_EQ(CountOccurrences(spliced, "SdfCore_GlyphOutlineBounded(p, 0u)"), 1u);
-    EXPECT_EQ(CountOccurrences(spliced, "SdfCore_GlyphOutlineBounded(p, 1u)"), 1u);
+    EXPECT_EQ(CountOccurrences(spliced, "SdfCore_GlyphOutlineBounded(p, floatBitsToUint(recipeWord("), 1u);
+    auto compiled = CompileRecipes(registry);
+    for (size_t slot = 0; slot < 3; ++slot) {
+        const auto operand = compiled.Metadata(slot).operandBase + 1;
+        EXPECT_EQ(std::bit_cast<uint32_t>(compiled.words.at(operand)), slot == 2 ? 1u : 0u);
+    }
     EXPECT_EQ(spliced.find("GlyphOutlineInstance glyphOutlineInstances["), std::string::npos)
         << "glyph outlines must not be emitted as shader-local arrays";
 
