@@ -1,6 +1,9 @@
 #pragma once
 #include <algorithm>
 #include <cmath>
+#include <cstddef>
+#include <map>
+#include <set>
 #include <cstdint>
 #include <span>
 #include <sstream>
@@ -12,39 +15,39 @@
 
 namespace Vixen::SVO::Recipe {
 
-static_assert(sizeof(SdfInstruction) == sizeof(YkRecipeGpuTapeInstruction),
-              "runtime recipe operand tables must match the kernel tape record ABI");
-
 // Ordinary Output instructions use generated output slots. The channel-capable variant is
 // selected by MaterialRef/Attach/default state or by a generated semantic sidecar; a compact
 // slot such as MaterialId's 8 is not itself a sidecar request.
 inline bool RecipeRequiresMaterialVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
     if (!entry) return false;
-    if (!entry->planProgram.empty()) return true;
     if (entry->defaultMaterialId != 0u) return true;
     const auto materialSidecarChannel = static_cast<float>(
         RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID));
-    for (const auto& instruction : entry->bytecode) {
+    const auto carries = [&](const SdfInstruction& instruction) {
         const auto op = static_cast<SdfOpCode>(instruction.opCode);
         if (op == SdfOpCode::MaterialRef || op == SdfOpCode::Attach) return true;
         if (op == SdfOpCode::Output && std::isfinite(instruction.data[0]) &&
             instruction.data[0] == materialSidecarChannel)
             return true;
-    }
-    return false;
+        return false;
+    };
+    return std::any_of(entry->bytecode.begin(), entry->bytecode.end(), carries) ||
+           std::any_of(entry->planProgram.begin(), entry->planProgram.end(), carries);
 }
 
 inline bool RecipeRequiresEmissionVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
     if (!entry) return false;
     const float emissionSidecarChannel = static_cast<float>(RecipeSidecarChannelFor(SEM_EMISSION));
-    for (const auto& instruction : entry->bytecode) {
+    const auto carries = [&](const SdfInstruction& instruction) {
         const auto op = static_cast<SdfOpCode>(instruction.opCode);
         if (op == SdfOpCode::AttachEmission) return true;
         if (op == SdfOpCode::Output && std::isfinite(instruction.data[0]) &&
             instruction.data[0] == emissionSidecarChannel)
             return true;
-    }
-    return false;
+        return false;
+    };
+    return std::any_of(entry->bytecode.begin(), entry->bytecode.end(), carries) ||
+           std::any_of(entry->planProgram.begin(), entry->planProgram.end(), carries);
 }
 
 inline bool RecipeRequiresChannelVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
@@ -69,368 +72,163 @@ static_assert(RecipeOutputSlotFor(SEM_MATERIAL_ID) != 0u,
     return false;
 }
 
-// Emit one recipe field in the shape used by the edit-mode fallback. Buffered operands make the
-// field text depend on opcode shape, not literal values; baked fields retain the pre-R864 literal
-// form and its constant-folding behavior.
-[[nodiscard]] inline std::string RecipeUberField(const RecipeRegistry::RecipeEntry& entry,
-                                                 std::uint32_t recipeId,
-                                                 bool buffered = true,
-                                                 bool carryMaterialId = false,
-                                                 bool carryEmission = false) {
-    return RecipeGpuField(entry.bytecode, recipeId, RecipeUsesDeclaredPosition(entry.bytecode),
-                          entry.pathInstances, /*glyphIndexBase=*/0u, /*boundedGlyph=*/true,
-                          /*readInstructionOperands=*/buffered,
-                          /*carryMaterialId=*/carryMaterialId,
-                          /*materialDefault=*/entry.defaultMaterialId,
-                          /*carryEmission=*/carryEmission);
+// Compile with a canonical alias to intern exactly equal functions. Alias numbers
+// are local to this compilation and independent of the word offsets.
+inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool forceMaterial = false,
+                                       const RecipeFieldCache& previous = {}) {
+    CompiledRecipes result;
+    const auto ids = registry.Ids();
+    if (ids.empty()) return result;
+    if (ids.size() > UINT32_MAX / RecipeDirectoryStride)
+        throw std::length_error("recipe directory exceeds address space");
+    result.material = forceMaterial || RegistryRequiresMaterialVariant(registry);
+    result.slots = ids.size();
+    result.words.resize(ids.size() * RecipeDirectoryStride);
+    auto offset = [&] {
+        if (result.words.size() > UINT32_MAX) throw std::length_error("recipe data exceeds address space");
+        return static_cast<uint32_t>(result.words.size());
+    };
+    std::set<std::string> requirements;
+    std::map<std::string_view, uint32_t> interned;
+    std::ostringstream fields, calls, directory;
+    fields << R"(
+float recipeWord(uint address) { return occupancyGrid[address]; }
+)";
+    for (size_t slot = 0; slot < ids.size(); ++slot) {
+        const auto id = ids[slot];
+        const auto& entry = *registry.Get(id);
+        const auto program = DrawnProgram(entry);
+        const bool declared = RecipeUsesDeclaredPosition(program);
+        const bool material = forceMaterial || RecipeRequiresMaterialVariant(&entry);
+        const bool emission = RecipeRequiresEmissionVariant(&entry);
+        // Parameters stored outside the program (default material, animation
+        // values, occupancy and bounds) never enter the lowering cache key.
+        std::string input = std::to_string(program.size()) + (material ? "M" : "D");
+        auto appendBytes = [&](const auto& rows) {
+            const auto bytes = std::as_bytes(std::span(rows));
+            if (!bytes.empty()) input.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        };
+        appendBytes(program);
+        appendBytes(entry.pathInstances);
+        auto& field = result.fields[id];
+        if (auto prior = previous.find(id); prior != previous.end() && prior->second->input == input) {
+            field = prior->second;
+        } else {
+            auto lowered = std::make_shared<CompiledRecipeField>();
+            lowered->input = std::move(input);
+            lowered->function = RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
+                false, material, entry.defaultMaterialId, emission, &lowered->requirements);
+            if (lowered->function.empty())
+                throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
+            field = std::move(lowered);
+        }
+        std::istringstream lines(field->requirements);
+        for (std::string line; std::getline(lines, line);) requirements.insert(line);
+        const auto [family, fresh] = interned.try_emplace(field->function, id);
+        if (fresh) {
+            // The alias occurs only in the declaration of a closed field. Assign
+            // the representative's id after interning, without lowering twice.
+            std::string function(field->function);
+            constexpr std::string_view name = "sdfRecipe_0(";
+            function.replace(function.find(name), name.size(), "sdfRecipe_" + std::to_string(id) + "(");
+            fields << function << '\n';
+        }
+
+        RecipeMetaRowGpu row;
+        for (int axis = 0; axis < 3; ++axis) row.boundCenter[axis] = entry.boundCenter[axis];
+        row.boundRadius = entry.boundRadius;
+        for (int axis = 0; axis < 3; ++axis) row.gridAabbMin[axis] = entry.occupancyGridAabbMin[axis];
+        row.gridCellSize = entry.occupancyGridCellSize;
+        row.stepRelaxation = entry.stepRelaxation;
+        row.operandBase = offset();
+        result.words.push_back(std::bit_cast<float>(entry.defaultMaterialId));
+        for (const auto& instruction : program)
+            result.words.insert(result.words.end(), std::begin(instruction.data), std::end(instruction.data));
+        if (!entry.pathInstances.empty()) {
+            const auto bytes = std::as_bytes(std::span(entry.pathInstances));
+            const auto start = offset();
+            result.words.resize(start + bytes.size() / sizeof(float));
+            std::memcpy(result.words.data() + start, bytes.data(), bytes.size());
+        }
+        row.gridOffset = offset();
+        if (!entry.occupancyGridValues.empty()) {
+            row.gridDim = entry.occupancyGridDim;
+            result.words.insert(result.words.end(), entry.occupancyGridValues.begin(), entry.occupancyGridValues.end());
+        }
+        const auto address = slot * RecipeDirectoryStride;
+        std::memcpy(result.words.data() + address, &row, sizeof row);
+        directory << "    case " << id << "u: return " << address << "u;\n";
+        calls << "    case " << id << "u: return sdfRecipe_" << family->second
+              << "(p, params, floatBitsToUint(recipeWord(" << address + offsetof(RecipeMetaRowGpu, operandBase) / sizeof(float) << "u))";
+        if (declared) calls << ", unusedDeclaredPos";
+        if (material) calls << ", materialId";
+        if (emission) calls << ", emission";
+        calls << ");\n";
+    }
+    (void)offset();
+
+    result.requirements = "#define YK_RECIPE_SPECIALIZED 1\n";
+    if (result.material) result.requirements += "#define VIXEN_UBER_RECIPE_MATERIAL 1\n";
+    for (const auto& line : requirements) result.requirements += line + "\n";
+    fields << "float evalRecipeField(uint recipeId, vec3 p, float params[6]"
+           << (result.material ? ", out uint materialId, out float emission" : "") << ") {\n";
+    if (result.material) fields << "  materialId = 0u; emission = 0.0;\n";
+    fields << "  vec3 unusedDeclaredPos;\n  switch (recipeId) {\n" << calls.str()
+           << "    default: return 0.0;\n  }\n}\n";
+    if (result.material) fields << R"(
+float evalRecipeField(uint recipeId, vec3 p, float params[6]) {
+    uint ignoredMaterial; float ignoredEmission;
+    return evalRecipeField(recipeId, p, params, ignoredMaterial, ignoredEmission);
+}
+)";
+    fields << "uint recipeDirectory(uint id) {\n  switch (id) {\n" << directory.str() << R"(
+    default: return 0xffffffffu;
+  }
+}
+void getRecipeBoundSphere(uint recipeId, out vec3 center, out float radius, out float relaxation) {
+    uint i = recipeDirectory(recipeId);
+    center = vec3(0.0); radius = 0.0; relaxation = 1.0;
+    if (i == 0xffffffffu) return;
+    center = vec3(recipeWord(i), recipeWord(i+1u), recipeWord(i+2u));
+    radius = recipeWord(i+3u);
+    relaxation = recipeWord(i+11u);
+}
+void getRecipeOccupancyGrid(uint recipeId, out uint gridOffset, out uint gridDim,
+                            out vec3 gridAabbMin, out float gridCellSize) {
+    uint i = recipeDirectory(recipeId);
+    gridOffset = 0u; gridDim = 0u; gridAabbMin = vec3(0.0); gridCellSize = 0.0;
+    if (i == 0xffffffffu) return;
+    gridAabbMin = vec3(recipeWord(i+4u), recipeWord(i+5u), recipeWord(i+6u));
+    gridCellSize = recipeWord(i+7u);
+    gridOffset = floatBitsToUint(recipeWord(i+9u));
+    gridDim = floatBitsToUint(recipeWord(i+10u));
+}
+)";
+    result.functions = fields.str();
+    return result;
 }
 
-// SpliceProceduralRecipesIntoSource — Lazy-Procedural-Delta-Baseline Inc0 M5 Task 11.
-//
-// Textually inserts, right after BodyInstanceRayMarch.comp's
-// "// VIXEN_UBER_RECIPE_SPLICE_MARKER" line:
-//   1. #define VIXEN_UBER_RECIPE_SPLICED (gates the recipeId>=2 branch in main(), so an
-//      unspliced source — zero registrations — never references an undeclared identifier)
-//   2. one kernel-service-emitted sdfRecipe_<id>(vec3) per registered recipe
-//   3. a generated evalRecipeField(uint recipeId, vec3 p) switch dispatching to those functions
-//   4. a generated getRecipeBoundSphere(uint recipeId, out vec3 center, out float radius,
-//      out float relaxation) switch — each case's bound/relaxation are baked as GLSL float
-//      literals directly in the switch body (compile-time constants per case, per Task 11's
-//      "no new binding" scope line — registration already forces a recompile, so an SSBO here
-//      buys nothing in v1; that one-new-binding budget stays reserved for M6's occupancy grid)
-//   5. (M6 Task 13, only when outConcatenatedOccupancyGrid != nullptr) a generated
-//      getRecipeOccupancyGrid(uint recipeId, out uint gridOffset, out uint gridDim,
-//      out vec3 gridAabbMin, out float gridCellSize) switch — offset/dim/aabbMin/cellSize
-//      are baked as GLSL literals per case (same "no metadata SSBO" convention as bound
-//      sphere above); the actual dim^3 float values for EVERY registered recipe's grid are
-//      concatenated (Ids() ascending order, gridOffset = running float-element offset) into
-//      *outConcatenatedOccupancyGrid — the caller uploads that ONE blob to the new SSBO
-//      binding this milestone reserves. A recipe with occupancyGridDim==0 (ungridded —
-//      DeriveOccupancyGrid declined the program) gets gridDim=0u in its switch case and
-//      contributes nothing to the blob; the shader treats gridDim==0 as "no grid available,
-//      skip the occupancy fast-path for this instance" (never a hard error).
-//   6. (R631, only when outConcatenatedGlyphInstances != nullptr) the registry's one
-//      content-deduplicated typed glyph blob is copied into the runtime SSBO payload.
-//      GlyphOutline operands already carry its global indices; no outline coordinates or
-//      contour buckets are embedded in shader source.
-//
-// The switch's default case returns a zero-radius bound-sphere miss and a zero field value —
-// unreachable in practice (a BodyInstance's recipeId is only ever set to an id the CPU side
-// actually registered), but keeps the generated GLSL well-formed regardless (glslang requires
-// every path through a value-returning function to return something).
-//
-// Marker not found -> throws: this means BodyInstanceRayMarch.comp's marker comment was
-// edited/removed without updating this splice function, which is a build-breaking drift this
-// function should fail loudly on rather than silently produce an un-recipe-aware shader.
-inline std::string SpliceProceduralRecipesIntoSource(
-    const std::string& rawSource,
-    const RecipeRegistry& registry,
-    std::vector<float>* outConcatenatedOccupancyGrid = nullptr,
-    std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance>* outConcatenatedGlyphInstances = nullptr,
-    // Optional CPU/editor witness only. The production GPU splice never requests this blob;
-    // R894 keeps tape lowering on the CPU until a recipe is baked.
-    std::vector<YkRecipeGpuTapeInstruction>* outConcatenatedRecipeTape = nullptr,
-    bool forceMaterialVariant = false,
-    const RecipeEditSet& editSetIn = {},
-    // R894: only the editor preview may read operands from the GPU tape (live edits, before the bake
-    // completes). Production, look-dev and every baked recipe keep literal unrolled operands.
-    bool editorTapeRoute = false)
-{
-    static const RecipeEditSet kNoEdits;
-    const RecipeEditSet& buffered = editorTapeRoute ? editSetIn : kNoEdits;
-    if (outConcatenatedOccupancyGrid) outConcatenatedOccupancyGrid->clear();
-    if (outConcatenatedGlyphInstances) outConcatenatedGlyphInstances->clear();
-    if (outConcatenatedRecipeTape) outConcatenatedRecipeTape->clear();
-    static const std::string kMarker = "// VIXEN_UBER_RECIPE_SPLICE_MARKER";
-    const size_t markerPos = rawSource.find(kMarker);
-    if (markerPos == std::string::npos) {
-        throw std::runtime_error(
-            "SpliceProceduralRecipesIntoSource: VIXEN_UBER_RECIPE_SPLICE_MARKER not found in "
-            "BodyInstanceRayMarch.comp — the splice anchor was removed or renamed without "
-            "updating UberShaderSplice.h");
-    }
-    const size_t insertPos = markerPos + kMarker.size();
+inline std::string SpliceProceduralRecipesIntoSource(std::string source, const CompiledRecipes& recipes) {
+    constexpr std::string_view marker = "// VIXEN_UBER_RECIPE_SPLICE_MARKER";
+    const size_t at = source.find(marker);
+    if (at == std::string::npos) throw std::runtime_error("VIXEN_UBER_RECIPE_SPLICE_MARKER missing");
+    if (!recipes.slots) return source;
+    source.insert(at + marker.size(), "\n#define VIXEN_UBER_RECIPE_SPLICED 1\n" + recipes.functions);
+    const auto version = source.find("#version");
+    source.insert(version == std::string::npos ? 0 : source.find('\n', version) + 1, recipes.requirements);
+    return source;
+}
 
-    const auto ids = registry.Ids();  // ascending (RecipeRegistry::Ids' own guarantee)
-    if (ids.empty()) {
-        // Nothing registered: splice in only the SPLICED macro's absence is correct here —
-        // do NOT define VIXEN_UBER_RECIPE_SPLICED, so main()'s recipeId>=2 branch compiles
-        // out entirely and the source is byte-identical in spirit to the pre-M5 shader.
-        return rawSource;
-    }
-
-    // Bounds and grid metadata obey the same binary32 transport contract as operands.
-    const auto f = RecipeGlslFloatLiteral;
-
-    const bool materialVariant = forceMaterialVariant || std::any_of(ids.begin(), ids.end(), [&](uint32_t id) {
-        return RecipeRequiresChannelVariant(registry.Get(id));
-    });
-    const bool hasBuffered = !buffered.empty();
-    std::vector<uint32_t> tapeBases;
-    std::vector<uint32_t> planTapeBases;
-    std::vector<uint32_t> planTapeCounts;
-    tapeBases.reserve(ids.size());
-    planTapeBases.reserve(ids.size());
-    planTapeCounts.reserve(ids.size());
-    uint32_t tapeOffset = 0u;
-    uint32_t maxTapeValueCount = 1u;
-    uint32_t maxTapePositionCount = 0u;
-    bool hasPlanTape = false;
-    for (uint32_t id : ids) {
-        const auto* entry = registry.Get(id);
-        tapeBases.push_back(tapeOffset);
-        planTapeBases.push_back(0u);
-        planTapeCounts.push_back(0u);
-        if (entry != nullptr && (materialVariant || buffered.count(id) != 0u)) {
-            const auto tape = RecipeGpuTape(std::span<const SdfInstruction>(entry->bytecode));
-            if (tape.status != YK_RECIPE_GPU_OK || tape.instructions.size() != entry->bytecode.size()) {
-                throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
-                    " field tape lowering refused (" + (tape.diagnostic.empty() ? "no diagnostic" : tape.diagnostic) + ")");
-            }
-            maxTapeValueCount = std::max(maxTapeValueCount, tape.valueCount);
-            maxTapePositionCount = std::max(maxTapePositionCount, tape.positionCount);
-            if (outConcatenatedRecipeTape) {
-                outConcatenatedRecipeTape->insert(outConcatenatedRecipeTape->end(),
-                    tape.instructions.begin(), tape.instructions.end());
-            }
-            tapeOffset += static_cast<uint32_t>(tape.instructions.size());
-        }
-        if (entry != nullptr && editorTapeRoute && !entry->planProgram.empty()) {
-            const auto planTape = RecipeGpuTape(*entry);
-            if (planTape.status != YK_RECIPE_GPU_OK || planTape.instructions.empty()) {
-                throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
-                    " plan tape lowering refused (" +
-                    (planTape.diagnostic.empty() ? "no diagnostic" : planTape.diagnostic) + ")");
-            }
-            planTapeBases.back() = tapeOffset;
-            planTapeCounts.back() = static_cast<uint32_t>(planTape.instructions.size());
-            maxTapeValueCount = std::max(maxTapeValueCount, planTape.valueCount);
-            maxTapePositionCount = std::max(maxTapePositionCount, planTape.positionCount);
-            hasPlanTape = true;
-            if (outConcatenatedRecipeTape) {
-                outConcatenatedRecipeTape->insert(outConcatenatedRecipeTape->end(),
-                    planTape.instructions.begin(), planTape.instructions.end());
-            }
-            tapeOffset += static_cast<uint32_t>(planTape.instructions.size());
-        }
-    }
-
-    std::ostringstream out;
-    out << "\n#define VIXEN_UBER_RECIPE_SPLICED 1\n";
-    if (hasPlanTape) {
-        out << "#define RECIPE_TAPE_VALUE_COUNT " << maxTapeValueCount << "\n"
-            << "#define RECIPE_TAPE_POSITION_COUNT " << maxTapePositionCount << "\n"
-            << "#define RECIPE_TAPE_SHARED_CHUNK 0\n"
-            << "#include \"recipe/RecipeTapeEval.g.glsl\"\n"
-            << "#undef RECIPE_TAPE_VALUE_COUNT\n"
-            << "#undef RECIPE_TAPE_POSITION_COUNT\n"
-            << "#undef RECIPE_TAPE_SHARED_CHUNK\n";
-    }
-
-    // Recipe-Diversity-Stress-Scene Inc6 M2: a recipe containing DeclarePosition (M1's
-    // spatial-contract opcode) MUST be emitted with emitDeclaredPositionOutParam=true —
-    // The kernel service's DeclarePosition lowering writes
-    // `declaredPos = vec3(...)`, which only compiles when the function signature actually
-    // declares that out-param (asserted in Debug, a raw GLSL compile error in Release either
-    // way). Every OTHER recipe (the overwhelming majority — every pre-Inc6 demo, and every
-    // Inc6-diversity-demo recipe that happens not to use DeclarePosition) keeps the plain
-    // 3-arg signature unchanged, so this is genuinely per-recipe opt-in, not a blanket
-    // signature change. The declared position itself is never read back by evalRecipeField's
-    // own callers (traceUberRecipeBody/occupancy sampling already get an instance's placement
-    // from RecipeEntry::boundCenter, authored separately at registration) — the out-param
-    // exists solely so DeclarePosition's assignment has somewhere to go; a throwaway local at
-    // the call site (below) is all production code needs.
-    for (uint32_t id : ids) {
-        const RecipeRegistry::RecipeEntry* entry = registry.Get(id);
-        // Register() already guarantees a non-null, non-empty bytecode for every id in Ids() —
-        // defensive only, mirrors the assert-not-throw discipline the CPU emitter itself uses.
-        if (!entry) continue;
-        const bool bufferedRecipe = buffered.count(id) != 0u;
-        const bool usesTape = editorTapeRoute && (materialVariant || bufferedRecipe);
-        std::string field = RecipeUberField(*entry, id, usesTape, materialVariant, materialVariant);
-        if (field.empty()) {
-            for (std::size_t instructionIndex = 0; instructionIndex < entry->bytecode.size(); ++instructionIndex) {
-                const auto op = static_cast<SdfOpCode>(entry->bytecode[instructionIndex].opCode);
-                if (op == SdfOpCode::SampleSurface || op == SdfOpCode::Instance) {
-                    throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
-                        " refused at instruction " + std::to_string(instructionIndex) + " (" +
-                        std::string(SdfOpCodeName(op)) + "): GLSL field consumer cannot expand set operands");
-                }
-            }
-            throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe GPU service returned no field");
-        }
-        out << field << "\n";
-    }
-
-    if (outConcatenatedGlyphInstances) {
+inline std::string SpliceProceduralRecipesIntoSource(const std::string& source, const RecipeRegistry& registry,
+    std::vector<float>* words = nullptr,
+    std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance>* glyphs = nullptr) {
+    auto compiled = CompileRecipes(registry);
+    if (words) *words = std::move(compiled.words);
+    if (glyphs) {
         const auto blob = registry.GlyphOutlineBlob();
-        outConcatenatedGlyphInstances->assign(blob.begin(), blob.end());
+        glyphs->assign(blob.begin(), blob.end());
     }
-
-    // params (Recipe-Parameterization M2 Task 6): threaded through as a plain function
-    // argument, following the TraceWorld.glsl legacy-path precedent (BodyInstance.recipeParams
-    // read out of the SSBO once at the call site, passed down as an argument — not re-indexed
-    // from the SSBO inside deeply-nested functions). Every case takes it uniformly even though
-    // only ReadParam/ReadParamFloat3-using recipes reference it.
-    out << "float evalRecipeField(uint recipeId, vec3 p, float params[6]"
-        << (materialVariant ? ", out uint materialId, out float emission" : "") << ") {\n"
-           "  vec3 unusedDeclaredPos;\n"
-           "  switch (recipeId) {\n";
-    for (uint32_t id : ids) {
-        const RecipeRegistry::RecipeEntry* entry = registry.Get(id);
-        if (!entry) continue;
-        const auto idIt = std::find(ids.begin(), ids.end(), id);
-        const std::size_t index = static_cast<std::size_t>(idIt - ids.begin());
-        const uint32_t tapeBase = tapeBases[index];
-        const bool usesTape = editorTapeRoute && (materialVariant || buffered.count(id) != 0u);
-        out << "    case " << id << "u: ";
-        if (editorTapeRoute && !entry->planProgram.empty()) {
-            if (planTapeCounts[index] == 0u) {
-                throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
-                    " has plan provenance but no lowered plan tape");
-            }
-            out << "{ float baseDistance = sdfRecipe_" << id << "(p, params";
-            if (usesTape) out << ", " << tapeBase << "u";
-            if (RecipeUsesDeclaredPosition(entry->bytecode)) out << ", unusedDeclaredPos";
-            if (materialVariant) out << ", materialId, emission";
-            out << "); float planDistance = 0.0; uint planClauses = 0u; "
-                << "if (!EvalRecipeTape(" << planTapeBases[index] << "u, " << planTapeCounts[index]
-                << "u, p, params, planDistance, unusedDeclaredPos, planClauses)) return baseDistance; "
-                << "return ";
-            switch (entry->planLayerOp) {
-                case 0u: out << "SdfCore_Union(baseDistance, planDistance)"; break;
-                case 1u: out << "SdfCore_SmoothUnion(baseDistance, planDistance, "
-                             << f(entry->planBlendRadius) << ")"; break;
-                case 2u: out << "SdfCore_Subtract(baseDistance, planDistance)"; break;
-                case 3u: out << "SdfCore_Intersect(baseDistance, planDistance)"; break;
-                default:
-                    throw std::runtime_error("SpliceProceduralRecipesIntoSource: recipe " + std::to_string(id) +
-                        " has unsupported plan layer operation " + std::to_string(entry->planLayerOp));
-            }
-            out << "; }\n";
-            continue;
-        }
-        out << "return sdfRecipe_" << id << "(p, params";
-        if (usesTape) out << ", " << tapeBase << "u";
-        if (RecipeUsesDeclaredPosition(entry->bytecode)) {
-            out << ", unusedDeclaredPos";
-        }
-        if (materialVariant) out << ", materialId, emission";
-        out << ");\n";
-    }
-    out << "    default: return 0.0;\n"
-           "  }\n"
-           "}\n";
-    if (materialVariant) {
-        out << "float evalRecipeField(uint recipeId, vec3 p, float params[6]) {\n"
-               "  uint unusedMaterial; float unusedEmission;\n"
-               "  return evalRecipeField(recipeId, p, params, unusedMaterial, unusedEmission);\n"
-               "}\n";
-    }
-
-    out << "void getRecipeBoundSphere(uint recipeId, out vec3 center, out float radius, "
-           "out float relaxation) {\n"
-           "  switch (recipeId) {\n";
-    for (uint32_t id : ids) {
-        const RecipeRegistry::RecipeEntry* entry = registry.Get(id);
-        if (!entry) continue;
-        const auto slot = static_cast<std::size_t>(std::find(ids.begin(), ids.end(), id) - ids.begin());
-        if (buffered.count(id) != 0u) {
-            out << "    case " << id << "u: center = recipeMeta[" << slot
-                << "u].boundSphere.xyz; radius = recipeMeta[" << slot
-                << "u].boundSphere.w; relaxation = uintBitsToFloat(recipeMeta[" << slot
-                << "u].words.w); return;\n";
-            continue;
-        }
-        out << "    case " << id << "u: center = vec3("
-            << f(entry->boundCenter.x) << ", " << f(entry->boundCenter.y) << ", " << f(entry->boundCenter.z)
-            << "); radius = " << f(entry->boundRadius) << "; relaxation = "
-            << f(entry->stepRelaxation) << "; return;\n";
-    }
-    out << "    default: center = vec3(0.0); radius = 0.0; relaxation = 1.0; return;\n"
-           "  }\n"
-           "}\n";
-
-    // M6 Task 13: occupancy-grid lookup switch + concatenated blob (see header comment's
-    // point 5). Emitted unconditionally (even when outConcatenatedOccupancyGrid is null and
-    // no caller will ever upload the blob) so the shader's getRecipeOccupancyGrid symbol
-    // always exists once ANY recipe is registered — matching getRecipeBoundSphere's own
-    // "declared whenever the splice fires at all" discipline; a caller that doesn't pass the
-    // out-param simply never gets non-zero gridDim cases (every case falls through to the
-    // default gridDim=0u), which the shader already treats as "no grid, skip nothing extra."
-    out << "void getRecipeOccupancyGrid(uint recipeId, out uint gridOffset, out uint gridDim, "
-           "out vec3 gridAabbMin, out float gridCellSize) {\n"
-           "  switch (recipeId) {\n";
-    uint32_t runningOffset = 0;
-    for (uint32_t id : ids) {
-        const RecipeRegistry::RecipeEntry* entry = registry.Get(id);
-        if (!entry) continue;
-        const auto slot = static_cast<std::size_t>(std::find(ids.begin(), ids.end(), id) - ids.begin());
-        if (buffered.count(id) != 0u) {
-            out << "    case " << id << "u: gridOffset = recipeMeta[" << slot
-                << "u].words.y; gridDim = recipeMeta[" << slot
-                << "u].words.z; gridAabbMin = recipeMeta[" << slot
-                << "u].gridAabbMinCell.xyz; gridCellSize = recipeMeta[" << slot
-                << "u].gridAabbMinCell.w; return;\n";
-            continue;
-        }
-        if (entry->occupancyGridDim == 0 || entry->occupancyGridValues.empty()) continue;
-        out << "    case " << id << "u: gridOffset = " << runningOffset << "u; gridDim = "
-            << entry->occupancyGridDim << "u; gridAabbMin = vec3("
-            << f(entry->occupancyGridAabbMin.x) << ", " << f(entry->occupancyGridAabbMin.y) << ", "
-            << f(entry->occupancyGridAabbMin.z) << "); gridCellSize = "
-            << f(entry->occupancyGridCellSize) << "; return;\n";
-        runningOffset += static_cast<uint32_t>(entry->occupancyGridValues.size());
-    }
-    out << "    default: gridOffset = 0u; gridDim = 0u; gridAabbMin = vec3(0.0); "
-           "gridCellSize = 0.0; return;\n"
-           "  }\n"
-           "}\n";
-
-    if (outConcatenatedOccupancyGrid) {
-        *outConcatenatedOccupancyGrid = BuildRecipeGpuTables(registry, buffered).occupancy;
-    }
-
-    std::string spliced = rawSource.substr(0, insertPos) + out.str() + rawSource.substr(insertPos);
-    // R896: the tape and metadata bindings are declared statically (RecipeEditBindings.glsl,
-    // included before the marker) and allocated by the generator. The splice only selects the
-    // variant, ahead of that include: TAPE whenever any field reads operands from the tape,
-    // MATERIAL for the material-capable fields, EDIT for the active edit set's metadata rows.
-    std::string variantDefines;
-    if (editorTapeRoute && (materialVariant || hasBuffered || hasPlanTape)) variantDefines += "#define VIXEN_UBER_RECIPE_TAPE 1\n";
-    if (materialVariant) variantDefines += "#define VIXEN_UBER_RECIPE_MATERIAL 1\n";
-    if (hasBuffered) variantDefines += "#define VIXEN_UBER_RECIPE_EDIT 1\n";
-    if (!variantDefines.empty()) {
-        // After the #version line (GLSL requires it first); a fragment without one takes the
-        // defines at its top.
-        const size_t versionPos = spliced.find("#version");
-        const size_t lineEnd = versionPos == std::string::npos ? std::string::npos
-                                                               : spliced.find('\n', versionPos);
-        spliced.insert(lineEnd == std::string::npos ? 0 : lineEnd + 1, variantDefines);
-    }
-    return spliced;
-}
-
-// Convenience overload for consumers that only need the edit set and do not collect runtime
-// payloads. Keep the payload-bearing form above explicit so existing material-tape call sites
-// retain their ABI while R864.1 callers can pass a set directly as the fifth optional argument.
-inline std::string SpliceProceduralRecipesIntoSource(
-    const std::string& rawSource,
-    const RecipeRegistry& registry,
-    const RecipeEditSet& buffered) {
-    return SpliceProceduralRecipesIntoSource(rawSource, registry, nullptr, nullptr, nullptr,
-                                             false, buffered, /*editorTapeRoute=*/true);
-}
-
-inline std::string SpliceProceduralRecipesIntoSource(
-    const std::string& rawSource,
-    const RecipeRegistry& registry,
-    std::vector<float>* outConcatenatedOccupancyGrid,
-    std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance>* outConcatenatedGlyphInstances,
-    const RecipeEditSet& buffered) {
-    return SpliceProceduralRecipesIntoSource(rawSource, registry, outConcatenatedOccupancyGrid,
-                                             outConcatenatedGlyphInstances, nullptr, false, buffered,
-                                             /*editorTapeRoute=*/true);
+    return SpliceProceduralRecipesIntoSource(source, compiled);
 }
 
 } // namespace Vixen::SVO::Recipe

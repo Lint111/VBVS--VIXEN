@@ -51,7 +51,7 @@ layout(rgba8, binding = VXB_outputImage) uniform readonly image2D outputImage;
 layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridBuffer { float occupancyGrid[]; };
 #include "RecipeGlyphBindings.glsl"
 #include "recipe/SdfCoreKernels.g.glsl"
-#include "RecipeEditBindings.glsl"  // R896: material-variant recipe tape
+#include "RecipeChannels.glsl"
 // VIXEN_UBER_RECIPE_SPLICE_MARKER
 
 #include "SceneBindings.glsl"   // Sampled Lighting Inc3 M1: scene SSBOs + traversal (KI-018)

@@ -23,6 +23,7 @@
 #include <limits>
 #include <memory>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -621,7 +622,9 @@ inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entr
 [[nodiscard]] inline std::vector<SdfInstruction> DrawnProgram(const RecipeRegistry::RecipeEntry& entry) {
     std::vector<SdfInstruction> program = entry.bytecode;
     const SdfLayerOp* layerOp = entry.planProgram.empty() ? nullptr : FindSdfLayerOp(entry.planLayerOp);
-    if (layerOp == nullptr) return program;
+    if (entry.planProgram.empty()) return program;
+    if (!layerOp || !FindSdfOpInfo(layerOp->opcode))
+        throw std::runtime_error("unsupported recipe placement layer operator " + std::to_string(entry.planLayerOp));
     program.insert(program.end(), entry.planProgram.begin(), entry.planProgram.end());
     SdfInstruction combine{};
     combine.opCode = static_cast<std::uint8_t>(layerOp->opcode);
@@ -912,7 +915,8 @@ struct RecipeSceneAnalysis {
     bool readInstructionOperands = false,
     bool carryMaterialId = false,
     std::uint32_t materialDefault = 0u,
-    bool carryEmission = false) {
+    bool carryEmission = false,
+    std::string* requirements = nullptr) {
     const auto& services = GetRecipeServiceApis();
     if (!services.available || services.gpu.lower == nullptr || services.gpu.text == nullptr ||
         services.gpu.release == nullptr) return {};
@@ -922,7 +926,8 @@ struct RecipeSceneAnalysis {
     request.backend = YK_RECIPE_GPU_BACKEND_GLSL_FIELD;
     request.flags = (declaredPositionOutParam ? YK_RECIPE_GPU_FIELD_DECLARED_POSITION : 0u) |
                     (boundedGlyph ? YK_RECIPE_GPU_FIELD_BOUNDED_GLYPH : 0u) |
-                    (readInstructionOperands ? YK_RECIPE_GPU_FIELD_TAPE_OPERANDS : 0u);
+                    (requirements ? YK_RECIPE_GPU_FIELD_PARAMETER_WORDS :
+                     readInstructionOperands ? YK_RECIPE_GPU_FIELD_TAPE_OPERANDS : 0u);
     request.alias = recipeId;
     request.glyphIndexBase = glyphIndexBase;
     // GPU request masks use the same generated semantic ordinal as recipe Output descriptors;
@@ -939,15 +944,20 @@ struct RecipeSceneAnalysis {
         pathRows.empty() ? nullptr : pathRows.data(),
         static_cast<std::uint32_t>(pathRows.size()),
         sizeof(Yeroket::Sdf::Kernels::PathInstance), &module, &diagnostic);
-    if (status != YK_RECIPE_GPU_OK || module == nullptr) return {};
-
-    std::size_t length = 0;
-    std::string field;
-    if (services.gpu.text(module, YK_RECIPE_GPU_PART_FIELD, nullptr, 0u, &length) == YK_RECIPE_GPU_OK) {
-        std::vector<char> buffer(length + 1u, '\0');
-        if (services.gpu.text(module, YK_RECIPE_GPU_PART_FIELD, buffer.data(), buffer.size(), &length) == YK_RECIPE_GPU_OK)
-            field.assign(buffer.data(), length);
+    if (status != YK_RECIPE_GPU_OK || module == nullptr) {
+        if (requirements) throw std::runtime_error("recipe field lowering failed: " + std::string(diagnostic.message));
+        return {};
     }
+
+    auto text = [&](uint32_t part) -> std::string {
+        std::size_t length = 0;
+        if (services.gpu.text(module, part, nullptr, 0u, &length) != YK_RECIPE_GPU_OK) return {};
+        std::vector<char> buffer(length + 1u);
+        if (services.gpu.text(module, part, buffer.data(), buffer.size(), &length) != YK_RECIPE_GPU_OK) return {};
+        return {buffer.data(), length};
+    };
+    auto field = text(YK_RECIPE_GPU_PART_FIELD);
+    if (requirements) *requirements = text(YK_RECIPE_GPU_PART_REQUIREMENTS);
     services.gpu.release(module);
     return field;
 }

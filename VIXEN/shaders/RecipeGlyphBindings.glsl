@@ -29,6 +29,7 @@ layout(std430, binding = VXB_GlyphOutlineFlatBuffer) readonly buffer GlyphOutlin
     uint glyphOutlineWords[];
 };
 
+#if !defined(YK_RECIPE_SPECIALIZED) || defined(YK_RECIPE_NEEDS_SdfCore_GlyphOutlineBounded)
 // The walk over one baked glyph block, in font units. These are the statements of
 // GlyphBaker.Evaluate (kernel tool) and of EvaluateGlyphBakeBlock (the CPU face,
 // libraries/SVO/src/Recipe/GlyphBakeWalk.cpp), in the same order.
@@ -140,6 +141,8 @@ float SdfCore_GlyphOutlineBounded(vec3 p, uint glyphIndex) {
     }
     return minimumDistance;
 }
+
+#endif
 
 // Rename the fixed-capacity generated helper below.  The emitter routes the production uber
 // recipe calls to SdfCore_GlyphOutlineBounded, leaving the legacy helper available to the

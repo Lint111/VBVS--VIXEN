@@ -210,12 +210,12 @@ TEST(UberShaderSplice, MaterialRecipeUsesParameterWordsAndCompiles) {
     ASSERT_EQ(registry.Register(2u, entry), RecipeRegistry::RegisterResult::Ok);
 
     const std::string spliced = SpliceProceduralRecipesIntoSource(raw, registry);
-    // R896: the splice only selects the variant (ahead of the static RecipeEditBindings.glsl
+    // R896: the splice only selects the variant (ahead of the static RecipeChannels.glsl
     // include); it never prints a binding line of its own.
     const size_t definePos = spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1");
     EXPECT_NE(definePos, std::string::npos);
     EXPECT_EQ(spliced.find("VIXEN_UBER_RECIPE_TAPE"), std::string::npos);  // R894: production never selects the tape variant
-    EXPECT_LT(definePos, spliced.find("#include \"RecipeEditBindings.glsl\""));
+    EXPECT_LT(definePos, spliced.find("#include \"RecipeChannels.glsl\""));
     EXPECT_EQ(spliced.find("binding = 53"), std::string::npos);
     EXPECT_NE(spliced.find("recipeWord("), std::string::npos);
     const auto result = CompileSource(spliced);

@@ -64,6 +64,10 @@ bool traceRecipeChunks(uint recipeId, vec3 boundCenter, float boundRadius, float
     recordRecipeMarch();
     float closest = tMaxWorld;
     uint totalSteps = 0u;
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+    uint closestMaterial = 0u;
+    float closestEmission = 0.0;
+#endif
     for (uint i = 0u; i < recipeChunkAabbs.length(); ++i) {
         RecipeChunkAabb chunk = recipeChunkAabbs[i];
         if (chunk.recipeId != recipeId) continue;
@@ -77,23 +81,21 @@ bool traceRecipeChunks(uint recipeId, vec3 boundCenter, float boundRadius, float
                                 candidateNormal, candidateT, candidateSteps);
         recordRecipeSteps(candidateSteps);
         totalSteps += candidateSteps;
-        if (candidateHit) {
+        if (candidateHit && (!found || candidateT < closest)) {
+            found = true;
+            closest = candidateT;
+            hitNormal = candidateNormal;
+            hitT = candidateT;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-            const uint candidateMaterial = g_lastRecipeMaterialId;
-            const float candidateEmission = g_lastRecipeEmission;
+            closestMaterial = g_lastRecipeMaterialId;
+            closestEmission = g_lastRecipeEmission;
 #endif
-            if (!found || candidateT < closest) {
-                found = true;
-                closest = candidateT;
-                hitNormal = candidateNormal;
-                hitT = candidateT;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-                g_lastRecipeMaterialId = candidateMaterial;
-                g_lastRecipeEmission = candidateEmission;
-#endif
-            }
         }
     }
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+    g_lastRecipeMaterialId = closestMaterial;
+    g_lastRecipeEmission = closestEmission;
+#endif
     stepsUsed = totalSteps;
     return found;
 #else
@@ -559,8 +561,10 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                     pT      = entryT;
                     pNormal = normalize(-instDir);  // local-space normal; transformed after the march
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-                    recipeChannelsAt(fieldRecipe, instOrigin + instDir * entryT, uberParams,
-                                     g_lastRecipeMaterialId, g_lastRecipeEmission);
+                    // The subpixel path has no march sample. Query the channels at its entry.
+                    recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
+                    evalRecipeField(fieldRecipe, instOrigin + instDir * entryT, uberParams,
+                                    g_lastRecipeMaterialId, g_lastRecipeEmission);
 #endif
                 } else {
                     uint pSteps;

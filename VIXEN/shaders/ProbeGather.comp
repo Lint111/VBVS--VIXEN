@@ -42,7 +42,7 @@ layout(local_size_x = PROBE_UPDATE_MAX_RAYS_PER_PROBE, local_size_y = 1, local_s
 layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridBuffer { float occupancyGrid[]; };
 #include "RecipeGlyphBindings.glsl"
 #include "recipe/SdfCoreKernels.g.glsl"
-#include "RecipeEditBindings.glsl"  // R896: material-variant recipe tape
+#include "RecipeChannels.glsl"
 // VIXEN_UBER_RECIPE_SPLICE_MARKER
 
 // R860 RL0 (R860.2): this pass's rays march the same LOD band as the camera ray. Fixtures that bind

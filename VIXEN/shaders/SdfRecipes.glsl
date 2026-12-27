@@ -193,16 +193,6 @@ bool traceProceduralBody(uint recipeId, vec3 center, vec3 params, vec3 ro, vec3 
 // larger than any real bound-sphere diameter this engine ever uses, so min(1e30, x) always
 // picks the real per-step distance x, functionally identical to +infinity for this formula.
 const float kNoGridSentinel = 1.0e30;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-// Recipe channel outputs are set at the certified hit, not at each intermediate march sample.
-void recipeChannelsAt(uint recipeId, vec3 p, float params[6], out uint materialId, out float emission) {
-    materialId = 0u;
-    emission = 0.0;
-    recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
-    float unusedDistance = evalRecipeField(recipeId, p, params, materialId, emission);
-}
-#endif
-
 float sampleRecipeOccupancy(uint gridOffset, uint gridDim, vec3 gridAabbMin, float gridCellSize,
                             vec3 p) {
     if (gridDim == 0u || gridCellSize <= 0.0) return kNoGridSentinel;
@@ -328,7 +318,13 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
     for (int i = 0; i < stepBudget; ++i) {
         stepsUsed = uint(i + 1);
         vec3  p = ro + rd * t;
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+        uint sampleMaterial;
+        float sampleEmission;
+        float d = evalRecipeField(recipeId, p, params, sampleMaterial, sampleEmission);
+#else
         float d = evalRecipeField(recipeId, p, params);
+#endif
         recordRecipeEval(occlusionOnly ? RECIPE_EVAL_SHADOW_ANYHIT : RECIPE_EVAL_TRAVERSAL, 1u);
 #ifdef VIXEN_SDF_TRACE_PROBE
         traceLastD = d;
@@ -371,7 +367,10 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
             }
             hitT      = t;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-            if (!occlusionOnly) recipeChannelsAt(recipeId, p, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
+            if (!occlusionOnly) {
+                g_lastRecipeMaterialId = sampleMaterial;
+                g_lastRecipeEmission = sampleEmission;
+            }
 #endif
 #ifdef VIXEN_SDF_TRACE_PROBE
             sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_HIT, recipeId,
@@ -400,24 +399,12 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                     recordRecipeEval(RECIPE_EVAL_REFINEMENT, 2u);
                     float beforeD = evalRecipeField(recipeId, ro + rd * beforeT, params);
                     float afterD = evalRecipeField(recipeId, ro + rd * afterT, params);
-                    float raySlope = (afterD - beforeD) / (2.0 * probeSpan);
-                    float rayCurvature = (afterD - 2.0 * d + beforeD) /
-                                         (probeSpan * probeSpan);
-                    if (rayCurvature > 1e-8 && raySlope < 0.0) {
-                        float discriminant = raySlope * raySlope -
-                                             2.0 * rayCurvature * d;
-                        if (discriminant >= 0.0) {
-                            float rootOffset = (-raySlope - sqrt(discriminant)) /
-                                               rayCurvature;
-                            if (rootOffset > 0.0 && rootOffset <= 2.0 * probeSpan) {
-                                recordRecipeEval(RECIPE_EVAL_REFINEMENT, 1u);
-                                hiT = t + rootOffset;
-                                hiD = evalRecipeField(recipeId, ro + rd * hiT, params);
-                                if (hiD <= 0.0) {
-                                    bracketFound = true;
-                                }
-                            }
-                        }
+                    float rootOffset = RecipeRootProbe(beforeD, d, afterD, probeSpan);
+                    if (rootOffset > 0.0 && rootOffset <= 2.0 * probeSpan) {
+                        recordRecipeEval(RECIPE_EVAL_REFINEMENT, 1u);
+                        hiT = t + rootOffset;
+                        hiD = evalRecipeField(recipeId, ro + rd * hiT, params);
+                        bracketFound = hiD <= 0.0;
                     }
                 }
                 if (!bracketFound) {
@@ -456,8 +443,7 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                             hiD = midD;
                         }
                     }
-                    float rootFraction = clamp(loD / (loD - hiD), 0.0, 1.0);
-                    t = mix(loT, hiT, rootFraction);
+                    t = RecipeBracketRoot(loT, hiT, loD, hiD);
                     p = ro + rd * t;
                     vec3 gradient = vec3(0.0);
                     if (!occlusionOnly) {
@@ -466,11 +452,18 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
                     }
                     hitT = t;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-                    if (!occlusionOnly) recipeChannelsAt(recipeId, p, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
+                    if (!occlusionOnly) {
+                        recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
+                        d = evalRecipeField(recipeId, p, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
+                    }
 #endif
 #ifdef VIXEN_SDF_TRACE_PROBE
                     traceLastT = t;
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+                    traceLastD = occlusionOnly ? evalRecipeField(recipeId, p, params) : d;
+#else
                     traceLastD = evalRecipeField(recipeId, p, params);
+#endif
                     traceLastP = p;
                     sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_HIT,
                         recipeId, gridDim, t, traceLastD, p, gradient, traceLastGridBound,

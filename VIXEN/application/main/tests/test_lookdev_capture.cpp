@@ -3065,10 +3065,11 @@ private:
             return body.entry != nullptr;
         };
         auto fieldOf = [&](const Body& body) {
-            return [&registry, &glyphStream, body](glm::vec3 p) {
+            return [&registry, &glyphStream, body,
+                    program = Vixen::SVO::Recipe::DrawnProgram(*body.entry)](glm::vec3 p) {
                 return Vixen::SVO::Recipe::evalRecipe(
-                    body.entry->bytecode.data(), static_cast<std::uint32_t>(body.entry->bytecode.size()), p,
-                    body.params, nullptr, &registry, registry.GlyphOutlineBlob(), {}, nullptr, 0u, nullptr, 0u,
+                    program.data(), static_cast<std::uint32_t>(program.size()), p,
+                    body.params, nullptr, &registry, registry.GlyphOutlineBlob(), body.entry->pathInstances, nullptr, 0u, nullptr, 0u,
                     glyphStream);
             };
         };
@@ -4056,6 +4057,7 @@ TEST(RecipeSwapReplay, SwappedInHullHasASolidBody) {
         const glm::vec3 up = glm::cross(right, forward);
         constexpr int kWidth = 160, kHeight = 120;
         const float tanHalfFov = std::tan(glm::radians(22.5f));
+        const auto program = Vixen::SVO::Recipe::DrawnProgram(entry);
         for (const bool withGrid : {true, false}) {
             std::vector<uint8_t> rgba(static_cast<size_t>(kWidth) * kHeight * 4u, 0u);
             std::size_t hits = 0;
@@ -4078,8 +4080,8 @@ TEST(RecipeSwapReplay, SwappedInHullHasASolidBody) {
                     in.rd = glm::normalize(forward + right * nx + up * ny);
                     in.pixelAngle = 2.0f * tanHalfFov / kHeight;
                     const auto march = Vixen::SVO::Recipe::ReplayRecipeMarch(in, [&](glm::vec3 p) {
-                        return Vixen::SVO::Recipe::evalRecipe(entry.bytecode.data(),
-                            static_cast<std::uint32_t>(entry.bytecode.size()), p);
+                        return Vixen::SVO::Recipe::evalRecipe(program.data(),
+                            static_cast<std::uint32_t>(program.size()), p);
                     });
                     uint8_t* pixel = &rgba[(static_cast<size_t>(y) * kWidth + x) * 4u];
                     pixel[3] = 255u;

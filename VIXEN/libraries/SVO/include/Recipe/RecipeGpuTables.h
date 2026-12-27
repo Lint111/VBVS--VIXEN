@@ -1,80 +1,109 @@
 #pragma once
 
-#include "Recipe/RecipeRegistry.h"
-
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
-#include <set>
+#include <cstring>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <stdexcept>
+#include <string>
+#include <utility>
 #include <vector>
 
 namespace Vixen::SVO::Recipe {
 
-// R864.1 fallback: only recipes in this set are emitted with runtime operands while an edit is
-// active. All other recipes keep literal operands and metadata in the generated source, so the
-// steady-state shader remains the constant-folded wave measured before recipe editing.
-using RecipeEditSet = std::set<std::uint32_t>;
-
-// std430 mirror of RecipeEditBindings.glsl's RecipeMetaRow (three vec4s / 48 bytes).
+// A single binding shared by every visibility consumer. A fixed directory points to
+// parameter ranges and grids in the same version. There is no opcode stream.
 struct RecipeMetaRowGpu {
     float boundCenter[3]{};
-    float boundRadius = 0.0f;
+    float boundRadius = 0;
     float gridAabbMin[3]{};
-    float gridCellSize = 0.0f;
-    std::uint32_t operandBase = 0u;
-    std::uint32_t gridOffset = 0u;
-    std::uint32_t gridDim = 0u;
-    float stepRelaxation = 1.0f;
+    float gridCellSize = 0;
+    std::uint32_t operandBase = 0;
+    std::uint32_t gridOffset = 0;
+    std::uint32_t gridDim = 0;
+    float stepRelaxation = 1;
 };
-static_assert(sizeof(RecipeMetaRowGpu) == 48, "RecipeMetaRow is three std430 vec4s");
+inline constexpr size_t RecipeDirectoryStride = sizeof(RecipeMetaRowGpu) / sizeof(float);
+static_assert(RecipeDirectoryStride == 12);
+static_assert(offsetof(RecipeMetaRowGpu, boundRadius) == 3 * sizeof(float));
+static_assert(offsetof(RecipeMetaRowGpu, gridAabbMin) == 4 * sizeof(float));
+static_assert(offsetof(RecipeMetaRowGpu, gridCellSize) == 7 * sizeof(float));
+static_assert(offsetof(RecipeMetaRowGpu, gridOffset) == 9 * sizeof(float));
+static_assert(offsetof(RecipeMetaRowGpu, gridDim) == 10 * sizeof(float));
+static_assert(offsetof(RecipeMetaRowGpu, stepRelaxation) == 11 * sizeof(float));
 
-struct RecipeGpuTables {
-    std::vector<SdfInstruction> operands; // buffered recipes' closed programs, concatenated
-    std::vector<RecipeMetaRowGpu> meta;    // one row per registry slot
-    std::vector<float> occupancy;          // baked grids first, buffered grids after them
+// Cache only the last input per recipe. Comparing the full input avoids
+// treating a digest collision or a bitwise-distinct operand as an unchanged edit.
+struct CompiledRecipeField {
+    std::string input;
+    std::string function;
+    std::string requirements;
 };
+using RecipeFieldCache = std::map<uint32_t, std::shared_ptr<const CompiledRecipeField>>;
 
-[[nodiscard]] inline bool RecipeHasOccupancyGrid(const RecipeRegistry::RecipeEntry& entry) {
-    return entry.occupancyGridDim != 0u && !entry.occupancyGridValues.empty();
-}
+struct CompiledRecipes {
+    RecipeFieldCache fields;
+    std::string requirements;
+    std::string functions;
+    std::vector<float> words;
+    std::size_t slots = 0;
+    bool material = false;
 
-[[nodiscard]] inline RecipeGpuTables BuildRecipeGpuTables(const RecipeRegistry& registry,
-                                                          const RecipeEditSet& buffered = {}) {
-    RecipeGpuTables tables;
-    const auto ids = registry.Ids();
-    tables.meta.resize(ids.size());
-
-    // Baked grids retain their source offsets. Buffered grids are appended after them and read
-    // through their metadata row, so a shape-keeping edit never changes a baked literal offset.
-    for (std::uint32_t id : ids) {
-        const auto* entry = registry.Get(id);
-        if (entry == nullptr || buffered.count(id) != 0u || !RecipeHasOccupancyGrid(*entry)) continue;
-        tables.occupancy.insert(tables.occupancy.end(), entry->occupancyGridValues.begin(),
-                                entry->occupancyGridValues.end());
+    [[nodiscard]] bool SameCode(const CompiledRecipes& other) const {
+        return material == other.material && requirements == other.requirements && functions == other.functions;
     }
 
-    for (std::size_t slot = 0; slot < ids.size(); ++slot) {
-        const auto* entry = registry.Get(ids[slot]);
-        auto& row = tables.meta[slot];
-        if (entry == nullptr || buffered.count(ids[slot]) == 0u) continue;
-        row.boundCenter[0] = entry->boundCenter.x;
-        row.boundCenter[1] = entry->boundCenter.y;
-        row.boundCenter[2] = entry->boundCenter.z;
-        row.boundRadius = entry->boundRadius;
-        row.gridAabbMin[0] = entry->occupancyGridAabbMin.x;
-        row.gridAabbMin[1] = entry->occupancyGridAabbMin.y;
-        row.gridAabbMin[2] = entry->occupancyGridAabbMin.z;
-        row.gridCellSize = entry->occupancyGridCellSize;
-        row.stepRelaxation = entry->stepRelaxation;
-        row.operandBase = static_cast<std::uint32_t>(tables.operands.size());
-        tables.operands.insert(tables.operands.end(), entry->bytecode.begin(), entry->bytecode.end());
-        if (RecipeHasOccupancyGrid(*entry)) {
-            row.gridOffset = static_cast<std::uint32_t>(tables.occupancy.size());
-            row.gridDim = entry->occupancyGridDim;
-            tables.occupancy.insert(tables.occupancy.end(), entry->occupancyGridValues.begin(),
-                                    entry->occupancyGridValues.end());
-        }
+    [[nodiscard]] RecipeMetaRowGpu Metadata(size_t slot) const {
+        if (slot >= slots) throw std::out_of_range("recipe directory slot");
+        RecipeMetaRowGpu row;
+        std::memcpy(static_cast<void*>(&row), words.data() + slot * RecipeDirectoryStride, sizeof row);
+        return row;
     }
-    return tables;
+};
+
+// NaNs and signed zero are data. A range is expressed in words of the new snapshot.
+inline std::span<const float> ChangedRecipeWords(std::span<const float> old,
+                                                 std::span<const float> next) {
+    if (old.size() != next.size()) return next;
+    const auto same = [&](size_t index) {
+        return std::bit_cast<uint32_t>(old[index]) == std::bit_cast<uint32_t>(next[index]);
+    };
+    size_t first = 0, end = next.size();
+    while (first < end && same(first)) ++first;
+    while (end > first && same(end - 1)) --end;
+    return next.subspan(first, end - first);
 }
 
+// Only the frame thread stages and publishes. Workers own immutable source and
+// return their results through futures. Abandoned compiles cannot advance Live().
+class RecipePublication {
+public:
+    void Stage(uint64_t serial, CompiledRecipes snapshot) {
+        if (serial <= requested_) return;
+        requested_ = serial;
+        pending_ = std::move(snapshot);
+    }
+    [[nodiscard]] bool Publish(uint64_t serial) {
+        if (!pending_ || serial != requested_) return false;
+        live_ = std::move(*pending_);
+        pending_.reset();
+        version_ = serial;
+        return true;
+    }
+    void Discard() { pending_.reset(); }
+    [[nodiscard]] bool Pending() const { return pending_.has_value(); }
+    [[nodiscard]] const CompiledRecipes& Staged() const { return pending_.value(); }
+    [[nodiscard]] const CompiledRecipes& Live() const { return live_; }
+    [[nodiscard]] uint64_t Version() const { return version_; }
+
+private:
+    uint64_t requested_ = 0, version_ = 0;
+    CompiledRecipes live_;
+    std::optional<CompiledRecipes> pending_;
+};
 } // namespace Vixen::SVO::Recipe

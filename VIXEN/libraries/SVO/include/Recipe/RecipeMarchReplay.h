@@ -1,4 +1,5 @@
 #pragma once
+#include "Recipe/generated/SdfCoreKernels.g.hpp"
 // ============================================================================
 // RecipeMarchReplay.h - CPU replay of the registry recipe march.
 // 1:1 MIRROR of traceUberRecipeBodyImpl, recipeEntryFaceGradient, recipeFieldGradient and
@@ -189,18 +190,11 @@ template <class Field>
                 if (beforeT >= tNear && afterT <= tEnd) {
                     const float beforeD = field(ro + rd * beforeT);
                     const float afterD = field(ro + rd * afterT);
-                    const float raySlope = (afterD - beforeD) / (2.0f * probeSpan);
-                    const float rayCurvature = (afterD - 2.0f * d + beforeD) / (probeSpan * probeSpan);
-                    if (rayCurvature > 1e-8f && raySlope < 0.0f) {
-                        const float discriminant = raySlope * raySlope - 2.0f * rayCurvature * d;
-                        if (discriminant >= 0.0f) {
-                            const float rootOffset = (-raySlope - std::sqrt(discriminant)) / rayCurvature;
-                            if (rootOffset > 0.0f && rootOffset <= 2.0f * probeSpan) {
-                                hiT = t + rootOffset;
-                                hiD = field(ro + rd * hiT);
-                                if (hiD <= 0.0f) bracketFound = true;
-                            }
-                        }
+                    const float rootOffset = Yeroket::Sdf::Kernels::RecipeRootProbe(beforeD, d, afterD, probeSpan);
+                    if (rootOffset > 0.0 && rootOffset <= 2.0 * probeSpan) {
+                        hiT = t + rootOffset;
+                        hiD = field(ro + rd * hiT);
+                        bracketFound = hiD <= 0.0;
                     }
                 }
                 if (!bracketFound) {
@@ -228,8 +222,7 @@ template <class Field>
                         hiT = midT;
                         hiD = midD;
                     }
-                    const float rootFraction = std::clamp(loD / (loD - hiD), 0.0f, 1.0f);
-                    t = loT + (hiT - loT) * rootFraction;
+                    t = Yeroket::Sdf::Kernels::RecipeBracketRoot(loT, hiT, loD, hiD);
                     if (!in.occlusionOnly)
                         out.gradient = EntryFaceGradient(field, ro, rd, t, loT, out.gradientRetreated);
                     out.hit = true;
