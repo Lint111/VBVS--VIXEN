@@ -322,7 +322,10 @@ TEST(UberShaderSplice, ElevenPlacementsStayUnrolledAcrossColdAndWarmBuilds) {
     ASSERT_EQ(entry.planProgram.size(), 43u);
     ASSERT_EQ(registry.Register(9, entry), RecipeRegistry::RegisterResult::Ok);
     const auto cold = CompileRecipes(registry);
-    const auto warm = CompileRecipes(registry);
+    const auto warm = CompileRecipes(registry, false, cold.fields);
+    ASSERT_EQ(cold.fields.at(9), warm.fields.at(9));
+    EXPECT_NE(cold.requirements.find("YK_RECIPE_NEEDS_SdfCore_Sphere "), std::string::npos);
+    EXPECT_EQ(cold.requirements.find("YK_RECIPE_NEEDS_SdfCore_Cylinder "), std::string::npos);
     EXPECT_EQ(cold.functions, warm.functions);
     EXPECT_EQ(cold.words, warm.words);
     EXPECT_EQ(CountOccurrences(cold.functions, "SdfCore_Transform("), 11u);

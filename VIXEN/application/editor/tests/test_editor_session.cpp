@@ -317,11 +317,14 @@ TEST_F(EditorSession, FramingShowsTheLayersAndTheElementsOfASet) {
         return glm::length(Camera().GetOrbitCenterForTest() - center) + radius <= 0.5f * CameraDistance() / 1.15f + 0.01f;
     };
     ASSERT_NO_FATAL_FAILURE(OpenPack());
+    uint64_t builds = 0;
     for (const float size : {1.0f, 3.0f}) {
         const std::string recipe = size == 1.0f ? "probe:boulder" : "probe:boulder3";
         ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", recipe}}));
         ASSERT_EQ(app_->OpenRecipeId(), recipe) << app_->LastEditorError();
         ASSERT_TRUE(PictureIsLive());   // the camera moves with the new picture
+        if (size == 1.0f) builds = app_->RecipeShaderBuildCount();
+        else EXPECT_EQ(app_->RecipeShaderBuildCount(), builds) << "resizing the same placed set changed shader code";
         for (const char* when : {"after opening", "after F"}) {
             EXPECT_TRUE(isInView(origin + glm::vec3(32.0f), 14.0f)) << recipe << ": the body, " << when;
             // Boxes of half extent 2 * size stand on a box of half extent 2.
