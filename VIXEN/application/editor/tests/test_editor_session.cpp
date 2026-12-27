@@ -382,22 +382,15 @@ TEST_F(EditorSession, AnEditorThatNeverRanIsDestroyedCleanly) {
     app_.reset();
 }
 
-// A recipe leaves edit mode once it has been idle for a while, and is then compiled again as a settled recipe. That
-// second compile used to replace the edit's own compile when the driver needed longer than the idle time, so the
-// window kept the old object. With no idle time at all, the edit's own shader still has to go live once.
-TEST_F(EditorSession, AnEditGoesLiveBeforeItsRecipeLeavesEditMode) {
-    app_->SetProceduralEditIdleSeconds(0.0);
-    ASSERT_EQ(app_->LiveProceduralEditRecipeCount(), 0u);
-    const Json reply = Request("appflow.dispatch",
-                               {{"actionId", "CreatePrimitiveLayer"}, {"params", {{"primitive", "Sphere"}}}});
-    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
-    ASSERT_EQ(reply["result"]["dispatchResult"].value("name", "?"), "Ok");
-
-    ASSERT_EQ(Ticks(2), TickStatus::Running);
-    ASSERT_TRUE(TicksUntil([this] {
-        return app_->LiveProceduralEditRecipeCount() != 0 || !app_->IsProceduralShaderSwapPending();
-    }, ShaderBuilds()));
-    EXPECT_NE(app_->LiveProceduralEditRecipeCount(), 0u) << "the settled compile replaced the edit's compile before its swap";
+TEST_F(EditorSession, StructuralEditPublishesOnceWithoutAnExpiryCompile) {
+    const auto before = app_->RecipeProgramVersion();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("CreatePrimitiveLayer", {{"primitive", "Sphere"}}));
+    ASSERT_TRUE(PictureIsLive());
+    const auto after = app_->RecipeProgramVersion();
+    ASSERT_GT(after, before);
+    ASSERT_EQ(Ticks(5), TickStatus::Running);
+    EXPECT_EQ(app_->RecipeProgramVersion(), after);
+    EXPECT_FALSE(app_->IsProceduralShaderSwapPending());
 }
 
 // A new layer changes the generated shader and, with it, the shader's descriptor interface. The workers used to
@@ -477,7 +470,6 @@ TEST_F(EditorSession, SavingUnderANewNameOpensTheCopyAndLeavesTheOriginalAlone) 
 
 // The sample has one input, bulgeRadius, that its layer `bulge` reads. The value of an input is data for the live program.
 TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothingWhileEditing) {
-    app_->SetProceduralEditIdleSeconds(3600.0);   // no settled compile of the edits before the value in between
     ASSERT_NO_FATAL_FAILURE(OpenPack());
     ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
     ASSERT_EQ(app_->OpenRecipeId(), "probe:first") << app_->LastEditorError();
@@ -501,7 +493,6 @@ TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothingWhileEdit
     EXPECT_TRUE(app_->LastEditorError().empty()) << app_->LastEditorError();
 
     ASSERT_TRUE(TicksUntil([&] { return !app_->IsProceduralShaderSwapPending(); }, ShaderBuilds()));
-    ASSERT_EQ(app_->LiveProceduralEditRecipeCount(), 1u) << "the recipe is not in edit mode";
     const uint64_t revision = app_->DocumentModel().Revision();
     app_->HoldProceduralShaderSwapForTest(true);   // a compile stays pending: one from the cache cannot come and go unseen
     ASSERT_NO_FATAL_FAILURE(Dispatch("SetParameter", {{"parameterIndex", 1}, {"value", 2.5}}));
@@ -658,7 +649,6 @@ TEST_F(EditorSession, ABrokenReferenceDoesNotHideTheOpenRecipesChange) {
 // Every document counts its revisions from the start. The picture of an edited recipe has a higher number than the
 // recipe that is opened next, and must not pass for its picture.
 TEST_F(EditorSession, ThePictureOfOneRecipeDoesNotCountForTheNext) {
-    app_->SetProceduralEditIdleSeconds(3600.0);   // no settled compile of the first recipe in between
     ASSERT_NO_FATAL_FAILURE(OpenPack());
     ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
     ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
@@ -675,22 +665,24 @@ TEST_F(EditorSession, ThePictureOfOneRecipeDoesNotCountForTheNext) {
 // The shader of a new recipe can compile for a long time. Until it is live the view shows the previous recipe, so the
 // previous bounds and camera have to stay, and the status line says so.
 TEST_F(EditorSession, ThePreviousRecipeKeepsItsBoundsAndCameraUntilTheNextIsLive) {
-    app_->SetProceduralEditIdleSeconds(3600.0);
     ASSERT_NO_FATAL_FAILURE(OpenPack());
     ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
     ASSERT_TRUE(PictureIsLive());
+    const auto version = app_->RecipeProgramVersion();
     const uint64_t body = app_->BodyInstanceEpoch();
     const glm::vec3 camera = CameraPosition();
 
     ASSERT_NO_FATAL_FAILURE(OpenRecipeBehindTheView("probe:boulder"));
     // F asks for the new recipe, so it has to wait for the picture as well.
     ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+    EXPECT_EQ(app_->RecipeProgramVersion(), version);
     EXPECT_EQ(app_->BodyInstanceEpoch(), body) << "the previous recipe is drawn in the bounds of the next one";
     EXPECT_LT(glm::length(CameraPosition() - camera), 1e-3f) << "the camera frames a recipe that is not shown";
     EXPECT_NE(EditorState().value("statusLine", "").find("previous picture"), std::string::npos)
         << "the status line does not say that the view shows the previous recipe";
 
     ASSERT_TRUE(ShowNextPicture());
+    EXPECT_GT(app_->RecipeProgramVersion(), version);
     EXPECT_NE(app_->BodyInstanceEpoch(), body);
     EXPECT_GT(glm::length(CameraPosition() - camera), 1.0f);
     ASSERT_TRUE(PictureIsLive());
@@ -699,7 +691,6 @@ TEST_F(EditorSession, ThePreviousRecipeKeepsItsBoundsAndCameraUntilTheNextIsLive
 
 // A cut-out of the body has to fit the body in the picture, not the document that is still compiling.
 TEST_F(EditorSession, ACutOutOfTheBodyFitsTheRecipeThatIsShown) {
-    app_->SetProceduralEditIdleSeconds(3600.0);
     ASSERT_NO_FATAL_FAILURE(OpenPack());
     ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
     ASSERT_TRUE(PictureIsLive());

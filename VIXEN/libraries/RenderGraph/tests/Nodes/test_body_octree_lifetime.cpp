@@ -150,41 +150,41 @@ TEST(BodyInstanceRtTransform, CopiesLocalToWorldRowsWithoutTranspose) {
         << "VkTransformMatrixKHR must receive localToWorld's row-major 3x4 bytes directly";
 }
 
-TEST(BodyOctreeRecipeTapeGeneration, StagesAndCommitsOneLatestGeneration) {
-    BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
-    auto nodeBase = nodeType.CreateInstance("recipe_tape_generation");
-    ASSERT_NE(nodeBase, nullptr);
-    auto* node = dynamic_cast<BodyOctreeSceneNode*>(nodeBase.get());
-    ASSERT_NE(node, nullptr);
-    node->SetEditorRecipeTapeRoute(true);  // R894: the tape generation exists for the editor preview only
-
-    const auto tape = [](std::size_t count) {
-        return std::vector<YkRecipeGpuTapeInstruction>(count);
+TEST(BodyOctreeRecipeGeneration, OnlyTheLatestCompleteProgramCanBePublished) {
+    using namespace Vixen::SVO::Recipe;
+    RecipePublication versions;
+    auto stage = [&](uint64_t generation, float value) {
+        CompiledRecipes snapshot;
+        snapshot.words.push_back(value);
+        snapshot.functions = std::to_string(value);
+        versions.Stage(generation, std::move(snapshot));
     };
+    stage(1, 1);
+    ASSERT_TRUE(versions.Publish(1));
+    stage(2, 2);
+    stage(3, 3);
+    EXPECT_FALSE(versions.Publish(2));
+    EXPECT_EQ(versions.Live().words[0], 1);
+    EXPECT_EQ(versions.Live().functions, std::to_string(1.f));
+    EXPECT_TRUE(versions.Pending());
+    ASSERT_TRUE(versions.Publish(3));
+    EXPECT_FALSE(versions.Pending());
+    EXPECT_EQ(versions.Live().words[0], 3);
+    EXPECT_EQ(versions.Live().functions, std::to_string(3.f));
+    EXPECT_FALSE(versions.Publish(3));
+}
 
-    node->SetRecipeTape(tape(2));
-    EXPECT_EQ(node->RecipeTapeInstructionCount(), 2u);
-
-    node->StageRecipeTape(tape(5));
-    EXPECT_TRUE(node->HasStagedRecipeGpuTables());
-    EXPECT_EQ(node->RecipeTapeInstructionCount(), 2u)
-        << "staging must not change the generation visible to consumers";
-
-    node->StageRecipeTape(tape(3));
-    node->CommitStagedRecipeTape();
-    EXPECT_FALSE(node->HasStagedRecipeGpuTables());
-    EXPECT_EQ(node->RecipeTapeInstructionCount(), 3u)
-        << "a second stage before commit must replace the pending generation";
-
-    node->StageRecipeTape(tape(1));
-    node->CommitStagedRecipeTape();
-    EXPECT_EQ(node->RecipeTapeInstructionCount(), 1u)
-        << "a smaller committed tape must be visible as one generation";
-
-    node->StageRecipeTape(tape(7));
-    node->CommitStagedRecipeTape();
-    EXPECT_EQ(node->RecipeTapeInstructionCount(), 7u)
-        << "a larger committed tape must be visible as one generation";
+TEST(BodyOctreeRecipeGeneration, ParameterRangesPreserveBinary32IncludingSignedZero) {
+    using namespace Vixen::SVO::Recipe;
+    std::vector<float> old{1,2,3,0,4};
+    auto next = old;
+    EXPECT_TRUE(ChangedRecipeWords(old, next).empty());
+    next[3] = -0.0f;
+    auto range = ChangedRecipeWords(old, next);
+    ASSERT_EQ(range.size(), 1u);
+    EXPECT_EQ(range.data(), next.data() + 3);
+    next.push_back(1);
+    EXPECT_EQ(ChangedRecipeWords(old, next).size(), next.size());
 }
 
 // ---------------------------------------------------------------------------

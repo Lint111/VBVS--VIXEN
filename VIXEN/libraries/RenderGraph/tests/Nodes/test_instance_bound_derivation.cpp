@@ -28,22 +28,14 @@ SdfInstruction Sphere(glm::vec3 c, float r) {
     return in;
 }
 
-// The bound spheres the march actually tests, read back from the spliced GLSL.
+// Read the exact binary rows the march addresses, including derived shell entries.
 std::unordered_map<uint32_t, RecipeBoundSphere> ShaderBoundSpheres(const RecipeRegistry& registry) {
-    const std::string spliced = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-        "#version 460\n// VIXEN_UBER_RECIPE_SPLICE_MARKER\nvoid main() {}\n", registry, nullptr);
-    // RecipeGlslFloatLiteral writes every float as uintBitsToFloat(<binary32 word>u).
-    const std::string word = R"(uintBitsToFloat\((\d+)u\))";
-    const std::regex row(R"(case (\d+)u: center = vec3\()" + word + ", " + word + ", " + word +
-                         R"(\); radius = )" + word + ";");
-    const auto value = [](const std::ssub_match& bits) {
-        return std::bit_cast<float>(static_cast<uint32_t>(std::stoul(bits.str())));
-    };
+    const auto compiled = Vixen::SVO::Recipe::CompileRecipes(registry);
     std::unordered_map<uint32_t, RecipeBoundSphere> spheres;
-    for (auto it = std::sregex_iterator(spliced.begin(), spliced.end(), row); it != std::sregex_iterator(); ++it) {
-        const auto& m = *it;
-        spheres[static_cast<uint32_t>(std::stoul(m[1].str()))] = RecipeBoundSphere{
-            glm::vec3(value(m[2]), value(m[3]), value(m[4])), value(m[5])};
+    size_t slot = 0;
+    for (auto id : registry.Ids()) {
+        const auto row = compiled.Metadata(slot++);
+        spheres[id] = {glm::vec3(row.boundCenter[0], row.boundCenter[1], row.boundCenter[2]), row.boundRadius};
     }
     return spheres;
 }
