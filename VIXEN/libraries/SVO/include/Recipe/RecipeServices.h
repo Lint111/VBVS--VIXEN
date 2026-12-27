@@ -599,39 +599,31 @@ struct RecipeRegistrationOptions {
 // Returns the number of instructions stamped.
 inline std::uint32_t StampGlyphInsideDistances(RecipeRegistry::RecipeEntry& entry) {
     std::uint32_t stamped = 0;
-    for (SdfInstruction& instruction : entry.bytecode) {
-        if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::GlyphOutline) continue;
-        const std::uint32_t row = std::bit_cast<std::uint32_t>(instruction.data[0]);
-        float inside = 0.0f;
-        if (row < entry.glyphBakedRows.size() && entry.glyphBakedRows[row].Baked()) {
-            const GlyphBakedRow& baked = entry.glyphBakedRows[row];
-            const GlyphBakeImage* image = baked.face->images.empty() ? nullptr : baked.face->images.front().get();
-            for (const GlyphBakePlacement& placement : baked.placements) {
-                const float units = image ? image->InsideDistanceUnits(placement.glyphId) : 0.0f;
-                if (!(units > 0.0f) || !(baked.fontUnitsPerRowUnit > 0.0f)) { inside = 0.0f; break; }
-                inside = std::max(inside, std::nextafter(units / baked.fontUnitsPerRowUnit, std::numeric_limits<float>::infinity()));
+    const auto stamp = [&](auto& instructions) {
+        for (SdfInstruction& instruction : instructions) {
+            if (static_cast<SdfOpCode>(instruction.opCode) != SdfOpCode::GlyphOutline) continue;
+            const std::uint32_t row = std::bit_cast<std::uint32_t>(instruction.data[0]);
+            float inside = 0.0f;
+            if (row < entry.glyphBakedRows.size() && entry.glyphBakedRows[row].Baked()) {
+                const GlyphBakedRow& baked = entry.glyphBakedRows[row];
+                const GlyphBakeImage* image = baked.face->images.empty() ? nullptr : baked.face->images.front().get();
+                for (const GlyphBakePlacement& placement : baked.placements) {
+                    const float units = image ? image->InsideDistanceUnits(placement.glyphId) : 0.0f;
+                    if (!(units > 0.0f) || !(baked.fontUnitsPerRowUnit > 0.0f)) { inside = 0.0f; break; }
+                    inside = std::max(inside, std::nextafter(units / baked.fontUnitsPerRowUnit, std::numeric_limits<float>::infinity()));
+                }
             }
+            instruction.data[1] = inside;
+            stamped += inside > 0.0f ? 1u : 0u;
         }
-        instruction.data[1] = inside;
-        stamped += inside > 0.0f ? 1u : 0u;
-    }
+    };
+    stamp(entry.bytecode);
+    stamp(entry.planProgram);
     return stamped;
 }
 
-// Everything that is drawn for the entry as one field program: its bytecode combined with the copies that its set places.
 [[nodiscard]] inline std::vector<SdfInstruction> DrawnProgram(const RecipeRegistry::RecipeEntry& entry) {
-    std::vector<SdfInstruction> program = entry.bytecode;
-    const SdfLayerOp* layerOp = entry.planProgram.empty() ? nullptr : FindSdfLayerOp(entry.planLayerOp);
-    if (entry.planProgram.empty()) return program;
-    if (!layerOp || !FindSdfOpInfo(layerOp->opcode))
-        throw std::runtime_error("unsupported recipe placement layer operator " + std::to_string(entry.planLayerOp));
-    program.insert(program.end(), entry.planProgram.begin(), entry.planProgram.end());
-    SdfInstruction combine{};
-    combine.opCode = static_cast<std::uint8_t>(layerOp->opcode);
-    combine.inputMask = 3u;
-    combine.data[2] = entry.planBlendRadius;
-    program.push_back(combine);
-    return program;
+    return entry.DrawnProgram();
 }
 
 // The recipe reads values that change after it is registered.

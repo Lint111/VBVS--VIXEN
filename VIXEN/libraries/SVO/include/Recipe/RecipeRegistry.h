@@ -8,6 +8,7 @@
 #include <map>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -143,6 +144,25 @@ public:
         };
         std::vector<DerivedShell> derivedShells;
         float derivedShellBoundRadius = 0.0f;
+
+        // Both placement operands and the combining operator participate in
+        // bounds, glyph band requirements, CPU queries and shader generation.
+        [[nodiscard]] std::vector<Recipe::SdfInstruction> DrawnProgram() const {
+            if (planProgram.empty()) return bytecode;
+            const auto* op = Recipe::FindSdfLayerOp(planLayerOp);
+            if (!op || !Recipe::FindSdfOpInfo(op->opcode))
+                throw std::runtime_error("unsupported recipe placement layer operator " + std::to_string(planLayerOp));
+            std::vector<Recipe::SdfInstruction> program;
+            program.reserve(bytecode.size() + planProgram.size() + 1);
+            program.insert(program.end(), bytecode.begin(), bytecode.end());
+            program.insert(program.end(), planProgram.begin(), planProgram.end());
+            Recipe::SdfInstruction combine{};
+            combine.opCode = static_cast<uint8_t>(op->opcode);
+            combine.inputMask = 3u;
+            combine.data[2] = planBlendRadius;
+            program.push_back(combine);
+            return program;
+        }
     };
 
     enum class RegisterResult {
@@ -218,7 +238,8 @@ public:
         // hashing makes repeated (font, glyph) rows across text jobs and recipes share one
         // upload; byte comparison in the hash bucket keeps collisions harmless. Rewrite the
         // bytecode operands to the blob's stable global indices before publication.
-        for (const auto& instruction : normalizedEntry.bytecode) {
+        const auto program = normalizedEntry.DrawnProgram();
+        for (const auto& instruction : program) {
             if (static_cast<Recipe::SdfOpCode>(instruction.opCode) != Recipe::SdfOpCode::GlyphOutline)
                 continue;
             const std::uint32_t localIndex = std::bit_cast<std::uint32_t>(instruction.data[0]);
@@ -229,7 +250,7 @@ public:
         // applies to it plus a margin; a row no bake of its font covers is refused here, never
         // rendered from a bound.
         std::vector<float> neededBandEm(normalizedEntry.glyphInstances.size(), 0.0f);
-        for (const Recipe::GlyphBandNeed& need : Recipe::DeriveGlyphBandNeeds(normalizedEntry.bytecode)) {
+        for (const Recipe::GlyphBandNeed& need : Recipe::DeriveGlyphBandNeeds(program)) {
             if (need.row >= normalizedEntry.glyphBakedRows.size() || !normalizedEntry.glyphBakedRows[need.row].Baked())
                 continue;
             const Recipe::GlyphBakedRow& row = normalizedEntry.glyphBakedRows[need.row];
@@ -247,16 +268,20 @@ public:
                 return RegisterResult::GlyphBandUnavailable;
             }
         }
-        for (auto& instruction : normalizedEntry.bytecode) {
-            if (static_cast<Recipe::SdfOpCode>(instruction.opCode) != Recipe::SdfOpCode::GlyphOutline)
-                continue;
-            const std::uint32_t localIndex = std::bit_cast<std::uint32_t>(instruction.data[0]);
-            static const Recipe::GlyphBakedRow kNotBaked;
-            instruction.data[0] = std::bit_cast<float>(InternGlyphOutline(
-                normalizedEntry.glyphInstances[localIndex],
-                localIndex < normalizedEntry.glyphBakedRows.size() ? normalizedEntry.glyphBakedRows[localIndex] : kNotBaked,
-                neededBandEm[localIndex]));
-        }
+        const auto rebaseGlyphs = [&](auto& instructions) {
+            for (auto& instruction : instructions) {
+                if (static_cast<Recipe::SdfOpCode>(instruction.opCode) != Recipe::SdfOpCode::GlyphOutline)
+                    continue;
+                const std::uint32_t localIndex = std::bit_cast<std::uint32_t>(instruction.data[0]);
+                static const Recipe::GlyphBakedRow kNotBaked;
+                instruction.data[0] = std::bit_cast<float>(InternGlyphOutline(
+                    normalizedEntry.glyphInstances[localIndex],
+                    localIndex < normalizedEntry.glyphBakedRows.size() ? normalizedEntry.glyphBakedRows[localIndex] : kNotBaked,
+                    neededBandEm[localIndex]));
+            }
+        };
+        rebaseGlyphs(normalizedEntry.bytecode);
+        rebaseGlyphs(normalizedEntry.planProgram);
 
         switch (ValidateLodLadder(normalizedEntry.lodLadder)) {
             case LodValidationError::None: break;
