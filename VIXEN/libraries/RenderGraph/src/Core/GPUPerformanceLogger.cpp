@@ -14,7 +14,7 @@ GPUPerformanceLogger::GPUPerformanceLogger(const std::string& name, std::shared_
 {
     if (queryManager_) {
         // Allocate a query slot from the shared manager
-        querySlot_ = queryManager_->AllocateQuerySlot(name + "_GPUPerf");
+        querySlot_ = queryManager_->AllocateQuerySlot(name);
 
         if (querySlot_ == GPUQueryManager::INVALID_SLOT) {
             VIXEN_LOG_ERROR(this, "No free GPU query slot for '" + name + "' (" + std::to_string(queryManager_->GetAllocatedSlotCount()) +
@@ -85,6 +85,7 @@ void GPUPerformanceLogger::RecordDispatchEnd(VkCommandBuffer cmdBuffer, uint32_t
 // ============================================================================
 
 void GPUPerformanceLogger::CollectResults(uint32_t frameIndex) {
+    lastDispatchMs_ = lastMraysPerSec_ = 0.0f;
     if (!queryManager_ || querySlot_ == GPUQueryManager::INVALID_SLOT || !queryManager_->IsTimestampSupported()) {
         return;
     }
@@ -108,12 +109,6 @@ void GPUPerformanceLogger::CollectResults(uint32_t frameIndex) {
     const bool report = reportedReads_ < kReportedReads;
     if (report) ++reportedReads_;
     if (!spansSeveralSubmissions_) RecordSubmission(*this, passName_, lastDispatchMs_, report);
-
-#if UNDERSET_NATIVE_BENCHMARK
-    // Task 0.1: raw absolute ticks for cross-pass whole-frame GPU span computation.
-    lastStartTicks_ = queryManager_->GetRawStartTicks(frameIndex, querySlot_);
-    lastEndTicks_ = queryManager_->GetRawEndTicks(frameIndex, querySlot_);
-#endif
 
 #if UNDERSET_NATIVE_BENCHMARK
     // Calculate Mrays/sec

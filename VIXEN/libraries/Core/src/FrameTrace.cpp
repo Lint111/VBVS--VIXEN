@@ -28,6 +28,8 @@ struct Record {
     uint64_t t0 = 0;
     uint64_t t1 = 0;
     uint64_t frame = 0;
+    uint64_t generation = 0;
+    uint32_t slot = UINT32_MAX;
     uint32_t thread = 0;
     uint32_t depth = 0;
     char category[12] = {};
@@ -155,12 +157,15 @@ void Add(const char* category, std::string_view name, uint64_t t0Ns, uint64_t t1
     Log().Append(record);
 }
 
-void AddGpuRaw(std::string_view name, uint64_t t0DeviceTicks, uint64_t t1DeviceTicks) {
+void AddGpuRaw(std::string_view name, uint64_t frame, uint64_t generation, uint32_t slot,
+               uint64_t t0DeviceTicks, uint64_t t1DeviceTicks) {
     if (!Enabled()) return;
     Record record;
     record.t0 = t0DeviceTicks;
     record.t1 = t1DeviceTicks;
-    record.frame = gFrame.load(std::memory_order_relaxed);
+    record.frame = frame;
+    record.generation = generation;
+    record.slot = slot;
     record.thread = ThreadIndex();
     record.depth = 0;
     CopyName(record.category, sizeof(record.category), "gpuraw");
@@ -287,12 +292,16 @@ void Write() {
     }
     std::FILE* out = std::fopen(path.c_str(), "w");
     if (!out) return;
-    std::fprintf(out, "frame,thread,depth,category,name,t0_ns,t1_ns\n");
+    std::fprintf(out, "frame,thread,depth,category,name,t0_ns,t1_ns,slot,generation\n");
     Log().ForEach([&](const Record& record) {
-        std::fprintf(out, "%llu,%u,%u,%s,%s,%llu,%llu\n",
+        std::fprintf(out, "%llu,%u,%u,%s,%s,%llu,%llu",
             static_cast<unsigned long long>(record.frame), record.thread, record.depth,
             record.category, record.name,
             static_cast<unsigned long long>(record.t0), static_cast<unsigned long long>(record.t1));
+        if (record.slot != UINT32_MAX)
+            std::fprintf(out, ",%u,%llu\n", record.slot, static_cast<unsigned long long>(record.generation));
+        else
+            std::fputs(",,\n", out);
     });
     for (uint32_t i = 0; i < kMaxThreads; ++i) {
         const uint32_t osId = gOsThreadIds[i].load(std::memory_order_relaxed);

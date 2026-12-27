@@ -62,6 +62,36 @@ namespace Vixen.Codegen.Gpu
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
             set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         }
+        public float ShadowMinX
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float ShadowMinY
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float ShadowMinZ
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float ShadowMaxX
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float ShadowMaxY
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float ShadowMaxZ
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
     }
 
     /// <summary>Schema path for instance_recipe; lowered before native dispatch.</summary>
@@ -79,6 +109,11 @@ namespace Vixen.Codegen.Gpu
             set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         }
         public uint LodSlot
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public uint ShadowCullable
         {
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
             set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
@@ -108,8 +143,8 @@ namespace Vixen.Codegen.Gpu
 
     public static partial class Make
     {
-        public static InstanceBand InstanceBand(uint variantRecipeId = default, uint band = default) => new InstanceBand { variantRecipeId = variantRecipeId, band = band };
-        public static InstanceRecipe InstanceRecipe(uint recipeId = default, uint lodSlot = default) => new InstanceRecipe { recipeId = recipeId, lodSlot = lodSlot };
+        public static InstanceBand InstanceBand(uint variantRecipeId = default, uint band = default, float shadowMinX = default, float shadowMinY = default, float shadowMinZ = default, float shadowMaxX = default, float shadowMaxY = default, float shadowMaxZ = default) => new InstanceBand { variantRecipeId = variantRecipeId, band = band, shadowMinX = shadowMinX, shadowMinY = shadowMinY, shadowMinZ = shadowMinZ, shadowMaxX = shadowMaxX, shadowMaxY = shadowMaxY, shadowMaxZ = shadowMaxZ };
+        public static InstanceRecipe InstanceRecipe(uint recipeId = default, uint lodSlot = default, uint shadowCullable = default) => new InstanceRecipe { recipeId = recipeId, lodSlot = lodSlot, shadowCullable = shadowCullable };
         public static RecipeLodBand RecipeLodBand(float maxQ = default, uint variantRecipeId = default) => new RecipeLodBand { maxQ = maxQ, variantRecipeId = variantRecipeId };
     }
 
@@ -124,6 +159,12 @@ namespace Vixen.Codegen.Gpu
     {
         public uint variantRecipeId;
         public uint band;
+        public float shadowMinX;
+        public float shadowMinY;
+        public float shadowMinZ;
+        public float shadowMaxX;
+        public float shadowMaxY;
+        public float shadowMaxZ;
         public static implicit operator InstanceBandRef(InstanceBand _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         public static implicit operator global::Undertow.Modding.KindRef<InstanceBandRef>(InstanceBand _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
     }
@@ -132,6 +173,7 @@ namespace Vixen.Codegen.Gpu
     {
         public uint recipeId;
         public uint lodSlot;
+        public uint shadowCullable;
         public static implicit operator InstanceRecipeRef(InstanceRecipe _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         public static implicit operator global::Undertow.Modding.KindRef<InstanceRecipeRef>(InstanceRecipe _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
     }

@@ -138,10 +138,8 @@ public:
     // harness attaches here directly). Capture itself happens at the end of Update() (below the
     // dirty_-equivalent point where the frame's render target is guaranteed populated).
     void PreTick() override;
-    // Inc1 M4 Task 6b: records this tick's perf-CSV row (CPU frame time, per-pass GPU
-    // dispatch ms, cumulative bytes-uploaded). Runs AFTER Render() (VulkanApplicationBase::
-    // Tick(): PreTick -> Update -> Render -> PostTick), so GetLastDispatchMs() reflects the
-    // frame that just completed. No-op unless VIXEN_PERF_CSV is set.
+    // PostTick joins the retired GPU queries to the host tick that produced them.
+    [[nodiscard]] uint64_t TraceGeneration() const noexcept { return recipeEditCoveredSerial_; }
     void PostTick() override;
 
     // ====== Graph Management ======

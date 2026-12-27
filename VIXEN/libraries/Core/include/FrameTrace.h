@@ -35,7 +35,8 @@ void Add(const char* category, std::string_view name, uint64_t t0Ns, uint64_t t1
 
 /// Append a GPU pass interval as raw device ticks (category "gpuraw"). A reader maps it to the
 /// steady clock with the calibration pairs below.
-void AddGpuRaw(std::string_view name, uint64_t t0DeviceTicks, uint64_t t1DeviceTicks);
+void AddGpuRaw(std::string_view name, uint64_t frame, uint64_t generation, uint32_t slot,
+               uint64_t t0DeviceTicks, uint64_t t1DeviceTicks);
 
 /// Calibrated-timestamp support: 0 none, 1 VK_KHR_calibrated_timestamps, 2 VK_EXT_calibrated_timestamps.
 void SetCalibratedTimestampExtension(int extension);

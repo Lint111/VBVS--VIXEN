@@ -325,18 +325,18 @@
       "cost": {
         "per": "invocation",
         "source": "body",
-        "lopsFixed": 205,
-        "lopsUnit": 253,
+        "lopsFixed": 260,
+        "lopsUnit": 355,
         "depth": 1,
-        "unboundedLoops": 2,
+        "unboundedLoops": 3,
         "terms": [
           {
             "domains": "",
-            "lops": 205
+            "lops": 260
           },
           {
             "domains": "?",
-            "lops": 48
+            "lops": 95
           }
         ]
       },
@@ -416,7 +416,7 @@
           "access": "in",
           "binding": 3,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 8,
+          "stride": 12,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },
@@ -464,7 +464,7 @@
           "access": "ref",
           "binding": 7,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 8,
+          "stride": 32,
           "singleton": false,
           "accessKind": "ComputeStorageReadWrite"
         },
@@ -525,7 +525,7 @@
         "binding": 6,
         "parts": [
           {
-            "line": 217,
+            "line": 261,
             "waits": false
           }
         ]

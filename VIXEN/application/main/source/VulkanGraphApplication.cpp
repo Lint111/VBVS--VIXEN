@@ -3,7 +3,7 @@
 #include "EnvironmentFlags.h"
 #include "Logger.h"
 #include "FrameTrace.h"
-#include <map>
+#include "Core/GPUQueryManager.h"
 #include <algorithm>   // std::min for the Tiered-ESVO Inc2 M5 scripted zoom clamp
 #include <cmath>       // std::tan for the LOD ray-cone (raySizeCoef) computation
 #include <cstdio>      // std::sscanf for VIXEN_TIER_M8_FLIGHT_AIM_OFFSET (M8 Task 23)
@@ -153,6 +153,14 @@ bool VulkanGraphApplication::Render() {
         auto* historyWriter = dynamic_cast<Vixen::RenderGraph::ComputeStageNode*>(
             renderGraph->GetInstanceByName("render_path/reconstruction_history/seed"));
         const uint64_t historySerial = historyWriter ? historyWriter->GetSubmissionSerial() : 0;
+#if UNDERSET_NATIVE_BENCHMARK
+        // The covered edit serial advances after the matching shader swap settles.
+        // A requested edit can be several frames ahead of what actually renders.
+        auto* deviceNode = static_cast<DeviceNode*>(renderGraph->GetInstanceByName("main_device"));
+        auto* device = deviceNode ? deviceNode->GetVulkanDevice() : nullptr;
+        if (auto* queries = device ? static_cast<GPUQueryManager*>(device->GetQueryManager()) : nullptr)
+            queries->SetTraceFrame(frameCounter_, TraceGeneration());
+#endif
         VkResult result = renderGraph->RenderFrame();
 #if UNDERSET_NATIVE_BENCHMARK
         if (std::getenv("VIXEN_EDITOR_LATENCY_TRACE")) {
@@ -767,7 +775,7 @@ void VulkanGraphApplication::PostTick() {
     }
 
 #if UNDERSET_NATIVE_BENCHMARK
-    if (!perfCsvWriter_.IsEnabled() || !renderGraph) return;
+    if (!renderGraph || (!perfCsvWriter_.IsEnabled() && !Vixen::FrameTrace::Enabled())) return;
 
     const auto now = std::chrono::steady_clock::now();
     const double cpuFrameTimeMs = std::chrono::duration<double, std::milli>(now - lastPostTickTime_).count();
@@ -837,54 +845,6 @@ void VulkanGraphApplication::PostTick() {
     }
     if (auto* uiComposite = static_cast<UIRenderNode*>(renderGraph->GetNodeByName("ui_composite_render"))) {
         passes.push_back({"ui_composite_render", uiComposite->GetGPUPerformanceLogger()});
-    }
-
-    // Whole-frame GPU span: earliest RecordDispatchStart -> latest RecordDispatchEnd across
-    // every pass collected above. Valid because all these passes' GPUPerformanceLoggers share
-    // ONE VulkanDevice's GPUQueryManager (one timestamp domain, one queue) — see
-    // GPUPerformanceLogger::GetLastStart/EndTicks()'s own doc comment. 0.0 when no pass has a
-    // valid reading yet (e.g. the first couple of frames before queries have completed a
-    // reset->write->submit->read cycle).
-    double wholeFrameGpuSpanMs = 0.0;
-    {
-        uint64_t minStartTicks = 0, maxEndTicks = 0;
-        bool haveAny = false;
-        float periodNs = 0.0f;
-        for (const auto& pass : passes) {
-            if (!pass.logger) continue;
-            const uint64_t startTicks = pass.logger->GetLastStartTicks();
-            const uint64_t endTicks = pass.logger->GetLastEndTicks();
-            if (startTicks == 0 && endTicks == 0) continue;  // no valid reading this frame
-            if (!haveAny) {
-                minStartTicks = startTicks;
-                maxEndTicks = endTicks;
-                periodNs = pass.logger->GetTimestampPeriodNs();
-                haveAny = true;
-            } else {
-                minStartTicks = std::min(minStartTicks, startTicks);
-                maxEndTicks = std::max(maxEndTicks, endTicks);
-            }
-        }
-        if (haveAny && maxEndTicks > minStartTicks && periodNs > 0.0f) {
-            const uint64_t deltaTicks = maxEndTicks - minStartTicks;
-            wholeFrameGpuSpanMs = static_cast<double>(deltaTicks) * static_cast<double>(periodNs) / 1'000'000.0;
-        }
-    }
-
-    // Frame trace: each pass's latest GPU interval as raw device ticks, once per distinct reading;
-    // the reader maps them to the host clock with the calibration pairs. Measurement only.
-    if (Vixen::FrameTrace::Enabled()) {
-        static std::map<std::string, uint64_t> lastEmittedStart;
-        for (const auto& pass : passes) {
-            if (!pass.logger) continue;
-            const uint64_t startTicks = pass.logger->GetLastStartTicks();
-            const uint64_t endTicks = pass.logger->GetLastEndTicks();
-            if ((startTicks == 0 && endTicks == 0) || endTicks < startTicks) continue;
-            auto& last = lastEmittedStart[pass.columnName];
-            if (last == startTicks) continue;
-            last = startTicks;
-            Vixen::FrameTrace::AddGpuRaw(pass.columnName, startTicks, endTicks);
-        }
     }
 
     uint64_t bootBytes = 0, steadyBytes = 0;
@@ -957,7 +917,7 @@ void VulkanGraphApplication::PostTick() {
         FrameInputHashForPerfCsv(), JitterForPerfCsv().x, JitterForPerfCsv().y};
     {
         VIXEN_FRAME_TRACE_SCOPE("post", "perf-csv-frame");
-        perfCsvWriter_.RecordFrame(cpuFrameTimeMs, passes, bootBytes, steadyBytes, wholeFrameGpuSpanMs,
+        perfCsvWriter_.RecordFrame(frameCounter_, TraceGeneration(), cpuFrameTimeMs, passes, bootBytes, steadyBytes,
                                    windowMetrics, wholesale, frameCounters, tickGap);
     }
     std::vector<PerfCsvWriter::WindowSample> windowSamples;

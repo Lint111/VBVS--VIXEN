@@ -85,8 +85,6 @@ constexpr std::array<Leg, 11> kLegs{{
     {"fastpan-t3",           60, 3, Path::FastPan,    0,  0,  0, false, true, 30 },
     // GB0 (R857.2): the whole 13x13 field in frame at tier 3, slowly orbiting.
     {"overview-orbit-t3",    90, 3, Path::Overview,   0,  0,  0, false, true },
-    // Recipe legs last: each edit or swap recompiles the procedural shader, and the recompiles
-    // exhaust the 32 GPU timestamp query slots, so per-pass GPU time is only valid before them.
     {"recipe-edits-t3",      90, 3, Path::Orbit,     40,  5,  0, false, true },
     {"recipe-swap-t3",       90, 3, Path::CloseUp,   40,  1, 30, true,  true },
     {"scale-down-t1",        90, 1, Path::FastPan,    0,  0,  0, false, true },
@@ -210,7 +208,7 @@ public:
         config.samplingPath = Vixen::RenderGraph::ReconstructionSamplingPath::CanonicalCapture;
         SetRenderPathConfig(config);
         timeline_.open(outputDir_ / "timeline.csv");
-        timeline_ << "frame,leg,tier,instances,marched,event,render_ms,eye_x,eye_y,eye_z\n";
+        timeline_ << "frame,leg,tier,instances,marched,event,render_ms,eye_x,eye_y,eye_z,generation\n";
         hashes_.open(outputDir_ / "hashes.csv");
         hashes_ << "frame,leg,file,fnv1a64\n";
         vram_.open(outputDir_ / "vram.csv");
@@ -320,9 +318,9 @@ public:
             event += "capture;";
         }
         // `instances` is what the scenario asked for; `marched` is what the march loop iterates
-        // (stream capacity and the shader's 192 loop cap applied), read from the body node.
-        timeline_ << frame_ << ',' << leg->name << ',' << tier_ << ',' << currentCount_ << ','
-                  << MarchedBodyInstanceCount() << ',' << event << ',' << renderMs << ',' << pose.eye.x << ',' << pose.eye.y << ',' << pose.eye.z << '\n';
+        // after the resident stream capacity clamp. Use the host tick shared with perf.csv.
+        timeline_ << frameCounter_ << ',' << leg->name << ',' << tier_ << ',' << currentCount_ << ','
+                  << MarchedBodyInstanceCount() << ',' << event << ',' << renderMs << ',' << pose.eye.x << ',' << pose.eye.y << ',' << pose.eye.z << ',' << TraceGeneration() << '\n';
         if (frame_ + 1 == TotalFrames()) RecordVram(kLegs.size() - 1);
         ++frame_;
         return true;

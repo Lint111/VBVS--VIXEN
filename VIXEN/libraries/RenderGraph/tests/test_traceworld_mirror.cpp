@@ -52,35 +52,6 @@ using Vixen::SVO::Ray;
 // ===========================================================================
 namespace TraceWorldShadowMirror {
 
-// This is the pre-GB3 secondary-ray contract in TraceWorld.glsl.  GB1's tile
-// candidate lists are camera-ray data; shadow rays keep this finite bound until
-// the secondary-ray candidate structure lands.  Keep this mirror beside the
-// any-hit mirror so a future removal cannot silently turn a large load scene
-// into an unbounded per-ray loop.
-constexpr int kPreGb3ShadowInstanceBound = 3 * 64;
-
-struct InstanceLoopResult {
-    int visited = 0;
-    int lastIndex = -1;
-    bool terminated = false;
-};
-
-InstanceLoopResult TraceBoundedInstanceLoop(int instanceCount) {
-    const int numInstances = std::clamp(instanceCount, 0, kPreGb3ShadowInstanceBound);
-    InstanceLoopResult result;
-    for (int instIdx = 0; instIdx < numInstances; ++instIdx) {
-        // This is a CPU-only assertion guard: if the bound is removed or
-        // changed to a wrapped value, the mirror fails instead of spinning.
-        if (result.visited >= kPreGb3ShadowInstanceBound) {
-            return result;
-        }
-        ++result.visited;
-        result.lastIndex = instIdx;
-    }
-    result.terminated = true;
-    return result;
-}
-
 struct Occluder {
     AABB box;
 };
@@ -364,18 +335,126 @@ TEST(TraceWorldShadowMirror, EmptySceneIsAlwaysLit) {
     EXPECT_FALSE(mirrorResult);
 }
 
-TEST(TraceWorldShadowMirror, OversizedLoadRayStopsAtPreGb3Bound) {
-    // The load scenario supplies 2,197 instances.  An unbounded shadow loop
-    // would walk the whole secondary-ray stream (and a wrapped count can fail
-    // to terminate); the pre-GB3 contract must visit exactly 192 and stop.
-    constexpr int kLoadScenarioInstances = 2197;
-    const auto result = TraceWorldShadowMirror::TraceBoundedInstanceLoop(
-        std::numeric_limits<int>::max());
+// CPU mirror of the GB3 range layout, checked against Reference's independent
+// slabs over every box. Keep full IDs so a missing candidate is visible even
+// where another caster could produce the same visibility bit.
+namespace ShadowRanges {
+constexpr int Leaf = 4;
+constexpr int Parent = 64;
 
-    EXPECT_TRUE(result.terminated);
-    EXPECT_EQ(result.visited, TraceWorldShadowMirror::kPreGb3ShadowInstanceBound);
-    EXPECT_EQ(result.lastIndex, TraceWorldShadowMirror::kPreGb3ShadowInstanceBound - 1);
-    EXPECT_LT(result.visited, kLoadScenarioInstances);
+std::vector<AABB> Build(const std::vector<Occluder>& scene) {
+    const int n = static_cast<int>(scene.size());
+    std::vector<AABB> nodes;
+    for (int span : {Leaf, Parent}) {
+        if (span == Leaf && n < 32) continue; // one terminal range
+        for (int first = 0; first < n; first += span) {
+            auto node = scene[first].box;
+            for (int j = first + 1; j < std::min(n, first + span); ++j) {
+                node.minCorner = glm::min(node.minCorner, scene[j].box.minCorner);
+                node.maxCorner = glm::max(node.maxCorner, scene[j].box.maxCorner);
+            }
+            nodes.push_back(node);
+        }
+    }
+    return nodes;
+}
+
+std::vector<int> Candidates(const std::vector<AABB>& nodes, int n,
+                            glm::vec3 origin, glm::vec3 dir) {
+    const int leaves = n < 32 ? 0 : (n + Leaf - 1) / Leaf;
+    auto misses = [&](int index) {
+        const auto& node = nodes.at(index);
+        if (node.minCorner.x > node.maxCorner.x) return false;
+        auto lo = node.minCorner - origin;
+        auto hi = node.maxCorner - origin;
+        float pad = 0.002f * std::max({1.f, glm::length(lo), glm::length(hi)});
+        float nearT = 0.f, farT = std::numeric_limits<float>::max();
+        for (int axis = 0; axis < 3; ++axis) {
+            if (dir[axis] == 0.f) {
+                if (lo[axis] > pad || hi[axis] < -pad) return true;
+            } else {
+                const float a = (lo[axis] - pad) / dir[axis];
+                const float b = (hi[axis] + pad) / dir[axis];
+                nearT = std::max(nearT, std::min(a,b));
+                farT = std::min(farT, std::max(a,b));
+            }
+        }
+        return nearT > farT;
+    };
+    std::vector<int> candidates;
+    for (int i = 0; i < n;) {
+        if (i % Parent == 0 && misses(leaves + i / Parent)) i += Parent;
+        else if (n >= 32 && i % Leaf == 0 && misses(i / Leaf)) i += Leaf;
+        else candidates.push_back(i++);
+    }
+    return candidates;
+}
+} // namespace ShadowRanges
+
+TEST(TraceWorldShadowMirror, RangeWalkRetainsEveryPossibleBlockerInOrder) {
+    for (int n : {1, 13, 31, 32, 117, 191, 192, 193, 255, 256, 257, 637, 2196, 2197}) {
+        SCOPED_TRACE(n);
+        std::vector<Occluder> scene;
+        for (int i = 0; i < n; ++i)
+            scene.push_back({UnitVoxelAt({float(i % 13), float((i / 13) % 13), float(i / 169)})});
+        const auto nodes = ShadowRanges::Build(scene);
+        for (int k = 0; k < n; k += 7) {
+            const auto target = scene[k].box.Center();
+            for (const glm::vec3 dir : {glm::vec3(-0.f, 0.f, 1.f), glm::vec3(0.f, -1.f, 0.f),
+                                        glm::normalize(glm::vec3(-1, 1, -2))}) {
+                const auto origin = target - 10.f * dir;
+                const auto ids = ShadowRanges::Candidates(nodes, n, origin, dir);
+                ASSERT_TRUE(std::is_sorted(ids.begin(), ids.end()));
+                ASSERT_EQ(std::adjacent_find(ids.begin(), ids.end()), ids.end());
+                for (int i = 0; i < n; ++i) {
+                    auto entry = Reference::RayAabbEntry(origin,dir,scene[i].box);
+                    if (entry)
+                        ASSERT_TRUE(std::binary_search(ids.begin(), ids.end(), i)) << "missing " << i;
+                }
+            }
+        }
+    }
+}
+
+TEST(TraceWorldShadowMirror, BadLeafLosesTheOnlyOffScreenCaster) {
+    const glm::vec3 origin(0, 0, -1), dir(0, 0, 1);
+    for (int n : {117, 191, 192, 193, 255, 256, 257, 637, 2196, 2197}) {
+        SCOPED_TRACE(n);
+        std::vector<Occluder> scene(n, Occluder{UnitVoxelAt({10, 10, 0})});
+        scene.back().box = UnitVoxelAt({0, 0, 10});
+        auto nodes = ShadowRanges::Build(scene);
+        auto trace = [&] {
+            std::vector<Occluder> selected;
+            for (int i : ShadowRanges::Candidates(nodes, n, origin, dir))
+                selected.push_back(scene.at(i));
+            return TraceWorldShadowMirror::Trace(selected, origin, dir, 0.f, 20.f);
+        };
+        ASSERT_TRUE(Reference::AnyOccluderExhaustive(scene, origin, dir, 0.f, 20.f));
+        ASSERT_TRUE(trace());
+        auto& last = nodes[(n - 1) / ShadowRanges::Leaf];
+        last = scene.front().box;
+        EXPECT_FALSE(trace());
+        last = AABB(glm::vec3(1), glm::vec3(-1));
+        EXPECT_TRUE(trace());
+    }
+}
+
+TEST(TraceWorldShadowMirror, OnlyCasterIsOffCameraAndLastInStream) {
+    // Camera looks down -Z. A sideways light ray from the receiver reaches
+    // a blocker behind the camera. Every other instance misses that ray.
+    const glm::vec3 origin(0, 0, -1);
+    const glm::vec3 dir = glm::normalize(glm::vec3(1, 0, 1));
+    for (int count : {1, 13, 31, 32, 117, 191, 192, 193, 255, 256, 257, 637, 2196, 2197}) {
+        SCOPED_TRACE(count);
+        std::vector<Occluder> scene(count, Occluder{UnitVoxelAt({0, 10, -4})});
+        EXPECT_FALSE(TraceWorldShadowMirror::Trace(scene, origin, dir, 0.0f, 100.0f));
+        scene.back().box = UnitVoxelAt(origin + 20.0f * dir);
+        ASSERT_TRUE(Reference::AnyOccluderExhaustive(scene, origin, dir, 0.0f, 100.0f));
+        EXPECT_TRUE(TraceWorldShadowMirror::Trace(scene, origin, dir, 0.0f, 100.0f));
+        EXPECT_FALSE(TraceWorldShadowMirror::Trace(scene, origin, dir, 0.0f, 10.0f));
+        std::swap(scene.front(), scene.back());
+        EXPECT_TRUE(TraceWorldShadowMirror::Trace(scene, origin, dir, 0.0f, 100.0f));
+    }
 }
 
 } // namespace
