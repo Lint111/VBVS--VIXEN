@@ -455,14 +455,11 @@ void VulkanGraphApplication::PublishProceduralRecipeTables() {
     const auto glyphs = proceduralRecipes_.GlyphOutlineBlob();
     std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphOutlineBlob(glyphs.begin(), glyphs.end());
     bodyScene->PublishRecipeWords(recipePrograms_.Staged().words);
-    bodyScene->SetRecipeChunkBoxes(Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")
-        ? Vixen::SVO::Recipe::DeriveRecipeChunkBoxes(proceduralRecipes_)
-        : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
     bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob), std::move(glyphBakeStream));
     bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
     // GB1: bin by the frame sphere where available, otherwise the compiled range bound.
     bodyScene->SetRecipeBoundSpheres(
-        Vixen::RenderGraph::CollectRecipeBoundSpheres(proceduralRecipes_));
+        Vixen::RenderGraph::CollectRecipeBoundSpheres(proceduralRecipes_, recipePrograms_.Staged().fields));
     // R860 RL0: the band table names only recipes this splice evaluates.
     bodyScene->SetRecipeLodBands(Vixen::RenderGraph::BuildRecipeLodBandTable(
         proceduralRecipes_, renderPathConfig_.shellTolerancePx));
@@ -761,7 +758,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // extent-follow cascade RenderTargetNode itself rides.
     NodeHandle hitRecordBufferNode = renderGraph->AddNode<StorageBufferNodeType>("hit_record_buffer");
     NodeHandle tileBinRankWordsBuffer = renderGraph->AddNode<StorageBufferNodeType>("tile_bin_rank_words_buffer");
-    NodeHandle tileBinOrderBuffer = renderGraph->AddNode<StorageBufferNodeType>("tile_bin_order_buffer");
     NodeHandle tileBinStatsBuffer = renderGraph->AddNode<StorageBufferNodeType>("tile_bin_stats_buffer");
 
     // Sampled Lighting Inc3 M1 (KI-018): DirectLightingNode — the shading pass split out of
@@ -1626,21 +1622,18 @@ void VulkanGraphApplication::BuildRenderGraph() {
     auto* hitRecordBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitRecordBufferNode));
     hitRecordBuffer->SetParameter(StorageBufferNodeConfig::PARAM_BYTES_PER_PIXEL, 96u);
 
-    // GB1 (z-bin): one header per 8x8 tile, kTileRankWordCapacity rank words per tile
-    // (word-major), and one InstanceOrder entry per rankable instance. Shared with the view
-    // record; independent of the scene's instance count up to the capacity.
+    // Tile masks have a fixed budget. The scene owns the growable rank table.
     constexpr uint32_t kTileSize = 8u;
     using Vixen::RenderGraph::kTileRankWordCapacity;
-    const uint32_t tileCount = ((renderExtent.width + kTileSize - 1u) / kTileSize) *
-                                ((renderExtent.height + kTileSize - 1u) / kTileSize);
+    const uint64_t tileCount = ((uint64_t(renderExtent.width) + kTileSize - 1u) / kTileSize) *
+                               ((uint64_t(renderExtent.height) + kTileSize - 1u) / kTileSize);
     const auto setTileBufferBytes = [&](NodeHandle node, uint64_t bytes) {
+        if (bytes > UINT32_MAX) throw std::length_error("Camera tile buffer exceeds storage node range");
         static_cast<StorageBufferNode*>(renderGraph->GetInstance(node))->SetParameter(
             StorageBufferNodeConfig::PARAM_SIZE_BYTES, static_cast<uint32_t>(bytes));
     };
     setTileBufferBytes(tileBinRankWordsBuffer,
-                       static_cast<uint64_t>(tileCount) * kTileRankWordCapacity * sizeof(Vixen::Codegen::Gpu::TileRankWord));
-    setTileBufferBytes(tileBinOrderBuffer,
-                       static_cast<uint64_t>(kTileRankWordCapacity) * 32u * sizeof(Vixen::Codegen::Gpu::InstanceOrder));
+                       tileCount * Vixen::RenderGraph::TileSlabCapacity(kTileRankWordCapacity) * sizeof(Vixen::Codegen::Gpu::TileRankWord));
     setTileBufferBytes(tileBinStatsBuffer, sizeof(Vixen::Codegen::Gpu::TileBinStats));
 
     if (hdrExposureEnabled) {
@@ -2143,12 +2136,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (Vixen::Core::Env::Enabled("VIXEN_SHELL_NORMALS")) {
         marchShaderFeatures.push_back(kFeatureShellNormals.define);
     }
-    if (Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")) {
-        marchShaderFeatures.push_back(kFeatureRecipeChunkCull.define);
-        if (mainLogger && mainLogger->IsEnabled()) {
-            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_CHUNK_CULL: procedural surface-shell chunk TLAS/software culling ENGAGED");
-        }
-    }
     if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_BRICKMAP_DEBUG")) {  // W-BRICKMAP Gate-B bisection
         marchShaderFeatures.push_back(kFeatureBrickmapDebug.define);
     }
@@ -2427,9 +2414,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     }
     if (Vixen::Core::Env::Enabled("VIXEN_POLICY_STENCIL")) {
         lightingShaderFeatures.push_back(kFeaturePolicyStencil.define);
-    }
-    if (Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")) {
-        lightingShaderFeatures.push_back(kFeatureRecipeChunkCull.define);
     }
     if (Vixen::Core::Env::Enabled("VIXEN_POLICY_STENCIL") && Vixen::Core::Env::Enabled("VIXEN_POLICY_STENCIL_TILES")) {
         // E11-T1: only ShadowVisibilityWave.comp #includes PolicyStencilTileBuffer;
@@ -3742,10 +3726,12 @@ void VulkanGraphApplication::BuildRenderGraph() {
          .Connect(renderTargetNode, RenderTargetNodeConfig::HEIGHT_OUT,
                   tileBinViewNode, TileBinViewNodeConfig::HEIGHT)
          .Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_COUNT,
-                  tileBinViewNode, TileBinViewNodeConfig::INSTANCE_COUNT);
+                  tileBinViewNode, TileBinViewNodeConfig::INSTANCE_COUNT)
+         .Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::CALL_COUNT,
+                  tileBinViewNode, TileBinViewNodeConfig::CALL_COUNT);
 
     const NodeHandle tileBinStorageNodes[] = {
-        tileBinRankWordsBuffer, tileBinOrderBuffer, tileBinStatsBuffer,
+        tileBinRankWordsBuffer, tileBinStatsBuffer,
     };
     for (NodeHandle storage : tileBinStorageNodes) {
         batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
@@ -4135,8 +4121,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            TileBinViewNodeConfig::VIEW_BUFFER, kSceneRoles);
     sceneProviders.Provide("TileRankWordBuffer", tileBinRankWordsBuffer,
                            StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
-    sceneProviders.Provide("InstanceOrderBuffer", tileBinOrderBuffer,
-                           StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
+    sceneProviders.Provide("InstanceOrderBuffer", bodyOctreeSceneNode,
+                           BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, kSceneRoles);
     // R860 RL0: the band (variant recipe) each instance marches this frame; declared by the march
     // and the shadow wave (VIXEN_INSTANCE_LOD_BANDS), written by the generated tile prepare pass.
     sceneProviders.Provide("InstanceBandBuffer", bodyOctreeSceneNode,
@@ -4166,8 +4152,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // has. The provider therefore carries the block name, not the member array name.
     sceneProviders.Provide("RtQueryProxyAabbBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER, kSceneRoles);
-    sceneProviders.Provide("RecipeChunkAabbBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::RECIPE_CHUNK_BUFFER, kSceneRoles);
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
@@ -4302,9 +4286,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     }
     if (Vixen::Core::Env::Enabled("VIXEN_SHELL_NORMALS")) {
         marchFeatures.Enable(kFeatureShellNormals);
-    }
-    if (Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")) {
-        marchFeatures.Enable(kFeatureRecipeChunkCull);
     }
     // W-RTQUERY Slice A: gate the rtQueryTlas member (generated binding) the SAME way
     // B1's depthDistanceImage gates binding 36 above -- the merged-SDI MEMBERS table
@@ -4785,8 +4766,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                           TileBinViewNodeConfig::VIEW_BUFFER, kSceneRoles);
         resources.Provide({"Vixen.Codegen.Gpu.TileRankWord", "*"}, tileBinRankWordsBuffer,
                           StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
-        resources.Provide({"Vixen.Codegen.Gpu.InstanceOrder", "*"}, tileBinOrderBuffer,
-                          StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
+        resources.Provide({"Vixen.Codegen.Gpu.InstanceOrder", "*"}, bodyOctreeSceneNode,
+                          BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, kSceneRoles);
         resources.Provide({"Vixen.Codegen.Gpu.TileBinStats", "*"}, tileBinStatsBuffer,
                           StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
         // R860 RL0: the scene owns the instance recipe ids, the band table and the chosen bands.
@@ -5333,7 +5314,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // connection declares the cross-submit read hazard to FrameSyncScheduler.
     batch.Connect(tileBinRankWordsBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
                   tileBinReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-    batch.Connect(tileBinOrderBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
+    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER,
                   tileBinReadGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER,
                   tileBinReadGatherer, 2, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
@@ -5613,9 +5594,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (lightingRecipeMaterial) waveSdiFeatures.Enable(kFeatureRecipeMaterial);
     if (rtLightingMode != RtLightingMode::Off) {
         waveSdiFeatures.Enable(kFeatureRayQueryLighting);
-    }
-    if (Vixen::Core::Env::Enabled("VIXEN_RECIPE_CHUNK_CULL")) {
-        waveSdiFeatures.Enable(kFeatureRecipeChunkCull);
     }
     if (waveSlotSwizzleEnabled) {
         waveSdiFeatures.Enable(kFeatureWaveSlotSwizzle);

@@ -72,6 +72,39 @@ static_assert(RecipeOutputSlotFor(SEM_MATERIAL_ID) != 0u,
     return false;
 }
 
+// The camera frontier and the local distance certificates come from the
+// same closed subexpressions. Only pure geometry reaches this reduction.
+// Select again at *every* sample, including probes and gradient taps.
+// A strict loss leaves the incumbent untouched. At ties and inside a box
+// run the original operation. All leaves still use the kernel lowering.
+inline std::string LowerUnionCalls(std::span<const SdfInstruction> program,
+                                   CompiledRecipeField& field, bool material) {
+    std::ostringstream functions, body;
+    const auto width = std::size(program.front().data);
+    size_t certificate = 1 + width * program.size();
+    body << "float sdfRecipe_0(vec3 p, float params[6], uint base"
+         << (material ? ", out uint materialId" : "") << ") {\n";
+    if (material) body << "  materialId = floatBitsToUint(recipeWord(base));\n";
+    for (const auto& call : field.calls) {
+        std::string requirements;
+        auto function = RecipeGpuField(program.subspan(call.begin, call.end - call.begin),
+            0, false, {}, 0, true, false, false, 0, false, &requirements);
+        if (function.empty()) throw std::runtime_error("unclosed recipe call");
+        field.requirements += requirements + "\n";
+        const std::string name = "sdfCall_0_" + std::to_string(call.begin);
+        function.replace(function.find("sdfRecipe_0("), std::string_view("sdfRecipe_0").size(), name);
+        functions << function << '\n';
+        const std::string eval = name + "(p, params, base + " + std::to_string(call.begin * width) + "u)";
+        if (call.begin == 0) body << "  precise float best = " << eval << ";\n";
+        else {
+            body << "  if (!recipeExcluded(base + " << certificate << "u, p, best))"
+                 << " best = min(best, " << eval << ");\n";
+            certificate += 7;
+        }
+    }
+    return functions.str() + body.str() + "  return best;\n}\n";
+}
+
 // Compile with a canonical alias to intern exactly equal functions. Alias numbers
 // are local to this compilation and independent of the word offsets.
 inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool forceMaterial = false,
@@ -93,6 +126,14 @@ inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool force
     std::ostringstream fields, calls, directory;
     fields << R"(
 float recipeWord(uint address) { return occupancyGrid[address]; }
+bool recipeExcluded(uint i, vec3 p, float best) {
+    vec3 lo = vec3(recipeWord(i), recipeWord(i+1u), recipeWord(i+2u));
+    vec3 hi = vec3(recipeWord(i+3u), recipeWord(i+4u), recipeWord(i+5u));
+    vec3 excess = max(lo - p, p - hi);
+    float gap = max(excess.x, max(excess.y, excess.z));
+    float lower = gap * recipeWord(i+6u);
+    return gap > 0.0 && lower > best + 0.0001 * max(1.0, abs(best));
+}
 )";
     for (size_t slot = 0; slot < ids.size(); ++slot) {
         const auto id = ids[slot];
@@ -116,8 +157,11 @@ float recipeWord(uint address) { return occupancyGrid[address]; }
         } else {
             auto lowered = std::make_shared<CompiledRecipeField>();
             lowered->input = std::move(input);
-            lowered->function = RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
-                false, material, entry.defaultMaterialId, emission, &lowered->requirements);
+            lowered->calls = RecipeCalls(program);
+            lowered->function = lowered->calls.size() > 1
+                ? LowerUnionCalls(program, *lowered, material)
+                : RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
+                    false, material, entry.defaultMaterialId, emission, &lowered->requirements);
             if (lowered->function.empty())
                 throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
             field = std::move(lowered);
@@ -131,6 +175,9 @@ float recipeWord(uint address) { return occupancyGrid[address]; }
             std::string function(field->function);
             constexpr std::string_view name = "sdfRecipe_0(";
             function.replace(function.find(name), name.size(), "sdfRecipe_" + std::to_string(id) + "(");
+            const std::string prefix = "sdfCall_" + std::to_string(id) + "_";
+            for (size_t pos = 0; (pos = function.find("sdfCall_0_", pos)) != std::string::npos; pos += prefix.size())
+                function.replace(pos, std::string_view("sdfCall_0_").size(), prefix);
             fields << function << '\n';
         }
 
@@ -144,6 +191,13 @@ float recipeWord(uint address) { return occupancyGrid[address]; }
         result.words.push_back(std::bit_cast<float>(entry.defaultMaterialId));
         for (const auto& instruction : program)
             result.words.insert(result.words.end(), std::begin(instruction.data), std::end(instruction.data));
+        // The first operand is unconditional. Store the remaining local
+        // certificates beside the parameters, so value edits keep the PSO.
+        for (size_t j = 1; j < field->calls.size(); ++j) {
+            const auto& call = field->calls[j];
+            result.words.insert(result.words.end(), {call.low.x, call.low.y, call.low.z,
+                call.high.x, call.high.y, call.high.z, call.slope});
+        }
         if (!entry.pathInstances.empty()) {
             const auto bytes = std::as_bytes(std::span(entry.pathInstances));
             const auto start = offset();

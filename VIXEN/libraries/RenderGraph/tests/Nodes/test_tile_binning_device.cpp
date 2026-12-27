@@ -58,11 +58,15 @@ struct Scene {
     TileBinView view{};
     std::vector<InstanceBound> bounds;
     bool hasLadders = true;
+    std::vector<InstanceBound> calls{};
+    bool probe = false;
+    bool omitSecondPage = false;
 };
 
 /// Everything the two passes write, and how many invocations each of their parts asked for.
 struct Outputs {
     std::vector<InstanceOrder> order;
+    std::vector<std::array<uint32_t, 4>> visits;
     std::vector<TileRankWord> words;
     std::vector<InstanceBand> bands;
     std::vector<TileBinStats> stats;
@@ -337,18 +341,27 @@ protected:
              const GpuSystemWork& prepareWork, const std::string& scatterSpirv, const GpuSystemWork& scatterWork,
              uint32_t repeats, Outputs& out, uint32_t pieceEdge = 0) {
         const size_t bodies = scene.bounds.size();
-        const size_t slab = static_cast<size_t>(scene.view.tilesX) * scene.view.tilesY * scene.view.wordCapacity;
-        const size_t ranks = std::max(bodies, static_cast<size_t>(scene.view.wordCapacity) * 32u);
+        const size_t slab = static_cast<size_t>(scene.view.tilesX) * scene.view.tilesY * Vixen::RenderGraph::TileSlabCapacity(scene.view.wordCapacity);
+        const size_t ranks = static_cast<size_t>(scene.view.callCount);
+        auto rows = scene.bounds;
+        if (scene.calls.empty()) {
+            for (size_t i = 0; i < bodies; ++i) {
+                auto call = scene.bounds[i];
+                call.parent = static_cast<int32_t>(i);
+                rows.push_back(call);
+            }
+        } else rows.insert(rows.end(), scene.calls.begin(), scene.calls.end());
+        ASSERT_EQ(rows.size(), bodies + ranks);
         std::vector<InstanceRecipe> recipes(bodies);
         for (uint32_t i = 0; i < bodies; ++i)
             recipes[i] = {100u + i, scene.hasLadders ? i % kLodSlots : 0u, scene.hasLadders ? 0u : 1u};
         std::vector<RecipeLodBand> lodBands;
         for (uint32_t row = 0; row < kLodSlots * 4u; ++row)
-            lodBands.push_back({0.004f * static_cast<float>(1u << (row % 4u)), row % 5u == 0u ? UINT32_MAX : 700u + row});
+            lodBands.push_back({0.004f * static_cast<float>(1u << (row % 4u)), !scene.hasLadders || row % 5u == 0u ? UINT32_MAX : 700u + row});
 
         // Leftovers of an earlier frame: a word, a rank or a band the passes fail to write shows.
         Storage bounds, view, recipe, lodBand, order, words, bands, stats, prepareCounts, scatterCounts;
-        ASSERT_NO_FATAL_FAILURE(CreateStorage(scene.bounds, bounds));
+        ASSERT_NO_FATAL_FAILURE(CreateStorage(rows, bounds));
         ASSERT_NO_FATAL_FAILURE(CreateStorage(std::vector<TileBinView>{scene.view}, view));
         ASSERT_NO_FATAL_FAILURE(CreateStorage(recipes, recipe));
         ASSERT_NO_FATAL_FAILURE(CreateStorage(lodBands, lodBand));
@@ -383,6 +396,15 @@ protected:
         Pass prepare, scatter;
         ASSERT_NO_FATAL_FAILURE(CreatePass(prepareSpirv, prepareWork, prepareBindings, depthView, prepare));
         ASSERT_NO_FATAL_FAILURE(CreatePass(scatterSpirv, scatterWork, scatterBindings, depthView, scatter));
+
+        Pass probe;
+        Storage visits;
+        if (scene.probe) {
+            ASSERT_NO_FATAL_FAILURE(CreateStorage(std::vector<std::array<uint32_t, 4>>(64), visits));
+            const std::vector<VkBuffer> bindings{view.device.buffer, words.device.buffer,
+                                                 order.device.buffer, visits.device.buffer};
+            ASSERT_NO_FATAL_FAILURE(CreatePass(ShippedSpirv("CameraCandidateProbe"), {}, bindings, depthView, probe));
+        }
 
         // Exercise the same retirement and pass attribution as the application.
         auto shell = MakeTestDeviceShell(physicalDevice_, logicalDevice_, queue_, queueFamily_);
@@ -454,6 +476,25 @@ protected:
             timed(prepare, prepareCounts.device, prepareSlot);
             timed(scatter, scatterCounts.device, scatterSlot);
 
+            if (scene.probe) {
+                if (scene.omitSecondPage) {
+                    // Negative control. This fixture has a full first leaf in the
+                    // central tile. Remove exactly one page after the real scatter.
+                    const auto tile = scene.view.tilesY / 2 * scene.view.tilesX + scene.view.tilesX / 2;
+                    barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT);
+                    vkCmdFillBuffer(commands, words.device.buffer, tile * sizeof(TileRankWord),
+                                    sizeof(TileRankWord), ~2u);
+                    barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
+                            VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
+                            VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_TRANSFER_READ_BIT);
+                }
+                RecordPass(commands, probe, {}, 8, 8, 0);
+                barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
+                        VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_READ_BIT);
+                const VkBufferCopy back{0, 0, visits.device.bytes};
+                vkCmdCopyBuffer(commands, visits.device.buffer, visits.result.buffer, 1, &back);
+            }
             for (const Storage* storage : written) {
                 const VkBufferCopy back{0, 0, storage->device.bytes};
                 vkCmdCopyBuffer(commands, storage->device.buffer, storage->result.buffer, 1, &back);
@@ -482,6 +523,9 @@ protected:
         };
         out.prepareMicroseconds = median(prepareTimes);
         out.scatterMicroseconds = median(scatterTimes);
+        if (scene.probe) {
+            ASSERT_NO_FATAL_FAILURE(ReadResult(visits, out.visits));
+        }
         ASSERT_NO_FATAL_FAILURE(ReadResult(order, out.order));
         ASSERT_NO_FATAL_FAILURE(ReadResult(words, out.words));
         ASSERT_NO_FATAL_FAILURE(ReadResult(bands, out.bands));
@@ -526,12 +570,126 @@ TEST_F(TileBinningDeviceTest, CloseGeometryAtTheTopOfTheScreenHidesNothingElsewh
     ASSERT_NO_FATAL_FAILURE(RunShipped(scene, depth, 1, gpu));
 
     const size_t centreTile = static_cast<size_t>(scene.view.tilesY / 2) * scene.view.tilesX + scene.view.tilesX / 2;
-    const uint32_t centreBody = 1u << mirror.order[0].rank;
+    const uint32_t centreBody = 1u << mirror.ranks[0];
     EXPECT_NE(gpu.words[centreTile].bits & centreBody, 0u)
         << "the body at the screen centre is missing from its tile; only sky lies in front of it";
     size_t different = 0;
     for (size_t tile = 0; tile < tileCount; ++tile) different += gpu.words[tile].bits != mirror.words[tile].bits;
     EXPECT_EQ(different, 0u) << "tiles whose candidates differ from the mirror, of " << tileCount;
+}
+
+TEST_F(TileBinningDeviceTest, IndependentCallsRetainParentAndNearPlaneTies) {
+    Scene scene = BodyBlock(3, 64, 64);
+    scene.hasLadders = false;
+    scene.bounds = {{0, 0, 5, 2.5f}, {0, 0, 0, 1}, {0, 0, -2, 1}};
+    scene.calls = {
+        {-2, 0, 5, 0, .1f, .1f, .1f, 0},
+        { 2, 0, 5, 0, .1f, .1f, .1f, 0},
+        {0, 0, .0003f, 0, .0005f, .0005f, .0005f, 1},
+        {0, 0, -2, 1, 0, 0, 0, 2}};
+    Vixen::RenderGraph::SetCameraCallCount(scene.view, 4);
+    Outputs gpu;
+    ASSERT_NO_FATAL_FAILURE(RunShipped(scene, std::vector<float>(4096, kSkyDepth), 1, gpu));
+    ASSERT_EQ(gpu.order[0].instance, 1u);
+    EXPECT_EQ(gpu.order[0].depth, 0.f);
+    EXPECT_EQ(gpu.order[0].source, 2u);
+    EXPECT_EQ(gpu.order[1].source, 0u);
+    EXPECT_EQ(gpu.order[2].source, 1u);
+    EXPECT_EQ(gpu.order[1].instance, 0u);
+    EXPECT_EQ(gpu.order[2].instance, 0u);
+    EXPECT_EQ(gpu.stats[0].behindCamera, 1u);
+    // The eye is inside call two. Independent child rectangles leave a gap.
+    for (int tile = 0; tile < 64; ++tile) {
+        const auto actual = Vixen::RenderGraph::Mirror::ReadTile(scene.view, gpu.order, gpu.words, tile);
+        ASSERT_FALSE(actual.empty());
+        EXPECT_EQ(actual.front(), 1u);
+        EXPECT_EQ(actual.size(), (tile / 8 == 3 || tile / 8 == 4) &&
+            (tile % 8 == 0 || tile % 8 == 7) ? 2u : 1u) << tile;
+    }
+}
+
+TEST_F(TileBinningDeviceTest, ProductionCursorOwnsOverlapsOnceAndRejectsOnlyDisjointRays) {
+    Scene scene = BodyBlock(2, 64, 64);
+    scene.probe = true;
+    scene.hasLadders = false;
+    scene.bounds = {{0,0,5,4}, {0,0,0,1}};
+    scene.calls = {{-1,0,5,0, .2f,.2f,.2f, 0}, {0,0,6,0, .2f,.2f,.2f, 0},
+                   {0,0,5,0, .2f,.2f,.2f, 0}, {0,0,0,0, .1f,.1f,.1f, 1}};
+    Vixen::RenderGraph::SetCameraCallCount(scene.view, 4);
+    Outputs gpu;
+    ASSERT_NO_FATAL_FAILURE(RunShipped(scene, std::vector<float>(4096, kSkyDepth), 1, gpu));
+    // Parent 1 contains the eye. Parent 0's third call precedes its second.
+    ASSERT_EQ(gpu.order.at(0).source, 3u);
+    EXPECT_EQ(gpu.order.at(1).source, 0u);
+    EXPECT_EQ(gpu.order.at(2).source, 2u);
+    EXPECT_EQ(gpu.order.at(3).source, 1u);
+    // Probe one ray every 8 pixels. An analytic slab oracle for these boxes:
+    // x = -2 at z = 5 gives -1.04, x = -1 gives -0.52, missing both.
+    for (int y = -4; y < 4; ++y) {
+        for (int x = -4; x < 4; ++x) {
+            const bool hit = y == 0 && (x == -2 || x == 0);
+            const std::array<uint32_t, 4> expected{hit ? 2u : 1u, 1u, hit ? 0u : 1u, 1u};
+            EXPECT_EQ(gpu.visits.at((y+4)*8 + x+4), expected) << x << ", " << y;
+        }
+    }
+}
+
+TEST_F(TileBinningDeviceTest, SubpixelProxyRetainsParentInTheGapBetweenChildren) {
+    Scene scene = BodyBlock(1, 64, 64);
+    scene.probe = true;
+    scene.hasLadders = false;
+    scene.bounds = {{0,0,1000,2}};
+    scene.calls = {{-1,0,1000,0, .2f,.2f,.2f, 0}, {1,0,1000,0, .2f,.2f,.2f, 0}};
+    Vixen::RenderGraph::SetCameraCallCount(scene.view, 2);
+    Outputs gpu;
+    ASSERT_NO_FATAL_FAILURE(RunShipped(scene, std::vector<float>(4096, kSkyDepth), 1, gpu));
+    EXPECT_EQ(gpu.visits.at(36)[0], 1u);
+    EXPECT_EQ(gpu.order[0].depth, 998.f);
+    EXPECT_EQ(gpu.order[0].halfX, 0.f);
+    EXPECT_NE(gpu.order[1].cull, 0);
+}
+
+TEST_F(TileBinningDeviceTest, PagesSurvivePixelAndMaskOverflowAndExposePlantedOmissions) {
+    using Vixen::RenderGraph::Mirror::ReadTile;
+    for (const uint32_t n : {33u, 4097u}) {
+        SCOPED_TRACE(n);
+        const uint32_t side = n == 33 ? 4 : 128;
+        Scene scene = BodyBlock(n, side, side);
+        scene.hasLadders = false;
+        std::fill(scene.bounds.begin(), scene.bounds.end(), InstanceBound{0, 0, 5, 1});
+        scene.probe = true;
+        if (n == 33) scene.view.wordCapacity = 1;
+        Vixen::RenderGraph::SetCameraCallCount(scene.view, static_cast<int32_t>(n));
+        Outputs gpu;
+        ASSERT_NO_FATAL_FAILURE(RunShipped(scene, std::vector<float>(side * side, kSkyDepth), 1, gpu));
+        const int tiles = scene.view.tilesX * scene.view.tilesY;
+        const int leaves = Vixen::RenderGraph::Mirror::MirrorTileWords(scene.view);
+        const int last = leaves - 1;
+        const int root = leaves + (leaves + 31) / 32;
+        const int center = (scene.view.tilesY / 2) * scene.view.tilesX + scene.view.tilesX / 2;
+        const auto complete = ReadTile(scene.view, gpu.order, gpu.words, center);
+        ASSERT_EQ(complete.size(), n);
+        const std::array<uint32_t, 4> expected{n, 0u, n - 1u, n * (n - 1u) / 2u};
+        EXPECT_EQ(gpu.visits.at(36), expected);
+        for (uint32_t i = 0; i < n; ++i) ASSERT_EQ(complete[i], i);
+        EXPECT_EQ(gpu.stats[0].overflowed, 0u);
+        EXPECT_EQ(gpu.bands.back().variantRecipeId, 100u + n - 1u);
+        if (n == 4097u) {
+            ASSERT_EQ(gpu.words.at(center).bits, UINT32_MAX);
+            ASSERT_EQ(scene.view.pageSize, 2);
+            scene.omitSecondPage = true;
+            Outputs damaged;
+            ASSERT_NO_FATAL_FAILURE(RunShipped(scene, std::vector<float>(side * side, kSkyDepth), 1, damaged));
+            EXPECT_EQ(damaged.visits.at(36)[0], n - 2u);
+            EXPECT_EQ(damaged.visits.at(36)[2], n - 1u);
+            EXPECT_EQ(damaged.visits.at(36)[3], expected[3] - (2u + 3u));
+        }
+        for (int word : {last, leaves + last / 32, root}) {
+            auto damaged = gpu.words;
+            damaged.at(word * tiles + center).bits = 0;
+            EXPECT_NE(ReadTile(scene.view, gpu.order, damaged, center), complete);
+        }
+    }
 }
 
 TEST_F(TileBinningDeviceTest, ShadowRangesIncludeTheLastOffscreenBody) {
@@ -573,7 +731,7 @@ TEST_F(TileBinningDeviceTest, OnlyInvocationsWithWorkAreLaunched) {
         // The words Prepare clears, the bodies it ranks, and the lanes Scatter spreads them over.
         const uint32_t tiles = static_cast<uint32_t>(scene.view.tilesX * scene.view.tilesY);
         const uint32_t clearLanes = static_cast<uint32_t>((scene.view.tilesX - 1) * (scene.view.tilesY - 1)) * 64u;
-        const uint32_t usedWords = tiles * ((bodies + 31u) / 32u);
+        const uint32_t usedWords = tiles * Vixen::RenderGraph::TileSlabCapacity((bodies + 31u) / 32u);
         const uint32_t lanes = std::clamp(clearLanes / bodies, 1u, 256u);
         EXPECT_EQ(gpu.prepareWork[0].invocations, std::min(clearLanes, usedWords));
         EXPECT_EQ(gpu.prepareWork[1].invocations, bodies);
@@ -581,7 +739,7 @@ TEST_F(TileBinningDeviceTest, OnlyInvocationsWithWorkAreLaunched) {
 
         size_t wrongRanks = 0;
         for (size_t i = 0; i < bodies; ++i)
-            wrongRanks += gpu.order[i].rank != mirror.order[i].rank || gpu.order[i].instance != mirror.order[i].instance;
+            wrongRanks += gpu.order[i].source != mirror.order[i].source || gpu.order[i].instance != mirror.order[i].instance;
         EXPECT_EQ(wrongRanks, 0u) << "ranks that differ from the mirror";
         size_t wrongWords = 0;
         for (size_t word = 0; word < mirror.words.size(); ++word)

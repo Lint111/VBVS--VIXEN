@@ -1,0 +1,30 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "Generated/InstanceOrder.glsl"
+#include "Generated/TileBinView.glsl"
+#include "Generated/TileRankWord.glsl"
+layout(std430, binding = 0) readonly buffer Views { TileBinView view; };
+layout(std430, binding = 1) readonly buffer Words { TileRankWord tileRankWords[]; };
+layout(std430, binding = 2) readonly buffer Order { InstanceOrder instanceOrder[]; };
+layout(std430, binding = 3) writeonly buffer Visits { uvec4 visits[]; };
+#include "CameraCandidates.glsl"
+
+layout(local_size_x = 8, local_size_y = 8) in;
+void main() {
+    vec2 delta = (vec2(gl_LocalInvocationID.xy) - 4.0) * view.tileSize;
+    vec2 pixel = vec2(view.centerX, view.centerY) + delta;
+    ivec2 tile = clamp(ivec2(pixel / view.tileSize), ivec2(0), ivec2(view.tilesX, view.tilesY) - 1);
+    vec3 dir = normalize(vec3(delta.x / view.focalX, -delta.y / view.focalY, 1.0));
+    TileCursor cursor = cameraCursor(view, tile);
+    uvec4 result = uvec4(0);
+    for (int i = 0; i < view.callCount; ++i) {
+        int rank = nextCameraRank(cursor, view);
+        if (rank < 0) break;
+        InstanceOrder call = instanceOrder[rank];
+        if (!ownsCameraRay(cursor, call, tile, vec3(0.0), dir)) continue;
+        if (result.x++ == 0u) result.y = call.instance;
+        result.z = call.instance;
+        result.w += call.instance;
+    }
+    visits[gl_LocalInvocationIndex] = result;
+}

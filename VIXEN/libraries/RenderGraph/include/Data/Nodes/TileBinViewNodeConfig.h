@@ -9,7 +9,7 @@ namespace Vixen::RenderGraph {
 using VulkanDevice = Vixen::Vulkan::Resources::VulkanDevice;
 
 namespace TileBinViewNodeCounts {
-    static constexpr size_t INPUTS = 6;
+    static constexpr size_t INPUTS = 7;
     static constexpr size_t OUTPUTS = 1;
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
@@ -34,6 +34,9 @@ CONSTEXPR_NODE_CONFIG(TileBinViewNodeConfig,
     INPUT_SLOT(INSTANCE_COUNT, int32_t, 5, SlotNullability::Required,
                SlotRole::Execute, SlotMutability::ReadOnly, SlotScope::NodeLevel);
 
+    INPUT_SLOT(CALL_COUNT, int32_t, 6, SlotNullability::Required,
+               SlotRole::Execute, SlotMutability::ReadOnly, SlotScope::NodeLevel);
+
     OUTPUT_SLOT(VIEW_BUFFER, VkBuffer, 0, SlotNullability::Required,
                 SlotMutability::WriteOnly);
 
@@ -47,6 +50,7 @@ CONSTEXPR_NODE_CONFIG(TileBinViewNodeConfig,
         INIT_INPUT_DESC(WIDTH, "width", ResourceLifetime::Transient, BufferDescription{});
         INIT_INPUT_DESC(HEIGHT, "height", ResourceLifetime::Transient, BufferDescription{});
         INIT_INPUT_DESC(INSTANCE_COUNT, "instance_count", ResourceLifetime::Transient, BufferDescription{});
+        INIT_INPUT_DESC(CALL_COUNT, "call_count", ResourceLifetime::Transient, BufferDescription{});
         BufferDescription viewDesc{};
         viewDesc.usage = ResourceUsage::StorageBuffer;
         viewDesc.memoryProperties = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |

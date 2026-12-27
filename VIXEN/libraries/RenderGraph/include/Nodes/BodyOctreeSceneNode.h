@@ -12,7 +12,6 @@
 #include "ShellDerive.h"      // Vixen::SVO::{DeriveShell, RevalidateShellBricks, ShellDeriveResult}
 #include "BrickConfigUpload.h" // generation-keyed brick/config dirty ranges
 #include "Recipe/SdfInstruction.h"  // Vixen::SVO::Recipe::SdfInstruction
-#include "Recipe/RecipeChunkBounds.h" // optional procedural RT/software chunk candidates
 #include "Recipe/RecipeGpuTables.h"   // R864.1 operand/metadata/occupancy tables
 #include "Recipe/RecipeServices.h" // material-capable procedural operand tape ABI
 #include "Recipe/generated/GlyphOutlineInstance.g.hpp"
@@ -138,7 +137,7 @@ public:
 
     /// Instances the host asked for (the size of the last SetInstances list).
     int32_t RequestedInstanceCount() const { return instanceCount_; }
-    /// Instances the march loop actually iterates after the paired stream capacity clamp.
+    /// Instance rows currently backed by both streams. Execute grows the rings before publishing.
     int32_t MarchedInstanceCount() const;
 
     /**
@@ -214,7 +213,6 @@ public:
     // Frame-boundary publication after all readers of the previous version finish.
     void PublishRecipeWords(const std::vector<float>& words);
     void SetOccupancyGrid(std::vector<float> concatenatedGrid);
-    void SetRecipeChunkBoxes(std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> boxes);
 
     /**
      * @brief Stage the flattened runtime glyph-outline SSBO payload (R631).
@@ -340,8 +338,7 @@ public:
             padded(concatenated_.mipPool.size()) +
             padded(concatenated_.tierRefTable.size() * sizeof(Vixen::SVO::TierRef)) +
             padded(occupancyGrid_.size() * sizeof(float)) +
-            padded(glyphOutlineInstances_.size() * sizeof(Yeroket::Sdf::Kernels::GlyphOutlineInstance)) +
-            padded(static_cast<size_t>(recipeChunkCapacity_));
+            padded(glyphOutlineInstances_.size() * sizeof(Yeroket::Sdf::Kernels::GlyphOutlineInstance));
         total += static_cast<uint64_t>(shellDataCapacity_ + shellLookupCapacity_ +
                                        proxyAabbCapacity_);
         return total;
@@ -396,7 +393,6 @@ private:
                              bool publishingShellGeneration = false);  // complete pool generation
     void RefreshGlyphOutlineBuffer();                                  // replace the shader-build payload only
     void RefreshMaterialTableBuffer();                                 // replace the runtime material table only
-    void RefreshRecipeChunkBuffer();
     void EnsureRingAllocated(Vixen::Vulkan::Resources::VulkanDevice* device,
                              VkDeviceSize transformCapacity,
                              VkDeviceSize materialCapacity);           // allocate/grow both instance rings
@@ -623,11 +619,6 @@ private:
     // recipes, or one with only non-whitelisted-opcode recipes).
     VkBuffer       occupancyGridBuffer_  = VK_NULL_HANDLE;
     VkDeviceMemory occupancyGridMemory_  = VK_NULL_HANDLE;
-    VkBuffer       recipeChunkBuffer_    = VK_NULL_HANDLE;
-    VkDeviceMemory recipeChunkMemory_    = VK_NULL_HANDLE;
-    VkDeviceSize   recipeChunkCapacity_ = 0;
-    uint32_t       recipeChunkCount_    = 0;
-    std::vector<Vixen::SVO::Recipe::RecipeChunkAabb> recipeChunkBoxes_;
     // R631: flattened GlyphOutlineInstance SSBO (binding 51 in the shared recipe shaders).
     VkBuffer       glyphOutlineBuffer_   = VK_NULL_HANDLE;
     VkDeviceMemory glyphOutlineMemory_   = VK_NULL_HANDLE;
@@ -691,6 +682,8 @@ private:
     PerFrameResources transformPerFrame_;
     PerFrameResources materialPerFrame_;
     PerFrameResources motionPerFrame_;
+    std::vector<Vixen::Codegen::Gpu::InstanceBound> cameraBounds_;
+    PerFrameResources callOrderPerFrame_;
     PerFrameResources boundPerFrame_;
     // R860 RL0: InstanceRecipe and InstanceBand share the bound ring's instance capacity; the band
     // table ring re-uploads a slot only when its generation is older than the table's.
@@ -721,13 +714,8 @@ private:
         VkDeviceAddress deviceAddress = 0;
         uint32_t proxyBase = 0;
         uint32_t proxyCount = 0;
-        bool procedural = false;
-        uint32_t recipeId = 0;
-        VkDeviceSize aabbBytes = 0;
-        VkDeviceSize blasBytes = 0;
     };
     std::vector<RtQueryBlas>    rtQueryBlas_;           // one per octree (concatenated_.count)
-    std::vector<RtQueryBlas>    rtQueryRecipeBlas_;     // one per recipe with chunks
     VkAccelerationStructureKHR  rtQueryTlas_        = VK_NULL_HANDLE;
     ResourceManagement::BufferAllocation rtQueryTlasAllocation_{};
     ResourceManagement::BufferAllocation rtQueryScratchAllocation_{};

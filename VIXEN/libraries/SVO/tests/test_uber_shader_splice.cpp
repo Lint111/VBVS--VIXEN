@@ -676,3 +676,42 @@ TEST(UberShaderSplice, DISABLED_CompileDiagnosticShaderDirectory) {
         ASSERT_TRUE(stream.good()) << output;
     }
 }
+
+TEST(UberShaderSplice, ClosedUnionCallsKeepSmoothGroupsAndShareEditedPrograms) {
+    RecipeRegistry::RecipeEntry entry{};
+    entry.bytecode = {sphere({-6, 0, 0}, 1), sphere({-2, 0, 0}, 1), combine(SdfOpCode::Union),
+        sphere({2, 0, 0}, 1), sphere({4, 0, 0}, 1), combine(SdfOpCode::SmoothUnion, .4f),
+        combine(SdfOpCode::Union)};
+    RecipeRegistry registry;
+    ASSERT_EQ(registry.Register(7, entry), RecipeRegistry::RegisterResult::Ok);
+    entry.bytecode[3].data[0] = 8;
+    ASSERT_EQ(registry.Register(8, entry), RecipeRegistry::RegisterResult::Ok);
+    const auto compiled = CompileRecipes(registry, true);
+    const auto& calls = compiled.fields.at(7)->calls;
+    ASSERT_EQ(calls.size(), 3u);
+    EXPECT_EQ(calls[2].begin, 3u);
+    EXPECT_EQ(calls[2].end, 6u);
+    EXPECT_LT(calls[2].low.x, 0.9f);
+    EXPECT_GT(calls[2].high.x, 5.1f);
+    EXPECT_GT(compiled.fields.at(8)->calls[2].high.x, 9.1f);
+    EXPECT_EQ(compiled.fields.at(7)->function, compiled.fields.at(8)->function);
+    EXPECT_EQ(CountOccurrences(compiled.functions, "if (!recipeExcluded("), 2u);
+    const auto row = compiled.Metadata(0);
+    const auto cert = row.operandBase + 1 + entry.bytecode.size() * std::size(entry.bytecode[0].data);
+    EXPECT_EQ(compiled.words.at(cert), calls[1].low.x);
+    EXPECT_EQ(compiled.words.at(cert + 7 + 3), calls[2].high.x);
+    for (const char* shader : {"BodyInstanceRayMarch.comp", "ShadowVisibilityWave.comp", "ProbeGather.comp"}) {
+        const auto raw = ReadFile(std::string(VIXEN_SHADERS_DIR) + "/" + shader);
+        const auto result = CompileSource(SpliceProceduralRecipesIntoSource(raw, registry));
+        ASSERT_TRUE(result.success) << shader << result.errorMessage;
+    }
+    auto composite = SpliceProceduralRecipesIntoSource(ReadFile(BODY_INSTANCE_RAYMARCH_COMP_PATH), compiled);
+    composite.insert(composite.find('\n') + 1, "#define VIXEN_REGIME3_COMPOSITE 1\n");
+    const auto result = CompileSource(composite);
+    ASSERT_TRUE(result.success) << result.errorMessage;
+    entry.bytecode[0].paramMask = 1;
+    EXPECT_TRUE(RecipeCalls(entry.bytecode).empty());
+    entry.bytecode[0].paramMask = 0;
+    entry.bytecode.back() = combine(SdfOpCode::Subtract);
+    EXPECT_TRUE(RecipeCalls(entry.bytecode).empty());
+}

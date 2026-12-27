@@ -276,13 +276,6 @@ bool RayTraceBuffer::Create(VkDevice device, VkPhysicalDevice physicalDevice) {
         header->compositeBlends = 0u;
         header->compositeBehindMaxBits = 0u;
         std::memset(&header->mipReadByteCounters, 0, sizeof(header->mipReadByteCounters));
-        header->recipeRayCount = 0u;
-        header->recipeMarchCount = 0u;
-        header->recipeChunkMarchCount = 0u;
-        header->recipeStepCount = 0u;
-        header->_recipeChunkMetricsPadding[0] = 0u;
-        header->_recipeChunkMetricsPadding[1] = 0u;
-        header->_recipeChunkMetricsPadding[2] = 0u;
 #if UNDERSET_NATIVE_BENCHMARK
         std::memset(header->recipeEvalCounts, 0, sizeof(header->recipeEvalCounts));
         std::memset(header->recipeStepsToHitLog2, 0, sizeof(header->recipeStepsToHitLog2));
@@ -355,10 +348,6 @@ bool RayTraceBuffer::Reset(VkDevice device) {
     // Reset write index
     auto* header = static_cast<TraceBufferHeader*>(data);
     header->writeIndex = 0;
-    header->recipeRayCount = 0u;
-    header->recipeMarchCount = 0u;
-    header->recipeChunkMarchCount = 0u;
-    header->recipeStepCount = 0u;
 #if UNDERSET_NATIVE_BENCHMARK
     recipeEvalSnapshots_.push_back(ExtractRecipeEvalCounters(*header));
     std::memset(header->recipeEvalCounts, 0, sizeof(header->recipeEvalCounts));
@@ -405,22 +394,6 @@ RecipeEvalCounterStats RayTraceBuffer::ReadRecipeEvalCounterStats(VkDevice devic
     return stats;
 }
 #endif  // UNDERSET_NATIVE_BENCHMARK
-
-RecipeChunkMetrics RayTraceBuffer::ReadRecipeChunkMetrics(VkDevice device) const {
-    RecipeChunkMetrics result{};
-    if (!IsValid() || !isHostVisible_) return result;
-    void* data = nullptr;
-    if (vkMapMemory(device, memory_, 0, sizeof(TraceBufferHeader), 0, &data) != VK_SUCCESS) {
-        return result;
-    }
-    const auto* header = static_cast<const TraceBufferHeader*>(data);
-    result.rays = header->recipeRayCount;
-    result.recipes = header->recipeMarchCount;
-    result.chunks = header->recipeChunkMarchCount;
-    result.steps = header->recipeStepCount;
-    vkUnmapMemory(device, memory_);
-    return result;
-}
 
 LeafInstrumentationStats RayTraceBuffer::ReadLeafInstrumentationStats(VkDevice device) const {
     LeafInstrumentationStats stats{};

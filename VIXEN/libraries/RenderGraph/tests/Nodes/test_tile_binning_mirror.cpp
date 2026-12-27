@@ -61,6 +61,7 @@ TileBinView LookdevTier3View() {
     view.tilesY = kTilesY;
     view.wordCapacity = kWordCapacity;
     view.instanceCount = kInstanceCount;
+    Vixen::RenderGraph::SetCameraCallCount(view, view.instanceCount);
     return view;
 }
 
@@ -104,7 +105,6 @@ TEST(TileBinningMirror, Tier3InputsTerminateAndPreserveCandidateLists) {
     EXPECT_EQ(bounds.size(), static_cast<size_t>(kInstanceCount));
     EXPECT_EQ(view.instanceCount, kInstanceCount);
     EXPECT_EQ(result.metrics.overflowed, 0u);
-    EXPECT_EQ(result.metrics.consumerFallbackPixels, 0u);
     EXPECT_GT(result.metrics.scatterTileIterations, 0u);
     EXPECT_GT(result.metrics.consumerCandidateIterations, 0u);
     std::cout << "GB1 CPU mirror: instances=" << view.instanceCount
@@ -134,6 +134,7 @@ TEST(TileBinningMirror, PrepareClearsLastFramesRankWords) {
     EXPECT_GT(first.metrics.consumerCandidateIterations, 0u);
 
     view.instanceCount = 0;
+    Vixen::RenderGraph::SetCameraCallCount(view, 0);
     const auto empty = RunTileBinMirror(view, bounds, kWidth, kHeight, &words);
     EXPECT_EQ(empty.metrics.consumerCandidateIterations, 0u);
     for (const auto& tile : empty.visited) EXPECT_TRUE(tile.empty());
@@ -215,25 +216,24 @@ TEST(TileBinningMirror, LanesShrinkWhenTheDispatchCannotHoldThem) {
     TileBinView view{};
     view.tilesX = 63;
     view.tilesY = 63;
-    view.instanceCount = 2197;  // the load scenario's tier-3 field at 500x500
+    view.callCount = 2197;  // the load scenario's tier-3 field at 500x500
     EXPECT_EQ(Vixen::RenderGraph::Mirror::MirrorScatterLanes(view), (62 * 62 * 64) / 2197);
-    view.instanceCount = 1;
+    view.callCount = 1;
     EXPECT_EQ(Vixen::RenderGraph::Mirror::MirrorScatterLanes(view), 256);
-    view.instanceCount = 1000000;
+    view.callCount = 1000000;
     EXPECT_EQ(Vixen::RenderGraph::Mirror::MirrorScatterLanes(view), 1);
 }
 
-TEST(TileBinningMirror, InstancesBeyondTheRankWordsFallBack) {
-    // R861.1: more instances than the rank words hold leaves some unbinned; every tile then
-    // reports itself incomplete and the march falls back instead of missing them.
+TEST(TileBinningMirror, OrderedPagesPreserveEveryCandidateAcrossOverflow) {
     TileBinView view = LookdevTier3View();
-    view.wordCapacity = 2;  // 64 ranks for the 2,197-instance field
     const auto bounds = LookdevTier3Bounds();
+    const auto expected = RunTileBinMirror(view, bounds, kWidth, kHeight);
+    view.wordCapacity = 2;
+    Vixen::RenderGraph::SetCameraCallCount(view, view.instanceCount);
+    ASSERT_GT(view.pageSize, 1);
     const auto result = RunTileBinMirror(view, bounds, kWidth, kHeight);
-    EXPECT_GT(result.metrics.overflowed, 0u);
-    EXPECT_EQ(result.metrics.consumerFallbackPixels,
-              static_cast<uint64_t>(kWidth) * static_cast<uint64_t>(kHeight));
-    for (const auto& tile : result.visited) EXPECT_TRUE(tile.empty());
+    EXPECT_EQ(result.visited, expected.visited);
+    EXPECT_LT(result.metrics.consumerWordIterations, expected.metrics.consumerWordIterations);
 }
 
 TEST(TileBinningMirror, ProductionCapacityRanksTheLoadField) {
@@ -244,6 +244,5 @@ TEST(TileBinningMirror, ProductionCapacityRanksTheLoadField) {
     const auto bounds = LookdevTier3Bounds();
     const auto result = RunTileBinMirror(view, bounds, kWidth, kHeight);
     EXPECT_EQ(result.metrics.overflowed, 0u);
-    EXPECT_EQ(result.metrics.consumerFallbackPixels, 0u);
     EXPECT_GT(result.metrics.consumerCandidateIterations, 0u);
 }

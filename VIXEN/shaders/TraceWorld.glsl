@@ -2,13 +2,8 @@
 // ============================================================================
 // TraceWorld.glsl - The single traversal seam every lighting ray uses
 // ============================================================================
-// Sampled Lighting Inc1 M1: pure extraction of BodyInstanceRayMarch.comp's
-// per-pixel instance loop (procedural SDF sphere-trace + ESVO tier-crossing
-// traversal, nearest-hit accumulation across all body instances) into a
-// single reusable function, TraceWorld(). VERBATIM move — same math, same
-// LOD / tier-crossing / mip-fallback / stored-SDF paths, same instance-loop
-// ordering and early-outs. main() now calls TraceWorld() then shades exactly
-// as before with the existing computeLighting.
+// Camera queries walk ranked pages. Probe and visibility queries use the
+// world hierarchy. All use the parent's original field, interval and ID.
 //
 // Must be #included AFTER BodyInstanceRayMarch.comp's own includes (SVOTypes,
 // Materials, VoxelChannelFormat, Generated/LightingConfig, Generated/OctreeConfig,
@@ -34,77 +29,6 @@ bool isCloserHit(float candidateT, uint candidateInstIdx, float bestT, uint best
     if (candidateT < bestT) return true;
     return candidateT == bestT && candidateInstIdx < bestInstIdx;
 }
-
-#ifdef VIXEN_UBER_RECIPE_SPLICED
-bool recipeChunkInterval(vec3 ro, vec3 rd, vec3 bmin, vec3 bmax,
-                         float tMin, float tMax, out float entry, out float exit) {
-    vec3 lo = vec3(tMin);
-    vec3 hi = vec3(tMax);
-    if (abs(rd.x) < 1e-8) { if (ro.x < bmin.x || ro.x > bmax.x) return false; }
-    else { float a = (bmin.x - ro.x) / rd.x; float b = (bmax.x - ro.x) / rd.x; lo.x = max(tMin, min(a, b)); hi.x = min(tMax, max(a, b)); }
-    if (abs(rd.y) < 1e-8) { if (ro.y < bmin.y || ro.y > bmax.y) return false; }
-    else { float a = (bmin.y - ro.y) / rd.y; float b = (bmax.y - ro.y) / rd.y; lo.y = max(tMin, min(a, b)); hi.y = min(tMax, max(a, b)); }
-    if (abs(rd.z) < 1e-8) { if (ro.z < bmin.z || ro.z > bmax.z) return false; }
-    else { float a = (bmin.z - ro.z) / rd.z; float b = (bmax.z - ro.z) / rd.z; lo.z = max(tMin, min(a, b)); hi.z = min(tMax, max(a, b)); }
-    entry = max(max(lo.x, lo.y), lo.z);
-    exit = min(min(hi.x, hi.y), hi.z);
-    return exit >= entry;
-}
-
-// The same recipe chunk records drive hardware ray-query candidates and the
-// software/DDA fallback. Each interval is marched independently, so a ray
-// never pays for the gaps between surface-shell chunks. The kernel march is
-// still the sole hit authority; chunk boxes only bound its [entry, exit].
-bool traceRecipeChunks(uint recipeId, vec3 boundCenter, float boundRadius, float relaxation,
-                       vec3 ro, vec3 rd, float conservativeStepScale, float pixelAngle,
-                       float params[6], float tMinWorld, float tMaxWorld, bool occlusionOnly,
-                       out vec3 hitNormal, out float hitT, out uint stepsUsed) {
-#ifdef VIXEN_RECIPE_CHUNK_CULL
-    bool found = false;
-    recordRecipeMarch();
-    float closest = tMaxWorld;
-    uint totalSteps = 0u;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-    uint closestMaterial = 0u;
-    float closestEmission = 0.0;
-#endif
-    for (uint i = 0u; i < recipeChunkAabbs.length(); ++i) {
-        RecipeChunkAabb chunk = recipeChunkAabbs[i];
-        if (chunk.recipeId != recipeId) continue;
-        float entry; float exit;
-        if (!recipeChunkInterval(ro, rd, chunk.minLocal, chunk.maxLocal, tMinWorld, closest, entry, exit)) continue;
-        vec3 candidateNormal; float candidateT; uint candidateSteps;
-        recordRecipeChunkMarch();
-        bool candidateHit = traceUberRecipeBodyImpl(recipeId, boundCenter, boundRadius, relaxation,
-                                ro, rd, conservativeStepScale, pixelAngle, params,
-                                entry, min(exit, closest), occlusionOnly,
-                                candidateNormal, candidateT, candidateSteps);
-        recordRecipeSteps(candidateSteps);
-        totalSteps += candidateSteps;
-        if (candidateHit && (!found || candidateT < closest)) {
-            found = true;
-            closest = candidateT;
-            hitNormal = candidateNormal;
-            hitT = candidateT;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-            closestMaterial = g_lastRecipeMaterialId;
-            closestEmission = g_lastRecipeEmission;
-#endif
-        }
-    }
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-    g_lastRecipeMaterialId = closestMaterial;
-    g_lastRecipeEmission = closestEmission;
-#endif
-    stepsUsed = totalSteps;
-    return found;
-#else
-    return traceUberRecipeBodyImpl(recipeId, boundCenter, boundRadius, relaxation,
-                                   ro, rd, conservativeStepScale, pixelAngle, params,
-                                   tMinWorld, tMaxWorld, occlusionOnly, hitNormal, hitT, stepsUsed);
-#endif
-}
-#endif
 
 // ============================================================================
 // WorldHit - what the march produces at a hit
@@ -156,12 +80,61 @@ struct WorldHit {
 #endif
 };
 
-// Set by BodyInstanceRayMarch immediately before its camera-ray call. Other
-// TraceWorld users (probes and smoke tests) leave this disabled and continue
-// to use their full instance stream.
-ivec2 g_primaryTilePixel = ivec2(0);
-ivec2 g_primaryTileImageSize = ivec2(0);
-bool g_usePrimaryTileCandidates = false;
+#ifdef VIXEN_PRIMARY_TILE_CANDIDATES
+ivec2 g_primaryTilePixel;
+#endif
+
+#ifdef VIXEN_INSTANCE_LOD_BANDS
+// Reject only at the start of a complete range. No reciprocal on parallel
+// axes, including signed zero. The legacy marcher can set the exhaustion
+// bit before its caller checks the light endpoint. Keep the whole forward
+// ray eligible here and leave the exact [tmin,tmax] test unchanged below.
+bool worldRangeMiss(InstanceBand node, vec3 origin, vec3 dir) {
+    float tmin = 0.0;
+    float tmax = 3.402823e38;
+    vec3 lo = vec3(node.shadowMinX, node.shadowMinY, node.shadowMinZ);
+    vec3 hi = vec3(node.shadowMaxX, node.shadowMaxY, node.shadowMaxZ);
+    if (lo.x > hi.x) return false;
+    vec3 lower = lo - origin;
+    vec3 upper = hi - origin;
+    // Leave slack for cancellation in the sphere discriminant at long range.
+    float pad = 0.002 * max(1.0, max(length(lower), length(upper)));
+    for (int axis = 0; axis < 3; ++axis) {
+        if (dir[axis] == 0.0) {
+            if (lower[axis] > pad || upper[axis] < -pad) return true;
+        } else {
+            float a = (lower[axis] - pad) / dir[axis];
+            float b = (upper[axis] + pad) / dir[axis];
+            tmin = max(tmin, min(a, b));
+            tmax = min(tmax, max(a, b));
+        }
+    }
+    return tmin > tmax;
+}
+
+bool worldIndexValid(int count, vec3 origin, vec3 dir) {
+    return count > 0 && instanceBands.length() >= count &&
+        abs(dot(dir, dir) - 1.0) <= 1e-6 && all(lessThan(abs(origin), vec3(1e15)));
+}
+
+bool skipWorldRange(inout int index, int count, vec3 origin, vec3 dir) {
+    if ((index & 3) != 0) return false;
+    int leaves = count < 32 ? 0 : 1 + (count - 1) / 4;
+    if ((index & 63) == 0 && worldRangeMiss(instanceBands[leaves + index / 64], origin, dir)) {
+        index += min(64, count - index) - 1;
+        return true;
+    }
+    if (leaves != 0 && worldRangeMiss(instanceBands[index / 4], origin, dir)) {
+        index += min(4, count - index) - 1;
+        return true;
+    }
+    return false;
+}
+#endif
+
+#ifdef VIXEN_PRIMARY_TILE_CANDIDATES
+#include "CameraCandidates.glsl"
+#endif
 
 // R860 RL0: the registry recipe instance instIdx evaluates this frame: its LOD band's variant
 // where the translation unit binds the band buffer (the march and the shadow wave), its own
@@ -208,9 +181,6 @@ bool getOctreeTraceBounds(uint octreeIdx, out vec3 boundsMin, out vec3 boundsMax
 // proxy-union interval; without B2 they retain the caller's full ray range.
 // Returns true if any instance was hit; B2 enforces the proxy-union tmax.
 bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit) {
-#ifdef VIXEN_RECIPE_CHUNK_CULL
-    recordRecipeChunkRay();
-#endif
     vec3 rayOrigin = origin;
     vec3 rayDir    = dir;
 
@@ -341,58 +311,36 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     const float rayFootprintBase = pc.raySizeBias;
     const float rayFootprintPerT = VIXEN_QUERY_RAY_SIZE_COEF;
     int numInstances = max(pc.instanceCount, 0);
-#ifndef VIXEN_PRIMARY_TILE_CANDIDATES
-    // This is the nearest-hit path. The shadow any-hit domain is independent.
-    numInstances = min(numInstances, 3 * 64);
-#endif
-    int candidateCount = numInstances;
-    int primaryTileIndex = 0;
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
-    bool useTileList = false;
-    int rankWordEnd = 0;
-    int rankWordStride = 0;
-    // z-bin cursor: the tile's rank words are walked in order and each word's set bits
-    // lowest first, so candidates arrive front to back (rank = near depth, then instance).
-    int rankWord = 0;
-    uint rankBits = 0u;
-    if (g_usePrimaryTileCandidates) {
-        ivec2 tileCoord = g_primaryTilePixel / 8;
-        int tileWidth = (g_primaryTileImageSize.x + 7) / 8;
-        primaryTileIndex = tileCoord.x + tileCoord.y * tileWidth;
-        const TileBinView binView = tileBinView[0];
-        // R861.1: ranks were dropped (more instances than the rank words hold); the
-        // tile marches the bounded instance loop instead (the pre-GB1 contract).
-        useTileList = binView.instanceCount <= binView.wordCapacity * 32;
-        if (useTileList) {
-            // Every candidate is one set bit, and a tile holds at most numInstances.
-            candidateCount = numInstances;
-            rankWordEnd = min((binView.instanceCount + 31) / 32, binView.wordCapacity);
-            rankWordStride = binView.tilesX * binView.tilesY;
-            if (rankWord < rankWordEnd)
-                rankBits = tileRankWords[primaryTileIndex].bits;
-        } else {
-            candidateCount = min(numInstances, 3 * 64);
-        }
-    }
+    ivec2 tile = g_primaryTilePixel / int(tileBinView[0].tileSize);
+    TileCursor cursor = cameraCursor(tileBinView[0], tile);
+    int candidateCount = tileBinView[0].callCount;
+#else
+    int candidateCount = numInstances;
+#ifdef VIXEN_INSTANCE_LOD_BANDS
+    bool useWorldIndex = worldIndexValid(numInstances, origin, dir);
+#endif
 #endif
     for (int candidateOffset = 0; candidateOffset < candidateCount; ++candidateOffset) {
-        int instIdx = candidateOffset;
-#ifdef VIXEN_PRIMARY_TILE_CANDIDATES
-        if (useTileList) {
-            while (rankBits == 0u && ++rankWord < rankWordEnd)
-                rankBits = tileRankWords[rankWord * rankWordStride + primaryTileIndex].bits;
-            if (rankBits == 0u) break;
-            const int rankBit = findLSB(rankBits);
-            rankBits &= rankBits - 1u;
-            const InstanceOrder ranked = instanceOrder[rankWord * 32 + rankBit];
-            // Candidates arrive by near view depth, a lower bound on their hit distance along
-            // this normalized camera ray: once it passes the nearest hit, nothing later can
-            // win (strictly farther, so the lower-instance tie rule is unaffected; the margin
-            // covers rounding of the key).
-            if (ranked.depth > bestT * (1.0 + 1e-5)) break;
-            instIdx = int(ranked.instance);
-        }
+#if defined(VIXEN_INSTANCE_LOD_BANDS) && !defined(VIXEN_PRIMARY_TILE_CANDIDATES)
+        if (useWorldIndex && skipWorldRange(candidateOffset, numInstances, origin, dir)) continue;
 #endif
+        float cutoff = bestT;
+#ifdef VIXEN_REGIME3_COMPOSITE
+        if (bestFootprintRegime == 3u && bestResidualT > 1e-6 && bestResidualT < 0.999999)
+            cutoff = secondT;
+#endif
+#ifdef VIXEN_PRIMARY_TILE_CANDIDATES
+        int rank = nextCameraRank(cursor, tileBinView[0]);
+        if (rank < 0) break;
+        InstanceOrder ranked = instanceOrder[rank];
+        if (ranked.depth > cutoff * (1.0 + 1e-5)) break;
+        if (!ownsCameraRay(cursor, ranked, tile, origin, dir)) continue;
+        int instIdx = int(ranked.instance);
+#else
+        int instIdx = candidateOffset;
+#endif
+#if defined(VIXEN_PRIMARY_TILE_CANDIDATES) || defined(VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES)
         if (instIdx < 0 || instIdx >= numInstances) continue;
 
         // B1: skip instances hidden by the previous-frame camera visibility cull. The
@@ -404,6 +352,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
             continue;
         }
 
+#endif
         // GB0: every instance the loop actually examines for this ray is a candidate.
         incrLeafInstrCandidate();
         BodyInstance inst = bodyInstances[instIdx];
@@ -465,9 +414,6 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
         // main() (git history) for the original inline version this was ported from when
         // TraceWorld.glsl (Sampled Lighting Inc1 M1) was merged with this branch's Inc0 M5/M6.
         if (inst.providerKind == PROVIDER_PROCEDURAL) {
-#if defined(VIXEN_RTQUERY_TRAVERSAL) && defined(VIXEN_RECIPE_CHUNK_CULL)
-            if (inst.recipeId >= 2u) continue; // the TLAS ray query already owns this recipe
-#endif
             vec3 pNormal;
             float pT;
             bool pHit = false;
@@ -506,21 +452,18 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 // OTHER instance already recorded this pixel. instanceIterCount stays 0u for
                 // a rejected instance (same "zero traversal iterations, not just a discarded
                 // result" proof the ESVO branch relies on for its own gate test).
-                vec3  oc   = instOrigin - boundCenter;
-                float b    = dot(oc, instDir);
-                float c    = dot(oc, oc) - boundRadius * boundRadius;
-                float disc = b * b - c;
-                if (disc < 0.0) {
+                vec2 interval = recipeInterval(instOrigin, instDir, boundCenter, boundRadius);
+                if (interval.y < 0.0) {
 #ifdef VIXEN_GPU_TRACE_HOOKS
                     instanceIterCount[instIdx] = 0u;
 #endif
                     continue;  // ray misses this instance's bound sphere entirely
                 }
-                float entryT = max(-b - sqrt(disc), 0.0);
+                float entryT = max(interval.x, 0.0);
                 float entryTWorld = entryT * worldUnitsPerInstUnit;
                 // The bound entry is a lower bound on this instance's hit distance.
                 // Keep an exact tie eligible for the shared lower-instance-id rule.
-                if (entryTWorld > bestT) {
+                if (entryTWorld > cutoff) {
 #ifdef VIXEN_GPU_TRACE_HOOKS
                     instanceIterCount[instIdx] = 0u;
 #endif
@@ -542,7 +485,6 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                     // footprint is world metres; boundRadius is instance-local, so convert it.
                     farSubPixel = footprint >= 2.0 * boundRadius * worldUnitsPerInstUnit;
                 }
-
 
 #ifdef VIXEN_LEAF_VARIANT_SEARCH
                 // fl-leafinstr1 measurement variant (not pixel-valid): search only, the bound
@@ -569,10 +511,10 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                     // SSBO once here and pass it down as a plain argument — same convention
                     // the legacy recipeId<2 branch above already uses for pParams, not a
                     // re-index inside the emitted field-function bodies.
-                    pHit = traceRecipeChunks(fieldRecipe, boundCenter, boundRadius, relaxation,
+                    pHit = traceUberRecipeBodyImpl(fieldRecipe, interval, relaxation,
                                              instOrigin, instDir, conservativeSdfStepScale,
                                              VIXEN_QUERY_RAY_SIZE_COEF, inst.recipeParams,
-                                             0.0, bestT / worldUnitsPerInstUnit, false,
+                                             0.0, cutoff / worldUnitsPerInstUnit, false,
                                              pNormal, pT, pSteps);
                     addLeafInstrSteps(pSteps);
                     // Task 12 evidence (c): a non-rejected instance always writes its real march
@@ -599,6 +541,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                     secondInstIdx = bestInstIdx;
                     secondColor = bestColor;
                 }
+                bestResidualT = 1.0;
 #endif
                 bestT          = pT;
                 bestColor      = bodyTint(inst);   // procedural base colour = instance tint
@@ -623,6 +566,17 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
                 anyHit         = true;
             }
+#ifdef VIXEN_REGIME3_COMPOSITE
+            else if (pHit && isCloserHit(pT, instanceIndex, secondT, secondInstIdx)) {
+                secondT = pT;
+                secondInstIdx = instanceIndex;
+                secondColor = bodyTint(inst);
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+                if (g_lastRecipeMaterialId != 0u && g_lastRecipeMaterialId < materials.length())
+                    secondColor *= materials[g_lastRecipeMaterialId].albedo;
+#endif
+            }
+#endif
             continue;  // procedural body fully handled; skip the ESVO path
         }
 
@@ -1085,44 +1039,12 @@ bool isPointLightSourceInstance(uint instanceIndex, BodyInstance inst, vec3 sour
            all(lessThanEqual(abs(instanceCenter - sourcePosition), vec3(1e-3)));
 }
 
-#ifdef VIXEN_INSTANCE_LOD_BANDS
-// Reject only at the start of a complete range. No reciprocal on parallel
-// axes, including signed zero. The legacy marcher can set the exhaustion
-// bit before its caller checks the light endpoint. Keep the whole forward
-// ray eligible here and leave the exact [tmin,tmax] test unchanged below.
-bool shadowRangeMiss(InstanceBand node, vec3 origin, vec3 dir) {
-    float tmin = 0.0;
-    float tmax = 3.402823e38;
-    vec3 lo = vec3(node.shadowMinX, node.shadowMinY, node.shadowMinZ);
-    vec3 hi = vec3(node.shadowMaxX, node.shadowMaxY, node.shadowMaxZ);
-    if (lo.x > hi.x) return false;
-    vec3 lower = lo - origin;
-    vec3 upper = hi - origin;
-    // Leave slack for cancellation in the sphere discriminant at long range.
-    float pad = 0.002 * max(1.0, max(length(lower), length(upper)));
-    for (int axis = 0; axis < 3; ++axis) {
-        if (dir[axis] == 0.0) {
-            if (lower[axis] > pad || upper[axis] < -pad) return true;
-        } else {
-            float a = (lower[axis] - pad) / dir[axis];
-            float b = (upper[axis] + pad) / dir[axis];
-            tmin = max(tmin, min(a, b));
-            tmax = min(tmax, max(a, b));
-        }
-    }
-    return tmin > tmax;
-}
-#endif
-
 // footprintBase/footprintPerT: the shadow ray's pixel-cone width at its origin and its
 // growth per unit t (world units), for the procedural march's R716 last step. Zero keeps
 // the plain bounded march, whose budget exhaustion is counted.
 bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
                           bool skipPointLightSource, vec3 pointLightPosition,
                           float footprintBase, float footprintPerT) {
-#ifdef VIXEN_RECIPE_CHUNK_CULL
-    recordRecipeChunkRay();
-#endif
     vec3 rayOrigin = origin;
     vec3 rayDir    = dir;
     g_lastShadowCompositionRegime = 1u;
@@ -1147,25 +1069,11 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
     // the camera and beyond the primary skip mask. Keep first-blocker order.
     int numInstances = max(pc.instanceCount, 0);
 #ifdef VIXEN_INSTANCE_LOD_BANDS
-    // A short launch marks row zero even when later nodes are unwritten.
-    int leaves = numInstances < 32 ? 0 : 1 + (numInstances - 1) / 4;
-    bool canPrune = numInstances > 0 && instanceBands.length() >= numInstances &&
-        !(instanceBands[0].shadowMinX == 2.0 && instanceBands[0].shadowMaxX == -1.0) &&
-        abs(dot(dir, dir) - 1.0) <= 1e-6 && all(lessThan(abs(origin), vec3(1e15)));
+    bool canPrune = worldIndexValid(numInstances, origin, dir);
 #endif
     for (int instIdx = 0; instIdx < numInstances; ++instIdx) {
 #ifdef VIXEN_INSTANCE_LOD_BANDS
-        if (canPrune && (instIdx & 3) == 0) {
-            if ((instIdx & 63) == 0 &&
-                shadowRangeMiss(instanceBands[leaves + instIdx / 64], origin, dir)) {
-                instIdx += min(64, numInstances - instIdx) - 1;
-                continue;
-            }
-            if (leaves != 0 && shadowRangeMiss(instanceBands[instIdx / 4], origin, dir)) {
-                instIdx += min(4, numInstances - instIdx) - 1;
-                continue;
-            }
-        }
+        if (canPrune && skipWorldRange(instIdx, numInstances, origin, dir)) continue;
 #endif
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);
@@ -1206,9 +1114,6 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
         // Any-hit semantics mean no bound-sphere/far-subpixel early-outs are needed here —
         // this is already cheaper than TraceWorld's nearest-hit accumulation.
         if (inst.providerKind == PROVIDER_PROCEDURAL) {
-#if defined(VIXEN_RTQUERY_TRAVERSAL) && defined(VIXEN_RECIPE_CHUNK_CULL)
-            if (inst.recipeId >= 2u) continue; // the TLAS ray query already owns this recipe
-#endif
             // The origin has already been offset by the surface bias. At very
             // large scales, float rounding can leave it just inside this same
             // procedural surface; the SDF marcher then reports that starting
@@ -1249,11 +1154,11 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
                 // 1 mm guard below also rejected real occluders that close, such as the wall
                 // of an embossed glyph beside the shaded plaque pixel, which read as isolated
                 // lit pixels inside its cast shadow.
-                pHit = traceRecipeChunks(fieldRecipe, boundCenter, boundRadius, relaxation,
+                pHit = traceUberRecipeBodyAnyHit(fieldRecipe, boundCenter, boundRadius, relaxation,
                                          instOrigin, instDir, conservativeSdfStepScale,
                                          VIXEN_QUERY_RAY_SIZE_COEF, inst.recipeParams,
                                          tmin / worldUnitsPerInstUnit,
-                                         tmax / worldUnitsPerInstUnit, true, pNormal, pT, pSteps);
+                                         tmax / worldUnitsPerInstUnit, pT, pSteps);
             }
 #endif
 

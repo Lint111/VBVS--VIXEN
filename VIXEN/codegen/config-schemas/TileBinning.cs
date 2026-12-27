@@ -5,10 +5,9 @@ namespace Vixen.Codegen.Gpu;
 // GB1 (R857.4/R857.5): the schema-owned records shared by the generated tile
 // candidate systems and their native render-graph resource nodes.
 //
-// z-bin form (fable-research1 B-A, R892.12 measured against the per-tile sort): instances are
-// ranked once per frame by near depth (ties by instance id), each tile holds one bit per rank,
-// and the march visits a tile's set bits in rank order, i.e. front to back. No per-tile list,
-// no per-tile sort and no per-tile header exist: the march derives the word count from the view.
+// A world row per parent, followed by calls in parent and source order. The
+// world prefix is also the input to LOD and the full-domain range hierarchy.
+// A positive half extent certifies a box. Otherwise use the parent sphere.
 [GpuStruct(Layout = GpuLayout.Std430)]
 public struct InstanceBound
 {
@@ -16,6 +15,8 @@ public struct InstanceBound
     public float centerY;
     public float centerZ;
     public float radius;
+    public float halfX; public float halfY; public float halfZ;
+    public int parent;
 }
 
 [GpuStruct(Layout = GpuLayout.Std430)]
@@ -27,9 +28,11 @@ public struct TileBinView
     public float focalX; public float focalY; public float centerX; public float centerY;
     public float nearPlane; public float tileSize;
     public int tilesX; public int tilesY;
-    // Rank words allocated per tile (32 ranks each); instanceCount above wordCapacity * 32
-    // marks every tile incomplete and the march falls back (R861.1).
+    // Rank pages coarsen when all calls cannot have their own bit.
+    // Members of an occupied page are tested against their exact rectangles.
     public int wordCapacity;
+    public int pageSize;
+    public int callCount;
     public int instanceCount;
 }
 
@@ -41,15 +44,18 @@ public struct TileRankWord
     public uint bits;
 }
 
-// Entry r: the instance ranked r (front to back) and its rank key, the near view depth of its
-// bound (a lower bound on any camera-ray hit distance, so the march stops once the key passes
-// its nearest hit). Entry i: the rank of instance i.
+// Indexed by rank. Instance addresses the parent stream, source identifies
+// the projected expression. All calls of a parent form a contiguous range.
 [GpuStruct(Layout = GpuLayout.Std430)]
 public struct InstanceOrder
 {
     public uint instance;
-    public uint rank;
+    public uint source;
     public float depth;
+    public int minX; public int minY; public int maxX; public int maxY;
+    public int cull;
+    public float centerX; public float centerY; public float centerZ;
+    public float halfX; public float halfY; public float halfZ;
 }
 
 [GpuStruct(Layout = GpuLayout.Std430)]

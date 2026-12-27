@@ -118,19 +118,19 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding19 {
+    struct Binding18 {
         static constexpr const char* NAME = "TierRefTableBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 19;
+        static constexpr uint32_t BINDING = 18;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding22 {
+    struct Binding21 {
         static constexpr const char* NAME = "outputImage";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 22;
+        static constexpr uint32_t BINDING = 21;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
@@ -150,8 +150,8 @@ using MaterialBuffer = Set0::Binding10;
 using MipPoolBuffer = Set0::Binding11;
 using OctreeConfigsSSBO = Set0::Binding12;
 using RayTraceBuffer = Set0::Binding14;
-using TierRefTableBuffer = Set0::Binding19;
-using outputImage = Set0::Binding22;
+using TierRefTableBuffer = Set0::Binding18;
+using outputImage = Set0::Binding21;
 } // namespace Bind
 
 namespace Push {
@@ -296,8 +296,8 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"MipPoolBuffer", false, 0, 11, 0, Access::ReadOnly, 0, nullptr},
     {"OctreeConfigsSSBO", false, 0, 12, 0, Access::ReadOnly, 0, nullptr},
     {"RayTraceBuffer", false, 0, 14, 0, Access::ReadWrite, 0, nullptr},
-    {"TierRefTableBuffer", false, 0, 19, 0, Access::ReadOnly, 0, nullptr},
-    {"outputImage", false, 0, 22, 0, Access::WriteOnly, 0, nullptr},
+    {"TierRefTableBuffer", false, 0, 18, 0, Access::ReadOnly, 0, nullptr},
+    {"outputImage", false, 0, 21, 0, Access::WriteOnly, 0, nullptr},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
     {"time", true, 0, 0, 12, Access::ReadOnly, 0, nullptr},
     {"cameraDir", true, 0, 0, 16, Access::ReadOnly, 0, nullptr},

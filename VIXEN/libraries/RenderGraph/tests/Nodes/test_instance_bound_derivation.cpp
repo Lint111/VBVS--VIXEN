@@ -149,3 +149,39 @@ TEST(InstanceBoundDerivation, OneFrameOfArgumentsMovesTheBoundAndRetainsPrevious
     ASSERT_TRUE(AdvanceRecipeFrame(inst, 19, start, end, 0.5f, 0x1fu));
     EXPECT_FLOAT_EQ(DeriveInstanceBound(inst, recipes).radius, 140);
 }
+
+TEST(InstanceBoundDerivation, CameraSplitsOnlyCertifiedFramesAndKeepsWorldParents) {
+    using namespace Vixen::RenderGraph;
+    RecipeRegistry registry;
+    RecipeRegistry::RecipeEntry entry{};
+    SdfInstruction join{};
+    join.opCode = static_cast<uint8_t>(SdfOpCode::Union);
+    entry.bytecode = {Sphere({-2,0,0}, 1), Sphere({2,0,0}, 1), join};
+    entry.boundRadius = 4.f;
+    for (uint32_t id : {2, 3})
+        ASSERT_EQ(registry.Register(id, entry), RecipeRegistry::RegisterResult::Ok);
+    auto compiled = Vixen::SVO::Recipe::CompileRecipes(registry);
+    const auto spheres = CollectRecipeBoundSpheres(registry, compiled.fields);
+    const auto frame = glm::scale(glm::translate(glm::mat4(1.f), {5,0,0}), glm::vec3(2.f));
+    BodyInstanceGpu bodies[] = {Procedural(2, frame), Procedural(3, frame), Procedural(2, frame),
+        Procedural(2, glm::scale(frame, {-1,1,1})), Procedural(2, glm::scale(frame, {1,2,1}))};
+    bodies[2].material.recipeFrame = 1;
+    RecipeLodBandTable shells;
+    shells.slotByRecipe[3] = 1;
+    std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
+    ASSERT_EQ(BuildCameraBounds(bodies, spheres, shells, rows), 6);
+    ASSERT_EQ(rows.size(), 11u);
+    for (size_t i = 0; i < 5; ++i)
+        ExpectEncloses(rows[i], spheres.at(bodies[i].material.recipeId), bodies[i], "world parent");
+    EXPECT_NEAR(rows[5].centerX, 1.f, 1.e-5f);
+    EXPECT_NEAR(rows[6].centerX, 9.f, 1.e-5f);
+    for (int i = 5; i < 7; ++i) {
+        EXPECT_GT(rows[i].halfX, 2.f);
+        EXPECT_EQ(rows[i].parent, 0);
+    }
+    for (int i = 7; i < 11; ++i) {
+        EXPECT_EQ(rows[i].parent, i-6);
+        EXPECT_EQ(rows[i].halfX, 0.f);
+        EXPECT_EQ(rows[i].radius, rows[i-6].radius);
+    }
+}

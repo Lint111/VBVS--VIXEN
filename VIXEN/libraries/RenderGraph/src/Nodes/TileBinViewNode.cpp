@@ -42,6 +42,7 @@ void TileBinViewNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     if (!view) return;
 
     *view = MakeTileBinView(camera, width, height, ctx.In(TileBinViewNodeConfig::INSTANCE_COUNT));
+    SetCameraCallCount(*view, ctx.In(TileBinViewNodeConfig::CALL_COUNT));
     ctx.Out(TileBinViewNodeConfig::VIEW_BUFFER, viewRing_.GetUniformBuffer(frame));
 }
 

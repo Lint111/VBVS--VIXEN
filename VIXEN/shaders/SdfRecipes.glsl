@@ -253,7 +253,19 @@ vec3 recipeEntryFaceGradient(uint recipeId, vec3 ro, vec3 rd, float hitT, float 
     return gradient;
 }
 
-bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius, float relaxation,
+// The parent interval is the numerical start of the march, even when
+// several independent call bounds admitted the ray. Solve it once.
+vec2 recipeInterval(vec3 ro, vec3 rd, vec3 center, float radius) {
+    vec3 oc = ro - center;
+    float b = dot(oc, rd);
+    float c = dot(oc, oc) - radius * radius;
+    float disc = b * b - c;
+    if (disc < 0.0) return vec2(0.0, -1.0);
+    float sq = sqrt(disc);
+    return vec2(-b - sq, -b + sq);
+}
+
+bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
                              vec3 ro, vec3 rd, float conservativeStepScale, float pixelAngle,
                              float params[6], float tMinWorld, float tMaxWorld, bool occlusionOnly,
                              out vec3 hitNormal, out float hitT, out uint stepsUsed) {
@@ -265,20 +277,8 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
     g_lastRecipeEmission = 0.0;
 #endif
 
-    vec3  oc   = ro - boundCenter;
-    float b    = dot(oc, rd);
-    float c    = dot(oc, oc) - boundRadius * boundRadius;
-    float disc = b * b - c;
-    if (disc < 0.0) {
-#ifdef VIXEN_SDF_TRACE_PROBE
-        sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), 0u, SDF_TRACE_TERM_BOUND_MISS, recipeId, 0u,
-                              0.0, 1e30, ro, vec3(0.0), 0.0, 0.0, 0.0, 0.0);
-#endif
-        return false;
-    }
-    float sq    = sqrt(disc);
-    float tNear = max(-b - sq, max(0.0, tMinWorld));
-    float tFar  = -b + sq;
+    float tNear = max(interval.x, max(0.0, tMinWorld));
+    float tFar = interval.y;
     if (tFar < 0.0) {
 #ifdef VIXEN_SDF_TRACE_PROBE
         sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), 0u, SDF_TRACE_TERM_BOUND_MISS, recipeId, 0u,
@@ -530,23 +530,13 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec3 boundCenter, float boundRadius,
     return false;
 }
 
-// Nearest-hit form: the camera and probe rays, which read the hit normal and material.
-bool traceUberRecipeBody(uint recipeId, vec3 boundCenter, float boundRadius, float relaxation,
-                         vec3 ro, vec3 rd, float conservativeStepScale, float pixelAngle,
-                         float params[6], float tMinWorld, float tMaxWorld,
-                         out vec3 hitNormal, out float hitT, out uint stepsUsed) {
-    return traceUberRecipeBodyImpl(recipeId, boundCenter, boundRadius, relaxation, ro, rd,
-                                   conservativeStepScale, pixelAngle, params, tMinWorld, tMaxWorld,
-                                   false, hitNormal, hitT, stepsUsed);
-}
-
 // Any-hit form: visibility rays only ask whether, and where, the first certified hit is.
 bool traceUberRecipeBodyAnyHit(uint recipeId, vec3 boundCenter, float boundRadius, float relaxation,
                                vec3 ro, vec3 rd, float conservativeStepScale, float pixelAngle,
                                float params[6], float tMinWorld, float tMaxWorld,
                                out float hitT, out uint stepsUsed) {
     vec3 unreadNormal;
-    return traceUberRecipeBodyImpl(recipeId, boundCenter, boundRadius, relaxation, ro, rd,
+    return traceUberRecipeBodyImpl(recipeId, recipeInterval(ro, rd, boundCenter, boundRadius), relaxation, ro, rd,
                                    conservativeStepScale, pixelAngle, params, tMinWorld, tMaxWorld,
                                    true, unreadNormal, hitT, stepsUsed);
 }

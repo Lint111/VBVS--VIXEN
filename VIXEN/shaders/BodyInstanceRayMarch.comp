@@ -304,9 +304,9 @@ void main() {
     // -----------------------------------------------------------------------
     WorldHit worldHit;
     g_recipeTraceExhaustedRays = 0u;
+#ifdef VIXEN_PRIMARY_TILE_CANDIDATES
     g_primaryTilePixel = pixelCoords;
-    g_primaryTileImageSize = imgSize;
-    g_usePrimaryTileCandidates = true;
+#endif
     bool anyHit = TraceWorld(rayOrigin, rayDir, traceMin, traceMax, worldHit);
     if (anyHit) {
         recordCompositionPixel(worldHit.footprintRegime, worldHit.sourceMask);

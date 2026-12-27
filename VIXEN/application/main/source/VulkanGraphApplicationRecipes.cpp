@@ -1,7 +1,6 @@
 #include "VulkanGraphApplication.h"
 #include "MainCacher.h"
 #include "Recipe/RecipeServices.h"            // R841: kernel-owned recipe analysis/GPU services
-#include "Recipe/RecipeChunkBounds.h"
 #include "RecipeContentCacher.h"
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/CameraNode.h"
