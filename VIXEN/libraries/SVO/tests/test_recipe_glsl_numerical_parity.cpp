@@ -82,6 +82,8 @@
 #include "Recipe/RecipeRegistry.h"
 #include "Recipe/SdfInstruction.h"
 #include "Recipe/RecipeServices.h"
+#include "Recipe/UberShaderSplice.h"
+#include "Recipe/generated/SdfCoreKernels.g.hpp"
 #include "Recipe/generated/RecipeSimd.g.hpp"
 #include "Recipe/SdfRecipeEval.h"
 #include "ShaderCompiler.h"
@@ -1017,6 +1019,87 @@ constexpr std::array<float, 6> kDistinctInputs = {1.5f, -2.25f, 7.5f, 0.75f, 42.
 // THE TEST — one program at a time (loop over the whole corpus inside a single
 // TEST_F so a single SetUp/TearDown device lifetime is reused for all 88 programs).
 // ---------------------------------------------------------------------------
+// Use the actual production splice and binary word directory. Each dispatch in
+// the sweep reuses exactly the same SPIR-V, including animated position reads.
+TEST_F(RecipeGlslNumericalParityTest, CompiledPlacementAndMotionMatchTheCpuQueries) {
+    using namespace Vixen::SVO::Recipe;
+    using Vixen::SVO::RecipeRegistry;
+    const auto compile = [](float radius, uint32_t material) {
+        RecipeRegistry registry;
+        RecipeRegistry::RecipeEntry pair{};
+        pair.bytecode = {ParityCorpus::sphere(glm::vec3(-1, 0, 0), 0.75f),
+                         ParityCorpus::pushParamOp(3), ParityCorpus::attachEmissionOp()};
+        pair.planProgram = {ParityCorpus::sphere(glm::vec3(1, 0, 0), radius),
+                            ParityCorpus::pushParamOp(7), ParityCorpus::attachEmissionOp()};
+        pair.defaultMaterialId = material;
+        EXPECT_EQ(registry.Register(10, pair), RecipeRegistry::RegisterResult::Ok);
+        RecipeRegistry::RecipeEntry animated{};
+        animated.bytecode = ParityCorpus::Make_InterpolateTransform_ValueFromParameter();
+        EXPECT_EQ(registry.Register(11, animated), RecipeRegistry::RegisterResult::Ok);
+        return registry;
+    };
+    const auto original = CompileRecipes(compile(0.5f, 13));
+    std::ifstream kernels(SDF_CORE_KERNELS_GLSL_PATH);
+    ASSERT_TRUE(kernels.good());
+    std::ostringstream source;
+    source << "#version 450\n" << kernels.rdbuf() << R"(
+layout(local_size_x = 64) in;
+layout(std430,binding=0) readonly buffer Points { vec4 points[]; };
+layout(std430,binding=1) writeonly buffer Results { float results[]; };
+layout(std430,binding=2) readonly buffer Inputs { float params[6]; };
+layout(std430,binding=3) readonly buffer Words { float occupancyGrid[]; };
+// VIXEN_UBER_RECIPE_SPLICE_MARKER
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    if (i >= points.length()) return;
+    uint material;
+    float emission;
+    vec3 p = points[i].xyz;
+    float d = evalRecipeField(10u, p, params, material, emission);
+    switch (i % 6u) {
+        case 0u: results[i] = d; break;
+        case 1u: results[i] = float(material); break;
+        case 2u: results[i] = emission; break;
+        case 3u: results[i] = evalRecipeField(11u, p, params); break;
+        case 4u: results[i] = RecipeRootProbe(0.75, 0.25, -0.125, 0.5); break;
+        case 5u: results[i] = RecipeBracketRoot(0.25, 1.0, 0.25, -0.125); break;
+    }
+}
+)";
+    ShaderManagement::ShaderCompiler compiler;
+    const auto module = compiler.Compile(ShaderManagement::ShaderStage::Compute,
+        SpliceProceduralRecipesIntoSource(source.str(), original), "main", {});
+    ASSERT_TRUE(module.success) << module.GetFullLog();
+    std::vector<glm::vec3> points;
+    for (int x = -12; x <= 12; ++x)
+        points.insert(points.end(), 6, glm::vec3(x * 0.125f, 0.25f, -0.125f));
+    for (const float phase : {0.0f, 0.5f, 1.0f}) {
+        const auto material = 13u + static_cast<uint32_t>(phase * 4);
+        const auto registry = compile(0.5f + phase, material);
+        const auto compiled = CompileRecipes(registry);
+        ASSERT_TRUE(original.SameCode(compiled));
+        const auto emission = EvaluateWithEmission(DrawnProgram(*registry.Get(10)), points);
+        ASSERT_EQ(emission.distances.size(), points.size());
+        const auto motion = DrawnProgram(*registry.Get(11));
+        std::array<float, 6> params{};
+        params[3] = phase;
+        std::vector<uint32_t> words(compiled.words.size());
+        std::memcpy(words.data(), compiled.words.data(), words.size() * sizeof(uint32_t));
+        std::vector<float> actual;
+        ASSERT_NO_FATAL_FAILURE(DispatchAndReadback(module.spirv, points, actual, params, {}, words));
+        for (size_t i = 0; i < points.size(); i += 6) {
+            SCOPED_TRACE("phase=" + std::to_string(phase) + " point=" + std::to_string(i));
+            EXPECT_TRUE(NearlyEqual(actual[i], emission.distances[i]));
+            EXPECT_EQ(actual[i+1], static_cast<float>(material));
+            EXPECT_EQ(actual[i+2], emission.emissions[i]);
+            EXPECT_TRUE(NearlyEqual(actual[i+3], evalRecipe(motion.data(), static_cast<uint32_t>(motion.size()),
+                                                          points[i], params)));
+            EXPECT_FLOAT_EQ(actual[i+4], Yeroket::Sdf::Kernels::RecipeRootProbe(0.75f, 0.25f, -0.125f, 0.5f));
+            EXPECT_FLOAT_EQ(actual[i+5], Yeroket::Sdf::Kernels::RecipeBracketRoot(0.25f, 1.f, 0.25f, -0.125f));
+        }
+    }
+}
+
 TEST_F(RecipeGlslNumericalParityTest, GlslMatchesCpuEvalAcrossCorpus) {
     const std::vector<glm::vec3> samplePoints = BuildSamplePoints();
     const auto corpus = Vixen::SVO::Recipe::ParityCorpus::GetAll();
