@@ -2,6 +2,8 @@
 #include "PerfCsvWriter.h"
 #include "Core/GPUPerformanceLogger.h"
 
+#include "FrameTrace.h"
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <cstdlib>  // std::getenv
@@ -13,24 +15,39 @@ PerfCsvWriter::PerfCsvWriter() {
     }
 }
 
-void PerfCsvWriter::RecordFrame(double cpuFrameTimeMs, const std::vector<PassSource>& passes,
+void PerfCsvWriter::RecordFrame(uint64_t frame, uint64_t generation, double cpuFrameTimeMs,
+                                const std::vector<PassSource>& passes,
                                 uint64_t bootBytesUploaded, uint64_t steadyStateBytesUploaded,
-                                double wholeFrameGpuSpanMs,
                                 WindowMetrics windowMetrics,
                                 WholesaleMetrics wholesale,
                                 const FrameCounters& counters,
                                 const TickGapMs& tickGap) {
-    if (!IsEnabled()) return;
-
-    recentFrameTimesMs_[frameCounter_ % kFpsWindow] = cpuFrameTimeMs;
-    ++frameCounter_;
-
+    if (!IsEnabled() && !Vixen::FrameTrace::Enabled()) return;
     Row row;
-    row.frameIndex = frameCounter_;
+    row.frameIndex = frame;
+    row.generation = generation;
+    uint64_t first = UINT64_MAX, last = 0;
+    float periodNs = 0;
+    for (const auto& [name, logger] : passes) {
+        if (std::find(passColumns_.begin(), passColumns_.end(), name) == passColumns_.end())
+            passColumns_.push_back(name);
+        if (!logger) continue;
+        const auto sample = logger->ReadTrace(frame, generation);
+        if (!sample) continue;
+        row.measured.emplace(name, Row::Measurement{sample->slot, sample->elapsedNs / 1'000'000.0});
+        first = std::min(first, sample->startTicks);
+        last = std::max(last, sample->endTicks);
+        periodNs = logger->GetTimestampPeriodNs();
+        Vixen::FrameTrace::AddGpuRaw(name, sample->frame, sample->generation, sample->slot,
+                                     sample->startTicks, sample->endTicks);
+    }
+    if (!IsEnabled()) return;
+    if (row.measured.size() == passes.size() && last > first && periodNs > 0)
+        row.wholeFrameGpuSpanMs = (last - first) * static_cast<double>(periodNs) / 1'000'000.0;
+    recentFrameTimesMs_[rows_.size() % kFpsWindow] = cpuFrameTimeMs;
     row.cpuFrameTimeMs = cpuFrameTimeMs;
     row.bootBytesUploaded = bootBytesUploaded;
     row.steadyStateBytesUploaded = steadyStateBytesUploaded;
-    row.wholeFrameGpuSpanMs = wholeFrameGpuSpanMs;
     row.windowMetrics = windowMetrics;
     row.wholesale = wholesale;
     row.counters = counters;
@@ -47,28 +64,18 @@ void PerfCsvWriter::RecordFrame(double cpuFrameTimeMs, const std::vector<PassSou
     // Steady-state FPS: rolling average over the last kFpsWindow frames (or however many
     // have run so far, before the window fills) — mirrors VulkanApplicationBase::FrameTimer's
     // avg-FPS window so the two "frames per second" numbers in the ledger agree.
-    const size_t sampleCount = frameCounter_ < kFpsWindow ? static_cast<size_t>(frameCounter_) : kFpsWindow;
+    const size_t sampleCount = std::min(rows_.size() + 1, kFpsWindow);
     const double sum = std::accumulate(recentFrameTimesMs_, recentFrameTimesMs_ + sampleCount, 0.0);
     const double avgMs = sampleCount > 0 ? sum / static_cast<double>(sampleCount) : 0.0;
     row.steadyStateFps = avgMs > 0.0 ? 1000.0 / avgMs : 0.0;
-
-    row.passMs.reserve(passes.size());
-    for (const auto& pass : passes) {
-        if (pass.logger && !pass.logger->HasQuerySlot() && warnedNoSlot_.insert(pass.columnName).second) {
-            std::fprintf(stderr, "[PerfCsvWriter] column '%s' has no GPU query slot, so its 0 means unmeasured, "
-                                 "not fast; raise maxQueryConsumers in DeviceNode.cpp\n", pass.columnName.c_str());
-        }
-        const double ms = pass.logger ? static_cast<double>(pass.logger->GetLastDispatchMs()) : 0.0;
-        row.passMs.emplace_back(pass.columnName, ms);
-    }
 
     rows_.push_back(std::move(row));
 }
 
 void PerfCsvWriter::RecordWindowSamples(const std::vector<WindowSample>& samples) {
-    if (!IsEnabled()) return;
+    if (!IsEnabled() || rows_.empty()) return;
     for (WindowSample sample : samples) {
-        sample.frame = frameCounter_;
+        sample.frame = rows_.back().frameIndex;
         if (sample.cold) ++runSummary_.coldWindows;
         windowSamples_.push_back(sample);
     }
@@ -102,8 +109,7 @@ void PerfCsvWriter::Flush() {
     std::ofstream out(path_);
     if (!out.is_open()) return;  // best-effort: don't throw during shutdown
 
-    // Header. Per-pass columns are named from the first row (every row records the same
-    // pass set — RecordFrame's caller passes the same `passes` vector every frame).
+    // Pass columns keep first-seen order across graph recompiles.
     // E22-S2: keep the wholesale ledger schema stable across the slice ladder.  The
     // node-specific values are supplied by the admission node; reusable_populated_bytes
     // is the retained-payload reuse event metric, and zero is honest when absent, avoiding
@@ -119,11 +125,7 @@ void PerfCsvWriter::Flush() {
            "window_actual_ms,window_error_p95_ms,window_error_p50_relative,"
            "window_error_p95_relative,window_error_p50_ms,window_violation_count,"
            "window_violation_ms,window_unused_ms,window_utilisation";
-    if (!rows_.empty()) {
-        for (const auto& [name, _] : rows_.front().passMs) {
-            out << "," << name << "_ms";
-        }
-    }
+    for (const auto& name : passColumns_) out << "," << name << "_ms";
     // Frame-pipeline counters sit after the variable pass columns so positional readers of the
     // fixed columns above keep working.
     out << ",mapped_buffer_accesses,mapped_buffer_bytes,descriptor_updates,command_recordings,"
@@ -133,13 +135,14 @@ void PerfCsvWriter::Flush() {
            "between_ticks_ms,frame_timer_ms,untraced_ms,"
            // Appended by sn-recipecount1 after untraced_ms; every column above keeps its position.
            "frame_input_hash,jitter_x_px,jitter_y_px";
-    out << "\n";
+    for (const auto& name : passColumns_) out << "," << name << "_slot";
+    out << ",generation,gpu_valid\n";
 
     for (const auto& row : rows_) {
         out << "S1," << row.frameIndex << "," << row.cpuFrameTimeMs << "," << row.steadyStateFps << ","
-            << row.bootBytesUploaded << "," << row.steadyStateBytesUploaded << ","
-            << row.wholeFrameGpuSpanMs
-            << "," << row.wholesale.desiredMask << "," << row.wholesale.readyMask << ","
+            << row.bootBytesUploaded << "," << row.steadyStateBytesUploaded << ",";
+        if (row.wholeFrameGpuSpanMs) out << *row.wholeFrameGpuSpanMs;
+        out << "," << row.wholesale.desiredMask << "," << row.wholesale.readyMask << ","
             << row.wholesale.generation << "," << row.wholesale.allocatedCapacityBytes << ","
             << row.wholesale.populatedShaderReadableBytes << "," << row.wholesale.reusablePopulatedBytes << ","
             << row.bootBytesUploaded << "," << row.steadyStateBytesUploaded << ","
@@ -158,8 +161,9 @@ void PerfCsvWriter::Flush() {
             << "," << row.windowMetrics.windowViolationMs
             << "," << row.windowMetrics.windowUnusedMs
             << "," << row.windowMetrics.windowUtilisation;
-        for (const auto& [_, ms] : row.passMs) {
-            out << "," << ms;
+        for (const auto& name : passColumns_) {
+            out << ",";
+            if (auto it = row.measured.find(name); it != row.measured.end()) out << it->second.ms;
         }
         out << "," << row.counters.mappedBufferAccesses << "," << row.counters.mappedBufferBytes
             << "," << row.counters.descriptorUpdates << "," << row.counters.commandRecordings
@@ -171,7 +175,11 @@ void PerfCsvWriter::Flush() {
             << "," << row.untracedMs
             << "," << row.counters.frameInputHash
             << "," << row.counters.jitterXPx << "," << row.counters.jitterYPx;
-        out << "\n";
+        for (const auto& name : passColumns_) {
+            out << ",";
+            if (auto it = row.measured.find(name); it != row.measured.end()) out << it->second.slot;
+        }
+        out << "," << row.generation << "," << row.wholeFrameGpuSpanMs.has_value() << "\n";
     }
 }
 #endif  // UNDERSET_NATIVE_BENCHMARK

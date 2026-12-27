@@ -155,15 +155,6 @@ void FrameSyncNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     const uint64_t stride = GetOwningGraph()->GetFrameSyncSchedule().timelineValuesPerFrame;
     frameBase_ = NextFrameBase(frameBase_, stride);
 
-    // Drop this flight's collected GPU timestamp results BEFORE any wait can fault: BeginFrame does not
-    // clear them, so a wait/fence fault below (early return) would otherwise leave the previous
-    // cycle's data served to this frame's timed nodes. Only the collect after the waits revalidates.
-    if (GetDevice() != nullptr) {
-        if (auto* queryManager = static_cast<GPUQueryManager*>(GetDevice()->GetQueryManager())) {
-            queryManager->InvalidateFrameResults(currentFrameIndex);
-        }
-    }
-
     // Wait for every queue submit from the previous use of this flight before reusing any
     // frame-indexed command buffer or descriptor set. The binary fence may belong to an
     // intermediate submit (for example, UI before later compute stages), so it is not a
@@ -218,16 +209,6 @@ void FrameSyncNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         return;
     }
 
-    // Frame retire point: this flight's previous work has completed, so collect its GPU timestamp
-    // results in ONE batched pool read here instead of one read per timed node inside Execute. Timed
-    // nodes later in this frame consume that read (last retired frame's data, R613).
-    if (GetDevice() != nullptr) {
-        if (auto* queryManager = static_cast<GPUQueryManager*>(GetDevice()->GetQueryManager())) {
-            VIXEN_FRAME_TRACE_SCOPE("perf", "gpu-timestamp-collect");
-            queryManager->CollectFrameResults(currentFrameIndex);
-        }
-    }
-
     // Note: Fence will be reset by GeometryRenderNode before submission
 
     // Update outputs with current frame's fence
@@ -247,6 +228,11 @@ void FrameSyncNode::HandleFrameEnd() {
         GetDevice() == nullptr || currentFrameIndex >= frameCompletionValues_.size()) {
         return;
     }
+
+    // Earlier nodes consumed the previous snapshot for scheduling. Invalidate it
+    // before submission or retirement can fail, then read this frame only once.
+    auto* queries = static_cast<GPUQueryManager*>(GetDevice()->GetQueryManager());
+    if (queries) queries->InvalidateFrameResults(currentFrameIndex);
 
     const uint64_t timelineStride = GetOwningGraph()->GetFrameSyncSchedule().timelineValuesPerFrame;
     // Each scheduled group uses an offset in [0, stride). Signal the next value as a marker
@@ -299,6 +285,11 @@ void FrameSyncNode::HandleFrameEnd() {
         NODE_LOG_ERROR("FrameSyncNode: failed to retire frame completion timeline: " +
                        std::to_string(retire.result));
         GetOwningGraph()->ReportGpuFault("FrameSyncNode::FrameEnd vkWaitSemaphores", retire.result, true);
+        return;
+    }
+    if (queries) {
+        VIXEN_FRAME_TRACE_SCOPE("perf", "gpu-timestamp-collect");
+        queries->CollectFrameResults(currentFrameIndex);
     }
 }
 

@@ -342,9 +342,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     const float rayFootprintPerT = VIXEN_QUERY_RAY_SIZE_COEF;
     int numInstances = max(pc.instanceCount, 0);
 #ifndef VIXEN_PRIMARY_TILE_CANDIDATES
-    // GB1 replaces the camera-ray loop with the generated tile list. Probe and
-    // secondary-ray consumers remain on their pre-GB1 bounded contract until
-    // GB3 supplies their world-space candidate structure.
+    // This is the nearest-hit path. The shadow any-hit domain is independent.
     numInstances = min(numInstances, 3 * 64);
 #endif
     int candidateCount = numInstances;
@@ -1087,6 +1085,35 @@ bool isPointLightSourceInstance(uint instanceIndex, BodyInstance inst, vec3 sour
            all(lessThanEqual(abs(instanceCenter - sourcePosition), vec3(1e-3)));
 }
 
+#ifdef VIXEN_INSTANCE_LOD_BANDS
+// Reject only at the start of a complete range. No reciprocal on parallel
+// axes, including signed zero. The legacy marcher can set the exhaustion
+// bit before its caller checks the light endpoint. Keep the whole forward
+// ray eligible here and leave the exact [tmin,tmax] test unchanged below.
+bool shadowRangeMiss(InstanceBand node, vec3 origin, vec3 dir) {
+    float tmin = 0.0;
+    float tmax = 3.402823e38;
+    vec3 lo = vec3(node.shadowMinX, node.shadowMinY, node.shadowMinZ);
+    vec3 hi = vec3(node.shadowMaxX, node.shadowMaxY, node.shadowMaxZ);
+    if (lo.x > hi.x) return false;
+    vec3 lower = lo - origin;
+    vec3 upper = hi - origin;
+    // Leave slack for cancellation in the sphere discriminant at long range.
+    float pad = 0.002 * max(1.0, max(length(lower), length(upper)));
+    for (int axis = 0; axis < 3; ++axis) {
+        if (dir[axis] == 0.0) {
+            if (lower[axis] > pad || upper[axis] < -pad) return true;
+        } else {
+            float a = (lower[axis] - pad) / dir[axis];
+            float b = (upper[axis] + pad) / dir[axis];
+            tmin = max(tmin, min(a, b));
+            tmax = min(tmax, max(a, b));
+        }
+    }
+    return tmin > tmax;
+}
+#endif
+
 // footprintBase/footprintPerT: the shadow ray's pixel-cone width at its origin and its
 // growth per unit t (world units), for the procedural march's R716 last step. Zero keeps
 // the plain bounded march, whose budget exhaustion is counted.
@@ -1116,13 +1143,30 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
     }
 #endif
 
-    // GB1's generated candidate lists replace the camera-ray loop above. Shadow
-    // and other secondary rays remain on their pre-GB3 bounded contract until
-    // the secondary-ray world-space candidate structure lands; do not expand
-    // every shadow invocation to the full load-scenario instance stream here.
-    int numInstances = clamp(pc.instanceCount, 0, 3 * 64);
+    // The shadow domain is the entire resident stream, including bodies outside
+    // the camera and beyond the primary skip mask. Keep first-blocker order.
+    int numInstances = max(pc.instanceCount, 0);
+#ifdef VIXEN_INSTANCE_LOD_BANDS
+    // A short launch marks row zero even when later nodes are unwritten.
+    int leaves = numInstances < 32 ? 0 : 1 + (numInstances - 1) / 4;
+    bool canPrune = numInstances > 0 && instanceBands.length() >= numInstances &&
+        !(instanceBands[0].shadowMinX == 2.0 && instanceBands[0].shadowMaxX == -1.0) &&
+        abs(dot(dir, dir) - 1.0) <= 1e-6 && all(lessThan(abs(origin), vec3(1e15)));
+#endif
     for (int instIdx = 0; instIdx < numInstances; ++instIdx) {
-
+#ifdef VIXEN_INSTANCE_LOD_BANDS
+        if (canPrune && (instIdx & 3) == 0) {
+            if ((instIdx & 63) == 0 &&
+                shadowRangeMiss(instanceBands[leaves + instIdx / 64], origin, dir)) {
+                instIdx += min(64, numInstances - instIdx) - 1;
+                continue;
+            }
+            if (leaves != 0 && shadowRangeMiss(instanceBands[instIdx / 4], origin, dir)) {
+                instIdx += min(4, numInstances - instIdx) - 1;
+                continue;
+            }
+        }
+#endif
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);
         if (skipPointLightSource && isPointLightSourceInstance(instanceIndex, inst, pointLightPosition)) {

@@ -1118,6 +1118,14 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
             const uint32_t recipeId = instances_[i].material.recipeId;
             recipeMapped[i].recipeId = recipeId;
             recipeMapped[i].lodSlot = anyLadder ? recipeLodBands_.SlotOf(recipeId) : 0u;
+            // The camera sphere is for the base field. Preserve visits for variant
+            // ladders, stored-provider diagnostics and noncanonical transforms.
+            const auto& m = instances_[i].transform.localToWorld.rows;
+            const bool uniform = m[0][0] > 0.f && m[0][0] == m[1][1] && m[0][0] == m[2][2] &&
+                m[0][1] == 0.f && m[0][2] == 0.f && m[1][0] == 0.f &&
+                m[1][2] == 0.f && m[2][0] == 0.f && m[2][1] == 0.f;
+            recipeMapped[i].shadowCullable = uniform && instances_[i].material.providerKind == 1u &&
+                recipeMapped[i].lodSlot == 0u ? 1u : 0u;
         }
         VIXEN_LEDGER_WRITTEN(recipeMapped, rows * sizeof(*recipeMapped));
     }

@@ -9,6 +9,7 @@
 #include "ComputeDeviceTest.h"
 #include "TestVulkanDeviceShell.h"
 #include "TileBinningMirror.h"
+#include "Core/GPUQueryManager.h"
 #include "Core/NodeTypeRegistry.h"
 #include "Core/RenderGraph.h"
 #include "DeviceIdentifier.h"
@@ -56,6 +57,7 @@ struct Scene {
     uint32_t height = 0;
     TileBinView view{};
     std::vector<InstanceBound> bounds;
+    bool hasLadders = true;
 };
 
 /// Everything the two passes write, and how many invocations each of their parts asked for.
@@ -144,7 +146,6 @@ protected:
                 vkDestroyDescriptorSetLayout(logicalDevice_, pass.setLayout, nullptr);
                 vkDestroyShaderModule(logicalDevice_, pass.shader, nullptr);
             }
-            for (const VkQueryPool queries : queryPools_) vkDestroyQueryPool(logicalDevice_, queries, nullptr);
             for (const VkImageView view : views_) vkDestroyImageView(logicalDevice_, view, nullptr);
             for (const VkImage image : images_) vkDestroyImage(logicalDevice_, image, nullptr);
             for (const VkDeviceMemory memory : imageMemory_) vkFreeMemory(logicalDevice_, memory, nullptr);
@@ -339,7 +340,8 @@ protected:
         const size_t slab = static_cast<size_t>(scene.view.tilesX) * scene.view.tilesY * scene.view.wordCapacity;
         const size_t ranks = std::max(bodies, static_cast<size_t>(scene.view.wordCapacity) * 32u);
         std::vector<InstanceRecipe> recipes(bodies);
-        for (uint32_t i = 0; i < bodies; ++i) recipes[i] = {100u + i, i % kLodSlots};
+        for (uint32_t i = 0; i < bodies; ++i)
+            recipes[i] = {100u + i, scene.hasLadders ? i % kLodSlots : 0u, scene.hasLadders ? 0u : 1u};
         std::vector<RecipeLodBand> lodBands;
         for (uint32_t row = 0; row < kLodSlots * 4u; ++row)
             lodBands.push_back({0.004f * static_cast<float>(1u << (row % 4u)), row % 5u == 0u ? UINT32_MAX : 700u + row});
@@ -352,7 +354,9 @@ protected:
         ASSERT_NO_FATAL_FAILURE(CreateStorage(lodBands, lodBand));
         ASSERT_NO_FATAL_FAILURE(CreateStorage(std::vector<InstanceOrder>(ranks, {UINT32_MAX, UINT32_MAX, 0.0f}), order));
         ASSERT_NO_FATAL_FAILURE(CreateStorage(std::vector<TileRankWord>(slab, {UINT32_MAX}), words));
-        ASSERT_NO_FATAL_FAILURE(CreateStorage(std::vector<InstanceBand>(bodies, {77u, 77u}), bands));
+        InstanceBand stale{};
+        stale.variantRecipeId = stale.band = 77u;
+        ASSERT_NO_FATAL_FAILURE(CreateStorage(std::vector<InstanceBand>(bodies, stale), bands));
         ASSERT_NO_FATAL_FAILURE(CreateStorage(std::vector<TileBinStats>(1), stats));
         const std::vector<CountedLaunchRow> noCounts(4);
         ASSERT_NO_FATAL_FAILURE(CreateStorage(noCounts, prepareCounts, VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT));
@@ -380,14 +384,16 @@ protected:
         ASSERT_NO_FATAL_FAILURE(CreatePass(prepareSpirv, prepareWork, prepareBindings, depthView, prepare));
         ASSERT_NO_FATAL_FAILURE(CreatePass(scatterSpirv, scatterWork, scatterBindings, depthView, scatter));
 
-        VkQueryPoolCreateInfo queryInfo{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-        queryInfo.queryType = VK_QUERY_TYPE_TIMESTAMP;
-        queryInfo.queryCount = 4;
-        VkQueryPool queries = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateQueryPool(logicalDevice_, &queryInfo, nullptr, &queries), VK_SUCCESS);
-        queryPools_.push_back(queries);
-        VkPhysicalDeviceProperties properties{};
-        vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+        // Exercise the same retirement and pass attribution as the application.
+        auto shell = MakeTestDeviceShell(physicalDevice_, logicalDevice_, queue_, queueFamily_);
+        struct DetachBorrowedDevice {
+            VkDevice& device;
+            ~DetachBorrowedDevice() { device = VK_NULL_HANDLE; }
+        } detach{shell->device};
+        Vixen::RenderGraph::GPUQueryManager queries(shell.get(), 1, 2);
+        ASSERT_TRUE(queries.IsTimestampSupported());
+        const auto scatterSlot = queries.AllocateQuerySlot("scatter");
+        const auto prepareSlot = queries.AllocateQuerySlot("prepare");
 
         Storage* const written[] = {&order, &words, &bands, &stats, &prepareCounts, &scatterCounts};
         Storage* const all[] = {&bounds, &view, &recipe, &lodBand, &order, &words, &bands, &stats, &prepareCounts, &scatterCounts};
@@ -401,7 +407,8 @@ protected:
         for (uint32_t repeat = 0; repeat < repeats; ++repeat) {
             const VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
             ASSERT_EQ(vkBeginCommandBuffer(commands, &begin), VK_SUCCESS);
-            vkCmdResetQueryPool(commands, queries, 0, 4);
+            const uint64_t generation = repeat + 1;
+            queries.SetTraceFrame(repeat, generation);
             const auto barrier = [&](VkPipelineStageFlags from, VkAccessFlags fromAccess, VkPipelineStageFlags to,
                                      VkAccessFlags toAccess) {
                 const VkMemoryBarrier memory{VK_STRUCTURE_TYPE_MEMORY_BARRIER, nullptr, fromAccess, toAccess};
@@ -435,16 +442,17 @@ protected:
             barrier(VK_PIPELINE_STAGE_TRANSFER_BIT, VK_ACCESS_TRANSFER_WRITE_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
                     VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT);
 
-            const auto timed = [&](const Pass& pass, const Buffer& counts, uint32_t firstQuery) {
-                vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, firstQuery);
+            const auto timed = [&](const Pass& pass, const Buffer& counts, uint32_t slot) {
+                queries.BeginFrame(commands, 0, slot);
+                queries.WriteTimestamp(commands, 0, slot, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
                 RecordPass(commands, pass, counts, scene.width, scene.height, pieceEdge);
                 barrier(VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_ACCESS_SHADER_WRITE_BIT,
                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT,
                         VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_READ_BIT);
-                vkCmdWriteTimestamp(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, queries, firstQuery + 1);
+                queries.WriteTimestamp(commands, 0, slot, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
             };
-            timed(prepare, prepareCounts.device, 0);
-            timed(scatter, scatterCounts.device, 2);
+            timed(prepare, prepareCounts.device, prepareSlot);
+            timed(scatter, scatterCounts.device, scatterSlot);
 
             for (const Storage* storage : written) {
                 const VkBufferCopy back{0, 0, storage->device.bytes};
@@ -458,13 +466,15 @@ protected:
             submit.pCommandBuffers = &commands;
             ASSERT_EQ(vkQueueSubmit(queue_, 1, &submit, VK_NULL_HANDLE), VK_SUCCESS);
             ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
-            std::array<uint64_t, 4> ticks{};
-            ASSERT_EQ(vkGetQueryPoolResults(logicalDevice_, queries, 0, 4, sizeof(ticks), ticks.data(), sizeof(uint64_t),
-                                            VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT),
-                      VK_SUCCESS);
-            const double microseconds = static_cast<double>(properties.limits.timestampPeriod) / 1000.0;
-            prepareTimes.push_back(static_cast<double>(ticks[1] - ticks[0]) * microseconds);
-            scatterTimes.push_back(static_cast<double>(ticks[3] - ticks[2]) * microseconds);
+            ASSERT_TRUE(queries.CollectFrameResults(0));
+            const auto prepared = queries.ReadTrace(repeat, generation, "prepare", prepareSlot);
+            const auto scattered = queries.ReadTrace(repeat, generation, "scatter", scatterSlot);
+            ASSERT_TRUE(prepared);
+            ASSERT_TRUE(scattered);
+            EXPECT_FALSE(queries.ReadTrace(repeat, generation - 1, "prepare", prepareSlot));
+            EXPECT_FALSE(queries.ReadTrace(repeat, generation, "prepare", scatterSlot));
+            prepareTimes.push_back(prepared->elapsedNs / 1000.0);
+            scatterTimes.push_back(scattered->elapsedNs / 1000.0);
         }
         const auto median = [](std::vector<double>& times) {
             std::sort(times.begin(), times.end());
@@ -491,7 +501,6 @@ protected:
     std::vector<VkImage> images_;
     std::vector<VkDeviceMemory> imageMemory_;
     std::vector<VkImageView> views_;
-    std::vector<VkQueryPool> queryPools_;
 };
 
 TEST_F(TileBinningDeviceTest, CloseGeometryAtTheTopOfTheScreenHidesNothingElsewhere) {
@@ -523,6 +532,31 @@ TEST_F(TileBinningDeviceTest, CloseGeometryAtTheTopOfTheScreenHidesNothingElsewh
     size_t different = 0;
     for (size_t tile = 0; tile < tileCount; ++tile) different += gpu.words[tile].bits != mirror.words[tile].bits;
     EXPECT_EQ(different, 0u) << "tiles whose candidates differ from the mirror, of " << tileCount;
+}
+
+TEST_F(TileBinningDeviceTest, ShadowRangesIncludeTheLastOffscreenBody) {
+    // The last caster is behind the camera. Its shadow can still reach a receiver.
+    for (uint32_t n : {1u, 13u, 31u, 32u, 191u, 192u, 193u, 255u, 256u, 257u, 2196u, 2197u}) {
+        SCOPED_TRACE(n);
+        Scene scene = BodyBlock(n, 128, 128);
+        scene.hasLadders = false;
+        std::fill(scene.bounds.begin(), scene.bounds.end(), InstanceBound{10.f, 1.f, 10.f, 1.f});
+        scene.bounds.back() = {0.f, 0.f, -5.f, 2.f};
+        Outputs gpu;
+        ASSERT_NO_FATAL_FAILURE(RunShipped(scene, std::vector<float>(128 * 128, kSkyDepth), 1, gpu));
+        ASSERT_EQ(gpu.bands.size(), n);
+        for (const uint32_t span : {4u, 64u}) {
+            if (n < 32 && span == 4) continue;
+            const uint32_t first = n < 32 || span == 4 ? 0 : (n + 3) / 4;
+            const auto& last = gpu.bands.at(first + (n - 1) / span);
+            EXPECT_FLOAT_EQ(last.shadowMinX, -2.f);
+            EXPECT_FLOAT_EQ(last.shadowMinY, -2.f);
+            EXPECT_FLOAT_EQ(last.shadowMinZ, -7.f);
+            EXPECT_FLOAT_EQ(last.shadowMaxX, (n - 1) % span == 0 ? 2.f : 11.f);
+            EXPECT_FLOAT_EQ(last.shadowMaxY, 2.f);
+            EXPECT_FLOAT_EQ(last.shadowMaxZ, (n - 1) % span == 0 ? -3.f : 11.f);
+        }
+    }
 }
 
 TEST_F(TileBinningDeviceTest, OnlyInvocationsWithWorkAreLaunched) {

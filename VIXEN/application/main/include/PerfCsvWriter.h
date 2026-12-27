@@ -25,23 +25,11 @@ public:
 
 #else
 
-// Lazy-Procedural-Delta-Baseline Inc1 M4 Task 6b: a lightweight, always-available (NOT
-// demo-gated) perf recorder. Records one row per frame (CPU frame time, per-pass GPU
-// dispatch time(s), cumulative bytes-uploaded, running FPS) and writes it out as a CSV on
-// Flush() (called from DeInitialize()). No-op unless VIXEN_PERF_CSV is set, so it never
-// perturbs a normal run — matches the VIXEN_* env-knob convention used throughout
-// VulkanGraphApplication.cpp/BuildRenderGraph.cpp.
-//
-// Source for the perf ledger's GPU columns: reuses ComputeDispatchNode's existing
-// gpuPerfLogger_ (GetGPUPerformanceLogger()->GetLastDispatchMs()) rather than adding new
-// vkCmdWriteTimestamp plumbing — every dispatch/render/UI node already exposes one. The
-// caller passes in whichever named passes it wants recorded (today: "test_dispatch", the
-// single ESVO-traverse+shade compute dispatch; a future split traverse/shade or
-// recipe-eval pass just adds another column by construction name).
-
+// CSV and raw GPU intervals share one read of the just-retired pass queries.
+#include <map>
+#include <optional>
 #include <cstdint>
 #include <fstream>
-#include <set>
 #include <string>
 #include <vector>
 
@@ -142,15 +130,10 @@ public:
 
     [[nodiscard]] bool IsEnabled() const { return !path_.empty(); }
 
-    // Call once per frame (from PostTick, after RenderFrame — matches CollectResults timing,
-    // so GetLastDispatchMs() reflects the frame that just completed). No-op if disabled.
-    // wholeFrameGpuSpanMs: Task 0.1 -- first command-buffer start -> last command-buffer end
-    // across every GPU-timed pass this frame (computed by the caller from the SAME `passes`
-    // loggers' raw timestamps, since only the caller knows the full per-frame pass set and
-    // their relative submission order). 0.0 if not computed/unavailable.
-    void RecordFrame(double cpuFrameTimeMs, const std::vector<PassSource>& passes,
+    // Missing passes retain the CPU row and invalidate the whole GPU span.
+    void RecordFrame(uint64_t frame, uint64_t generation, double cpuFrameTimeMs,
+                     const std::vector<PassSource>& passes,
                      uint64_t bootBytesUploaded, uint64_t steadyStateBytesUploaded,
-                     double wholeFrameGpuSpanMs,
                      WindowMetrics windowMetrics,
                      WholesaleMetrics wholesale,
                      const FrameCounters& counters,
@@ -171,13 +154,18 @@ private:
         double steadyStateFps = 0.0;
         uint64_t bootBytesUploaded = 0;
         uint64_t steadyStateBytesUploaded = 0;
-        double wholeFrameGpuSpanMs = 0.0;  // Task 0.1: first CB start -> last CB end, this frame
+        uint64_t generation = 0;
+        std::optional<double> wholeFrameGpuSpanMs;
         WindowMetrics windowMetrics;
         WholesaleMetrics wholesale;
         FrameCounters counters;
         TickGapMs tickGap;
         double untracedMs = 0.0;  // period minus everything tickGap accounts for
-        std::vector<std::pair<std::string, double>> passMs;  // (columnName, ms) — same set every row
+        struct Measurement {
+            uint32_t slot;
+            double ms;
+        };
+        std::map<std::string, Measurement> measured;
     };
 
     std::string path_;
@@ -196,12 +184,11 @@ private:
         double gpuWaitMs = 0.0;
     } runSummary_;
     bool flushed_ = false;
-    std::set<std::string> warnedNoSlot_;  // columns already reported as slot-less
+    std::vector<std::string> passColumns_;
 
     // Rolling window for steady-state FPS (matches VulkanApplicationBase's FrameTimer window).
     static constexpr size_t kFpsWindow = 120;
     double recentFrameTimesMs_[kFpsWindow] = {};
-    uint64_t frameCounter_ = 0;
 };
 
 #endif  // UNDERSET_NATIVE_BENCHMARK

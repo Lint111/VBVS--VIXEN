@@ -6,6 +6,8 @@
 #include <string>
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include <string_view>
 
 namespace Vixen::Vulkan::Resources {
 class VulkanDevice;
@@ -63,6 +65,23 @@ public:
      */
     using QuerySlotHandle = uint32_t;
     static constexpr QuerySlotHandle INVALID_SLOT = 0xFFFFFFFF;
+
+    struct TraceSample {
+        uint64_t frame;
+        uint64_t generation;
+        uint32_t flight;
+        QuerySlotHandle slot;
+        uint64_t startTicks;
+        uint64_t endTicks;
+        uint64_t elapsedNs;
+    };
+
+    // The host ticks independently of the flight ring. Stamp before recording,
+    // and only expose the completed pair belonging to this producer and pass.
+    void SetTraceFrame(uint64_t frame, uint64_t generation);
+    [[nodiscard]] std::optional<TraceSample> ReadTrace(uint64_t frame, uint64_t generation,
+                                                       std::string_view pass, QuerySlotHandle slot) const;
+
 
     /**
      * @brief Construct query manager with per-frame pools
@@ -185,7 +204,7 @@ public:
      * @brief Batched per-frame read of the whole timestamp pool for one frame-in-flight
      *
      * Call exactly once per frame, at the retire point (after the frame-in-flight's completion wait
-     * and before any timed node records into it). Reads the LAST RETIRED frame's results; every
+     * and before the next frame). Reads the just-retired frame's results. Every
      * TryReadTimestamps/GetElapsed* call afterwards is served from that one read (R613).
      * Never throws. @return true if results are valid
      */
@@ -211,7 +230,7 @@ public:
      * @param slot Query slot handle
      * @return true if timestamps are available for this slot
      */
-    [[nodiscard]] bool TryReadTimestamps(uint32_t frameIndex, QuerySlotHandle slot);
+    [[nodiscard]] bool TryReadTimestamps(uint32_t frameIndex, QuerySlotHandle slot) const;
 
     /**
      * @brief Get elapsed time in nanoseconds for a slot
@@ -279,20 +298,12 @@ private:
     struct PerFrameSlotData {
         bool startWritten = false;  // Track if start timestamp was written
         bool endWritten = false;    // Track if end timestamp was written
-        // True once this (frame-slot, consumer-slot) pair has had BeginFrame called at least once,
-        // i.e. its 2 physical queries have been reset in a command buffer that was subsequently
-        // submitted. Reads (vkGetQueryPoolResults) BEFORE this is true would hit queries that were
-        // never reset on the GPU → VUID-vkGetQueryPoolResults-None-09401 ("query not reset"), the
-        // startup burst before each per-flight slot completes its first reset→write→submit cycle.
-        // Set in BeginFrame (which happens AFTER the frame's CollectResults read), so it gates the
-        // first read to the slot's SECOND encounter — by which point the first reset has executed.
         bool resetRecorded = false;
-        // Snapshot taken by CollectFrameResults from the one pool read. Served by GetElapsed*/GetRaw*
-        // so it survives GPUTimestampQuery::ResetQueryRange, which clears that object's own readback
-        // validity when any timed node's BeginFrame records its reset (no allocation: fixed fields).
-        uint64_t startTicks = 0;
-        uint64_t endTicks = 0;
-        uint64_t elapsedNs = 0;
+        uint64_t recordingFrame = 0;
+        uint64_t recordingGeneration = 0;
+        // A node can reset a new recording while another still consumes the
+        // retired flight for scheduling. The two lifetimes are independent.
+        std::optional<TraceSample> retired;
     };
 
     struct PerFrameData {
@@ -307,6 +318,9 @@ private:
     std::vector<SlotAllocation> slots_;
     std::vector<PerFrameData> frameData_;  // One per frame-in-flight
 
+    uint64_t traceFrame_ = 0;
+    uint64_t traceGeneration_ = 0;
+    uint32_t retiredFlight_ = INVALID_SLOT;
     std::unique_ptr<GPUTimestampQuery> query_;
     PoolReader poolReader_;       // empty in production
     SlotReader slotReader_;       // empty in production

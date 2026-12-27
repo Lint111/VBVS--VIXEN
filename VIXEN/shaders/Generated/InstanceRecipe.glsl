@@ -4,5 +4,6 @@
 struct InstanceRecipe {
     uint recipeId;
     uint lodSlot;
+    uint shadowCullable;
 };
 #endif // INSTANCERECIPE_GLSL

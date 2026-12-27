@@ -6,8 +6,20 @@ namespace Vixen::Codegen::Gpu {
 struct InstanceBand {
     uint32_t variantRecipeId;
     uint32_t band;
+    float shadowMinX;
+    float shadowMinY;
+    float shadowMinZ;
+    float shadowMaxX;
+    float shadowMaxY;
+    float shadowMaxZ;
 };
-static_assert(sizeof(InstanceBand) == 8, "InstanceBand std430 size");
+static_assert(sizeof(InstanceBand) == 32, "InstanceBand std430 size");
 static_assert(offsetof(InstanceBand, variantRecipeId) == 0, "variantRecipeId@0");
 static_assert(offsetof(InstanceBand, band) == 4, "band@4");
+static_assert(offsetof(InstanceBand, shadowMinX) == 8, "shadowMinX@8");
+static_assert(offsetof(InstanceBand, shadowMinY) == 12, "shadowMinY@12");
+static_assert(offsetof(InstanceBand, shadowMinZ) == 16, "shadowMinZ@16");
+static_assert(offsetof(InstanceBand, shadowMaxX) == 20, "shadowMaxX@20");
+static_assert(offsetof(InstanceBand, shadowMaxY) == 24, "shadowMaxY@24");
+static_assert(offsetof(InstanceBand, shadowMaxZ) == 28, "shadowMaxZ@28");
 } // namespace Vixen::Codegen::Gpu

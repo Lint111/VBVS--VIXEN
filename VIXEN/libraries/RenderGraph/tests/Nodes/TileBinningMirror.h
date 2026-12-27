@@ -157,7 +157,10 @@ inline Vixen::Codegen::Gpu::InstanceBand MirrorInstanceBand(
                                                     table[row + 2].maxQ, kRows);
     MirrorRequire(band < kRows, "band outside the ladder's rows");
     const uint32_t variant = table[row + band].variantRecipeId;
-    return {variant == kSelfRecipe ? recipeId : variant, band};
+    Vixen::Codegen::Gpu::InstanceBand selected{};
+    selected.variantRecipeId = variant == kSelfRecipe ? recipeId : variant;
+    selected.band = band;
+    return selected;
 }
 
 // TileBinOps.ScatterLanes: invocations per instance in the generated scatter.

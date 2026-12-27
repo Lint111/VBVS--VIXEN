@@ -46,6 +46,7 @@ struct TileBinView {
 struct InstanceRecipe {
     uint recipeId;
     uint lodSlot;
+    uint shadowCullable;
 };
 #endif // INSTANCERECIPE_GLSL
 #ifndef RECIPELODBAND_GLSL
@@ -78,6 +79,12 @@ struct TileRankWord {
 struct InstanceBand {
     uint variantRecipeId;
     uint band;
+    float shadowMinX;
+    float shadowMinY;
+    float shadowMinZ;
+    float shadowMaxX;
+    float shadowMaxY;
+    float shadowMaxZ;
 };
 #endif // INSTANCEBAND_GLSL
 
@@ -211,6 +218,7 @@ void TileBinPrepareSystem_Part1(in TileBinView view, int i) {
 }
 
 void TileBinPrepareSystem_Part2(in TileBinView view, int i) {
+    int clearLanes = GuaranteedInvocations(view);
     int instance = i % view.instanceCount;
     float q = LodQ(bounds.values[instance].centerX, bounds.values[instance].centerY, bounds.values[instance].centerZ, bounds.values[instance].radius, view);
     int bandRow = int(recipes.values[instance].lodSlot) * 4;
@@ -218,6 +226,45 @@ void TileBinPrepareSystem_Part2(in TileBinView view, int i) {
     uint variant = lodBands.values[bandRow + int(band)].variantRecipeId;
     bands.values[instance].band = band;
     bands.values[instance].variantRecipeId = (variant == 4294967295u ? recipes.values[instance].recipeId : variant);
+    int count = view.instanceCount;
+    int leaves = (count < 32 ? 0 : 1 + (count - 1) / 4);
+    int parents = 1 + (count - 1) / 64;
+    float lowX = 3.402823e38;
+    float lowY = lowX;
+    float lowZ = lowX;
+    float highX = -lowX;
+    float highY = highX;
+    float highZ = highX;
+    bool valid = count <= clearLanes && instance < leaves + parents;
+    if (valid)
+    {
+        int span = (instance < leaves ? 4 : 64);
+        int first = (instance < leaves ? instance * 4 : (instance - leaves) * 64);
+        int end = first + min(span, count - first);
+        for (int j = first; j < end; j++)
+        {
+            float r = bounds.values[j].radius;
+            float x = bounds.values[j].centerX;
+            float y = bounds.values[j].centerY;
+            float z = bounds.values[j].centerZ;
+            if (recipes.values[j].shadowCullable == 0u || !(r > 0.0 && r < 1.0e15 && abs(x) < 1.0e15 && abs(y) < 1.0e15 && abs(z) < 1.0e15))
+            {
+                valid = false;
+            }
+            lowX = min(lowX, x - r);
+            lowY = min(lowY, y - r);
+            lowZ = min(lowZ, z - r);
+            highX = max(highX, x + r);
+            highY = max(highY, y + r);
+            highZ = max(highZ, z + r);
+        }
+    }
+    bands.values[instance].shadowMinX = (valid ? lowX : ((count > clearLanes ? 2.0 : 1.0)));
+    bands.values[instance].shadowMinY = (valid ? lowY : 1.0);
+    bands.values[instance].shadowMinZ = (valid ? lowZ : 1.0);
+    bands.values[instance].shadowMaxX = (valid ? highX : -1.0);
+    bands.values[instance].shadowMaxY = (valid ? highY : -1.0);
+    bands.values[instance].shadowMaxZ = (valid ? highZ : -1.0);
     if (view.instanceCount > view.wordCapacity * 32)
     {
         return;

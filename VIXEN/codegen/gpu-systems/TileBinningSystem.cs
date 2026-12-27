@@ -169,6 +169,50 @@ public static class TileBinPrepareSystem
         uint variant = lodBands[bandRow + (int)band].variantRecipeId;
         bands[instance].band = band;
         bands[instance].variantRecipeId = variant == SelfRecipe ? recipes[instance].recipeId : variant;
+        // GB3. One independent range per lane. Prefix rows hold 4-body
+        // leaves, then 64-body parents. Both levels read the same immutable
+        // inputs. No atomics, inter-workgroup dependency or camera rejection.
+        // Inverted intervals force visits. An incomplete launch also marks
+        // row zero with a distinct inverted interval for a complete walk.
+        int count = view[0].instanceCount;
+        // A small stream fits one terminal range in row zero.
+        int leaves = count < 32 ? 0 : 1 + (count - 1) / 4;
+        int parents = 1 + (count - 1) / 64;
+        float lowX = 3.402823e38f;
+        float lowY = lowX;
+        float lowZ = lowX;
+        float highX = -lowX;
+        float highY = highX;
+        float highZ = highX;
+        bool valid = count <= clearLanes && instance < leaves + parents;
+        if (valid)
+        {
+            int span = instance < leaves ? 4 : 64;
+            int first = instance < leaves ? instance * 4 : (instance - leaves) * 64;
+            int end = first + Math.Min(span, count - first);
+            for (int j = first; j < end; j++)
+            {
+                float r = bounds[j].radius;
+                float x = bounds[j].centerX;
+                float y = bounds[j].centerY;
+                float z = bounds[j].centerZ;
+                if (recipes[j].shadowCullable == 0u || !(r > 0.0f && r < 1.0e15f &&
+                    Math.Abs(x) < 1.0e15f && Math.Abs(y) < 1.0e15f && Math.Abs(z) < 1.0e15f))
+                    valid = false;
+                lowX = Math.Min(lowX, x - r);
+                lowY = Math.Min(lowY, y - r);
+                lowZ = Math.Min(lowZ, z - r);
+                highX = Math.Max(highX, x + r);
+                highY = Math.Max(highY, y + r);
+                highZ = Math.Max(highZ, z + r);
+            }
+        }
+        bands[instance].shadowMinX = valid ? lowX : (count > clearLanes ? 2.0f : 1.0f);
+        bands[instance].shadowMinY = valid ? lowY : 1.0f;
+        bands[instance].shadowMinZ = valid ? lowZ : 1.0f;
+        bands[instance].shadowMaxX = valid ? highX : -1.0f;
+        bands[instance].shadowMaxY = valid ? highY : -1.0f;
+        bands[instance].shadowMaxZ = valid ? highZ : -1.0f;
         // More instances than the rank words hold: nothing is ranked (the order buffer holds
         // wordCapacity * 32 entries) and the march falls back for every tile (R861.1).
         if (view[0].instanceCount > view[0].wordCapacity * TileBinOps.RankBits) return;

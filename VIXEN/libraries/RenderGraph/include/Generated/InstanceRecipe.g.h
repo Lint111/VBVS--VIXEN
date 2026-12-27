@@ -6,8 +6,10 @@ namespace Vixen::Codegen::Gpu {
 struct InstanceRecipe {
     uint32_t recipeId;
     uint32_t lodSlot;
+    uint32_t shadowCullable;
 };
-static_assert(sizeof(InstanceRecipe) == 8, "InstanceRecipe std430 size");
+static_assert(sizeof(InstanceRecipe) == 12, "InstanceRecipe std430 size");
 static_assert(offsetof(InstanceRecipe, recipeId) == 0, "recipeId@0");
 static_assert(offsetof(InstanceRecipe, lodSlot) == 4, "lodSlot@4");
+static_assert(offsetof(InstanceRecipe, shadowCullable) == 8, "shadowCullable@8");
 } // namespace Vixen::Codegen::Gpu
