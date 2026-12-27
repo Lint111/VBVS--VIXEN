@@ -180,7 +180,7 @@ vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
 # This is the standalone VIXEN pin. It is also the federation pin used by
 # Undertow main-wave and is known to accept implicit queue-delivery markers.
 # Recipe compilation consumes parameter words, kernel reachability and shared root operators.
-set(_vixen_tracked_yeroket_kernel_sha "edd8c651303f6dc03862fd39443e2e7f0c46f0cf")
+set(_vixen_tracked_yeroket_kernel_sha "10cb6aa0c87aea53b37df85a75053543254ed8ac")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -215,6 +215,7 @@ set(_schema_gpu_systems "${_cg}/gpu-systems")
 set(_schema_aa_callables "${_cg}/aa-callables")
 # Recipe LOD band choice (R860 RL0, R619.1): inlined into TileBinPrepareSystem, C++ face for SVO.
 set(_schema_lod_callables "${_cg}/lod-callables")
+set(_schema_recipe_callables "${_cg}/recipe-callables")
 set(_schema_gpu_generated "${_cg}/generated/gpu")
 set(_schema_gpu_staged "${CMAKE_CURRENT_BINARY_DIR}/gpu-schema-source")
 set(_schema_kernel_runtime "${_yk_root}/Packages/com.yeroket.utility.kernel-framework/Runtime")
@@ -423,7 +424,9 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_schema_gpu_systems}" _schema_gpu_systems_run)
         _codegen_to_wsl_path("${_schema_aa_callables}" _schema_aa_callables_run)
         _codegen_to_wsl_path("${_schema_lod_callables}" _schema_lod_callables_run)
+        _codegen_to_wsl_path("${_schema_recipe_callables}" _schema_recipe_callables_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/LodBand.g.hpp" _out_lod_band_hdr_run)
+        _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/RecipeFrame.g.hpp" _out_recipe_frame_hdr_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp" _out_temporal_resolve_hdr_run)
         _codegen_to_wsl_path("${_schema_gpu_generated}" _schema_gpu_generated_run)
         _codegen_to_wsl_path("${_schema_kernel_runtime}" _schema_kernel_runtime_run)
@@ -475,7 +478,9 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/PrevCameraConfig.g.h" _out_prevcameraconfig_cpp_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/PrevCameraConfig.glsl" _out_prevcameraconfig_glsl_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/BodyInstanceMotion.glsl" _out_bodyinstancemotion_glsl_run)
+        _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/BodyInstance.glsl" _out_bodyinstance_glsl_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/BodyInstanceMotion.g.h" _out_bodyinstancemotion_cpp_run)
+        _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/BodyInstance.g.h" _out_bodyinstance_cpp_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/ReservoirConfig.g.h" _out_reservoirconfig_cpp_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/ReservoirConfig.glsl" _out_reservoirconfig_glsl_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/ProbeGridConfig.g.h" _out_probegridconfig_cpp_run)
@@ -566,7 +571,9 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_gpu_systems_run "${_schema_gpu_systems}")
         set(_schema_aa_callables_run "${_schema_aa_callables}")
         set(_schema_lod_callables_run "${_schema_lod_callables}")
+        set(_schema_recipe_callables_run "${_schema_recipe_callables}")
         set(_out_lod_band_hdr_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/LodBand.g.hpp")
+        set(_out_recipe_frame_hdr_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/RecipeFrame.g.hpp")
         set(_out_temporal_resolve_hdr_run "${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp")
         set(_schema_gpu_generated_run "${_schema_gpu_generated}")
         set(_schema_kernel_runtime_run "${_schema_kernel_runtime}")
@@ -601,7 +608,9 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_out_prevcameraconfig_cpp_run "${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/PrevCameraConfig.g.h")
         set(_out_prevcameraconfig_glsl_run "${VIXEN_ROOT}/shaders/Generated/PrevCameraConfig.glsl")
         set(_out_bodyinstancemotion_glsl_run "${VIXEN_ROOT}/shaders/Generated/BodyInstanceMotion.glsl")
+        set(_out_bodyinstance_glsl_run "${VIXEN_ROOT}/shaders/Generated/BodyInstance.glsl")
         set(_out_bodyinstancemotion_cpp_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/BodyInstanceMotion.g.h")
+        set(_out_bodyinstance_cpp_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/BodyInstance.g.h")
         set(_out_reservoirconfig_cpp_run "${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/ReservoirConfig.g.h")
         set(_out_reservoirconfig_glsl_run "${VIXEN_ROOT}/shaders/Generated/ReservoirConfig.glsl")
         set(_out_probegridconfig_cpp_run "${VIXEN_ROOT}/libraries/RenderGraph/include/Generated/ProbeGridConfig.g.h")
@@ -1652,6 +1661,21 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         COMMAND ${_CODEGEN_RUNNER} ${_bim_args}
         JOB_POOL msbuild VERBATIM)
 
+    set(_body_instance_args "${_yk_dll_run}"
+        --schema "${_schema_config_run}" --struct BodyInstance
+        --out-cpp "${_out_bodyinstance_cpp_run}"
+        --out-glsl "${_out_bodyinstance_glsl_run}")
+    vixen_add_codegen_check(bodyinstance_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_body_instance_args} --check
+        COMMENT "[codegen] golden check: BodyInstance shared layout"
+        VERBATIM)
+    if(TARGET SVO)
+        add_dependencies(SVO bodyinstance_check)
+    endif()
+    add_custom_target(bodyinstance_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_body_instance_args}
+        JOB_POOL msbuild VERBATIM)
+
     # --- ReservoirConfig via the same Yeroket tool (Sampled Lighting Inc3 M3: ReSTIR
     # reservoir-sampling compute budget as drift-guarded data). Generated header lives
     # beside RenderGraph, mirroring PrevCameraConfig's own "config lives with its
@@ -2048,6 +2072,23 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     add_custom_target(lod_band_regen
         COMMAND ${_CODEGEN_RUNNER} ${_lod_band_cpp_args}
         COMMENT "[codegen] regenerate LodBand.g.hpp"
+        JOB_POOL msbuild
+        VERBATIM)
+
+    set(_recipe_frame_cpp_args
+        "${_yk_dll_run}"
+        --schema "${_schema_recipe_callables_run}" --callable-cpp
+        --out-header "${_out_recipe_frame_hdr_run}")
+    vixen_add_codegen_check(recipe_frame_cpp_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_recipe_frame_cpp_args} --check
+        COMMENT "[codegen] golden check: RecipeFrame.g.hpp matches the frame argument callable"
+        VERBATIM)
+    if(TARGET SVO)
+        add_dependencies(SVO recipe_frame_cpp_check)
+    endif()
+    add_custom_target(recipe_frame_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_recipe_frame_cpp_args}
+        COMMENT "[codegen] regenerate RecipeFrame.g.hpp"
         JOB_POOL msbuild
         VERBATIM)
 

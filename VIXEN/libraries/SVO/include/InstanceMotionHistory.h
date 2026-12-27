@@ -33,9 +33,16 @@ public:
             instance.motion.previousLocalToWorld = ToMat4(instance.transform.localToWorld);
             const auto previous = previous_.find(row.sourceRef);
             const bool unique = occurrences[row.sourceRef] == 1u;
-            if (unique && previous != previous_.end() &&
+            auto& material = instance.material;
+            const bool matched = unique && previous != previous_.end() &&
                 previous->second.generation == row.generation &&
-                std::memcmp(&previous->second.material, &instance.material, sizeof(instance.material)) == 0) {
+                previous->second.material.recipeId == material.recipeId &&
+                previous->second.material.providerKind == material.providerKind;
+            const auto& prior = matched ? previous->second.material : material;
+            std::memcpy(material.previousRecipeParams, prior.recipeParams, sizeof material.recipeParams);
+            // Keep previous arguments on deformation, but mark the rigid
+            // reprojection invalid. A new frame stamp alone is not deformation.
+            if (matched && std::memcmp(&prior, &material, offsetof(BodyInstanceMaterialGpu, recipeFrame)) == 0) {
                 instance.motion.previousLocalToWorld = ToMat4(previous->second.localToWorld);
                 instance.motion.valid = 1u;
             }

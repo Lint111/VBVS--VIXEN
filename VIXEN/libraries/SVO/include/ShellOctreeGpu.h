@@ -76,6 +76,8 @@
 #include "VoxelComponents.h"  // Material, Density
 #include "VoxelChannelFormat.h"  // ChannelDesc, kMaxChannels, SemanticId, FieldKind (Inc3 M1)
 #include "Generated/BodyInstanceMotion.g.h"
+#include "Generated/BodyInstance.g.h"
+#include "Generated/RecipeFrame.g.hpp"
 #include "TierRef.h"          // TierRef (Tiered-ESVO Inc2 M1 Task 1)
 
 #include <glm/glm.hpp>
@@ -524,32 +526,49 @@ struct alignas(16) BodyInstanceTransformGpu {
 static_assert(sizeof(BodyInstanceTransformGpu) == 96,
               "the hot instance transform record is two packed 3x4 matrices");
 
-/** Material, provider and recipe values. This is the cold std430 record. */
-struct alignas(16) BodyInstanceMaterialGpu {
-    float color[3]{};
-    uint32_t octreeIndex = 0;
-    uint32_t providerKind = 0; // 0 = Stored/ESVO, 1 = Procedural
-    uint32_t recipeId = 0;     // Procedural recipe id
-    float recipeParams[6]{};   // the recipe's own inputs (ReadParam slots); nothing else reads them
-    float emission = 0.0f;     // light strength of a procedural body: radiance = color * emission
-    float _pad[3]{};
-};
-static_assert(sizeof(BodyInstanceMaterialGpu) == 64,
-              "the cold instance material record must match std430");
-static_assert(offsetof(BodyInstanceMaterialGpu, providerKind) == 16);
-static_assert(offsetof(BodyInstanceMaterialGpu, recipeParams) == 24);
-static_assert(offsetof(BodyInstanceMaterialGpu, emission) == 48);
+// Each instance index selects one row of the existing material ring. Both
+// argument generations travel with the material even when motion guides are off.
+using BodyInstanceMaterialGpu = Vixen::Gpu::BodyInstance;
 
-/**
- * Host-side submission row. BodyOctreeSceneNode splits it into the hot transform
- * and cold material streams before upload; the 240-byte row itself is never bound.
- */
 struct alignas(16) BodyInstanceGpu {
     BodyInstanceTransformGpu transform{};
     BodyInstanceMaterialGpu material{};
     Vixen::Gpu::BodyInstanceMotion motion{};
 };
-static_assert(sizeof(BodyInstanceGpu) == 240);
+static_assert(sizeof(BodyInstanceGpu) == 272);
+
+// Normalized phase and two argument sets are producer inputs. The producer
+// supplies a local sphere only when linear interpolation encloses the entire
+// transition. Otherwise zero radius retains the authored parameter-range bound.
+struct RecipeFrameState {
+    std::array<float, std::size(BodyInstanceMaterialGpu{}.recipeParams)> arguments{};
+    glm::vec3 center{};
+    float radius = 0;
+};
+
+inline bool AdvanceRecipeFrame(BodyInstanceGpu& instance, uint32_t frame,
+                               const RecipeFrameState& start, const RecipeFrameState& end,
+                               float phase, uint32_t continuousMask = ~0u) {
+    auto& row = instance.material;
+    if (!frame || !std::isfinite(phase) || (row.recipeFrame &&
+        (row.recipeFrame == frame || frame - row.recipeFrame > 0x7fffffffu))) return false;
+    // The C# callable runs once here per lane. Shaders consume only the result.
+    using Vixen::Animation::FrameArgument;
+    std::memcpy(row.previousRecipeParams, row.recipeParams, sizeof row.recipeParams);
+    for (size_t i = 0; i < start.arguments.size(); ++i)
+        row.recipeParams[i] = FrameArgument(start.arguments[i], end.arguments[i], phase, (continuousMask >> i) & 1u);
+    row.recipeBoundCenterX = FrameArgument(start.center.x, end.center.x, phase, 1u);
+    row.recipeBoundCenterY = FrameArgument(start.center.y, end.center.y, phase, 1u);
+    row.recipeBoundCenterZ = FrameArgument(start.center.z, end.center.z, phase, 1u);
+    row.recipeBoundRadius = start.radius > 0 && end.radius > 0 &&
+            std::isfinite(row.recipeBoundCenterX) && std::isfinite(row.recipeBoundCenterY) &&
+            std::isfinite(row.recipeBoundCenterZ) && std::isfinite(start.radius) && std::isfinite(end.radius)
+        ? FrameArgument(start.radius, end.radius, phase, 1u) : 0.0f;
+    if (std::memcmp(row.previousRecipeParams, row.recipeParams, sizeof row.recipeParams) != 0)
+        instance.motion.valid = 0u; // Deformation needs a proof of surface correspondence.
+    row.recipeFrame = frame;
+    return true;
+}
 
 /** One edited row of the staged instance list (RE5 row delta). */
 struct BodyInstanceRowDelta {

@@ -35,6 +35,7 @@
 #include "Generated/RecipeEmitterEntry.g.h"
 #include "Generated/SparseEmitterEntry.g.h"
 #include "Generated/InstanceBound.g.h"
+#include "SdfRecipes.h"
 
 // R502.2: the CPU emitter records in RecipeEmitterTable.h (SVO has no RenderGraph dependency)
 // must stay byte-identical to the generated GPU records.
@@ -287,11 +288,19 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
         const Vixen::SVO::BodyInstanceGpu& cur = instances_[row];
         const bool transformChanged = std::memcmp(&next.transform, &cur.transform, sizeof(next.transform)) != 0;
         const bool materialRowChanged = std::memcmp(&next.material, &cur.material, sizeof(next.material)) != 0;
-        if (!transformChanged && !materialRowChanged) continue;
+        const bool motionChanged = motionGuidesEnabled_ &&
+            std::memcmp(&next.motion, &cur.motion, sizeof(next.motion)) != 0;
+        if (!transformChanged && !materialRowChanged && !motionChanged) continue;
         geometryChanged |= transformChanged ||
             next.material.providerKind != cur.material.providerKind ||
             next.material.octreeIndex != cur.material.octreeIndex ||
-            next.material.recipeId != cur.material.recipeId;
+            next.material.recipeId != cur.material.recipeId ||
+            (next.material.providerKind == Vixen::SVO::PROVIDER_PROCEDURAL &&
+             (std::memcmp(next.material.recipeParams, cur.material.recipeParams, sizeof(next.material.recipeParams)) != 0 ||
+              next.material.recipeBoundCenterX != cur.material.recipeBoundCenterX ||
+              next.material.recipeBoundCenterY != cur.material.recipeBoundCenterY ||
+              next.material.recipeBoundCenterZ != cur.material.recipeBoundCenterZ ||
+              next.material.recipeBoundRadius != cur.material.recipeBoundRadius));
         instanceTransforms_[row] = next.transform;
         if (motionGuidesEnabled_ && row < instanceMotions_.size()) instanceMotions_[row] = next.motion;
         if (materialRowChanged) {

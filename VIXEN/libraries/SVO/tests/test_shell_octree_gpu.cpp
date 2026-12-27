@@ -251,12 +251,15 @@ TEST(ShellOctreeGpu, InstanceStreamsPackContiguousRecords) {
     source[1].material.recipeParams[0] = 1.25f;
     source[1].material.recipeParams[1] = -0.25f;
     source[1].material.recipeParams[2] = 16.0f;
+    source[1].material.previousRecipeParams[5] = -5.0f;
+    source[1].material.recipeFrame = 57u;
+    source[1].material.recipeBoundRadius = 6.0f;
 
     const std::vector<uint8_t> transforms = PackInstanceTransforms(source);
     const std::vector<uint8_t> materials = PackInstanceMaterials(source);
     ASSERT_EQ(transforms.size(), source.size() * sizeof(BodyInstanceTransformGpu));
     ASSERT_EQ(materials.size(), source.size() * sizeof(BodyInstanceMaterialGpu));
-    EXPECT_EQ(transforms.size() + materials.size(), source.size() * (96u + 64u));
+    EXPECT_EQ(transforms.size() + materials.size(), source.size() * (96u + 96u));
     EXPECT_EQ(std::memcmp(transforms.data(), &source[0].transform, sizeof(BodyInstanceTransformGpu)), 0);
     EXPECT_EQ(std::memcmp(transforms.data() + sizeof(BodyInstanceTransformGpu), &source[1].transform,
                           sizeof(BodyInstanceTransformGpu)), 0);

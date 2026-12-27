@@ -16,7 +16,7 @@ namespace Vixen::RenderGraph {
 // enclose everything the primary march (TraceWorld.glsl) can hit for that instance,
 // otherwise the march never visits the instance in the tiles it covers:
 //   - registry recipes (procedural, recipeId >= 2) are traced inside
-//     getRecipeBoundSphere(recipeId), whose centre/radius UberShaderSplice.h bakes from
+//     the instance frame sphere or the compiled range sphere from
 //     RecipeEntry::boundCenter/boundRadius, in instance-local space;
 //   - legacy procedural recipes 0/1 (traceProceduralBody) are traced inside a sphere of
 //     radius params.x (+ |params.y| for the displaced sphere) + 0.01 at the local origin;
@@ -28,7 +28,7 @@ struct RecipeBoundSphere {
 };
 using RecipeBoundSpheres = std::unordered_map<uint32_t, RecipeBoundSphere>;
 
-// The bound spheres SpliceProceduralRecipesIntoSource bakes into getRecipeBoundSphere.
+// The range spheres published with the compiled recipe directory.
 inline RecipeBoundSpheres CollectRecipeBoundSpheres(const Vixen::SVO::RecipeRegistry& registry) {
     RecipeBoundSpheres spheres;
     for (uint32_t id : registry.Ids()) {
@@ -54,6 +54,10 @@ inline Vixen::Codegen::Gpu::InstanceBound DeriveInstanceBound(const Vixen::SVO::
         local.radius = material.recipeParams[0] + displacement + 0.01f;
     } else if (const auto found = recipes.find(material.recipeId); found != recipes.end()) {
         local = found->second;
+        if (material.recipeFrame && material.recipeBoundRadius > 0.0f) {
+            local = {{material.recipeBoundCenterX, material.recipeBoundCenterY, material.recipeBoundCenterZ},
+                     material.recipeBoundRadius};
+        }
     }
     // An unregistered recipe id keeps a zero radius: the shader's default case returns a
     // zero-radius bound, so the march never hits it either.

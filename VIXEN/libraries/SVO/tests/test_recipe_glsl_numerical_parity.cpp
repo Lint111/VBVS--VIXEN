@@ -845,15 +845,14 @@ protected:
         ASSERT_NO_FATAL_FAILURE(CreateHostBuffer(outSize,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, outBuf, outMem));
 
-        const auto data = frame.empty() ? std::as_bytes(std::span<const float>(params)) : std::as_bytes(frame);
-        const VkDeviceSize paramsSize = data.size();
+        const VkDeviceSize paramsSize = params.size() * sizeof(float);
         VkBuffer paramsBuf = VK_NULL_HANDLE; VkDeviceMemory paramsMem = VK_NULL_HANDLE;
         ASSERT_NO_FATAL_FAILURE(CreateHostBuffer(paramsSize,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, paramsBuf, paramsMem));
         {
             void* mapped = nullptr;
             ASSERT_EQ(vkMapMemory(logicalDevice_, paramsMem, 0, paramsSize, 0, &mapped), VK_SUCCESS);
-            std::memcpy(mapped, data.data(), static_cast<size_t>(paramsSize));
+            std::memcpy(mapped, params.data(), static_cast<size_t>(paramsSize));
             vkUnmapMemory(logicalDevice_, paramsMem);
         }
 

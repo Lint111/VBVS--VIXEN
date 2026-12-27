@@ -309,7 +309,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
             BodyInstance rqInst = bodyInstances[rqInstIdx];
             bestT          = rqT;
-            bestColor      = rqColor * rqInst.color;
+            bestColor      = rqColor * bodyTint(rqInst);
             bestNormal     = rqNormal;
             bestRoughness  = rqRoughness;
             bestBrickIndex = rqBrick;
@@ -500,6 +500,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 const uint fieldRecipe = instanceFieldRecipe(instIdx, inst.recipeId);
                 vec3  boundCenter; float boundRadius; float relaxation;
                 getRecipeBoundSphere(fieldRecipe, boundCenter, boundRadius, relaxation);
+                applyInstanceBound(inst, boundCenter, boundRadius);
 
                 // Front-to-back early-reject (Task 12): mirrors the ESVO branch's own
                 // entryTWorld > bestT discipline below — skip the march entirely when this
@@ -544,9 +545,6 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                     farSubPixel = footprint >= 2.0 * boundRadius * worldUnitsPerInstUnit;
                 }
 
-                float uberParams[6] = float[6](
-                    inst.recipeParams[0], inst.recipeParams[1], inst.recipeParams[2],
-                    inst.recipeParams[3], inst.recipeParams[4], inst.recipeParams[5]);
 
 #ifdef VIXEN_LEAF_VARIANT_SEARCH
                 // fl-leafinstr1 measurement variant (not pixel-valid): search only, the bound
@@ -563,7 +561,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
                     // The subpixel path has no march sample. Query the channels at its entry.
                     recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
-                    evalRecipeField(fieldRecipe, instOrigin + instDir * entryT, uberParams,
+                    evalRecipeField(fieldRecipe, instOrigin + instDir * entryT, inst.recipeParams,
                                     g_lastRecipeMaterialId, g_lastRecipeEmission);
 #endif
                 } else {
@@ -575,7 +573,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                     // re-index inside the emitted field-function bodies.
                     pHit = traceRecipeChunks(fieldRecipe, boundCenter, boundRadius, relaxation,
                                              instOrigin, instDir, conservativeSdfStepScale,
-                                             VIXEN_QUERY_RAY_SIZE_COEF, uberParams,
+                                             VIXEN_QUERY_RAY_SIZE_COEF, inst.recipeParams,
                                              0.0, bestT / worldUnitsPerInstUnit, false,
                                              pNormal, pT, pSteps);
                     addLeafInstrSteps(pSteps);
@@ -605,7 +603,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 }
 #endif
                 bestT          = pT;
-                bestColor      = inst.color;   // procedural base colour = instance tint
+                bestColor      = bodyTint(inst);   // procedural base colour = instance tint
                 bestNormal     = pNormal;      // inverse-transpose transformed SDF-gradient normal
                 bestBrickIndex = 0u;
                 bestVoxelIdx   = 0u;
@@ -622,7 +620,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
                 bestMaterialId = g_lastRecipeMaterialId;
                 if (bestMaterialId != 0u && bestMaterialId < materials.length()) {
-                    bestColor = materials[bestMaterialId].albedo * inst.color;
+                    bestColor = materials[bestMaterialId].albedo * bodyTint(inst);
                 }
 #endif
                 anyHit         = true;
@@ -973,7 +971,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
             bestT           = hitT;
             // Tint by instance colour (multiply LOD-grey or material colour)
-            bestColor       = hitColor * inst.color;
+            bestColor       = hitColor * bodyTint(inst);
             // Preserve the stored-SDF traversal normal in its established shading frame;
             // applying the instance conversion changes the editor's legacy cel bands.
             // Binary hits still need the affine inverse-transpose conversion.
@@ -1012,7 +1010,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
             if (isCloserHit(hitT, uint(instIdx), secondT, secondInstIdx)) {
                 secondT = hitT;
                 secondInstIdx = uint(instIdx);
-                secondColor = hitColor * inst.color;
+                secondColor = hitColor * bodyTint(inst);
             }
         }
 #endif
@@ -1197,12 +1195,10 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
                 const uint fieldRecipe = instanceFieldRecipe(instIdx, inst.recipeId);
                 vec3  boundCenter; float boundRadius; float relaxation;
                 getRecipeBoundSphere(fieldRecipe, boundCenter, boundRadius, relaxation);
+                applyInstanceBound(inst, boundCenter, boundRadius);
                 uint pSteps;
                 // Recipe-Parameterization M2 Task 6: same inst.recipeParams[] threading as
                 // TraceWorld's primary call site above.
-                float uberParams[6] = float[6](
-                    inst.recipeParams[0], inst.recipeParams[1], inst.recipeParams[2],
-                    inst.recipeParams[3], inst.recipeParams[4], inst.recipeParams[5]);
                 // Any-hit (R892 B6): the occlusion answer reads only pT. The any-hit march
                 // steps out of the surface the ray starts on before it certifies a hit, so
                 // a registry recipe needs no world-distance self-hit guard (R892.8): the
@@ -1211,7 +1207,7 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
                 // lit pixels inside its cast shadow.
                 pHit = traceRecipeChunks(fieldRecipe, boundCenter, boundRadius, relaxation,
                                          instOrigin, instDir, conservativeSdfStepScale,
-                                         VIXEN_QUERY_RAY_SIZE_COEF, uberParams,
+                                         VIXEN_QUERY_RAY_SIZE_COEF, inst.recipeParams,
                                          tmin / worldUnitsPerInstUnit,
                                          tmax / worldUnitsPerInstUnit, true, pNormal, pT, pSteps);
             }

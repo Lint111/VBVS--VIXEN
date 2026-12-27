@@ -202,8 +202,7 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
                                         0.0, bestT * dirLen, chunkEntry, chunkExit)) continue;
             vec3 boundCenter; float boundRadius; float relaxation;
             getRecipeBoundSphere(candidateInst.recipeId, boundCenter, boundRadius, relaxation);
-            float recipeParams[6];
-            for (int p = 0; p < 6; ++p) recipeParams[p] = candidateInst.recipeParams[p];
+            applyInstanceBound(candidateInst, boundCenter, boundRadius);
             vec3 candidateNormal; float candidateT; uint candidateSteps;
             if (ci < 192u) {
                 const uint recipeMarchWord = ci >> 5u;
@@ -217,7 +216,7 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
             }
             recordRecipeChunkMarch();
             bool candidateHit = traceUberRecipeBody(candidateInst.recipeId, boundCenter, boundRadius, relaxation,
-                                    objOrigin, gridDirN, 1.0, 0.0, recipeParams,
+                                    objOrigin, gridDirN, 1.0, 0.0, candidateInst.recipeParams,
                                     chunkEntry, min(chunkExit, bestT * dirLen),
                                     candidateNormal, candidateT, candidateSteps);
             recordRecipeSteps(candidateSteps);
@@ -635,8 +634,7 @@ bool traverseRayQueryWorldAnyHit(vec3 worldOrigin, vec3 worldDirUnit,
                                         chunkEntry, chunkExit)) continue;
             vec3 boundCenter; float boundRadius; float relaxation;
             getRecipeBoundSphere(candidateInst.recipeId, boundCenter, boundRadius, relaxation);
-            float recipeParams[6];
-            for (int p = 0; p < 6; ++p) recipeParams[p] = candidateInst.recipeParams[p];
+            applyInstanceBound(candidateInst, boundCenter, boundRadius);
             float candidateT; uint candidateSteps;
             if (ci < 192u) {
                 const uint recipeMarchWord = ci >> 5u;
@@ -651,7 +649,7 @@ bool traverseRayQueryWorldAnyHit(vec3 worldOrigin, vec3 worldDirUnit,
             recordRecipeChunkMarch();
             bool recipeHit = traceUberRecipeBodyAnyHit(candidateInst.recipeId, boundCenter, boundRadius,
                                                        relaxation, objOrigin, gridDirN, 1.0,
-                                                       VIXEN_QUERY_RAY_SIZE_COEF, recipeParams,
+                                                       VIXEN_QUERY_RAY_SIZE_COEF, candidateInst.recipeParams,
                                                        chunkEntry, min(chunkExit, tmax * dirLen),
                                                        candidateT, candidateSteps);
             recordRecipeSteps(candidateSteps);
