@@ -460,7 +460,7 @@ void VulkanGraphApplication::PublishProceduralRecipeTables() {
         : std::vector<Vixen::SVO::Recipe::RecipeChunkAabb>{});
     bodyScene->SetGlyphOutlineInstances(std::move(glyphOutlineBlob), std::move(glyphBakeStream));
     bodyScene->SetRecipeEmitterShapes(Vixen::SVO::BuildRecipeEmitterShapes(proceduralRecipes_));
-    // GB1: the tile scatter bins each body by the bound sphere this splice bakes.
+    // GB1: bin by the frame sphere where available, otherwise the compiled range bound.
     bodyScene->SetRecipeBoundSpheres(
         Vixen::RenderGraph::CollectRecipeBoundSpheres(proceduralRecipes_));
     // R860 RL0: the band table names only recipes this splice evaluates.

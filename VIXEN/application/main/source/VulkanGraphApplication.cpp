@@ -499,116 +499,58 @@ void VulkanGraphApplication::PreTick() {
             }
         }
 
-        // Recipe-Parameterization M3 Task 8: per-frame recipeParams[0] sweep for the ReadParam
-        // demo body BuildRenderGraph.cpp registered above (VIXEN_PROCEDURAL_UBER_DEMO, gated on
-        // the SAME env var so this block is a true no-op when the demo isn't active). Deliberately
-        // NOT an engine-wide SDFImplicitParams-style sync (explicitly out of scope, plan §0) — a
-        // plain per-frame SetInstances() call with ONE mutated float is the whole mechanism, per
-        // the plan's own scope note. Reads the CURRENT instance list back from the node (mutating
-        // one instance's recipeParams[0] and re-submitting the WHOLE list, since SetInstances
-        // replaces wholesale) rather than caching a duplicate copy at the app level — the node is
-        // already the single source of truth for "what's currently staged."
-        if (std::getenv("VIXEN_PROCEDURAL_UBER_DEMO")) {
-            if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(
-                    renderGraph ? renderGraph->GetInstance(bodyOctreeSceneNode_) : nullptr)) {
-                std::vector<Vixen::SVO::BodyInstanceGpu> instances = bodyScene->GetInstances();
-                // The ReadParam demo body is always appended LAST by BuildRenderGraph.cpp's
-                // VIXEN_PROCEDURAL_UBER_DEMO block; a plain color-tag check (gold tint) confirms
-                // we're mutating the right one without needing to plumb its recipeId/index through.
-                if (!instances.empty()) {
-                    Vixen::SVO::BodyInstanceGpu& rp = instances.back();
-                    if (rp.material.providerKind == 1u && rp.material.color[0] == 1.0f &&
-                        rp.material.color[1] == 0.85f && rp.material.color[2] == 0.2f) {
-                        constexpr float kSweepAmplitude = 3.0f;   // matches BuildRenderGraph.cpp's kReadParamDemoSweepMax
-                        constexpr float kSweepSpeed     = 0.05f;  // radians/frame
-                        rp.material.recipeParams[0] = kSweepAmplitude *
-                            std::sin(static_cast<float>(hudUpdateTick_) * kSweepSpeed);
-                        // SAME instance COUNT every frame -> BodyOctreeSceneNode::SetInstances never
-                        // calls MarkNeedsRecompile (see its own comment: "Do NOT call MarkNeedsRecompile
-                        // for a steady same-size update"). This is the live proof Task 9's dedicated
-                        // gtest also pins structurally.
-                        bodyScene->SetInstances(std::move(instances));
-                    }
+        // The producer advances every animated instance, including off-camera
+        // casters. Keep a pending replacement on its previous complete state.
+        const uint32_t recipeFrame = static_cast<uint32_t>(hudUpdateTick_) + 1u;
+        if (std::getenv("VIXEN_PROCEDURAL_UBER_DEMO") && !IsRecipePicturePending()) {
+            auto* scene = static_cast<BodyOctreeSceneNode*>(
+                renderGraph ? renderGraph->GetInstance(bodyOctreeSceneNode_) : nullptr);
+            if (scene && !scene->GetInstances().empty()) {
+                const auto& instances = scene->GetInstances();
+                Vixen::SVO::BodyInstanceRowDelta delta{static_cast<uint32_t>(instances.size() - 1), instances.back()};
+                auto& body = delta.instance;
+                const auto* recipe = proceduralRecipes_.Get(body.material.recipeId);
+                if (recipe && body.material.providerKind == 1u && body.material.color[0] == 1.0f &&
+                    body.material.color[1] == 0.85f && body.material.color[2] == 0.2f) {
+                    // The demo field is distance to a sphere minus argument zero.
+                    // Its radius (including the authored margin) varies linearly.
+                    constexpr float sweep = 3.0f;
+                    const float phase = 0.5f + 0.5f * std::sin(static_cast<float>(hudUpdateTick_) * 0.05f);
+                    const Vixen::SVO::RecipeFrameState start{{-sweep}, recipe->boundCenter,
+                                                              recipe->boundRadius - 2.0f * sweep};
+                    const Vixen::SVO::RecipeFrameState end{{sweep}, recipe->boundCenter, recipe->boundRadius};
+                    if (Vixen::SVO::AdvanceRecipeFrame(body, recipeFrame, start, end, phase))
+                        scene->UpdateInstanceRows({&delta, 1});
                 }
             }
         }
 
-        // Recipe-Diversity-Stress-Scene Inc6 M3: per-frame parameter updates generalized from
-        // M3 Task 8's single ReadParam body (above) to ALL instantiated bodies in the diversity
-        // stress demo (min(N,192) per M2). SAME mechanism, same SetInstances() re-submission
-        // path -- just applied to the whole instance list instead of one instance. Gated on the
-        // SAME env var BuildRenderGraph.cpp used to build this scene, so this block is a true
-        // no-op when the demo isn't active (mirrors the uber-demo sweep's own gating discipline).
-        //
-        // Two per-frame-updated parameters, per the M3 plan's own two requirements:
-        //   1. EVERY instance: recipeParams[3] (a scalar shape parameter, ReadParam idx=3 --
-        //      idx 0 is reserved by the float3 declared-position read, so idx=3 doesn't alias)
-        //      subtracted from the resolve segment's own SDF value (BuildRenderGraph.cpp's
-        //      program suffix: ReadParam(3), MathSub) -- a uniform "shrink/grow" sweep visible
-        //      on every generated shape regardless of its specific CSG structure.
-        //   2. A SUBSET of instances (every 4th, index % kAnimatedPositionStride == 0): the
-        //      DECLARED POSITION ITSELF (recipeParams[0..2], ReadParamFloat3 idx=0) orbits
-        //      around that instance's own resting grid slot -- exercising the spatial contract's
-        //      own value proposition (a genuinely moving, ReadParam-sourced position) rather than
-        //      only a shape parameter, per the plan's explicit "this is the actual point of the
-        //      milestone" framing. Orbit is centered on a CACHED base position (captured once,
-        //      the first time this block runs after a fresh N) rather than the previous frame's
-        //      value, so per-frame writes never drift/accumulate -- each frame recomputes the
-        //      absolute orbited position from the fixed base + current phase.
-        if (std::getenv("VIXEN_RECIPE_DIVERSITY_STRESS_DEMO")) {
-            if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(
+        if (std::getenv("VIXEN_RECIPE_DIVERSITY_STRESS_DEMO") && !IsRecipePicturePending()) {
+            if (auto* scene = static_cast<BodyOctreeSceneNode*>(
                     renderGraph ? renderGraph->GetInstance(bodyOctreeSceneNode_) : nullptr)) {
-                std::vector<Vixen::SVO::BodyInstanceGpu> instances = bodyScene->GetInstances();
-
-                // Base declared positions, cached once per instance COUNT (a fresh N re-seeds
-                // the cache; the same N across frames reuses it) -- captured from the FIRST
-                // frame's already-authored recipeParams[0..2] (BuildRenderGraph.cpp's own
-                // static-per-run grid placement), not recomputed from grid math here, so this
-                // block stays correct regardless of how the grid is laid out upstream.
-                static std::vector<glm::vec3> diversityBasePositions;
-                if (diversityBasePositions.size() != instances.size()) {
-                    diversityBasePositions.clear();
-                    diversityBasePositions.reserve(instances.size());
-                    for (const auto& inst : instances) {
-                        diversityBasePositions.emplace_back(
-                            inst.material.recipeParams[0], inst.material.recipeParams[1], inst.material.recipeParams[2]);
+                auto instances = scene->GetInstances();
+                for (size_t i = 0; i < instances.size(); ++i) {
+                    auto& body = instances[i];
+                    if (body.material.providerKind != 1u) continue;
+                    const auto* recipe = proceduralRecipes_.Get(body.material.recipeId);
+                    if (!recipe) continue;
+                    // DeclarePosition translates the entire field. The authored
+                    // radius encloses the shape sweep at each translated center.
+                    const float t = static_cast<float>(hudUpdateTick_);
+                    auto center = recipe->boundCenter;
+                    if (i % 4u == 0) {
+                        const float orbit = t * 0.03f + static_cast<float>(i);
+                        center.x += 6.0f * std::cos(orbit);
+                        center.z += 6.0f * std::sin(orbit);
                     }
+                    const float phase = 0.5f + 0.5f * std::sin(t * 0.05f + static_cast<float>(i));
+                    Vixen::SVO::RecipeFrameState start{{center.x, center.y, center.z, -3.0f},
+                                                       center, recipe->boundRadius};
+                    auto end = start;
+                    end.arguments[3] = 3.0f;
+                    Vixen::SVO::AdvanceRecipeFrame(body, recipeFrame, start, end, phase, 1u << 3);
                 }
-
-                constexpr float kShapeParamSweepMax   = 3.0f;   // matches BuildRenderGraph.cpp's kShapeParamSweepMax
-                constexpr float kShapeSweepSpeed       = 0.05f;  // radians/frame, matches the uber-demo's own cadence
-                constexpr int   kAnimatedPositionStride = 4;     // matches BuildRenderGraph.cpp's kAnimatedPositionStride
-                constexpr float kOrbitRadius           = 6.0f;   // world units; covered by the boundRadius margin
-                constexpr float kOrbitSpeed            = 0.03f;  // radians/frame
-
-                const float t = static_cast<float>(hudUpdateTick_);
-                for (size_t idx = 0; idx < instances.size(); ++idx) {
-                    Vixen::SVO::BodyInstanceGpu& inst = instances[idx];
-                    if (inst.material.providerKind != 1u) continue;  // only PROVIDER_PROCEDURAL bodies carry recipeParams
-
-                    // (1) every instance: animated shape parameter.
-                    inst.material.recipeParams[3] = kShapeParamSweepMax * std::sin(t * kShapeSweepSpeed + static_cast<float>(idx));
-
-                    // (2) every Nth instance: animated declared position, orbiting its own base
-                    // grid slot in the XZ plane (Y fixed, matching the grid's own flat layout).
-                    if (idx % kAnimatedPositionStride == 0) {
-                        const glm::vec3& base = diversityBasePositions[idx];
-                        const float phase = t * kOrbitSpeed + static_cast<float>(idx);
-                        const glm::vec3 orbited(
-                            base.x + kOrbitRadius * std::cos(phase),
-                            base.y,
-                            base.z + kOrbitRadius * std::sin(phase));
-                        inst.material.recipeParams[0] = orbited.x;
-                        inst.material.recipeParams[1] = orbited.y;
-                        inst.material.recipeParams[2] = orbited.z;
-                    }
-                }
-
-                // SAME instance COUNT every frame (only recipeParams[] contents change) ->
-                // BodyOctreeSceneNode::SetInstances never calls MarkNeedsRecompile, the exact
-                // invariant ReadParamValueSweepNeverMarksNodeNeedsRecompile pins structurally and
-                // this milestone's own scaled-up test extends to min(N,192) instances.
-                bodyScene->SetInstances(std::move(instances));
+                scene->SetInstances(std::move(instances));
             }
         }
 

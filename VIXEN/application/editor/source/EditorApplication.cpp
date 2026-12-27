@@ -2957,7 +2957,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     bool pictureChanges = false;
     // Runtime parameter values remain per-instance data. An unchanged instruction shape can
     // update the material operands in place; adding or removing a MaterialRef/Attach suffix is
-    // structural and takes the shader/tape rebuild path below.
+    // structural and stages a new compiled field.
     if (!proceduralPreviewRegistered_) {
         const auto result = RegisterProceduralRecipe(kEditorProceduralRecipeId, entry);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
