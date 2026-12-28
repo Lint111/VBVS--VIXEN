@@ -43,8 +43,11 @@ inline RecipeBoundSpheres CollectRecipeBoundSpheres(const Vixen::SVO::RecipeRegi
     for (uint32_t id : registry.Ids()) {
         if (const auto* entry = registry.Get(id)) {
             const auto field = fields.find(id);
-            spheres[id] = {entry->boundCenter, entry->boundRadius,
-                           field != fields.end() ? field->second : nullptr};
+            // Camera splitting needs a cover of the entire parent. A local
+            // query can still prune individual siblings that have proofs.
+            const bool covered = field != fields.end() && field->second &&
+                std::ranges::all_of(field->second->calls, &Vixen::SVO::Recipe::RecipeCall::Bounded);
+            spheres[id] = {entry->boundCenter, entry->boundRadius, covered ? field->second : nullptr};
         }
     }
     return spheres;
