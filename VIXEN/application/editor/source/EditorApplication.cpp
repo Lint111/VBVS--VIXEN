@@ -2628,7 +2628,7 @@ void EditorApplication::BuildRenderGraph() {
             if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
                 proceduralPreviewRegistered_ = true;
                 lastProceduralProgram_ = Vixen::SVO::Recipe::DrawnProgram(entry);
-                lastProceduralMaterialDefault_ = entry.defaultMaterialId;
+                lastProceduralMaterialDefault_ = entry.DefaultMaterial();
             } else {
                 ReportEditorError("RegisterProceduralRecipe failed (code " +
                     std::to_string(static_cast<int>(result)) + ")");
@@ -2923,7 +2923,7 @@ bool EditorApplication::FlattenOpenDocument(Vixen::SVO::RecipeRegistry::RecipeEn
     if (!doc_.FlattenToRecipeEntry(entry, snapshot, RecipeResolver(), MaterialResolver(), true, diagnostic)) return false;
     // Before the calls are written out: a called recipe already names runtime rows.
     std::string materialError;
-    if (!ConvertMaterialHandlesToRuntimeRows(entry, entry.defaultMaterialId, materialError)) {
+    if (!ConvertMaterialHandlesToRuntimeRows(entry, entry.defaultMaterialId.value(), materialError)) {
         diagnostic = {Vixen::Editor::DocumentDiagnosticCode::FlattenError, std::move(materialError)};
         return false;
     }
@@ -2941,7 +2941,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         ReportEditorDiagnostic(diagnostic);
         return false;
     }
-    const uint32_t documentDefaultMaterial = entry.defaultMaterialId;
+    const uint32_t documentDefaultMaterial = entry.DefaultMaterial();
     for (uint32_t layerIndex = 0u; layerIndex < doc_.LayerCount(); ++layerIndex) {
         const auto state = doc_.GetLayerSetState(layerIndex);
         if (!state.producer) continue;
@@ -2968,12 +2968,12 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
         proceduralPreviewRegistered_ = true;
         pictureChanges = true;
         lastProceduralProgram_ = Vixen::SVO::Recipe::DrawnProgram(entry);
-        lastProceduralMaterialDefault_ = entry.defaultMaterialId;
+        lastProceduralMaterialDefault_ = documentDefaultMaterial;
         TraceEditorLatency("shader_request", "begin", updateTick_);
         RecompileProceduralShader();
         TraceEditorLatency("shader_request", "end", updateTick_);
     } else if (!SameProgram(Vixen::SVO::Recipe::DrawnProgram(entry), lastProceduralProgram_) ||
-               entry.defaultMaterialId != lastProceduralMaterialDefault_) {
+               documentDefaultMaterial != lastProceduralMaterialDefault_) {
         const auto result = ReplaceProceduralRecipe(kEditorProceduralRecipeId, entry);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
             ReportEditorError("ReplaceProceduralRecipe failed (code " +
@@ -2981,7 +2981,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
             return false;
         }
         lastProceduralProgram_ = Vixen::SVO::Recipe::DrawnProgram(entry);
-        lastProceduralMaterialDefault_ = entry.defaultMaterialId;
+        lastProceduralMaterialDefault_ = documentDefaultMaterial;
         pictureChanges = true;
         TraceEditorLatency("shader_request", "begin", updateTick_);
         RecompileProceduralShader();
@@ -3647,7 +3647,7 @@ bool EditorApplication::RegisterPackRecipeRecursive(
         unavailablePackReferences_.insert(id);
         return false;
     }
-    uint32_t childDefaultMaterial = entry.defaultMaterialId;
+    uint32_t childDefaultMaterial = entry.DefaultMaterial();
     if (!ConvertMaterialHandlesToRuntimeRows(entry, childDefaultMaterial, diagnostic)) {
         state[id].status = 3u;
         unavailablePackReferences_.insert(id);

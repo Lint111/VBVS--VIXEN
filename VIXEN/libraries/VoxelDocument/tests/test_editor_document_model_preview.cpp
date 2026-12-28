@@ -2166,7 +2166,7 @@ TEST(EditorDocumentModelMaterialCarry, FlattenAndSimdUseTransparentAndDocumentDe
         std::string lowerError;
         ASSERT_TRUE(simd.Lower(
             entry.bytecode.data(), static_cast<uint32_t>(entry.bytecode.size()),
-            entry.parameterValues, true, entry.defaultMaterialId, lowerError))
+            entry.parameterValues, true, entry.DefaultMaterial(), lowerError))
             << name << ": " << lowerError;
         ASSERT_EQ(simd.OutputCount(), 2u) << name;
         const auto& distanceOutput = simd.OutputAt(0u);

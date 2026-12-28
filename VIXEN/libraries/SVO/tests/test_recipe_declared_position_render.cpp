@@ -2274,7 +2274,7 @@ TEST_F(DeclaredPositionRenderTest, LocalUnionCertificatesPreserveGpuSamplesAndMa
     ASSERT_EQ(fields.fields.at(7)->calls.size(), 4u);
     std::string requirements;
     const auto whole = RecipeGpuField(entry.bytecode, 9, false, {}, 0, true, false, true,
-                                      entry.defaultMaterialId, false, &requirements);
+                                      entry.DefaultMaterial(), false, &requirements);
     ASSERT_FALSE(whole.empty());
     // This harness's binding 1 is a byte upload. Bind the production parameter
     // directory directly and evaluate both functions against exactly those bits.

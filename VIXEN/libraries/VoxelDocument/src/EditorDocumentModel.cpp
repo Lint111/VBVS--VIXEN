@@ -3756,7 +3756,7 @@ void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
     const auto missing = [&](const std::vector<SdfInstruction>& program) {
         return find(program, SdfOpCode::Attach) == static_cast<std::ptrdiff_t>(program.size());
     };
-    if (entry.defaultMaterialId == Vixen::SVO::kMaterialRefNone || !missing(entry.bytecode) || !missing(entry.planProgram))
+    if (entry.DefaultMaterial() == Vixen::SVO::kMaterialRefNone || !missing(entry.bytecode) || !missing(entry.planProgram))
         return;
     // One material reaches every shape, because a shape without one takes its neighbour's. It goes in front of the
     // first glow value: attaching a material takes away the glow that a shape already has.
@@ -3770,7 +3770,7 @@ void WriteDefaultMaterial(Vixen::SVO::RecipeRegistry::RecipeEntry& entry) {
     }
     SdfInstruction materialRef{}, attach{};
     materialRef.opCode = static_cast<uint8_t>(SdfOpCode::MaterialRef);
-    materialRef.data[0] = static_cast<float>(entry.defaultMaterialId);
+    materialRef.data[0] = static_cast<float>(entry.DefaultMaterial());
     attach.opCode = static_cast<uint8_t>(SdfOpCode::Attach);
     entry.bytecode.insert(entry.bytecode.begin() + at, {materialRef, attach});
 }

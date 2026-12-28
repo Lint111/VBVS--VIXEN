@@ -16,11 +16,11 @@
 namespace Vixen::SVO::Recipe {
 
 // Ordinary Output instructions use generated output slots. The channel-capable variant is
-// selected by MaterialRef/Attach/default state or by a generated semantic sidecar; a compact
+// selected by MaterialRef/Attach/a declared default or by a generated semantic sidecar; a compact
 // slot such as MaterialId's 8 is not itself a sidecar request.
 inline bool RecipeRequiresMaterialVariant(const RecipeRegistry::RecipeEntry* entry) noexcept {
     if (!entry) return false;
-    if (entry->defaultMaterialId != 0u) return true;
+    if (entry->defaultMaterialId.has_value()) return true;
     const auto materialSidecarChannel = static_cast<float>(
         RecipeMaterialSidecarChannelFor(SEM_MATERIAL_ID));
     const auto carries = [&](const SdfInstruction& instruction) {
@@ -161,7 +161,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
             lowered->function = lowered->calls.size() > 1
                 ? LowerUnionCalls(program, *lowered, material)
                 : RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
-                    false, material, entry.defaultMaterialId, emission, &lowered->requirements);
+                    false, material, entry.DefaultMaterial(), emission, &lowered->requirements);
             if (lowered->function.empty())
                 throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
             field = std::move(lowered);
@@ -188,7 +188,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         row.gridCellSize = entry.occupancyGridCellSize;
         row.stepRelaxation = entry.stepRelaxation;
         row.operandBase = offset();
-        result.words.push_back(std::bit_cast<float>(entry.defaultMaterialId));
+        result.words.push_back(std::bit_cast<float>(entry.DefaultMaterial()));
         for (const auto& instruction : program)
             result.words.insert(result.words.end(), std::begin(instruction.data), std::end(instruction.data));
         // The first operand is unconditional. Store the remaining local

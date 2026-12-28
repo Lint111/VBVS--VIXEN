@@ -44,9 +44,10 @@ public:
         std::vector<Recipe::SdfInstruction> planProgram;
         uint8_t planLayerOp = 0u;
         float planBlendRadius = 0.0f;
-        // Typed document default for the material output. Zero means the neutral instance
-        // colour; the editor fills this from EditorDocumentModel's generated flatten seam.
-        uint32_t defaultMaterialId = 0;
+        // Declaring a default adds a material output. Its value can be any
+        // runtime row, including zero for the neutral instance colour.
+        std::optional<uint32_t> defaultMaterialId;
+        uint32_t DefaultMaterial() const { return defaultMaterialId.value_or(0u); }
         // Explicit bake-time scalar snapshot. The transport contract remains the existing
         // six-float BodyInstanceGpu carrier; this CPU-side vector carries the same effective
         // values into BakeRegistryToPool without creating per-recipe GPU parameter blocks.

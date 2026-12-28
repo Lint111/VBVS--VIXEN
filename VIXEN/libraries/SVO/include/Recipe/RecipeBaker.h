@@ -29,7 +29,7 @@ inline bool HasNonDistanceRecipeOutput(const RecipeRegistry::RecipeEntry& entry)
     // A document default is a material output even when no layer carries a MaterialRef/Attach
     // suffix. Without this seed the baker takes the distance-only path and drops the categorical
     // surface channel for the valid "all operands transparent, document default B" case.
-    if (entry.defaultMaterialId != 0u) return true;
+    if (entry.DefaultMaterial() != 0u) return true;
     for (const Recipe::SdfInstruction& instruction : entry.bytecode) {
         const auto* metadata = Recipe::FindRecipeOpcodeMetadata(instruction.opCode);
         if (metadata == nullptr) continue;
@@ -48,7 +48,7 @@ inline bool HasNonDistanceRecipeOutput(const RecipeRegistry::RecipeEntry& entry)
 // evaluator to carry a second sidecar for an ordinary output slot leaves the stored bake with a
 // neutral material row and can make its output stack non-contiguous.
 inline bool RequiresMaterialCarry(const RecipeRegistry::RecipeEntry& entry) {
-    if (entry.defaultMaterialId != 0u) return true;
+    if (entry.DefaultMaterial() != 0u) return true;
     for (const Recipe::SdfInstruction& instruction : entry.bytecode) {
         const auto op = static_cast<Recipe::SdfOpCode>(instruction.opCode);
         if (op == Recipe::SdfOpCode::MaterialRef || op == Recipe::SdfOpCode::Attach) return true;
@@ -158,8 +158,8 @@ inline RecipeBakeResult BakeRegistryToPool(RecipeRegistry& reg,
             std::string lowerError;
             const std::span<const float> parameters(entry->parameterValues.data(),
                                                      entry->parameterValues.size());
-            const uint32_t defaultMaterialId = entry->defaultMaterialId != 0u
-                ? entry->defaultMaterialId : cfg.defaultMaterialId;
+            const uint32_t defaultMaterialId = entry->DefaultMaterial() != 0u
+                ? entry->DefaultMaterial() : cfg.defaultMaterialId;
             if (!outputProgram.Lower(entry->bytecode.data(),
                     static_cast<std::uint32_t>(entry->bytecode.size()), parameters,
                     detail::RequiresMaterialCarry(*entry), detail::RequiresEmissionCarry(*entry),
