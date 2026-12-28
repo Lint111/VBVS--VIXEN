@@ -155,8 +155,37 @@ bool skipWorldRange(inout int index, int count, vec3 origin, vec3 dir) {
 }
 #endif
 
+#if defined(VIXEN_PRIMARY_TILE_CANDIDATES) || defined(VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES)
+// Only primary rays consult the previous frame's camera visibility mask.
+bool skipHiddenPrimary(int index) {
+    if (!isInstanceSkippedForPrimary(index)) return false;
+#ifdef VIXEN_GPU_TRACE_HOOKS
+    instanceIterCount[index] = 0u;
+#endif
+    return true;
+}
+#endif
+
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
 #include "CameraCandidates.glsl"
+
+// On Dozen a divergent sphere rejection in the reduction loop corrupted the
+// saved winner ID while preserving its depth. Consume rejected ranks here so
+// the reduction only sees admitted instances. Each step consumes one rank.
+int nextCameraInstance(inout TileCursor cursor, ivec2 tile, vec3 origin, vec3 dir,
+                       float cutoff, int count, bool useWorldIndex) {
+    for (;;) {
+        int rank = nextCameraRank(cursor, tileBinView[0]);
+        if (rank < 0) return -1;
+        InstanceOrder ranked = instanceOrder[rank];
+        if (ranked.depth > cutoff * (1.0 + 1e-5)) return -1;
+        if (ranked.instance >= uint(count) || !ownsCameraRay(cursor, ranked, tile, origin, dir)) continue;
+        int index = int(ranked.instance);
+        if (skipHiddenPrimary(index)) continue;
+        if (useWorldIndex && worldSphereMiss(instanceBands[index], origin, dir)) continue;
+        return index;
+    }
+}
 #endif
 
 // R860 RL0: the registry recipe instance instIdx evaluates this frame: its LOD band's variant
@@ -424,29 +453,16 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
             cutoff = secondT;
 #endif
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
-        int rank = nextCameraRank(cursor, tileBinView[0]);
-        if (rank < 0) break;
-        InstanceOrder ranked = instanceOrder[rank];
-        if (ranked.depth > cutoff * (1.0 + 1e-5)) break;
-        if (!ownsCameraRay(cursor, ranked, tile, origin, dir)) continue;
-        int instIdx = int(ranked.instance);
+        int instIdx = nextCameraInstance(cursor, tile, origin, dir, cutoff, numInstances, useWorldIndex);
+        if (instIdx < 0) break;
 #else
         int instIdx = candidateOffset;
-#endif
-#if defined(VIXEN_PRIMARY_TILE_CANDIDATES) || defined(VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES)
-        if (instIdx < 0 || instIdx >= numInstances) continue;
-
-        // B1: skip instances hidden by the previous-frame camera visibility cull. The
-        // camera-region mask is intentionally not consulted by shadow traversal below.
-        if (isInstanceSkippedForPrimary(instIdx)) {
-#ifdef VIXEN_GPU_TRACE_HOOKS
-            instanceIterCount[instIdx] = 0u;
-#endif
-            continue;
-        }
+#ifdef VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES
+        if (skipHiddenPrimary(instIdx)) continue;
 #endif
 #ifdef VIXEN_INSTANCE_LOD_BANDS
         if (useWorldIndex && worldSphereMiss(instanceBands[instIdx], origin, dir)) continue;
+#endif
 #endif
         // GB0: every instance the loop actually examines for this ray is a candidate.
         incrLeafInstrCandidate();
