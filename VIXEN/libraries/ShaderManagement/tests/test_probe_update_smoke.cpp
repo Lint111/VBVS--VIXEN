@@ -17,6 +17,7 @@ TEST(ProbeUpdateSmokeTest, SceneBindingsChainCompilesFromNewCallSite) {
         .SetPipelineType(PipelineTypeConstraint::Compute)
         .EnableSdiGeneration(false)
         .AddIncludePath(VIXEN_SHADERS_DIR)
+        .AddIncludePath(VIXEN_SVO_SHADERS_DIR)
         .AddStageFromFile(ShaderStage::Compute,
             std::filesystem::path(VIXEN_SHADERS_DIR) / "ProbeUpdateSmokeTest.comp");
 

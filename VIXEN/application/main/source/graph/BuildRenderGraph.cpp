@@ -4257,7 +4257,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // (VUID-vkCmdDraw-None-09600 at submit).
     NodeHandle marchImageWrites = renderGraph->AddNode<ImageSyncGathererNodeType>("march_image_writes");
     static_cast<ImageSyncGathererNode*>(renderGraph->GetInstance(marchImageWrites))
-        ->PreRegisterImageSlots(reconstructionInputsEnabled ? 3 : 1);
+        ->PreRegisterImageSlots(reconstructionInputsEnabled ? 5 : 1);
     batch.Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
                   marchImageWrites, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute))
          .Connect(marchImageWrites, ImageSyncGathererNodeConfig::IMAGE_ARRAY,
@@ -4273,6 +4273,13 @@ void VulkanGraphApplication::BuildRenderGraph() {
             ReconstructionMotionPorts::VALIDITY_VIEW.index, SlotRole::Execute);
         sceneProviders.Provide("BodyInstanceMotionBuffer", bodyOctreeSceneNode,
             BodyOctreeSceneNodeConfig::INSTANCE_MOTION_BUFFER, kSceneRoles);
+        reconstructionDepthModule = renderGraph->Instantiate<ReconstructionDepthModule>(
+            "render_path/reconstruction_inputs", ReconstructionDepthParams{
+                &batch, deviceNode, commandPoolNode, renderTargetNode, marchImageWrites, 3});
+        sceneProviders.ProvideSubGraphOutput("viewDepthImage", *reconstructionDepthModule,
+            ReconstructionDepthPorts::VIEW_DEPTH_VIEW.index, SlotRole::Execute);
+        sceneProviders.ProvideSubGraphOutput("normalizedDepthImage", *reconstructionDepthModule,
+            ReconstructionDepthPorts::NORMALIZED_DEPTH_VIEW.index, SlotRole::Execute);
         marchFeatures.Enable(kFeatureReconstructionInputs);
     }
 
@@ -4735,27 +4742,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const auto registerPassMetric = [this](std::string name, NodeHandle node) {
         upscalerPerfPasses_.push_back({std::move(name), node});
     };
-    // The reconstruction depth guide is created ahead of the frame registry: the TAA reads it
-    // as FrameTargets.ViewDepth (nearest-surface motion at silhouettes).
-    if (reconstructionInputsEnabled) {
-        ReconstructionDepthParams params;
-        params.batch = &batch;
-        params.common = lightingCommon;
-        params.sourceTarget = renderTargetNode;
-        params.camera = cameraNode;
-        params.hitRecords = hitRecordBufferNode;
-        params.hitProducer = computeDispatch;
-        params.makeShaderFamily = makeLightingFamily;
-        params.registerShaderFamily = registerModuleShaderFamily;
-        params.registerPassMetric = registerPassMetric;
-        reconstructionDepthModule = renderGraph->Instantiate<ReconstructionDepthModule>(
-            "render_path/reconstruction_inputs", params);
-        sceneProviders.ProvideSubGraphOutput("viewDepthImage", *reconstructionDepthModule,
-            ReconstructionDepthPorts::VIEW_DEPTH_VIEW.index, SlotRole::Execute);
-        sceneProviders.ProvideSubGraphOutput("normalizedDepthImage", *reconstructionDepthModule,
-            ReconstructionDepthPorts::NORMALIZED_DEPTH_VIEW.index, SlotRole::Execute);
-    }
-
     const auto provideTileBinResources = [&](SchemaResourceRegistry& resources) {
         // GB1: generated tile-list resources. The frame-target history image is allocated from
         // the manifest; all SSBOs are owned by the typed graph nodes above and registered under

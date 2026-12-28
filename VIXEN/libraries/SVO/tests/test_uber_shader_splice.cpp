@@ -65,11 +65,13 @@ std::uint64_t Fnv1a(std::string_view text) {
     return hash;
 }
 
-// Pin the entire neutral march, including its output writes, the RecipeChannels
+// Pin the entire neutral march, including its output writes, the scene
 // include and the closed field's word addressing. Feature checks alone also
 // accept a shader that writes black to every hit.
 bool NeutralShaderMatches(std::string_view source) {
-    return Fnv1a(source) == 0x883925568c8065f7ull;
+    // 37556a630 with its original host shader still yields 0x883925568c8065f7.
+    // Pin the host with direct semantic stores and the fused guide writes.
+    return Fnv1a(source) == 0x41dc47289aed4e96ull;
 }
 
 // Interned fields share code, never directory entries or operand bases.
@@ -235,7 +237,7 @@ TEST(UberShaderSplice, NeutralRecipeEmitsOnlyGeometry) {
     // A valid, compiling mutation that used to pass the feature checks.
     std::string black = spliced;
     constexpr std::string_view color = "worldHit.color";
-    const auto hit = black.find(color, black.find("PAYLOAD_ALBEDO(rec)"));
+    const auto hit = black.find(color, black.find("PAYLOAD_ALBEDO(hitRecords[slot])"));
     ASSERT_NE(hit, std::string::npos);
     black.replace(hit, color.size(), "vec3(0.0)");
     const auto result = CompileSource(black);
@@ -253,12 +255,12 @@ TEST(UberShaderSplice, MaterialRecipeUsesParameterWordsAndCompiles) {
     ASSERT_EQ(registry.Register(2u, entry), RecipeRegistry::RegisterResult::Ok);
 
     const std::string spliced = SpliceProceduralRecipesIntoSource(raw, registry);
-    // R896: the splice only selects the variant (ahead of the static RecipeChannels.glsl
+    // R896: the splice only selects the variant (ahead of the static SceneBindings.glsl
     // include); it never prints a binding line of its own.
     const size_t definePos = spliced.find("#define VIXEN_UBER_RECIPE_MATERIAL 1");
     EXPECT_NE(definePos, std::string::npos);
     EXPECT_EQ(spliced.find("VIXEN_UBER_RECIPE_TAPE"), std::string::npos);  // R894: production never selects the tape variant
-    const auto includePos = spliced.find("#include \"RecipeChannels.glsl\"");
+    const auto includePos = spliced.find("#include \"SceneBindings.glsl\"");
     ASSERT_NE(includePos, std::string::npos);
     EXPECT_LT(definePos, includePos);
     EXPECT_EQ(spliced.find("binding = 53"), std::string::npos);
@@ -275,6 +277,17 @@ TEST(UberShaderSplice, MaterialRecipeUsesParameterWordsAndCompiles) {
     EXPECT_NE(spliced.find("recipeWord(recipeOperandBase + " + std::to_string(1 + width) + "u)"),
               std::string::npos) << compiled.functions;
     EXPECT_NE(compiled.fields.at(2u)->function.find("materialId = "), std::string::npos);
+    const auto distance = spliced.find("float sdfDistance_2(");
+    ASSERT_NE(distance, std::string::npos);
+    const auto end = spliced.find('}', distance);
+    ASSERT_NE(end, std::string::npos);
+    const auto geometry = spliced.substr(distance, end - distance);
+    EXPECT_EQ(geometry.find("materialId"), std::string::npos);
+    EXPECT_EQ(geometry.find("emission"), std::string::npos);
+    EXPECT_EQ(geometry.find("recipeWord(recipeOperandBase + " + std::to_string(1 + width) + "u)"),
+              std::string::npos) << geometry;
+    EXPECT_NE(spliced.find("case 2u: return sdfDistance_2("), std::string::npos);
+    EXPECT_NE(spliced.find("case 2u: return sdfRecipe_2("), std::string::npos);
     const auto result = CompileSource(spliced);
     ASSERT_TRUE(result.success) << result.errorMessage;
     // The CPU/editor witness remains available, but the GPU material variant must not expose
@@ -553,10 +566,9 @@ TEST(UberShaderSplice, LegacyAndRegistryRecipesCoexist) {
     ASSERT_EQ(registry.Register(2u, e), RecipeRegistry::RegisterResult::Ok);
 
     const std::string spliced = SpliceProceduralRecipesIntoSource(raw, registry);
-    // Legacy path (traceProceduralBody, RECIPE_SPHERE/RECIPE_DISPLACED_SPHERE) is untouched
-    // text from SdfRecipes.glsl — still present after the splice.
-    EXPECT_NE(spliced.find("traceProceduralBody"), std::string::npos);
-    EXPECT_NE(spliced.find("traceUberRecipeBody"), std::string::npos);
+    // Built-in and registered fields link the same generated solver.
+    EXPECT_NE(spliced.find("sdfRecipe_2("), std::string::npos);
+    EXPECT_NE(spliced.find("#include \"SceneBindings.glsl\""), std::string::npos);
 
     auto result = CompileSource(spliced);
     EXPECT_TRUE(result.success) << result.errorMessage;

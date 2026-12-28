@@ -15,7 +15,7 @@ void writeReconstructionMotion(ivec2 pixel, bool hit, WorldHit surface, vec3 wor
         vec3 previousWorld = correspondence.valid != 0u
             ? (correspondence.previousLocalToWorld * vec4(local, 1.0)).xyz : world;
         vec4 previousClip = prevCameraConfig.prevViewProj * vec4(previousWorld, 1.0);
-        vec3 displacement = world - pc.cameraPos;
+        precise vec3 displacement = world - pc.cameraPos;
         float z = dot(displacement, pc.cameraDir);
         float spread = tan(radians(pc.fov * 0.5));
         if (z > 0.0 && previousClip.w > 0.0) {

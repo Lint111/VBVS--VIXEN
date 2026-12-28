@@ -103,10 +103,6 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
     hitEmission = 0.0;
     hitBrickIndex = 0u; hitVoxelLinearIdx = 0u; hitInstanceIdx = 0xFFFFFFFFu;
     g_lastFootprintRegime = 1u;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-    g_lastRecipeMaterialId = 0u;
-    g_lastRecipeEmission = 0.0;
-#endif
     debugInfo.hitFlag = 0u;
     debugInfo.exitCode = DEBUG_EXIT_NONE;
 
@@ -427,9 +423,6 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
 
     hitT              = bestT;
     hitInstanceIdx    = bestInstIdx;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-    g_lastRecipeMaterialId = 0u;
-#endif
     // The proxy primitive identifies a compact candidate, while the shared
     // compact grid lookup remains the authoritative cell -> shell-slot map.
     // Keep this final addressing identical to the DDA twin.

@@ -2,7 +2,7 @@
 #include "Recipe/generated/SdfCoreKernels.g.hpp"
 // ============================================================================
 // RecipeMarchReplay.h - CPU replay of the registry recipe march.
-// 1:1 MIRROR of traceUberRecipeBodyImpl, recipeEntryFaceGradient, recipeFieldGradient and
+// 1:1 MIRROR of QueryVisibility, recipeEntryFaceGradient, recipeFieldGradient and
 // sampleRecipeOccupancy in shaders/SdfRecipes.glsl. Keep the constants, the operation order and
 // the exits identical: a capture pixel is diagnosed by replaying its camera ray and its shadow
 // ray here with the field the GPU walks (evalRecipe over the registry's packed rows, R619.1).

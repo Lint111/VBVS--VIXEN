@@ -47,7 +47,7 @@ using Vixen::RenderGraph::CountedLaunchRow;
 using Vixen::RenderGraph::CountedLaunchTile;
 using Vixen::RenderGraph::GpuSystemWork;
 
-constexpr float kSkyDepth = 1.0e30f;  // ReconstructionDepth.comp's miss value
+constexpr float kSkyDepth = 1.0e30f;  // BodyInstanceRayMarch.comp's miss value
 constexpr uint32_t kLodSlots = 3;
 
 struct Scene {

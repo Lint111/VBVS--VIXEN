@@ -103,7 +103,7 @@ TEST(InstanceBoundDerivation, LegacyAndStoredBodiesCoverTheirTracedVolume) {
     const Vixen::RenderGraph::RecipeBoundSpheres none;
     const glm::mat4 transform = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(3.0f, -1.0f, 8.0f)),
                                            glm::vec3(2.0f));
-    // traceProceduralBody: radius params.x (+|params.y| when displaced) + 0.01 at the local origin.
+    // ShellRoot: radius params.x (+|params.y| when displaced) + 0.01 at the local origin.
     BodyInstanceGpu displaced = Procedural(1u, transform);
     displaced.material.recipeParams[0] = 1.5f;
     displaced.material.recipeParams[1] = -0.4f;

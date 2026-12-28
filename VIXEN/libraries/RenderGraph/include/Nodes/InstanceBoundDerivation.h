@@ -25,7 +25,7 @@ namespace Vixen::RenderGraph {
 //   - registry recipes (procedural, recipeId >= 2) are traced inside
 //     the instance frame sphere or the compiled range sphere from
 //     RecipeEntry::boundCenter/boundRadius, in instance-local space;
-//   - legacy procedural recipes 0/1 (traceProceduralBody) are traced inside a sphere of
+//   - legacy procedural recipes 0/1 (ShellRoot) are traced inside a sphere of
 //     radius params.x (+ |params.y| for the displaced sphere) + 0.01 at the local origin;
 //   - stored ESVO bodies occupy the octree's [0,1]^3 grid scaled to the fixed 10-unit
 //     instance-local span (kWorldGridSize, BodyOctreeSceneNode.cpp).

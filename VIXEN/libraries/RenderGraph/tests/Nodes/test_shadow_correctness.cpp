@@ -10,7 +10,7 @@
  *        the GLSL shader itself (compiled, dispatched, real GPU/lavapipe) produces the
  *        correct SHADOWED/LIT classification for real geometry.
  *
- * Scene (all Procedural-provider spheres — traceProceduralBody, no octree needed):
+ * Scene (all Procedural-provider spheres — ShellRoot, no octree needed):
  *   - occluder: a sphere placed directly between the "target" surface point and the light.
  *   - target:   a flat-ish sphere whose near-side surface point (facing the camera) is
  *               occluded from the light by `occluder`.

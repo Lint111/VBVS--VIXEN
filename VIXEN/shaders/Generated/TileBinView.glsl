@@ -26,5 +26,13 @@ struct TileBinView {
     int pageSize;
     int callCount;
     int instanceCount;
+    float projectionZX;
+    float projectionZY;
+    float projectionZZ;
+    float projectionZW;
+    float depthEncodingX;
+    float depthEncodingY;
+    float depthEncodingZ;
+    float depthEncodingW;
 };
 #endif // TILEBINVIEW_GLSL

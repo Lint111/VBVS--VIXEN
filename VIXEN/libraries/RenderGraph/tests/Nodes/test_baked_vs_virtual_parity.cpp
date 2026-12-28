@@ -208,7 +208,7 @@ std::string EnableSdfTraceProbe(std::string source) {
 }
 
 // Test-only any-hit cast: the 8x8 invocations at the dispatch origin each march one occlusion ray at the
-// sphere through traceUberRecipeBodyAnyHit (what the shadow wave calls), so the counters see shadow rays
+// sphere through fieldVisibility (what the shadow wave calls), so the counters see shadow rays
 // that certify hits. It only touches counters; the primary march is unchanged. `distance` moves the origin out
 // along the same line; a ray that finds no hit counts one MATERIAL evaluation, a class this fixture never uses.
 std::string InjectShadowCast(std::string source, float distance) {
@@ -220,10 +220,10 @@ std::string InjectShadowCast(std::string source, float distance) {
         "        vec3 castRo = normalize(vec3(0.0, 1.2, 3.2)) * " + std::to_string(distance) + ";\n"
         "        vec3 castRd = normalize(-castRo + vec3((float(gl_GlobalInvocationID.x) - 3.5) * 0.03,\n"
         "                                                (float(gl_GlobalInvocationID.y) - 3.5) * 0.03, 0.0));\n"
-        "        float castParams[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
-        "        float castT; uint castSteps;\n"
-        "        if (!traceUberRecipeBodyAnyHit(2u, vec3(0.0), 4.0, 0.9, castRo, castRd, 1.0, 0.002, castParams,\n"
-        "                                  0.0, 1e30, castT, castSteps))\n"
+        "        BodyInstance caster;\n"
+        "        caster.recipeParams = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
+        "        caster.recipeBoundRadius = 4.0; caster.recipeBoundCenter = vec3(0.0);\n"
+        "        if (!HasSurface(fieldVisibility(caster, 2u, vec3(0.0), castRo, castRd, 1.0, 1.0, 0.0, 0.002, 0.0, 1e30, true)))\n"
         "            recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);\n"
         "    }\n");
     return source;
@@ -240,14 +240,13 @@ std::string InjectCameraRayAlongFace(std::string source, float height, float pix
     if (at == std::string::npos) return {};
     source.insert(at + marker.size(),
         "    if (gl_GlobalInvocationID.x < 8u && gl_GlobalInvocationID.y < 8u) {\n"
-        "        float castParams[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
-        "        vec3 castNormal; float castT; uint castSteps;\n"
+        "        BodyInstance caster; caster.recipeParams = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
+        "        caster.recipeBoundCenter = vec3(0.0); caster.recipeBoundRadius = " + std::to_string(boundRadius) + ";\n"
         "        vec3 castOrigin = vec3(-3.0, 0.6 + " + std::to_string(height) + ",\n"
         "                               (float(gl_GlobalInvocationID.y * 8u + gl_GlobalInvocationID.x) - 31.5) * 0.01);\n"
         "        vec3 castDir = vec3(1.0, 0.0, 0.0);\n"
-        "        vec2 interval = recipeInterval(castOrigin, castDir, vec3(0.0), " + std::to_string(boundRadius) + ");\n"
-        "        if (!traceUberRecipeBodyImpl(2u, interval, 0.9, castOrigin, castDir, 1.0, " + std::to_string(pixelAngle) + ",\n"
-        "                                     castParams, 0.0, 1e30, false, castNormal, castT, castSteps))\n"
+        "        if (!HasSurface(fieldVisibility(caster, 2u, vec3(0.0), castOrigin, castDir, 1.0, 1.0, 0.0, "
+        + std::to_string(pixelAngle) + ", 0.0, 1e30, false)))\n"
         "            recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);\n"
         "        return;\n"
         "    }\n");
@@ -287,13 +286,14 @@ struct alignas(16) HitRecordCpu {
     uint32_t _albedoPad;
     float roughness;
     uint32_t flags;
-    uint32_t _pad0[1];
+    uint32_t instanceIndex;
     float hitT;
     float worldNormal[3];
     float primaryFootprint;
     float emission;
     uint32_t _pad1[3];
     float worldPos[3];
+    uint32_t _positionPad;
     uint32_t shadowVisibility;
     uint32_t _pad2[3];
 };
@@ -353,6 +353,7 @@ struct ParityRecipe {
     std::vector<Vixen::SVO::Recipe::SdfInstruction> localSpaceProgram;  // bake-grid-unit radii, centered at origin (local to bakeCenter)
     glm::vec3 bakeCenter;    // internal bake-grid coordinate (BakeRecipeInstructionsToSdfWorld arg only)
     glm::vec3 worldTarget;   // actual rendered-world camera target — SAME for both paths
+    uint32_t defaultMaterialId = 0;
     bool expectOccupancyGrid;  // whether DeriveOccupancyGrid should succeed for worldSpaceProgram
     // Authored bound (optional — 0 radius means "let ApplyRecipeBoundsDefaults derive/default
     // it"). MUST be set explicitly whenever worldSpaceProgram uses an opcode outside
@@ -1386,6 +1387,7 @@ protected:
         Vixen::SVO::RecipeRegistry registry;
         Vixen::SVO::RecipeRegistry::RecipeEntry entry{};
         entry.bytecode = r.worldSpaceProgram;
+        entry.defaultMaterialId = r.defaultMaterialId;
         // Corpus-authored bound (see ParityRecipe::authoredBoundCenter's doc comment) wins
         // over derivation — ApplyRecipeBoundsDefaults never touches an already-nonzero
         // boundRadius, matching its own "authored values always win" contract.
@@ -1465,7 +1467,8 @@ protected:
         // worldSpaceProgram. The baked path receives the equivalent bake-grid value above.
         for (size_t i = 0; i < r.worldParamSnapshot.size() && i < 6; ++i)
             inst.material.recipeParams[i] = r.worldParamSnapshot[i];
-        node->SetInstances({inst});
+        ASSERT_GT(pc.instanceCount, 0);
+        node->SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu>(pc.instanceCount, inst));
         node->Setup();
         ASSERT_NO_THROW(node->Compile());
         frameIndex = 0; SetHandleVal<uint32_t>(frRes, frameIndex);
@@ -2255,6 +2258,56 @@ TEST_F(BakedVsVirtualParityTest, RecipeEvalCountersMatchTheMarchOracle) {
     EXPECT_GT(header.recipeNearSurfaceSteps, 0u);
     EXPECT_LE(header.recipeNearSurfaceSteps, traversal);
     EXPECT_LE(header.recipeNearSurfaceNoGridSkip, header.recipeNearSurfaceSteps);
+}
+
+TEST_F(BakedVsVirtualParityTest, CoincidentCandidatesResolveOnlyTheWinner) {
+    auto scene = MakeRecipeEvalScene();
+    scene.recipe.defaultMaterialId = 1u;
+    // A finite cone may refine a different bracket when the first hit clips
+    // the next interval. Point samples make these distances exact ties.
+    scene.pc.raySizeCoef = 0.0f;
+    // Exclude grazing rays. The incumbent clips the second march's step
+    // budget at the first root and exhaustion is counted across both rays.
+    scene.pc.fov = 10.0f;
+    recipeEvalCountersVariant_ = true;
+    captureRayTraceHeader_ = true;
+    std::vector<uint8_t> rgba;
+    std::vector<HitRecordCpu> hits;
+    const auto render = [&](int count) {
+        scene.pc.instanceCount = count;
+        ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, scene.kW, scene.kH, scene.pc, hits));
+    };
+    using Vixen::RenderGraph::Debug::RecipeEvalClass;
+    const auto evaluations = [&](RecipeEvalClass kind) {
+        return lastRayTraceHeader_.recipeEvalCounts[static_cast<uint32_t>(kind)];
+    };
+    ASSERT_NO_FATAL_FAILURE(render(1));
+    const auto expected = hits;
+    const auto taps = evaluations(RecipeEvalClass::GradientTap);
+    const auto steps = evaluations(RecipeEvalClass::Traversal);
+    const auto channels = evaluations(RecipeEvalClass::Material);
+    ASSERT_GT(channels, 100u);
+    ASSERT_GT(taps, 0u);
+
+    ASSERT_NO_FATAL_FAILURE(render(2));
+    ASSERT_EQ(hits.size(), expected.size());
+    unsigned winners = 0;
+    for (size_t i = 0; i < hits.size(); ++i) {
+        ASSERT_EQ(hits[i].flags, expected[i].flags);
+        if (!(hits[i].flags & kHitRecordFlagHit)) continue;
+        ++winners;
+        ASSERT_EQ(hits[i].instanceIndex, 0u);
+        ASSERT_EQ(hits[i].hitT, expected[i].hitT);
+        for (int axis = 0; axis < 3; ++axis)
+            ASSERT_EQ(hits[i].worldNormal[axis], expected[i].worldNormal[axis]);
+    }
+    unsigned certified = 0;
+    for (auto count : lastRayTraceHeader_.recipeStepsToHitLog2) certified += count;
+    EXPECT_EQ(certified, 2u * winners);
+    EXPECT_GT(evaluations(RecipeEvalClass::Traversal), steps);
+    EXPECT_EQ(evaluations(RecipeEvalClass::GradientTap), taps);
+    EXPECT_EQ(evaluations(RecipeEvalClass::Material), channels);
+    EXPECT_EQ(channels, winners);
 }
 
 // Far from its origin a ray's distance is a coarse float: at 2250 the next value is 0.00024 away. A ray that comes

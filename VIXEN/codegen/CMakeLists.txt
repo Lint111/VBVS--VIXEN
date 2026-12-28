@@ -177,9 +177,10 @@ if(NOT VIXEN_KERNEL_PROVIDER_ROOT STREQUAL "")
 endif()
 # Not cached: a cached root would hide a later YEROKET_ROOT environment value.
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
-# Standalone consumers, including the native dependency store, need the same
-# recipe evaluator and light callable emission as the federation build.
-set(_vixen_tracked_yeroket_kernel_sha "2287b5a67cb0f2f977d42959cd574939c2e8d641")
+# This is the standalone VIXEN pin. It is also the federation pin used by
+# Undertow main-wave and is known to accept implicit queue-delivery markers.
+# Recipe compilation consumes parameter words, kernel reachability and shared root operators.
+set(_vixen_tracked_yeroket_kernel_sha "d3924f8faf04772d6cb67b147053c7b947652989")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()
@@ -425,6 +426,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_schema_gpu_systems}" _schema_gpu_systems_run)
         _codegen_to_wsl_path("${_schema_aa_callables}" _schema_aa_callables_run)
         _codegen_to_wsl_path("${_schema_lod_callables}" _schema_lod_callables_run)
+        _codegen_to_wsl_path("${_cg}/visibility" _schema_visibility_run)
+        _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/Visibility.glsl" _out_visibility_run)
         _codegen_to_wsl_path("${_schema_recipe_callables}" _schema_recipe_callables_run)
         _codegen_to_wsl_path("${_schema_light_callables}" _schema_light_callables_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/LightFalloff.glsl" _out_light_falloff_glsl_run)
@@ -574,6 +577,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_gpu_systems_run "${_schema_gpu_systems}")
         set(_schema_aa_callables_run "${_schema_aa_callables}")
         set(_schema_lod_callables_run "${_schema_lod_callables}")
+        set(_schema_visibility_run "${_cg}/visibility")
+        set(_out_visibility_run "${VIXEN_ROOT}/shaders/Generated/Visibility.glsl")
         set(_schema_recipe_callables_run "${_schema_recipe_callables}")
         set(_schema_light_callables_run "${_schema_light_callables}")
         set(_out_light_falloff_glsl_run "${VIXEN_ROOT}/shaders/Generated/LightFalloff.glsl")
@@ -2063,6 +2068,20 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         COMMENT "[codegen] regenerate callable namespace headers"
         JOB_POOL msbuild
         VERBATIM)
+
+    set(_visibility_args "${_yk_dll_run}" --callable-glsl
+        --schema "${_schema_visibility_run}" --out-glsl "${_out_visibility_run}")
+    vixen_add_codegen_check(visibility_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_visibility_args} --check
+        COMMENT "[codegen] check the compiled field visibility query"
+        VERBATIM)
+    add_custom_target(visibility_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_visibility_args}
+        COMMENT "[codegen] lower field visibility to GLSL"
+        JOB_POOL msbuild VERBATIM)
+    if(TARGET SVO)
+        add_dependencies(SVO visibility_check)
+    endif()
 
     # --- Material colour table (R619.1): one [KernelCallable] in libraries/SVO/schemas/ generates the
     # C++ face (SVORebuild's DXT colour derivation) and the GLSL face (Materials.glsl).

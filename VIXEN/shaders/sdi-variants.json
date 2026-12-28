@@ -6,7 +6,7 @@
     ".",
     "../libraries/SVO/shaders"
   ],
-  "bindingLiteralRatchet": 43,
+  "bindingLiteralRatchet": 40,
   "programs": [
     {
       "name": "ReconstructionHistory",
@@ -18,13 +18,6 @@
     {
       "name": "ReconstructionExposure",
       "source": "ReconstructionExposure.comp",
-      "variants": [
-        []
-      ]
-    },
-    {
-      "name": "ReconstructionDepth",
-      "source": "ReconstructionDepth.comp",
       "variants": [
         []
       ]

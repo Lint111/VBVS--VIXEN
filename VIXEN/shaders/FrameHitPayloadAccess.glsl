@@ -20,20 +20,15 @@
 #define PAYLOAD_SHADOW_VISIBILITY(payload) ((payload).shadowVisibility.bits)
 #define PAYLOAD_DEBUG_WORD(payload, index) ((payload)._pad2[index])
 
-float PayloadHitDistance(FrameHitPayload value) {
-    return uintBitsToFloat(value._pad0[2]);
-}
+#define PAYLOAD_DISTANCE_BITS(payload) ((payload)._pad0[2])
+#define PAYLOAD_FOOTPRINT_BITS(payload) ((payload).normal._pad0[0])
 
-void SetPayloadHitDistance(inout FrameHitPayload value, float hitDistance) {
-    value._pad0[2] = floatBitsToUint(hitDistance);
+float PayloadHitDistance(FrameHitPayload value) {
+    return uintBitsToFloat(PAYLOAD_DISTANCE_BITS(value));
 }
 
 float PayloadPrimaryFootprint(FrameHitPayload value) {
-    return uintBitsToFloat(value.normal._pad0[0]);
-}
-
-void SetPayloadPrimaryFootprint(inout FrameHitPayload value, float footprint) {
-    value.normal._pad0[0] = floatBitsToUint(footprint);
+    return uintBitsToFloat(PAYLOAD_FOOTPRINT_BITS(value));
 }
 
 FrameHitPayload EmptyFrameHitPayload() {

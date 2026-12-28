@@ -34,6 +34,9 @@ public struct TileBinView
     public int pageSize;
     public int callCount;
     public int instanceCount;
+    // Inverse projection z/w columns and the consumer's depth convention.
+    public float projectionZX; public float projectionZY; public float projectionZZ; public float projectionZW;
+    public float depthEncodingX; public float depthEncodingY; public float depthEncodingZ; public float depthEncodingW;
 }
 
 // One word of a tile's rank set. Word-major: word w of tile t is entry w * tileCount + t, so a

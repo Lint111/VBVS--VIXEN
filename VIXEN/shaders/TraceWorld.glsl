@@ -11,7 +11,7 @@
 // TraceRecording, ESVOTraversal, Lighting, SdfRecipes, StoredSdf, MipFallback)
 // and after the BodyInstance struct / bodyInstances SSBO / instanceIterCount
 // SSBO / octreeConfig macro / g_octreeIdx,g_brickArrayBase globals /
-// traverseOctreeInstanced / traceProceduralBody / PROVIDER_* defines are all
+// traverseOctreeInstanced / fieldVisibility / PROVIDER_* defines are all
 // declared — exactly the point BodyInstanceRayMarch.comp already includes it
 // from (immediately before main()), so no reordering of any shared include.
 // ============================================================================
@@ -174,6 +174,77 @@ bool getOctreeTraceBounds(uint octreeIdx, out vec3 boundsMin, out vec3 boundsMax
            any(lessThan(boundsMax, vec3(1.0)));
 }
 
+bool instanceRay(BodyInstance inst, uint instanceIndex, vec3 rayOrigin, vec3 rayDir,
+                 out vec3 instOrigin, out vec3 instDir, out float worldUnitsPerInstUnit,
+                 out float conservativeSdfStepScale, out bool preserveLegacyProcedural) {
+    const bool axisAlignedUniform = instanceIsAxisAlignedUniformScale(instanceIndex);
+    // Preserve world-space-authored procedural paths on their original ray
+    // sequence: legacy recipes 0/1 carry their former worldPos as translation,
+    // while identity Cornell recipes retain world-space bounds. Localizing
+    // either path can move thresholded capture pixels through rounding alone.
+    preserveLegacyProcedural = inst.providerKind == PROVIDER_PROCEDURAL &&
+        axisAlignedUniform &&
+        instanceUniformAxisScale(instanceIndex) == 1.0 &&
+        (inst.recipeId < 2u ||
+         all(equal(instanceTranslation(instanceIndex), vec3(0.0))));
+    const vec3 worldRayDirection = preserveLegacyProcedural ? rayDir : normalize(rayDir);
+    instOrigin = preserveLegacyProcedural
+        ? rayOrigin
+        : instanceWorldToLocalPoint(instanceIndex, rayOrigin);
+    const vec3 instRayVector = axisAlignedUniform
+        ? worldRayDirection
+        : instanceWorldToLocalVector(instanceIndex, worldRayDirection);
+    const float instRayScale = axisAlignedUniform ? 1.0 : length(instRayVector);
+    if (instRayScale <= 1e-20) return false;  // singular/degenerate instance transform
+    instDir = axisAlignedUniform ? worldRayDirection : instRayVector / instRayScale;
+    worldUnitsPerInstUnit = axisAlignedUniform
+        ? instanceUniformAxisScale(instanceIndex)
+        : 1.0 / instRayScale;
+    conservativeSdfStepScale = axisAlignedUniform
+        ? 1.0
+        : min(instanceMinimumAxisScale(instanceIndex) * instRayScale, 1.0);
+    return true;
+}
+
+// Retain the local root through reduction. Reconstructing it from the
+// scaled world depth can move a gradient tap by an ulp at a cut.
+vec3 resolveField(uint index, VisibilityRoot root, vec3 origin, vec3 dir, bool needNormal,
+                  out vec3 normal, out uint material, out float emission) {
+    BodyInstance inst = bodyInstances[index];
+    uint recipe = instanceFieldRecipe(int(index), inst.recipeId);
+    vec3 ro, rd;
+    float units, scale;
+    bool world;
+    instanceRay(inst, index, origin, dir, ro, rd, units, scale, world);
+    vec3 p = ro + rd * root.t;
+    vec3 color = bodyTint(inst);
+    emission = inst.emission;
+    material = 0u;
+    normal = vec3(0.0);
+    if (recipe < 2u) {
+        if (needNormal)
+            normal = sdfGradient(recipe, p, world ? instanceTranslation(index) : vec3(0.0),
+                vec3(inst.recipeParams[0], inst.recipeParams[1], inst.recipeParams[2]));
+    }
+#ifdef VIXEN_UBER_RECIPE_SPLICED
+    else {
+        if (needNormal) {
+            normal = IsProxy(root) ? normalize(-rd) : normalize(
+                recipeEntryFaceGradient(recipe, ro, rd, root.t, root.outsideT, inst.recipeParams));
+        }
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+        float radiance;
+        recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
+        evalRecipeField(recipe, p, inst.recipeParams, material, radiance);
+        if (radiance > 0.0) emission = radiance;
+        if (material != 0u && material < materials.length()) color *= materials[material].albedo;
+#endif
+    }
+#endif
+    if (needNormal && !world) normal = instanceLocalToWorldNormal(index, normal);
+    return color;
+}
+
 // ============================================================================
 // TraceWorld - nearest-hit across all body instances (procedural + ESVO)
 // ============================================================================
@@ -190,6 +261,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     g_leafInstrCandidates = 0u;
 #endif
 
+    VisibilityRoot bestRoot = VisibilityRoot(0.0, 0.0, 0u, 0u);
     bool  anyHit          = false;
     float bestT           = 1e30;
     vec3  bestColor       = vec3(0.0);
@@ -207,6 +279,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     float secondT     = 1e30;
     uint  secondInstIdx = 0xFFFFFFFFu;
     vec3  secondColor = vec3(0.0);
+    VisibilityRoot secondRoot = bestRoot;
     float bestResidualT = 1.0;  // 1.0 == no-op; overwritten only if the winner is a regime-3 hit
 #ifdef VIXEN_COMPOSITION_COUNTERS
     // E2-T1: a ray may admit more than one behind candidate, but the census
@@ -220,9 +293,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     uint  bestFootprintRegime = 1u;
     uint  bestPathClass = 0u;             // 0=miss, 1=recipe, 2=stored, 3=far-field
     uint  sourceMask = 0u;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-    uint  bestMaterialId = 0u;
-#endif
+    uint bestMaterialId = 0u;
 
 #ifdef VIXEN_RTQUERY_TRAVERSAL
     // W-RTQUERY Slice A round 3 -- THE HOIST REDESIGN: search every
@@ -260,9 +331,6 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
         bool rqHit = traverseRayQueryWorld(rayOrigin, normalize(rayDir),
                                             rqColor, rqNormal, rqT, rqRoughness, rqEmission,
                                             rqBrick, rqVoxel, rqInstIdx, rqDbg);
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-        const uint rqMaterialId = g_lastRecipeMaterialId;
-#endif
         bool rqWasFarField = g_lastHitWasFarField;
         uint rqFootprintRegime = g_lastFootprintRegime;
         if (rqHit && isCloserHit(rqT, rqInstIdx, bestT, bestInstIdx)) {
@@ -275,6 +343,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 secondT = bestT;
                 secondInstIdx = bestInstIdx;
                 secondColor = bestColor;
+                secondRoot = bestRoot;
             }
 #endif
             BodyInstance rqInst = bodyInstances[rqInstIdx];
@@ -295,9 +364,6 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
             bestWasFarField = rqWasFarField;  // round 9: rides the winner, not a sticky global
             bestFootprintRegime = rqFootprintRegime;
             bestPathClass = rqWasFarField ? 3u : 2u;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-            bestMaterialId = rqMaterialId;
-#endif
             sourceMask |= 2u;
             anyHit         = true;
         }
@@ -357,32 +423,11 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
         incrLeafInstrCandidate();
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);
-        const bool axisAlignedUniform = instanceIsAxisAlignedUniformScale(instanceIndex);
-        // Preserve world-space-authored procedural paths on their original ray
-        // sequence: legacy recipes 0/1 carry their former worldPos as translation,
-        // while identity Cornell recipes retain world-space bounds. Localizing
-        // either path can move thresholded capture pixels through rounding alone.
-        const bool preserveLegacyProcedural = inst.providerKind == PROVIDER_PROCEDURAL &&
-            axisAlignedUniform &&
-            instanceUniformAxisScale(instanceIndex) == 1.0 &&
-            (inst.recipeId < 2u ||
-             all(equal(instanceTranslation(instanceIndex), vec3(0.0))));
-        const vec3 worldRayDirection = preserveLegacyProcedural ? rayDir : normalize(rayDir);
-        const vec3 instOrigin = preserveLegacyProcedural
-            ? rayOrigin
-            : instanceWorldToLocalPoint(instanceIndex, rayOrigin);
-        const vec3 instRayVector = axisAlignedUniform
-            ? worldRayDirection
-            : instanceWorldToLocalVector(instanceIndex, worldRayDirection);
-        const float instRayScale = axisAlignedUniform ? 1.0 : length(instRayVector);
-        if (instRayScale <= 1e-20) continue;  // singular/degenerate instance transform
-        const vec3 instDir = axisAlignedUniform ? worldRayDirection : instRayVector / instRayScale;
-        const float worldUnitsPerInstUnit = axisAlignedUniform
-            ? instanceUniformAxisScale(instanceIndex)
-            : 1.0 / instRayScale;
-        const float conservativeSdfStepScale = axisAlignedUniform
-            ? 1.0
-            : min(instanceMinimumAxisScale(instanceIndex) * instRayScale, 1.0);
+        vec3 instOrigin, instDir;
+        float worldUnitsPerInstUnit, conservativeSdfStepScale;
+        bool preserveLegacyProcedural;
+        if (!instanceRay(inst, instanceIndex, rayOrigin, rayDir, instOrigin, instDir,
+                         worldUnitsPerInstUnit, conservativeSdfStepScale, preserveLegacyProcedural)) continue;
 
 #ifdef VIXEN_B2_PROXY_PREPASS
         // Proxy AABBs exist for stored/octree bodies. Procedural providers keep
@@ -405,179 +450,48 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
         }
 #endif
 
-        // --- Procedural provider: analytic SDF sphere-trace (no octree) ---
-        // Lazy-Procedural-Delta-Baseline Inc0 M5/M6 Task 11/12/13: recipeId < 2 stays on
-        // the hand-written legacy analytic path (byte-identical formula); recipeId >= 2 is
-        // registry-driven (uber-shader splice) with a bound-sphere front-to-back early-reject
-        // (Task 12) and a far-subpixel flat-shade early-out (Task 13) before paying for the
-        // full traceUberRecipeBody march. See BodyInstanceRayMarch.comp's pre-extraction
-        // main() (git history) for the original inline version this was ported from when
-        // TraceWorld.glsl (Sampled Lighting Inc1 M1) was merged with this branch's Inc0 M5/M6.
+        // A candidate contributes only its local root and the identity used
+        // for deterministic ordering. Resolve the surviving surfaces below.
         if (inst.providerKind == PROVIDER_PROCEDURAL) {
-            vec3 pNormal;
-            float pT;
-            bool pHit = false;
-
-            // recipeId 0/1 stay on the hand-written legacy analytic path (RECIPE_SPHERE /
-            // RECIPE_DISPLACED_SPHERE) — byte-identical formula, unchanged by the M5 splice.
-            // recipeId >= 2 is registry-driven: only reachable when at least one recipe was
-            // registered (the ONLY way a BodyInstance can carry such an id), which is also
-            // the only condition under which evalRecipeField/getRecipeBoundSphere exist in
-            // this translation unit (see BodyInstanceRayMarch.comp's splice-marker comment) —
-            // so this branch never references an undeclared identifier in an unspliced build.
-            if (inst.recipeId < 2u) {
-                vec3 pParams = vec3(inst.recipeParams[0], inst.recipeParams[1], inst.recipeParams[2]);
-                if (preserveLegacyProcedural) {
-                    pHit = traceProceduralBody(inst.recipeId, instanceTranslation(instanceIndex),
-                                               pParams, rayOrigin, rayDir, 1.0,
-                                               rayFootprintBase, rayFootprintPerT,
-                                               pNormal, pT);
-                } else {
-                    pHit = traceProceduralBody(inst.recipeId, vec3(0.0), pParams,
-                                               instOrigin, instDir, conservativeSdfStepScale,
-                                               rayFootprintBase / worldUnitsPerInstUnit,
-                                               rayFootprintPerT, pNormal, pT);
-                }
-            }
-#ifdef VIXEN_UBER_RECIPE_SPLICED
-            else {
-                const uint fieldRecipe = instanceFieldRecipe(instIdx, inst.recipeId);
-                vec3  boundCenter; float boundRadius; float relaxation;
-                getRecipeBoundSphere(fieldRecipe, boundCenter, boundRadius, relaxation);
-                applyInstanceBound(inst, boundCenter, boundRadius);
-
-                // Front-to-back early-reject (Task 12): mirrors the ESVO branch's own
-                // entryTWorld > bestT discipline below — skip the march entirely when this
-                // instance's bound-sphere entry point is already farther than a hit some
-                // OTHER instance already recorded this pixel. instanceIterCount stays 0u for
-                // a rejected instance (same "zero traversal iterations, not just a discarded
-                // result" proof the ESVO branch relies on for its own gate test).
-                vec2 interval = recipeInterval(instOrigin, instDir, boundCenter, boundRadius);
-                if (interval.y < 0.0) {
+            VisibilityRoot candidate = fieldVisibility(inst, instanceFieldRecipe(instIdx, inst.recipeId),
+                preserveLegacyProcedural ? instanceTranslation(instanceIndex) : vec3(0.0),
+                instOrigin, instDir, conservativeSdfStepScale, worldUnitsPerInstUnit,
+                rayFootprintBase, rayFootprintPerT, 0.0, cutoff, false);
 #ifdef VIXEN_GPU_TRACE_HOOKS
-                    instanceIterCount[instIdx] = 0u;
+            instanceIterCount[instIdx] = candidate.steps;
 #endif
-                    continue;  // ray misses this instance's bound sphere entirely
-                }
-                float entryT = max(interval.x, 0.0);
-                float entryTWorld = entryT * worldUnitsPerInstUnit;
-                // The bound entry is a lower bound on this instance's hit distance.
-                // Keep an exact tie eligible for the shared lower-instance-id rule.
-                if (entryTWorld > cutoff) {
-#ifdef VIXEN_GPU_TRACE_HOOKS
-                    instanceIterCount[instIdx] = 0u;
-#endif
-                    continue;  // nearest possible hit is already farther than bestT
-                }
-
-                // Task 13 far early-out: once the WHOLE bound sphere's projected footprint
-                // at entryT has sub-resolved to under one screen pixel (same cone-spread
-                // formula the ESVO branch's screen-space LOD cutoff uses — raySizeCoef is
-                // 2*tan(halfFovPerPixel)), further marching can't resolve any more surface
-                // detail than a flat shade already gives. Deliberately coarse: color/normal
-                // fidelity at this distance is out of scope for Task 13 (plan's own note),
-                // this only saves the march's per-step cost once it can no longer matter.
-                // Gated on raySizeCoef>0.0 so LOD-disabled builds/tests (raySizeCoef==0,
-                // e.g. the M4/M5 offscreen harnesses) never take this path.
-                bool farSubPixel = false;
-                if (VIXEN_QUERY_RAY_SIZE_COEF > 0.0) {
-                    float footprint = entryTWorld * VIXEN_QUERY_RAY_SIZE_COEF + pc.raySizeBias;
-                    // footprint is world metres; boundRadius is instance-local, so convert it.
-                    farSubPixel = footprint >= 2.0 * boundRadius * worldUnitsPerInstUnit;
-                }
-
-#ifdef VIXEN_LEAF_VARIANT_SEARCH
-                // fl-leafinstr1 measurement variant (not pixel-valid): search only, the bound
-                // sphere test above is the whole per-body cost; take the flat-shade exit.
-                farSubPixel = true;
-#endif
-                if (farSubPixel) {
-#ifdef VIXEN_GPU_TRACE_HOOKS
-                    instanceIterCount[instIdx] = 1u;  // flat-shaded, not a full march — nonzero proves it wasn't rejected
-#endif
-                    pHit    = true;
-                    pT      = entryT;
-                    pNormal = normalize(-instDir);  // local-space normal; transformed after the march
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-                    // The subpixel path has no march sample. Query the channels at its entry.
-                    recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
-                    evalRecipeField(fieldRecipe, instOrigin + instDir * entryT, inst.recipeParams,
-                                    g_lastRecipeMaterialId, g_lastRecipeEmission);
-#endif
-                } else {
-                    uint pSteps;
-                    incrLeafInstrBody();
-                    // Recipe-Parameterization M2 Task 6: read inst.recipeParams[] out of the
-                    // SSBO once here and pass it down as a plain argument — same convention
-                    // the legacy recipeId<2 branch above already uses for pParams, not a
-                    // re-index inside the emitted field-function bodies.
-                    pHit = traceUberRecipeBodyImpl(fieldRecipe, interval, relaxation,
-                                             instOrigin, instDir, conservativeSdfStepScale,
-                                             VIXEN_QUERY_RAY_SIZE_COEF, inst.recipeParams,
-                                             0.0, cutoff / worldUnitsPerInstUnit, false,
-                                             pNormal, pT, pSteps);
-                    addLeafInstrSteps(pSteps);
-                    // Task 12 evidence (c): a non-rejected instance always writes its real march
-                    // step count (>=1, even on a miss that exhausted its ray-interval budget or exited
-                    // min(tFar,tMaxWorld)) —
-                    // only the two continue-above paths leave this 0u, so "0 here" means "the
-                    // early-reject fired," matching the ESVO branch's own convention exactly.
-#ifdef VIXEN_GPU_TRACE_HOOKS
-                    instanceIterCount[instIdx] = pSteps;
-#endif
-                }
-            }
-#endif
-
-            if (pHit) sourceMask |= 1u;
-            if (pHit && !preserveLegacyProcedural) {
-                pT *= worldUnitsPerInstUnit;
-                pNormal = instanceLocalToWorldNormal(instanceIndex, pNormal);
-            }
-            if (pHit && isCloserHit(pT, instanceIndex, bestT, bestInstIdx)) {
+            if (!HasSurface(candidate)) continue;
+            sourceMask |= 1u;
+            float pT = candidate.t * worldUnitsPerInstUnit;
+            if (isCloserHit(pT, instanceIndex, bestT, bestInstIdx)) {
 #ifdef VIXEN_REGIME3_COMPOSITE
                 if (anyHit) {
                     secondT = bestT;
                     secondInstIdx = bestInstIdx;
                     secondColor = bestColor;
+                    secondRoot = bestRoot;
                 }
                 bestResidualT = 1.0;
 #endif
-                bestT          = pT;
-                bestColor      = bodyTint(inst);   // procedural base colour = instance tint
-                bestNormal     = pNormal;      // inverse-transpose transformed SDF-gradient normal
+                bestRoot = candidate;
+                bestWasFarField = false;
+                bestRoughness = 0.5;
+                bestT = pT;
+                bestInstIdx = instanceIndex;
                 bestBrickIndex = 0u;
-                bestVoxelIdx   = 0u;
-                bestInstIdx    = uint(instIdx);
-                // Recipe Emission is the winning surface's intensive output. Keep the existing
-                // light strength of the instance for recipes without an emission output.
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-                bestEmission   = g_lastRecipeEmission > 0.0 ? g_lastRecipeEmission : inst.emission;
-#else
-                bestEmission   = inst.emission;
-#endif
+                bestVoxelIdx = 0u;
                 bestFootprintRegime = 1u;
                 bestPathClass = 1u;
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-                bestMaterialId = g_lastRecipeMaterialId;
-                if (bestMaterialId != 0u && bestMaterialId < materials.length()) {
-                    bestColor = materials[bestMaterialId].albedo * bodyTint(inst);
-                }
-#endif
-                anyHit         = true;
+                anyHit = true;
             }
 #ifdef VIXEN_REGIME3_COMPOSITE
-            else if (pHit && isCloserHit(pT, instanceIndex, secondT, secondInstIdx)) {
+            else if (isCloserHit(pT, instanceIndex, secondT, secondInstIdx)) {
                 secondT = pT;
                 secondInstIdx = instanceIndex;
-                secondColor = bodyTint(inst);
-#ifdef VIXEN_UBER_RECIPE_MATERIAL
-                if (g_lastRecipeMaterialId != 0u && g_lastRecipeMaterialId < materials.length())
-                    secondColor *= materials[g_lastRecipeMaterialId].albedo;
-#endif
+                secondRoot = candidate;
             }
 #endif
-            continue;  // procedural body fully handled; skip the ESVO path
+            continue;
         }
 
         uint oi = inst.octreeIndex;  // index into runtime-sized configs[] SSBO (I3.2)
@@ -918,9 +832,11 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 secondT = bestT;
                 secondInstIdx = bestInstIdx;
                 secondColor = bestColor;
+                secondRoot = bestRoot;
             }
             bestResidualT = instResidualT;
 #endif
+            bestRoot.flags = 0u;
             bestT           = hitT;
             // Tint by instance colour (multiply LOD-grey or material colour)
             bestColor       = hitColor * bodyTint(inst);
@@ -962,12 +878,26 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
             if (isCloserHit(hitT, uint(instIdx), secondT, secondInstIdx)) {
                 secondT = hitT;
                 secondInstIdx = uint(instIdx);
+                secondRoot.flags = 0u;
                 secondColor = hitColor * bodyTint(inst);
             }
         }
 #endif
     }
 
+    if (HasSurface(bestRoot)) {
+        bestColor = resolveField(bestInstIdx, bestRoot, origin, dir, true,
+                                 bestNormal, bestMaterialId, bestEmission);
+    }
+#ifdef VIXEN_REGIME3_COMPOSITE
+    if (bestResidualT > 1e-6 && bestResidualT < 0.999999 && HasSurface(secondRoot)) {
+        vec3 unusedNormal;
+        uint unusedMaterial;
+        float unusedEmission;
+        secondColor = resolveField(secondInstIdx, secondRoot, origin, dir, false,
+                                   unusedNormal, unusedMaterial, unusedEmission);
+    }
+#endif
     hit.color      = bestColor;
     hit.normal     = bestNormal;
     hit.t          = bestT;
@@ -1008,7 +938,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 // proves occlusion, rather than visiting every instance to find the nearest.
 //
 // "Occluder" uses the exact same notion of solid/hit as TraceWorld: a
-// procedural body's traceProceduralBody() sphere-trace hit, or an ESVO
+// procedural body's fieldVisibility() sphere-trace hit, or an ESVO
 // traverseOctreeInstanced() leaf hit (binary voxel OR stored-SDF leaf,
 // whichever traverseOctreeInstanced's internal dispatch selects) -- i.e.
 // "occluder" here is exactly "whatever TraceWorld would have accepted as a
@@ -1080,29 +1010,11 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
         if (skipPointLightSource && isPointLightSourceInstance(instanceIndex, inst, pointLightPosition)) {
             continue;
         }
-        const bool axisAlignedUniform = instanceIsAxisAlignedUniformScale(instanceIndex);
-        // Match the primary trace's preserved world-space procedural sequences.
-        const bool preserveLegacyProcedural = inst.providerKind == PROVIDER_PROCEDURAL &&
-            axisAlignedUniform &&
-            instanceUniformAxisScale(instanceIndex) == 1.0 &&
-            (inst.recipeId < 2u ||
-             all(equal(instanceTranslation(instanceIndex), vec3(0.0))));
-        const vec3 worldRayDirection = preserveLegacyProcedural ? rayDir : normalize(rayDir);
-        vec3 instOrigin = preserveLegacyProcedural
-            ? rayOrigin
-            : instanceWorldToLocalPoint(instanceIndex, rayOrigin);
-        vec3 instRayVector = axisAlignedUniform
-            ? worldRayDirection
-            : instanceWorldToLocalVector(instanceIndex, worldRayDirection);
-        float instRayScale = axisAlignedUniform ? 1.0 : length(instRayVector);
-        if (instRayScale <= 1e-20) continue;
-        vec3 instDir = axisAlignedUniform ? worldRayDirection : instRayVector / instRayScale;
-        float worldUnitsPerInstUnit = axisAlignedUniform
-            ? instanceUniformAxisScale(instanceIndex)
-            : 1.0 / instRayScale;
-        float conservativeSdfStepScale = axisAlignedUniform
-            ? 1.0
-            : min(instanceMinimumAxisScale(instanceIndex) * instRayScale, 1.0);
+        vec3 instOrigin, instDir;
+        float worldUnitsPerInstUnit, conservativeSdfStepScale;
+        bool preserveLegacyProcedural;
+        if (!instanceRay(inst, instanceIndex, rayOrigin, rayDir, instOrigin, instDir,
+                         worldUnitsPerInstUnit, conservativeSdfStepScale, preserveLegacyProcedural)) continue;
 
 #ifdef VIXEN_SHADOW_DBG
         if (g_shadowDbgArm != 0) g_shadowDbgCurInst = instIdx;
@@ -1121,50 +1033,13 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
             // the legacy analytic bodies; registry recipes use the any-hit march's
             // start-surface rule instead.
             const float kProceduralShadowTMin = 1e-3;  // world metres
-            vec3 pNormal;
-            float pT;
-            bool pHit = false;
-
-            if (inst.recipeId < 2u) {
-                vec3 pParams = vec3(inst.recipeParams[0], inst.recipeParams[1], inst.recipeParams[2]);
-                if (preserveLegacyProcedural) {
-                    pHit = traceProceduralBody(inst.recipeId, instanceTranslation(instanceIndex),
-                                               pParams, rayOrigin, rayDir, 1.0,
-                                               footprintBase, footprintPerT,
-                                               pNormal, pT);
-                } else {
-                    pHit = traceProceduralBody(inst.recipeId, vec3(0.0), pParams,
-                                               instOrigin, instDir, conservativeSdfStepScale,
-                                               footprintBase / worldUnitsPerInstUnit,
-                                               footprintPerT, pNormal, pT);
-                }
-            }
-#ifdef VIXEN_UBER_RECIPE_SPLICED
-            else {
-                const uint fieldRecipe = instanceFieldRecipe(instIdx, inst.recipeId);
-                vec3  boundCenter; float boundRadius; float relaxation;
-                getRecipeBoundSphere(fieldRecipe, boundCenter, boundRadius, relaxation);
-                applyInstanceBound(inst, boundCenter, boundRadius);
-                uint pSteps;
-                // Recipe-Parameterization M2 Task 6: same inst.recipeParams[] threading as
-                // TraceWorld's primary call site above.
-                // Any-hit (R892 B6): the occlusion answer reads only pT. The any-hit march
-                // steps out of the surface the ray starts on before it certifies a hit, so
-                // a registry recipe needs no world-distance self-hit guard (R892.8): the
-                // 1 mm guard below also rejected real occluders that close, such as the wall
-                // of an embossed glyph beside the shaded plaque pixel, which read as isolated
-                // lit pixels inside its cast shadow.
-                pHit = traceUberRecipeBodyAnyHit(fieldRecipe, boundCenter, boundRadius, relaxation,
-                                         instOrigin, instDir, conservativeSdfStepScale,
-                                         VIXEN_QUERY_RAY_SIZE_COEF, inst.recipeParams,
-                                         tmin / worldUnitsPerInstUnit,
-                                         tmax / worldUnitsPerInstUnit, pT, pSteps);
-            }
-#endif
-
-            if (pHit && !preserveLegacyProcedural) {
-                pT *= worldUnitsPerInstUnit;
-            }
+            VisibilityRoot blocker = fieldVisibility(inst, instanceFieldRecipe(instIdx, inst.recipeId),
+                preserveLegacyProcedural ? instanceTranslation(instanceIndex) : vec3(0.0),
+                instOrigin, instDir, conservativeSdfStepScale, worldUnitsPerInstUnit,
+                footprintBase, inst.recipeId < 2u ? footprintPerT : VIXEN_QUERY_RAY_SIZE_COEF,
+                tmin, tmax, true);
+            bool pHit = HasSurface(blocker);
+            float pT = blocker.t * worldUnitsPerInstUnit;
             // A registry recipe's any-hit march already excludes its start surface; the
             // legacy analytic bodies still apply the guard to the hit.
             const float pTMin = inst.recipeId < 2u ? max(tmin, kProceduralShadowTMin) : tmin;

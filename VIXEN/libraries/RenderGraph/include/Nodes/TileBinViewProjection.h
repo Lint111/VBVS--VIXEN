@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Data/CameraData.h"
+#include "Data/ReconstructionDepth.h"
 #include "Generated/TileBinView.g.h"
 
 #include <algorithm>
@@ -56,6 +57,16 @@ inline Vixen::Codegen::Gpu::TileBinView MakeTileBinView(const CameraData& camera
     view.tilesY = static_cast<int32_t>((height + 7u) / 8u);
     view.wordCapacity = static_cast<int32_t>(kTileRankWordCapacity);
     view.instanceCount = std::max(instanceCount, 0);
+    const auto& inv = camera.invProjection;
+    view.projectionZX = inv[3][2];
+    view.projectionZY = inv[3][3];
+    view.projectionZZ = inv[2][3];
+    view.projectionZW = inv[2][2];
+    const auto encoding = ReconstructionDepthEncoding(ReconstructionDepthConvention::ForwardZeroToOne);
+    view.depthEncodingX = encoding.x;
+    view.depthEncodingY = encoding.y;
+    view.depthEncodingZ = encoding.z;
+    view.depthEncodingW = encoding.w;
     SetCameraCallCount(view, view.instanceCount);
     return view;
 }

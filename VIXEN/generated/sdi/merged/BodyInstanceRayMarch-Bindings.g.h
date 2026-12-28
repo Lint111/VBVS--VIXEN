@@ -44,11 +44,13 @@ inline constexpr uint32_t historyImage = 32u;
 inline constexpr uint32_t idOutputImage = 33u;
 inline constexpr uint32_t motionValidityImage = 34u;
 inline constexpr uint32_t motionVectorImage = 35u;
-inline constexpr uint32_t outputImage = 36u;
-inline constexpr uint32_t rtQueryTlas = 37u;
+inline constexpr uint32_t normalizedDepthImage = 36u;
+inline constexpr uint32_t outputImage = 37u;
+inline constexpr uint32_t rtQueryTlas = 38u;
+inline constexpr uint32_t viewDepthImage = 39u;
 
-inline constexpr uint32_t COUNT = 38u;
-inline constexpr const char* NAMES[] = {"AccumulationConfigSSBO", "BodyInstanceBuffer", "BodyInstanceMotionBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "HitRecordBuffer", "InstanceBandBuffer", "InstanceIterDebugBuffer", "InstanceOrderBuffer", "InstanceSkipMaskBuffer", "LightingConfigSSBO", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "PrevCameraConfigSSBO", "ProxyIntervalBuffer", "RayTraceBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowConfigSSBO", "TierRefTableBuffer", "TileBinViewBuffer", "TileRankWordBuffer", "depthDistanceImage", "historyImage", "idOutputImage", "motionValidityImage", "motionVectorImage", "outputImage", "rtQueryTlas"};
+inline constexpr uint32_t COUNT = 40u;
+inline constexpr const char* NAMES[] = {"AccumulationConfigSSBO", "BodyInstanceBuffer", "BodyInstanceMotionBuffer", "BodyInstanceTransformBuffer", "BrickBuffer", "BrickLookupBuffer", "ChannelPoolBuffer", "ESVOBuffer", "GlyphOutlineBuffer", "GlyphOutlineFlatBuffer", "HitRecordBuffer", "InstanceBandBuffer", "InstanceIterDebugBuffer", "InstanceOrderBuffer", "InstanceSkipMaskBuffer", "LightingConfigSSBO", "MaterialBuffer", "MipPoolBuffer", "OccupancyGridBuffer", "OctreeConfigsSSBO", "PolicyStencilTileBuffer", "PrevCameraConfigSSBO", "ProxyIntervalBuffer", "RayTraceBuffer", "RtQueryProxyAabbBuffer", "SdfTraceProbeBuffer", "ShaderCountersBuffer", "ShadowConfigSSBO", "TierRefTableBuffer", "TileBinViewBuffer", "TileRankWordBuffer", "depthDistanceImage", "historyImage", "idOutputImage", "motionValidityImage", "motionVectorImage", "normalizedDepthImage", "outputImage", "rtQueryTlas", "viewDepthImage"};
 
 } // namespace Bindings
 } // namespace BodyInstanceRayMarch

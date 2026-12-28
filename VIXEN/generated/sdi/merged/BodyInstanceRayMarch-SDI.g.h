@@ -115,7 +115,7 @@ namespace Set0 {
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 10;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadWrite;
+        static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
@@ -334,22 +334,42 @@ namespace Set0 {
     };
 
     struct Binding36 {
-        static constexpr const char* NAME = "outputImage";
+        static constexpr const char* NAME = "normalizedDepthImage";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 36;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::WriteOnly;
+        static constexpr uint32_t FEATURE_COUNT = 1;
+        static constexpr const char* FEATURES[1] = {"VIXEN_RECONSTRUCTION_INPUTS"};
+    };
+
+    struct Binding37 {
+        static constexpr const char* NAME = "outputImage";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 37;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding37 {
+    struct Binding38 {
         static constexpr const char* NAME = "rtQueryTlas";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 37;
+        static constexpr uint32_t BINDING = 38;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 1;
         static constexpr const char* FEATURES[1] = {"VIXEN_RTQUERY_TRAVERSAL"};
+    };
+
+    struct Binding39 {
+        static constexpr const char* NAME = "viewDepthImage";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 39;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::WriteOnly;
+        static constexpr uint32_t FEATURE_COUNT = 1;
+        static constexpr const char* FEATURES[1] = {"VIXEN_RECONSTRUCTION_INPUTS"};
     };
 
 } // namespace Set0
@@ -389,8 +409,10 @@ using historyImage = Set0::Binding32;
 using idOutputImage = Set0::Binding33;
 using motionValidityImage = Set0::Binding34;
 using motionVectorImage = Set0::Binding35;
-using outputImage = Set0::Binding36;
-using rtQueryTlas = Set0::Binding37;
+using normalizedDepthImage = Set0::Binding36;
+using outputImage = Set0::Binding37;
+using rtQueryTlas = Set0::Binding38;
+using viewDepthImage = Set0::Binding39;
 } // namespace Bind
 
 namespace Push {
@@ -539,7 +561,9 @@ inline constexpr const char* const kFeatures_Set0_Binding24[] = {"VIXEN_RTQUERY_
 inline constexpr const char* const kFeatures_Set0_Binding31[] = {"VIXEN_B1_OCCLUSION_CULL"};
 inline constexpr const char* const kFeatures_Set0_Binding34[] = {"VIXEN_RECONSTRUCTION_INPUTS"};
 inline constexpr const char* const kFeatures_Set0_Binding35[] = {"VIXEN_RECONSTRUCTION_INPUTS"};
-inline constexpr const char* const kFeatures_Set0_Binding37[] = {"VIXEN_RTQUERY_TRAVERSAL"};
+inline constexpr const char* const kFeatures_Set0_Binding36[] = {"VIXEN_RECONSTRUCTION_INPUTS"};
+inline constexpr const char* const kFeatures_Set0_Binding38[] = {"VIXEN_RTQUERY_TRAVERSAL"};
+inline constexpr const char* const kFeatures_Set0_Binding39[] = {"VIXEN_RECONSTRUCTION_INPUTS"};
 inline constexpr const char* const kFeatures_Push_proxyAabbCount[] = {"VIXEN_B2_PROXY_PREPASS"};
 
 inline constexpr MemberInfo MEMBERS[] = {
@@ -553,7 +577,7 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"ESVOBuffer", false, 0, 7, 0, Access::ReadOnly, 0, nullptr},
     {"GlyphOutlineBuffer", false, 0, 8, 0, Access::ReadOnly, 0, nullptr},
     {"GlyphOutlineFlatBuffer", false, 0, 9, 0, Access::ReadOnly, 0, nullptr},
-    {"HitRecordBuffer", false, 0, 10, 0, Access::ReadWrite, 0, nullptr},
+    {"HitRecordBuffer", false, 0, 10, 0, Access::WriteOnly, 0, nullptr},
     {"InstanceBandBuffer", false, 0, 11, 0, Access::ReadOnly, 0, nullptr},
     {"InstanceIterDebugBuffer", false, 0, 12, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding12},
     {"InstanceOrderBuffer", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
@@ -577,8 +601,10 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"idOutputImage", false, 0, 33, 0, Access::WriteOnly, 0, nullptr},
     {"motionValidityImage", false, 0, 34, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding34},
     {"motionVectorImage", false, 0, 35, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding35},
-    {"outputImage", false, 0, 36, 0, Access::WriteOnly, 0, nullptr},
-    {"rtQueryTlas", false, 0, 37, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding37},
+    {"normalizedDepthImage", false, 0, 36, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding36},
+    {"outputImage", false, 0, 37, 0, Access::WriteOnly, 0, nullptr},
+    {"rtQueryTlas", false, 0, 38, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding38},
+    {"viewDepthImage", false, 0, 39, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding39},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
     {"time", true, 0, 0, 12, Access::ReadOnly, 0, nullptr},
     {"cameraDir", true, 0, 0, 16, Access::ReadOnly, 0, nullptr},
@@ -598,7 +624,7 @@ inline constexpr MemberInfo MEMBERS[] = {
 
 struct Metadata {
     static constexpr const char* PROGRAM_NAME = "BodyInstanceRayMarch";
-    static constexpr uint32_t NUM_MEMBERS = 51;
+    static constexpr uint32_t NUM_MEMBERS = 53;
     static constexpr uint32_t NUM_FEATURES = 8;
 };
 

@@ -1,6 +1,7 @@
 #include <gtest/gtest.h>
 #include <glm/glm.hpp>
 #include "SdfRecipes.h"
+#include "Recipe/RecipeMarchReplay.h"
 
 #include <algorithm>
 #include <cmath>
@@ -133,4 +134,38 @@ TEST(SdfRecipes, DisplacedGrazingRaysNeverExhaustAtOwnerView) {
     EXPECT_EQ(exhausted, 0);
     EXPECT_GT(hits, 10000);
     EXPECT_GT(misses, 1000);
+}
+
+// Negative certificates for replacing the generic visibility operator. A
+// geometric root alone loses the exterior endpoint or changes coverage.
+TEST(SdfRecipes, AnalyticRootsDoNotCertifyFirstVisibility) {
+    using namespace Yeroket::Sdf::Kernels;
+    const glm::vec3 origin(0, 0, -3), direction(0, 0, 1);
+    const auto sphere = traceProcedural(RECIPE_SPHERE, origin, direction, glm::vec3(0), sphereParams(1));
+    ASSERT_TRUE(sphere.hit);
+    // Near quadratic root is 2. Bisection returns the preceding exterior float.
+    EXPECT_EQ(sphere.t, std::nextafter(2.f, 0.f));
+
+    Recipe::RecipeMarchReplayInput ray;
+    ray.boundRadius = 3.f;
+    ray.rd = direction;
+    ray.pixelAngle = 0.001f;
+    const auto check = [&](auto field) {
+        // All three convex primitives have maximum x = 1. A parallel ray
+        // just outside cannot intersect, but its first sample meets EPS_MIN.
+        ray.ro = {1.000002f, 0, 0};
+        ASSERT_GT(field(ray.ro), 0.f);
+        const auto grazing = Recipe::ReplayRecipeMarch(ray, field);
+        ASSERT_TRUE(grazing.hit);
+        EXPECT_EQ(grazing.hitT, 0.f);
+        ray.ro.x = 1.0001f;
+        EXPECT_FALSE(Recipe::ReplayRecipeMarch(ray, field).hit);
+        ray.ro.x = 0.5f;
+        const auto inside = Recipe::ReplayRecipeMarch(ray, field);
+        ASSERT_TRUE(inside.hit);
+        EXPECT_EQ(inside.hitT, 0.f);
+    };
+    check([](glm::vec3 p) { return SdfCore_Sphere(p, glm::vec3(0), 1.f); });
+    check([](glm::vec3 p) { return SdfCore_Ellipsoid(p, {1.f, 0.5f, 2.f}); });
+    check([](glm::vec3 p) { return SdfCore_Round(SdfCore_Box(p, glm::vec3(0.75f)), 0.25f); });
 }

@@ -78,13 +78,11 @@ static_assert(RecipeOutputSlotFor(SEM_MATERIAL_ID) != 0u,
 // A strict loss leaves the incumbent untouched. At ties and inside a box
 // run the original operation. All leaves still use the kernel lowering.
 inline std::string LowerUnionCalls(std::span<const SdfInstruction> program,
-                                   CompiledRecipeField& field, bool material) {
+                                   CompiledRecipeField& field) {
     std::ostringstream functions, body;
     const auto width = std::size(program.front().data);
     size_t certificate = 1 + width * program.size();
-    body << "float sdfRecipe_0(vec3 p, float params[6], uint base"
-         << (material ? ", out uint materialId" : "") << ") {\n";
-    if (material) body << "  materialId = floatBitsToUint(recipeWord(base));\n";
+    body << "float sdfRecipe_0(vec3 p, float params[6], uint base) {\n";
     for (const auto& call : field.calls) {
         std::string requirements;
         auto function = RecipeGpuField(program.subspan(call.begin, call.end - call.begin),
@@ -123,7 +121,7 @@ inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool force
     };
     std::set<std::string> requirements;
     std::map<std::string_view, uint32_t> interned;
-    std::ostringstream fields, calls, directory;
+    std::ostringstream fields, calls, distances, directory;
     fields << R"(
 float recipeWord(uint address) { return occupancyGrid[address]; }
 bool recipeExcluded(uint i, vec3 p, float best) {
@@ -144,7 +142,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         const bool emission = RecipeRequiresEmissionVariant(&entry);
         // Parameters stored outside the program (default material, animation
         // values, occupancy and bounds) never enter the lowering cache key.
-        std::string input = std::to_string(program.size()) + (material ? "M" : "D");
+        std::string input = std::to_string(program.size()) + (material ? "M" : "D") + (emission ? "E" : "");
         auto appendBytes = [&](const auto& rows) {
             const auto bytes = std::as_bytes(std::span(rows));
             if (!bytes.empty()) input.append(reinterpret_cast<const char*>(bytes.data()), bytes.size());
@@ -158,26 +156,47 @@ bool recipeExcluded(uint i, vec3 p, float best) {
             auto lowered = std::make_shared<CompiledRecipeField>();
             lowered->input = std::move(input);
             lowered->calls = RecipeCalls(program);
-            lowered->function = lowered->calls.size() > 1
-                ? LowerUnionCalls(program, *lowered, material)
-                : RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
-                    false, material, entry.DefaultMaterial(), emission, &lowered->requirements);
-            if (lowered->function.empty())
-                throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
+            const bool split = lowered->calls.size() > 1;
+            const auto lower = [&](bool channels) {
+                std::string requirements;
+                auto function = RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
+                    false, channels && material, entry.DefaultMaterial(), channels && emission, &requirements);
+                if (function.empty())
+                    throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
+                if (!lowered->requirements.empty()) lowered->requirements += "\n";
+                lowered->requirements += requirements;
+                return function;
+            };
+            // The traversal and gradient queries request no output channels.
+            // Keep both signatures in one cached, interned family. A split
+            // hard union already has pure geometry, shared by both calls.
+            lowered->function = split ? LowerUnionCalls(program, *lowered) : lower(false);
+            if (material || emission) {
+                auto& distance = lowered->function;
+                distance.replace(distance.find("sdfRecipe_0("), std::string_view("sdfRecipe_0").size(), "sdfDistance_0");
+                if (split) {
+                    distance += "float sdfRecipe_0(vec3 p, float params[6], uint base, out uint materialId) {\n"
+                                "  materialId = floatBitsToUint(recipeWord(base));\n"
+                                "  return sdfDistance_0(p, params, base);\n}\n";
+                } else {
+                    distance += "\n" + lower(true);
+                }
+            }
             field = std::move(lowered);
         }
         std::istringstream lines(field->requirements);
         for (std::string line; std::getline(lines, line);) requirements.insert(line);
         const auto [family, fresh] = interned.try_emplace(field->function, id);
         if (fresh) {
-            // The alias occurs only in the declaration of a closed field. Assign
-            // the representative's id after interning, without lowering twice.
+            // All queries of a family share the same representative and
+            // word base. Rename their declarations and internal calls together.
             std::string function(field->function);
-            constexpr std::string_view name = "sdfRecipe_0(";
-            function.replace(function.find(name), name.size(), "sdfRecipe_" + std::to_string(id) + "(");
-            const std::string prefix = "sdfCall_" + std::to_string(id) + "_";
-            for (size_t pos = 0; (pos = function.find("sdfCall_0_", pos)) != std::string::npos; pos += prefix.size())
-                function.replace(pos, std::string_view("sdfCall_0_").size(), prefix);
+            for (std::string_view stem : {"sdfRecipe_", "sdfDistance_", "sdfCall_"}) {
+                const auto alias = std::string(stem) + "0";
+                const auto name = std::string(stem) + std::to_string(id);
+                for (size_t pos = 0; (pos = function.find(alias, pos)) != std::string::npos; pos += name.size())
+                    function.replace(pos, alias.size(), name);
+            }
             fields << function << '\n';
         }
 
@@ -212,12 +231,18 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         const auto address = slot * RecipeDirectoryStride;
         std::memcpy(result.words.data() + address, &row, sizeof row);
         directory << "    case " << id << "u: return " << address << "u;\n";
-        calls << "    case " << id << "u: return sdfRecipe_" << family->second
-              << "(p, params, floatBitsToUint(recipeWord(" << address + offsetof(RecipeMetaRowGpu, operandBase) / sizeof(float) << "u))";
-        if (declared) calls << ", unusedDeclaredPos";
-        if (material) calls << ", materialId";
-        if (emission) calls << ", emission";
-        calls << ");\n";
+        const auto emitCall = [&](std::ostream& out, bool channels) {
+            const bool distance = !channels && (material || emission);
+            out << "    case " << id << "u: return " << (distance ? "sdfDistance_" : "sdfRecipe_")
+                << family->second << "(p, params, floatBitsToUint(recipeWord("
+                << address + offsetof(RecipeMetaRowGpu, operandBase) / sizeof(float) << "u))";
+            if (declared) out << ", unusedDeclaredPos";
+            if (channels && material) out << ", materialId";
+            if (channels && emission) out << ", emission";
+            out << ");\n";
+        };
+        emitCall(calls, result.material);
+        if (result.material) emitCall(distances, false);
     }
     (void)offset();
 
@@ -229,12 +254,11 @@ bool recipeExcluded(uint i, vec3 p, float best) {
     if (result.material) fields << "  materialId = 0u; emission = 0.0;\n";
     fields << "  vec3 unusedDeclaredPos;\n  switch (recipeId) {\n" << calls.str()
            << "    default: return 0.0;\n  }\n}\n";
-    if (result.material) fields << R"(
-float evalRecipeField(uint recipeId, vec3 p, float params[6]) {
-    uint ignoredMaterial; float ignoredEmission;
-    return evalRecipeField(recipeId, p, params, ignoredMaterial, ignoredEmission);
-}
-)";
+    if (result.material) {
+        fields << "float evalRecipeField(uint recipeId, vec3 p, float params[6]) {\n"
+               << "  vec3 unusedDeclaredPos;\n  switch (recipeId) {\n" << distances.str()
+               << "    default: return 0.0;\n  }\n}\n";
+    }
     fields << "uint recipeDirectory(uint id) {\n  switch (id) {\n" << directory.str() << R"(
     default: return 0xffffffffu;
   }

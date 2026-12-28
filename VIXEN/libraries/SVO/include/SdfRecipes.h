@@ -93,7 +93,7 @@ struct TraceHit {
 // Where the Lipschitz-bounded step falls below the footprint the estimate is inconclusive
 // at pixel scale, so the march samples at footprint spacing and resolves the first sign
 // change (last known-outside to known-inside) by bisection. A zero footprint keeps the
-// plain bounded sphere-trace. Mirrors traceProceduralBody in SdfRecipes.glsl.
+// plain bounded sphere-trace. Mirrors ShellRoot in Visibility.cs.
 inline TraceHit traceProcedural(uint32_t recipeId, const glm::vec3& ro, const glm::vec3& rd,
                                 const glm::vec3& center, const RecipeParams& rp,
                                 float footprintBase = 0.0f, float footprintPerT = 0.0f) {

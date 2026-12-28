@@ -94,7 +94,7 @@ float g_b2UnionExit;
 // x-fastest within each recipe's own [gridOffset, gridOffset+dim^3) slice — offsets/dims/
 // AABB per recipe come from the SPLICED getRecipeOccupancyGrid(...) switch (see the splice
 // marker below), not from any per-element metadata here. Bound as a 1-byte placeholder when
-// no recipe in the scene has a grid (occupancyGrid_ empty CPU-side); traceUberRecipeBody
+// no recipe in the scene has a grid (occupancyGrid_ empty CPU-side); fieldVisibility
 // only samples this when getRecipeOccupancyGrid reports gridDim>0 for the current recipeId,
 // and bounds-checks the computed flat index against occupancyGrid.length() before reading —
 // exactly like TierRefTableBuffer/MipPoolBuffer. NOT moved into the shared SceneBindings.glsl
@@ -125,11 +125,11 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 // the marker is left in place with nothing appended after it — evalRecipeField then doesn't exist,
 // and neither does anything reachable that would call it (the recipeId>=2 branch in TraceWorld.glsl
 // / SdfRecipes.glsl is #ifdef VIXEN_UBER_RECIPE_SPLICED-guarded, and PROVIDER_PROCEDURAL otherwise
-// falls through to the legacy traceProceduralBody path at v1's two hardcoded ids), so an unspliced
+// falls through to the built-in shell solver at v1's two hardcoded ids), so an unspliced
 // source with zero registrations still compiles clean.
 //
 // MUST precede the "#include SceneBindings.glsl" line below: SceneBindings.glsl pulls in
-// SdfRecipes.glsl (traceUberRecipeBody) and TraceWorld.glsl (the recipeId>=2 dispatch), both of
+// SdfRecipes.glsl (fieldVisibility) and TraceWorld.glsl (the recipeId>=2 dispatch), both of
 // which reference evalRecipeField/getRecipeBoundSphere/getRecipeOccupancyGrid — so the spliced
 // symbols (and the VIXEN_UBER_RECIPE_SPLICED define) must already be declared (GLSL has no
 // forward declaration/hoisting) by the time SceneBindings.glsl is processed.
@@ -140,7 +140,6 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 #include "RecipeGlyphBindings.glsl"
 #include "recipe/SdfCoreKernels.g.glsl"
 #undef SdfCore_GlyphOutline
-#include "RecipeChannels.glsl"
 // VIXEN_UBER_RECIPE_SPLICE_MARKER
 
 #include "SceneBindings.glsl"   // Sampled Lighting Inc3 M1: scene SSBOs + traversal (KI-018)
@@ -158,18 +157,12 @@ layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigS
 // ============================================================================
 // HIT RECORD BUFFER (Sampled Lighting Inc1 M3 — binding 18)
 // ============================================================================
-// Per-pixel G-buffer-equivalent, one FrameHitPayload per dispatched pixel, indexed
-// by the same flat row-major (y*width+x) addressing every full-screen compute
-// pass in this codebase uses. This shader WRITES it (the march's whole output,
-// as of Sampled Lighting Inc3 M1/KI-018) and reads it back once to prove the
-// pack/unpack round-trips losslessly through the real SSBO; DirectLighting.comp
-// re-reads this SAME buffer in its own dispatch to shade. Sized by the
-// dispatch's own imageSize(outputImage) at record time — C++ allocates it to
-// match (see BuildRenderGraph.cpp M3).
+// One row per dispatched pixel. Only the semantic lanes consumed by the
+// subsequent waves are stored. Reserved padding has no defined contents.
 #include "Generated/RenderSystemTypes.glsl"
 #include "FrameHitPayloadAccess.glsl"
 
-layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
+layout(std430, binding = VXB_HitRecordBuffer) writeonly buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 
@@ -231,6 +224,33 @@ layout(std430, binding = VXB_BodyInstanceMotionBuffer) readonly buffer BodyInsta
 layout(rg32f, binding = VXB_motionVectorImage) uniform writeonly image2D motionVectorImage;
 layout(r32f, binding = VXB_motionValidityImage) uniform writeonly image2D motionValidityImage;
 #include "ReconstructionMotion.glsl"
+layout(r32f, binding = VXB_viewDepthImage) uniform writeonly image2D viewDepthImage;
+layout(r32f, binding = VXB_normalizedDepthImage) uniform writeonly image2D normalizedDepthImage;
+
+void writeDepth(ivec2 pixel, bool hit, float t, vec3 position) {
+    vec4 encoding = vec4(tileBinView[0].depthEncodingX,
+                         tileBinView[0].depthEncodingY,
+                         tileBinView[0].depthEncodingZ,
+                         tileBinView[0].depthEncodingW);
+    float viewDepth = 1.0e30;
+    float normalizedDepth = encoding.z;
+    precise vec3 displacement = position - pc.cameraPos;
+    float z = dot(displacement, pc.cameraDir);
+    if (hit && t >= 0.0 && t < 1.0e30 && z > 0.0 && !isnan(z) && !isinf(z)) {
+        // Solve the camera's inverse projection for NDC z at view z = -z.
+        vec4 inv = vec4(tileBinView[0].projectionZX,
+                         tileBinView[0].projectionZY,
+                         tileBinView[0].projectionZZ,
+                         tileBinView[0].projectionZW);
+        float ndc = (inv.x + z * inv.y) / (-z * inv.z - inv.w);
+        if (!isnan(ndc) && !isinf(ndc)) {
+            viewDepth = z;
+            normalizedDepth = clamp(ndc, 0.0, 1.0) * encoding.x + encoding.y;
+        }
+    }
+    imageStore(viewDepthImage, pixel, vec4(viewDepth * encoding.w));
+    imageStore(normalizedDepthImage, pixel, vec4(normalizedDepth));
+}
 #endif
 
 // ============================================================================
@@ -238,7 +258,7 @@ layout(r32f, binding = VXB_motionValidityImage) uniform writeonly image2D motion
 // ============================================================================
 // Shading (computeLightingWithShadows), the temporal-accumulation blend, and
 // the outputImage/historyImage writes moved to the new DirectLighting.comp
-// pass — this shader now writes ONLY FrameHitPayload (the G-buffer boundary) and
+// pass. This shader writes FrameHitPayload, optional reconstruction guides and
 // the pick-ID image, plus its own trace-metrics. DirectLighting.comp reads
 // FrameHitPayload back and owns everything downstream of "what did the ray hit."
 // LightingConfig/ShadowConfig/AccumulationConfig/historyImage/PrevCameraConfig
@@ -249,6 +269,12 @@ layout(r32f, binding = VXB_motionValidityImage) uniform writeonly image2D motion
 // bindings are ALSO gathered into DirectLighting's own descriptor gatherer).
 // outputImage (binding 0) stays declared — still used for imageSize(outputImage)
 // to derive the dispatch's pixel bounds — but is no longer written here.
+
+// Round the primary point once. Reassociation with the camera subtraction
+// in either reconstruction guide would also move the shadow-ray origin.
+precise vec3 primaryPosition(vec3 origin, vec3 direction, float distance) {
+    return fma(direction, vec3(distance), origin);
+}
 
 void main() {
     ivec2 pixelCoords = ivec2(gl_GlobalInvocationID.xy);
@@ -405,16 +431,6 @@ void main() {
     }
 
     // -----------------------------------------------------------------------
-    // FrameHitPayload round-trip (Sampled Lighting Inc1 M3): pack WorldHit into the
-    // per-pixel FrameHitPayload layout, write it to the real SSBO, then read it back
-    // and unpack — DirectLighting.comp's shade path consumes ONLY the
-    // unpacked copy (its own re-read of this SSBO), so a lossy pack/unpack or
-    // a broken SSBO write shows up as a visible regression against the
-    // byte-identity baseline, not just a passing in-register value. worldPos
-    // is reconstructed the same way the shade path needs it:
-    // rayOrigin + rayDir*t (TraceWorld returns t, not a world position — see
-    // WorldHit's field list).
-    // -----------------------------------------------------------------------
 #if defined(VIXEN_LEAF_VARIANT_SEARCH) || defined(VIXEN_LEAF_VARIANT_MARCH)
     // fl-leafinstr1 time-split variants (env VIXEN_LEAF_INSTR=search|march, default off,
     // NOT pixel-valid): stop before the FrameHitPayload pack/write and the shadow/shade
@@ -424,37 +440,14 @@ void main() {
                uvec4(anyHit ? floatBitsToUint(worldHit.t) : 0xFFFFFFFFu, worldHit.instIdx, 0u, 0u));
     return;
 #endif
-    FrameHitPayload rec = EmptyFrameHitPayload();
-    PAYLOAD_ALBEDO(rec)      = worldHit.color;
-    PAYLOAD_ROUGHNESS(rec)   = worldHit.roughness;
-    PAYLOAD_NORMAL(rec) = worldHit.normal;
-    SetPayloadHitDistance(rec, worldHit.t);
-    PAYLOAD_POSITION(rec)    = rayOrigin + rayDir * worldHit.t;
-    PAYLOAD_FLAGS(rec)       = anyHit ? HITRECORD_FLAG_HIT : 0u;
-    // Carry the primary camera-ray footprint to the later shadow wave. The
-    // shadow pass's push-constant raySizeCoef is the independent secondary
-    // traversal cone and is not the footprint of this shaded hit.
-    SetPayloadPrimaryFootprint(rec, anyHit
-        ? max(worldHit.t * pc.raySizeCoef + pc.raySizeBias, 0.0)
-        : 0.0);
-    if (g_recipeTraceExhaustedRays != 0u) PAYLOAD_FLAGS(rec) |= HITRECORD_FLAG_TRACE_EXHAUSTED;
-    // Round 9: tag the FINAL winning hit as far-field iff it survived the
-    // far-hit-rejection block above (anyHit would already be false if
-    // rejected) AND TraceWorld's bestHit selection actually carries
-    // wasFarField (cleared whenever a later non-far-field instance won).
+    vec3 position = primaryPosition(rayOrigin, rayDir, worldHit.t);
+    uint flags = anyHit ? HITRECORD_FLAG_HIT : 0u;
+    if (g_recipeTraceExhaustedRays != 0u) flags |= HITRECORD_FLAG_TRACE_EXHAUSTED;
     if (anyHit && worldHit.wasFarField) {
-        PAYLOAD_FLAGS(rec) |= HITRECORD_FLAG_FAR_FIELD;
-        incrFarFieldTerminal();  // round 9: per-pixel TERMINAL far-field count
-        recordFarFieldTerminalPixel(gl_GlobalInvocationID.xy);  // round 11 STEP 2: pixel decode
+        flags |= HITRECORD_FLAG_FAR_FIELD;
+        incrFarFieldTerminal();
+        recordFarFieldTerminalPixel(gl_GlobalInvocationID.xy);
     }
-    // M3 round 3 (2026-07-14): stash the winning instance index in FrameHitPayload's own spare
-    // padding (a real, always-64-byte field, test_hitrecord_sdi_parity.cpp's own layout
-    // assert is unaffected) -- a Cornell-demo diagnostic aid for localizing a stray
-    // out-of-bounds hit, cheap enough (one extra uint write, no new binding) to leave
-    // permanently available rather than scaffolding it in/out per round the way M1
-    // round 4's own g_cornellDiagWinnerInstIdx was.
-    // M11.2: stash the winning instance's emission intensity alongside instIdx --
-    // SpatialReuseShade.comp reads it back to add a self-lit term at the primary hit.
     uint policyStencilWord = 0u;
 #ifdef VIXEN_POLICY_STENCIL
     if (anyHit) {
@@ -462,19 +455,23 @@ void main() {
             worldHit.footprintRegime, worldHit.sourceMask);
     }
 #endif
-    PAYLOAD_INSTANCE_INDEX(rec) = worldHit.instIdx;
-    PAYLOAD_EMISSION(rec) = worldHit.emission;
-    PAYLOAD_SHADOW_VISIBILITY(rec) = policyStencilWord;
+    // Preserve the generated consumer layout. Write its live channels and
+    // metadata directly, leaving padding and diagnostic scratch untouched.
+    uint slot = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
+    PAYLOAD_ALBEDO(hitRecords[slot]) = worldHit.color;
+    PAYLOAD_ROUGHNESS(hitRecords[slot]) = worldHit.roughness;
+    PAYLOAD_NORMAL(hitRecords[slot]) = worldHit.normal;
+    PAYLOAD_DISTANCE_BITS(hitRecords[slot]) = floatBitsToUint(worldHit.t);
+    PAYLOAD_POSITION(hitRecords[slot]) = position;
+    PAYLOAD_FLAGS(hitRecords[slot]) = flags;
+    PAYLOAD_FOOTPRINT_BITS(hitRecords[slot]) = floatBitsToUint(anyHit
+        ? max(worldHit.t * pc.raySizeCoef + pc.raySizeBias, 0.0) : 0.0);
+    PAYLOAD_INSTANCE_INDEX(hitRecords[slot]) = worldHit.instIdx;
+    PAYLOAD_EMISSION(hitRecords[slot]) = worldHit.emission;
+    PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = policyStencilWord;
 
-    uint hitRecordIdx = uint(pixelCoords.y) * uint(imgSize.x) + uint(pixelCoords.x);
-
-    // R894: the primary march is the sole production HitRecord writer. Bucketed
-    // dispatch ownership and its nearest-hit merge contract were removed.
-    hitRecords[hitRecordIdx] = rec;
-
-    FrameHitPayload recReadback = hitRecords[hitRecordIdx];
 #ifdef VIXEN_POLICY_STENCIL
-    recordPolicyStencilPrimary(PAYLOAD_SHADOW_VISIBILITY(recReadback));
+    recordPolicyStencilPrimary(policyStencilWord);
 #endif
 
 #ifdef VIXEN_POLICY_STENCIL_TILES
@@ -529,31 +526,28 @@ void main() {
     }
 #endif
 
-    // anyHitRT (not the original anyHit) drives everything below, so a lossy
-    // pack/unpack would visibly break the byte-identity gate rather than
-    // being silently masked by using the pre-round-trip locals.
-    bool  anyHitRT       = (PAYLOAD_FLAGS(recReadback) & HITRECORD_FLAG_HIT) != 0u;
     uint  bestBrickIndex = worldHit.brickIndex;  // not carried by FrameHitPayload (brick/voxel ID stays out-of-band via idOutputImage)
     uint  bestVoxelIdx   = worldHit.voxelIdx;
 
     // ID buffer: encode absolute brick + voxel (same packing as VoxelRayMarch).
-    // Needs only anyHitRT + brick/voxel identity — no shading dependency — so
+    // Needs only anyHit + brick/voxel identity — no shading dependency — so
     // this pass keeps owning the write (DirectLighting.comp never touches it).
-    uint pickID = anyHitRT
+    uint pickID = anyHit
         ? ((bestBrickIndex << 10u) | (bestVoxelIdx & 0x3FFu))
         : 0xFFFFFFFFu;
-    uint pickInstanceIndex = anyHitRT ? worldHit.instIdx : 0xFFFFFFFFu;
+    uint pickInstanceIndex = anyHit ? worldHit.instIdx : 0xFFFFFFFFu;
     imageStore(idOutputImage, pixelCoords, uvec4(pickID, pickInstanceIndex, 0u, 0u));
 #ifdef VIXEN_B1_OCCLUSION_CULL
     imageStore(depthDistanceImage, pixelCoords,
-               vec4(anyHitRT ? PayloadHitDistance(recReadback) : 1.0e30, 0.0, 0.0, 0.0));
+               vec4(anyHit ? worldHit.t : 1.0e30, 0.0, 0.0, 0.0));
 #endif
 
 #ifdef VIXEN_RECONSTRUCTION_INPUTS
-    writeReconstructionMotion(pixelCoords, anyHitRT, worldHit, PAYLOAD_POSITION(recReadback));
+    writeDepth(pixelCoords, anyHit, worldHit.t, position);
+    writeReconstructionMotion(pixelCoords, anyHit, worldHit, position);
 #endif
 
     // Metrics
     bool earlyTerm = false; // no single iteration count with multiple instances
-    recordRayEnd(anyHitRT, earlyTerm);
+    recordRayEnd(anyHit, earlyTerm);
 }

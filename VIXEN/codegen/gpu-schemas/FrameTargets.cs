@@ -28,7 +28,7 @@ public static class FrameKinds
         // the march from camera and instance transforms (ReconstructionMotion.glsl).
         F<Texture2D<Rg32f>>("MotionVectors").Dynamic(),
         // Camera-axis view depth of each pixel's primary hit (a miss is far), written from the
-        // hit records by the reconstruction depth pass (ReconstructionDepth.comp). The sign
+        // the winning position by the primary visibility pass. The sign
         // follows the depth convention, so readers compare magnitudes.
         F<Texture2D<R32f>>("ViewDepth").Dynamic(),
         F<Texture2D<R32f>>("TileFarDepth").Dynamic(),

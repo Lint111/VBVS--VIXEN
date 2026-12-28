@@ -52,7 +52,6 @@ layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridB
 
 #include "RecipeGlyphBindings.glsl"
 #include "recipe/SdfCoreKernels.g.glsl"
-#include "RecipeChannels.glsl"
 // VIXEN_UBER_RECIPE_SPLICE_MARKER
 
 // R860 RL0 (R860.2): this pass's rays march the same LOD band as the camera ray. Fixtures that bind

@@ -63,6 +63,7 @@ target_link_libraries(test_probe_update_smoke
 )
 set_target_properties(test_probe_update_smoke PROPERTIES FOLDER "Tests/ShaderManagement Tests")
 target_compile_definitions(test_probe_update_smoke PRIVATE
+    VIXEN_SVO_SHADERS_DIR="${CMAKE_SOURCE_DIR}/libraries/SVO/shaders"
     VIXEN_SHADERS_DIR="${CMAKE_SOURCE_DIR}/shaders")
 include(GoogleTest)
 vixen_gtest_discover_tests(ShaderManagement test_probe_update_smoke WORKING_DIRECTORY ${PROJECT_SOURCE_DIR})

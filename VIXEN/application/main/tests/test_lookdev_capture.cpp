@@ -2750,6 +2750,21 @@ private:
             captureError_ = "viewport history must own distinct output-size images and commit only written frames";
             return false;
         }
+        // The PNG encoder drops alpha. Retain the complete presentation
+        // sample beside the depth and motion readbacks for adjacent builds.
+        std::vector<uint8_t> rgba;
+        if (display->GetFormat() != VK_FORMAT_R8G8B8A8_UNORM ||
+            !ReadTargetBytesNow(device, display, device->queue, device->graphicsQueueIndex, rgba, captureError_) ||
+            rgba.size() != size_t(display->GetExtent().width) * display->GetExtent().height * 4u) {
+            if (captureError_.empty()) captureError_ = "expected an RGBA8 presentation target";
+            return false;
+        }
+        std::ofstream presentation(stem.string() + ".rgba8", std::ios::binary);
+        presentation.write(reinterpret_cast<const char*>(rgba.data()), rgba.size());
+        if (!presentation) {
+            captureError_ = "could not write presentation readback";
+            return false;
+        }
         auto* radianceNode = graph->GetInstanceByName("scene_radiance");
         auto* radiance = radianceNode->GetOutput(SceneRadianceNodeConfig::HISTORY_TARGET.index)
             ->GetHandle<Vixen::Vulkan::Resources::IRenderTarget*>();
@@ -4089,7 +4104,7 @@ TEST(LookdevCapture, LodBandSwitchIsInvisible) {
 // swap registers the Hull recipe with its first primitive's half extents scaled by 0.85 after the
 // graph compiled. The vx11 references of the recipe-swap leg show only the red accent plates where
 // that hull stands; with the occupancy grid published at the swap the GPU draws a white box. This
-// replays the recipe's own march (RecipeMarchReplay, the 1:1 mirror of traceUberRecipeBodyImpl)
+// replays the recipe's own march (RecipeMarchReplay, the 1:1 mirror of QueryVisibility)
 // with the recipe's own grid and with no grid, on a 3/4 view, and writes both images: if the hull
 // body is solid there, the white box is right and the references lost the body.
 TEST(RecipeSwapReplay, SwappedInHullHasASolidBody) {

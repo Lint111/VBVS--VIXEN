@@ -39,6 +39,8 @@
 #define VXB_idOutputImage 33
 #define VXB_motionValidityImage 34
 #define VXB_motionVectorImage 35
-#define VXB_outputImage 36
-#define VXB_rtQueryTlas 37
+#define VXB_normalizedDepthImage 36
+#define VXB_outputImage 37
+#define VXB_rtQueryTlas 38
+#define VXB_viewDepthImage 39
 #endif

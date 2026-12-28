@@ -51,7 +51,6 @@ layout(binding = VXB_sceneRadianceImage) uniform writeonly image2D sceneRadiance
 // traversal seam for its own dedicated diagnostic ray (:431 arm).
 #ifdef VIXEN_SHADOW_DBG
 layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridBuffer { float occupancyGrid[]; };
-#include "RecipeChannels.glsl"
 // VIXEN_UBER_RECIPE_SPLICE_MARKER
 // R860 RL0 (R860.2): this pass's rays march the same LOD band as the camera ray. Fixtures that bind
 // their own descriptors and run no tile pass opt out with the GB1 test switch.
