@@ -2521,6 +2521,22 @@ RecipeMarchReplay MarchAlongAPlane(float height, float pixelAngle, bool occlusio
     return ReplayRecipeMarch(in, [](glm::vec3 p) { return p.y; });
 }
 
+TEST(RecipeMarch, AStalledCameraRayDoesNotInventDepthAlongsideAPlane) {
+    RecipeMarchReplayInput in;
+    in.boundRadius = 4.0f;
+    in.pixelAngle = 0.002f;
+    in.conservativeStepScale = 0.01f;
+    in.ro = glm::vec3(-2250.0f, 0.0004f, 0.0f);
+    in.rd = glm::vec3(1.0f, 0.0f, 0.0f);
+    const auto march = ReplayRecipeMarch(in, [](glm::vec3 p) { return p.y; });
+    ASSERT_EQ(march.samples.size(), 1u);
+    const auto& sample = march.samples.front();
+    ASSERT_GT(sample.t + sample.d, sample.t);
+    ASSERT_EQ(sample.t + sample.step, sample.t);
+    EXPECT_FALSE(march.hit);
+    EXPECT_EQ(march.exit, RecipeMarchExit::Stalled);
+}
+
 TEST(RecipeMarch, ACameraRayThatRunsOutOfStepsWithinAQuarterPixelOfTheSurfaceHitsIt) {
     const auto march = MarchAlongAPlane(1e-4f, 0.002f, false);
     ASSERT_GE(march.samples.size(), 2048u) << "the case has to use up the budget";

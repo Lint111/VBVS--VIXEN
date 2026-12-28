@@ -41,12 +41,13 @@ struct RecipeMarchReplayInput {
 
 enum class RecipeMarchExit : std::uint8_t {
     BoundMiss,    // the ray misses the bound sphere or its interval is empty
-    Hit,          // a sample at or below EPS_MIN, or closer than the ray's own float resolution
+    Hit,          // a sample at or below EPS_MIN, or a stalled occlusion ray
     RefinedHit,   // a sign bracket found by the cone refinement
     LeftInterval, // marched past min(tFar, tMax)
     StartInside,  // an any-hit ray that never left its start surface inside the interval
     ClosestHit,   // step budget used up within a quarter pixel of the surface; camera rays only
     Budget,       // step budget used up
+    Stalled,      // camera step rounded to zero outside the surface
 };
 
 struct RecipeMarchSample {
@@ -251,7 +252,11 @@ template <class Field>
         out.samples.back().step = step;
         const float nextT = t + step;
         if (nextT <= t) {
-            // The step is below the float resolution at t: every further sample would read this same point.
+            // As in traceUberRecipeBodyImpl, only an occlusion ray can take a stalled step as a hit.
+            if (!in.occlusionOnly) {
+                out.exit = RecipeMarchExit::Stalled;
+                return out;
+            }
             converged = true;
             continue;
         }

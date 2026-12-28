@@ -44,7 +44,7 @@ float recipeLipschitzBound(uint recipeId, vec3 params) {
     return recipeId == RECIPE_DISPLACED_SPHERE ? 1.0 + abs(params.y) * abs(params.z) : 1.0;
 }
 
-// R716: rays whose step budget ran out in the latest traceProceduralBody calls. The caller
+// R716: rays that stalled or ran out of steps in the latest traceProceduralBody calls. The caller
 // clears it before a trace and reads it after; an exhausted ray is never a silent miss.
 uint g_recipeTraceExhaustedRays = 0u;
 
@@ -524,7 +524,17 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
 #endif
         float nextT = t + step;
         if (rayCannotMove(t, nextT)) {
-            // The step is below the float resolution at t: every further sample would read this same point.
+            // A stalled step can conservatively block light. Camera depth needs a surface:
+            // refinement found no crossing, and repeating this sample gives no further evidence.
+            if (!occlusionOnly) {
+                g_recipeTraceExhaustedRays += 1u;
+#ifdef VIXEN_SDF_TRACE_PROBE
+                vec3 gradient = recipeFieldGradient(recipeId, p, params);
+                sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_STALLED, recipeId,
+                                      gridDim, t, d, p, gradient, gridBound, tNear, tFar, step);
+#endif
+                return false;
+            }
             converged = true;
             continue;
         }

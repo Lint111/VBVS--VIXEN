@@ -69,6 +69,8 @@ TEST(SdfTraceProbe, ShaderIncludeMatchesCppLayout) {
               std::string::npos);
     EXPECT_NE(glsl.find("SDF_TRACE_TERM_EXIT       " + std::to_string(uint32_t(SdfTraceTermination::Exit)) + "u"),
               std::string::npos);
+    EXPECT_NE(glsl.find("SDF_TRACE_TERM_STALLED    " + std::to_string(uint32_t(SdfTraceTermination::Stalled)) + "u"),
+              std::string::npos);
     // Every word offset 0..15 is written exactly once.
     for (uint32_t w = 0; w < kSdfTraceProbeWords; ++w) {
         const std::string needle = "sdfTraceProbeWords[base + " + std::to_string(w) + "u] =";

@@ -3212,6 +3212,8 @@ private:
                 case RecipeMarchExit::LeftInterval: return "left-interval";
                 case RecipeMarchExit::StartInside: return "start-inside";
                 case RecipeMarchExit::Budget: return "budget";
+                case RecipeMarchExit::ClosestHit: return "closest-hit";
+                case RecipeMarchExit::Stalled: return "stalled";
             }
             return "?";
         };

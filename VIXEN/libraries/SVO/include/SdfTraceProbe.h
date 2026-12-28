@@ -23,6 +23,7 @@ enum class SdfTraceTermination : uint32_t {
     Hit = 1,        // surface hit
     Budget = 2,     // step budget exhausted
     Exit = 3,       // marched past tFar
+    Stalled = 4,    // camera step rounded to zero outside the surface
 };
 
 struct SdfTraceRecord {

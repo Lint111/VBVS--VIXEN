@@ -37,6 +37,7 @@
 #define SDF_TRACE_TERM_HIT        1u  // surface hit
 #define SDF_TRACE_TERM_BUDGET     2u  // step budget exhausted
 #define SDF_TRACE_TERM_EXIT       3u  // marched past tFar
+#define SDF_TRACE_TERM_STALLED    4u  // camera step rounded to zero outside the surface
 
 layout(std430, binding = VXB_SdfTraceProbeBuffer) buffer SdfTraceProbeBuffer {
     uint sdfTraceProbeWords[];
