@@ -222,7 +222,7 @@ std::string InjectShadowCast(std::string source, float distance) {
         "                                                (float(gl_GlobalInvocationID.y) - 3.5) * 0.03, 0.0));\n"
         "        BodyInstance caster;\n"
         "        caster.recipeParams = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
-        "        caster.recipeBoundRadius = 4.0; caster.recipeBoundCenter = vec3(0.0);\n"
+        "        caster.recipeFrame = 1u; caster.recipeBoundRadius = 4.0; caster.recipeBoundCenter = vec3(0.0);\n"
         "        if (!HasSurface(fieldVisibility(caster, 2u, vec3(0.0), castRo, castRd, 1.0, 1.0, 0.0, 0.002, 0.0, 1e30, true)))\n"
         "            recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);\n"
         "    }\n");
@@ -241,7 +241,7 @@ std::string InjectCameraRayAlongFace(std::string source, float height, float pix
     source.insert(at + marker.size(),
         "    if (gl_GlobalInvocationID.x < 8u && gl_GlobalInvocationID.y < 8u) {\n"
         "        BodyInstance caster; caster.recipeParams = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
-        "        caster.recipeBoundCenter = vec3(0.0); caster.recipeBoundRadius = " + std::to_string(boundRadius) + ";\n"
+        "        caster.recipeFrame = 1u; caster.recipeBoundCenter = vec3(0.0); caster.recipeBoundRadius = " + std::to_string(boundRadius) + ";\n"
         "        vec3 castOrigin = vec3(-3.0, 0.6 + " + std::to_string(height) + ",\n"
         "                               (float(gl_GlobalInvocationID.y * 8u + gl_GlobalInvocationID.x) - 31.5) * 0.01);\n"
         "        vec3 castDir = vec3(1.0, 0.0, 0.0);\n"
