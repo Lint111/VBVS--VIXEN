@@ -3,9 +3,8 @@
 // mirror repeats the authored code, so it cannot show a defect they share; the first scene here
 // states the answer: a body in open sky is listed in the tiles it covers.
 //
-// WholeExtentShadersWriteTheSameBytes additionally compares against other builds of the same two
-// shaders, launched for every pixel: point VIXEN_WHOLE_EXTENT_SPV_DIR at a directory that holds
-// TileBinPrepareSystem.spv and TileBinScatterSystem.spv made before the passes launched by count.
+// The reference shaders come from the same declarations through --gaia-gpu-system.
+// They run the original bodies for every pixel, independently of the schedule's counted launch.
 #include "ComputeDeviceTest.h"
 #include "TestVulkanDeviceShell.h"
 #include "TileBinningMirror.h"
@@ -27,7 +26,6 @@
 #include <array>
 #include <cmath>
 #include <cstdint>
-#include <cstdlib>
 #include <cstring>
 #include <iostream>
 #include <string>
@@ -888,31 +886,22 @@ TEST_F(TileBinningDeviceTest, AStageOverItsTimeBudgetIsCutIntoTiles) {
 }
 
 TEST_F(TileBinningDeviceTest, WholeExtentShadersWriteTheSameBytes) {
-    const char* directory = std::getenv("VIXEN_WHOLE_EXTENT_SPV_DIR");
-    if (!directory || !*directory) GTEST_SKIP() << "VIXEN_WHOLE_EXTENT_SPV_DIR names no earlier build of the shaders";
-    const std::string earlier(directory);
-    std::cout << "[ tile bin ] physical device: '" << selectedDeviceName_ << "'\n";
     for (const uint32_t bodies : {3u, 192u, 2197u}) {
         SCOPED_TRACE(std::to_string(bodies) + " bodies");
         const Scene scene = BodyBlock(bodies);
         const std::vector<float> depth(static_cast<size_t>(scene.width) * scene.height, kSkyDepth);
         Outputs before, after;
-        ASSERT_NO_FATAL_FAILURE(Run(scene, depth, earlier + "/TileBinPrepareSystem.spv", {},
-                                    earlier + "/TileBinScatterSystem.spv", {}, 31, before));
+        ASSERT_NO_FATAL_FAILURE(Run(scene, depth, ShippedSpirv("TileBinPrepareSystemWholeExtent"), {},
+                                    ShippedSpirv("TileBinScatterSystemWholeExtent"), {}, 31, before));
         ASSERT_NO_FATAL_FAILURE(RunShipped(scene, depth, 31, after));
         EXPECT_EQ(DifferentBytes(before.order, after.order), 0u) << "order";
         EXPECT_EQ(DifferentBytes(before.words, after.words), 0u) << "words";
         EXPECT_EQ(DifferentBytes(before.bands, after.bands), 0u) << "bands";
         EXPECT_EQ(DifferentBytes(before.stats, after.stats), 0u) << "stats";
-        const auto launched = [](const std::vector<CountedLaunchRow>& work) {
-            uint64_t total = 0;
-            for (const CountedLaunchRow& row : work) total += row.invocations;
-            return total;
-        };
-        std::cout << "[ tile bin ] bodies=" << bodies << " listed=" << after.stats[0].listed
-                  << " prepare: launches " << scene.width * scene.height << " -> " << launched(after.prepareWork)
-                  << ", us " << before.prepareMicroseconds << " -> " << after.prepareMicroseconds
-                  << " | scatter: launches " << scene.width * scene.height << " -> " << launched(after.scatterWork)
-                  << ", us " << before.scatterMicroseconds << " -> " << after.scatterMicroseconds << "\n";
+        ASSERT_GT(before.stats.at(0).listed, 0u);
+        EXPECT_GT(after.prepareWork.at(0).invocations, 0u);
+        EXPECT_GT(after.scatterWork.at(0).invocations, 0u);
+        EXPECT_LT(after.prepareWork.at(0).invocations, scene.width * scene.height);
+        EXPECT_LT(after.scatterWork.at(0).invocations, scene.width * scene.height);
     }
 }

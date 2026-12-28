@@ -1456,7 +1456,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             add_dependencies(kind_${_kind_face_lc}_regen gpu_kind_manifest_regen frame_targets_ref_regen)
             list(APPEND _gpu_kind_face_regen kind_${_kind_face_lc}_regen)
         endforeach()
-        set(_gpu_systems_args
+        set(_gpu_systems_inputs
             "${_yk_dll_run}"
             --schema "${_schema_gpu_systems_run}"
             --schema "${_schema_aa_callables_run}"
@@ -1467,7 +1467,8 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             --schema "${_schema_kernel_runtime_run}/RenderChannels"
             --schema "${_schema_sim_framework_run}"
             --schema "${_schema_config_run}"
-            --schema-json "${_out_gpu_schema_json_run}"
+            --schema-json "${_out_gpu_schema_json_run}")
+        set(_gpu_systems_args ${_gpu_systems_inputs}
             --gaia-gpu-schedule --stack-hash "${_gpu_systems_stack_hash}"
             --out-manifest "${_out_gpu_systems_manifest_run}"
             --out-glsl-dir "${_out_gpu_systems_glsl_dir_run}")
@@ -1482,6 +1483,35 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             JOB_POOL msbuild
             VERBATIM)
         add_dependencies(gpu_systems_regen frame_targets_ref_regen gpu_kind_manifest_regen)
+        # Emit the device test's independent, unscheduled reference from the same schema.
+        # Old whole-extent binaries predate the camera-call rows and cannot read these buffers.
+        if(TARGET test_tile_binning_device)
+            get_target_property(_tile_dir test_tile_binning_device BINARY_DIR)
+            set(_whole_dir "${CMAKE_CURRENT_BINARY_DIR}/whole-extent")
+            set(_whole_run "${_whole_dir}")
+            if(_codegen_need_wsl_bridge)
+                _codegen_to_wsl_path("${_whole_dir}" _whole_run)
+            endif()
+            set(_whole_shaders)
+            foreach(_pass IN ITEMS TileBinPrepareSystem TileBinScatterSystem)
+                set(_spv "${_tile_dir}/${_pass}WholeExtent.spv")
+                add_custom_command(OUTPUT "${_spv}"
+                    BYPRODUCTS "${_whole_dir}/${_pass}.comp" "${_whole_dir}/${_pass}.h"
+                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_whole_dir}"
+                    COMMAND ${_CODEGEN_RUNNER} ${_gpu_systems_inputs} --gaia-gpu-system "${_pass}"
+                        --out-glsl "${_whole_run}/${_pass}.comp" --out-header "${_whole_run}/${_pass}.h"
+                    COMMAND "${VIXEN_GLSLC}" -fshader-stage=compute --target-env=vulkan1.2
+                        "${_whole_dir}/${_pass}.comp" -o "${_spv}"
+                    DEPENDS "${_yk_dll}" "${_tool_stamp}" "${_out_gpu_schema_json}"
+                        "${_schema_gpu_systems}/TileBinningSystem.cs" "${_out_gpu_systems_glsl_dir}/${_pass}.comp"
+                    JOB_POOL msbuild
+                    VERBATIM)
+                list(APPEND _whole_shaders "${_spv}")
+            endforeach()
+            add_custom_target(tile_bin_whole_extent DEPENDS ${_whole_shaders})
+            add_dependencies(test_tile_binning_device tile_bin_whole_extent)
+        endif()
+
         set(_render_system_support_kind_args)
         if(_schema_content_declarations_run)
             list(APPEND _render_system_support_kind_args
