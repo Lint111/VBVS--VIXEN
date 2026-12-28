@@ -692,6 +692,10 @@ protected:
         for (size_t i = 0; i < instances.size(); ++i) {
             bands[i].variantRecipeId = instances[i].material.recipeId;
             const auto bound = Vixen::RenderGraph::DeriveInstanceBound(instances[i], spheres);
+            bands[i].centerX = bound.centerX;
+            bands[i].centerY = bound.centerY;
+            bands[i].centerZ = bound.centerZ;
+            bands[i].radius = Vixen::RenderGraph::ShadowRangeRadius(instances[i], bound, spheres, {});
             const glm::vec3 center(bound.centerX, bound.centerY, bound.centerZ);
             low = glm::min(low, center - bound.radius);
             high = glm::max(high, center + bound.radius);

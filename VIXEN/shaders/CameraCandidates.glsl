@@ -43,7 +43,9 @@ int nextCameraRank(inout TileCursor c, TileBinView view) {
             c.leaf = 32 * c.summary + popRankBit(c.summaryBits);
             c.leafBits = readRankWord(c.leaf * c.stride + c.tile);
         }
-        c.nextRank = (32 * c.leaf + popRankBit(c.leafBits)) * view.pageSize;
+        int page = 32 * c.leaf + popRankBit(c.leafBits);
+        if (view.pageSize == 1) return page;
+        c.nextRank = page * view.pageSize;
         c.endRank = c.nextRank + min(view.pageSize, view.callCount - c.nextRank);
     }
     return c.nextRank++;

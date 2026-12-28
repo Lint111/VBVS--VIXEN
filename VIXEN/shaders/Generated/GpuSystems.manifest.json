@@ -326,7 +326,7 @@
         "per": "invocation",
         "source": "body",
         "lopsFixed": 48,
-        "lopsUnit": 804,
+        "lopsUnit": 824,
         "depth": 2,
         "unboundedLoops": 5,
         "terms": [
@@ -336,7 +336,7 @@
           },
           {
             "domains": "?",
-            "lops": 596
+            "lops": 616
           },
           {
             "domains": "?*?",
@@ -468,7 +468,7 @@
           "access": "ref",
           "binding": 7,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 32,
+          "stride": 48,
           "singleton": false,
           "accessKind": "ComputeStorageReadWrite"
         },
@@ -533,7 +533,7 @@
         "binding": 6,
         "parts": [
           {
-            "line": 308,
+            "line": 312,
             "waits": false
           }
         ]

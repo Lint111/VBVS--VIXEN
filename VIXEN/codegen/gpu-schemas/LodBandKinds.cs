@@ -42,6 +42,9 @@ public static class LodBandKinds
     public static readonly KindSchema InstanceBand = Simple(
         F<UInt>("VariantRecipeId").Dynamic(),
         F<UInt>("Band").Dynamic(),
+        // Per-instance sphere shared by the primary and shadow traversals.
+        F<Float>("CenterX").Dynamic(), F<Float>("CenterY").Dynamic(),
+        F<Float>("CenterZ").Dynamic(), F<Float>("Radius").Dynamic(),
         // World-space bounds for contiguous ranges in first-blocker order.
         F<Float>("ShadowMinX").Dynamic(), F<Float>("ShadowMinY").Dynamic(),
         F<Float>("ShadowMinZ").Dynamic(), F<Float>("ShadowMaxX").Dynamic(),

@@ -196,6 +196,10 @@ public static class TileBinPrepareSystem
                 lodBands[bandRow + 2].maxQ, (uint)LodBandsPerRecipe);
             uint variant = lodBands[bandRow + (int)band].variantRecipeId;
             bands[instance].band = band;
+            bands[instance].centerX = bounds[instance].centerX;
+            bands[instance].centerY = bounds[instance].centerY;
+            bands[instance].centerZ = bounds[instance].centerZ;
+            bands[instance].radius = recipes[instance].shadowRadius;
             bands[instance].variantRecipeId = variant == SelfRecipe ? recipes[instance].recipeId : variant;
             // GB3. One independent range per lane. Prefix rows hold 4-body
             // leaves, then 64-body parents. Both levels read the same immutable

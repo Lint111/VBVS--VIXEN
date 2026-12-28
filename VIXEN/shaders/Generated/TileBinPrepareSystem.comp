@@ -104,6 +104,10 @@ struct TileRankWord {
 struct InstanceBand {
     uint variantRecipeId;
     uint band;
+    float centerX;
+    float centerY;
+    float centerZ;
+    float radius;
     float shadowMinX;
     float shadowMinY;
     float shadowMinZ;
@@ -339,6 +343,10 @@ void TileBinPrepareSystem_Part2(in TileBinView view, int i) {
         uint band = SelectLodBand(q, lodBands.values[bandRow].maxQ, lodBands.values[bandRow + 1].maxQ, lodBands.values[bandRow + 2].maxQ, uint(4));
         uint variant = lodBands.values[bandRow + int(band)].variantRecipeId;
         bands.values[instance].band = band;
+        bands.values[instance].centerX = bounds.values[instance].centerX;
+        bands.values[instance].centerY = bounds.values[instance].centerY;
+        bands.values[instance].centerZ = bounds.values[instance].centerZ;
+        bands.values[instance].radius = recipes.values[instance].shadowRadius;
         bands.values[instance].variantRecipeId = (variant == 4294967295u ? recipes.values[instance].recipeId : variant);
         int count = view.instanceCount;
         int leaves = (count < 32 ? 0 : 1 + (count - 1) / 4);

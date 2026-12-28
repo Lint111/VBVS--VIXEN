@@ -701,6 +701,8 @@ TEST_F(TileBinningDeviceTest, ShadowRangesIncludeTheLastOffscreenBody) {
         Outputs gpu;
         ASSERT_NO_FATAL_FAILURE(RunShipped(scene, std::vector<float>(128 * 128, kSkyDepth), 1, gpu));
         ASSERT_EQ(gpu.bands.size(), n);
+        EXPECT_FLOAT_EQ(gpu.bands.back().centerZ, -5.f);
+        EXPECT_FLOAT_EQ(gpu.bands.back().radius, 2.f);
         for (const uint32_t span : {4u, 64u}) {
             if (n < 32 && span == 4) continue;
             const uint32_t first = n < 32 || span == 4 ? 0 : (n + 3) / 4;

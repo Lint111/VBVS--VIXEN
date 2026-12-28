@@ -6,6 +6,10 @@ namespace Vixen::Codegen::Gpu {
 struct InstanceBand {
     uint32_t variantRecipeId;
     uint32_t band;
+    float centerX;
+    float centerY;
+    float centerZ;
+    float radius;
     float shadowMinX;
     float shadowMinY;
     float shadowMinZ;
@@ -13,13 +17,17 @@ struct InstanceBand {
     float shadowMaxY;
     float shadowMaxZ;
 };
-static_assert(sizeof(InstanceBand) == 32, "InstanceBand std430 size");
+static_assert(sizeof(InstanceBand) == 48, "InstanceBand std430 size");
 static_assert(offsetof(InstanceBand, variantRecipeId) == 0, "variantRecipeId@0");
 static_assert(offsetof(InstanceBand, band) == 4, "band@4");
-static_assert(offsetof(InstanceBand, shadowMinX) == 8, "shadowMinX@8");
-static_assert(offsetof(InstanceBand, shadowMinY) == 12, "shadowMinY@12");
-static_assert(offsetof(InstanceBand, shadowMinZ) == 16, "shadowMinZ@16");
-static_assert(offsetof(InstanceBand, shadowMaxX) == 20, "shadowMaxX@20");
-static_assert(offsetof(InstanceBand, shadowMaxY) == 24, "shadowMaxY@24");
-static_assert(offsetof(InstanceBand, shadowMaxZ) == 28, "shadowMaxZ@28");
+static_assert(offsetof(InstanceBand, centerX) == 8, "centerX@8");
+static_assert(offsetof(InstanceBand, centerY) == 12, "centerY@12");
+static_assert(offsetof(InstanceBand, centerZ) == 16, "centerZ@16");
+static_assert(offsetof(InstanceBand, radius) == 20, "radius@20");
+static_assert(offsetof(InstanceBand, shadowMinX) == 24, "shadowMinX@24");
+static_assert(offsetof(InstanceBand, shadowMinY) == 28, "shadowMinY@28");
+static_assert(offsetof(InstanceBand, shadowMinZ) == 32, "shadowMinZ@32");
+static_assert(offsetof(InstanceBand, shadowMaxX) == 36, "shadowMaxX@36");
+static_assert(offsetof(InstanceBand, shadowMaxY) == 40, "shadowMaxY@40");
+static_assert(offsetof(InstanceBand, shadowMaxZ) == 44, "shadowMaxZ@44");
 } // namespace Vixen::Codegen::Gpu

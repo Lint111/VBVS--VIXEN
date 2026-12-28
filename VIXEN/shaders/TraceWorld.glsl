@@ -120,9 +120,24 @@ bool worldRangeMiss(InstanceBand node, vec3 origin, vec3 dir) {
     return tmin > tmax;
 }
 
+bool worldIndexAvailable(int count, vec3 origin) {
+    return count > 0 && instanceBands.length() >= count && all(lessThan(abs(origin), vec3(1e15)));
+}
+
 bool worldIndexValid(int count, vec3 origin, vec3 dir) {
-    return count > 0 && instanceBands.length() >= count &&
-        abs(dot(dir, dir) - 1.0) <= 1e-6 && all(lessThan(abs(origin), vec3(1e15)));
+    return worldIndexAvailable(count, origin) && abs(dot(dir, dir) - 1.0) <= 1e-6;
+}
+
+// Surviving groups and tile rectangles are deliberately coarse. Reject a
+// definite miss here, before fetching the transform and recipe directory.
+// Use the same cancellation allowance and whole forward ray as the range
+// test. An uncertified instance has radius zero and must still be visited.
+bool worldSphereMiss(InstanceBand body, vec3 origin, vec3 dir) {
+    if (!(body.radius > 0.0 && body.radius < 1e15)) return false;
+    vec3 delta = vec3(body.centerX, body.centerY, body.centerZ) - origin;
+    vec3 closest = delta - dir * max(0.0, dot(delta, dir));
+    float r = body.radius + 0.002 * max(1.0, length(delta));
+    return dot(closest, closest) > r * r;
 }
 
 bool skipWorldRange(inout int index, int count, vec3 origin, vec3 dir) {
@@ -385,15 +400,19 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     const float rayFootprintBase = pc.raySizeBias;
     const float rayFootprintPerT = VIXEN_QUERY_RAY_SIZE_COEF;
     int numInstances = max(pc.instanceCount, 0);
+#if defined(VIXEN_INSTANCE_LOD_BANDS) && defined(VIXEN_PRIMARY_TILE_CANDIDATES)
+    // getRayDir already returns a unit vector. Rechecking dot(dir, dir)
+    // here can change rounding of the later per-instance normalization.
+    bool useWorldIndex = worldIndexAvailable(numInstances, origin);
+#elif defined(VIXEN_INSTANCE_LOD_BANDS)
+    bool useWorldIndex = worldIndexValid(numInstances, origin, dir);
+#endif
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
     ivec2 tile = g_primaryTilePixel / int(tileBinView[0].tileSize);
     TileCursor cursor = cameraCursor(tileBinView[0], tile);
     int candidateCount = tileBinView[0].callCount;
 #else
     int candidateCount = numInstances;
-#ifdef VIXEN_INSTANCE_LOD_BANDS
-    bool useWorldIndex = worldIndexValid(numInstances, origin, dir);
-#endif
 #endif
     for (int candidateOffset = 0; candidateOffset < candidateCount; ++candidateOffset) {
 #if defined(VIXEN_INSTANCE_LOD_BANDS) && !defined(VIXEN_PRIMARY_TILE_CANDIDATES)
@@ -425,7 +444,9 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
             continue;
         }
-
+#endif
+#ifdef VIXEN_INSTANCE_LOD_BANDS
+        if (useWorldIndex && worldSphereMiss(instanceBands[instIdx], origin, dir)) continue;
 #endif
         // GB0: every instance the loop actually examines for this ray is a candidate.
         incrLeafInstrCandidate();
@@ -1020,7 +1041,8 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
 #endif
     for (int instIdx = 0; instIdx < numInstances; ++instIdx) {
 #ifdef VIXEN_INSTANCE_LOD_BANDS
-        if (canPrune && skipWorldRange(instIdx, numInstances, origin, dir)) continue;
+        if (canPrune && (skipWorldRange(instIdx, numInstances, origin, dir) ||
+            worldSphereMiss(instanceBands[instIdx], origin, dir))) continue;
 #endif
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);

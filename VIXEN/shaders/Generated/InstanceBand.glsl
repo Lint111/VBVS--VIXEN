@@ -4,6 +4,10 @@
 struct InstanceBand {
     uint variantRecipeId;
     uint band;
+    float centerX;
+    float centerY;
+    float centerZ;
+    float radius;
     float shadowMinX;
     float shadowMinY;
     float shadowMinZ;

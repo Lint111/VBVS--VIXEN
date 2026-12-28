@@ -20,6 +20,10 @@
     { "owner": "vixen:lod-bands", "clrType": "Vixen.Codegen.Gpu.InstanceBand", "root": false, "order": 1, "kind": "instance_band", "identity": { "kind": "implicit" }, "fields": [
       { "name": "VariantRecipeId", "storage": "uint" },
       { "name": "Band", "storage": "uint" },
+      { "name": "CenterX", "storage": "float" },
+      { "name": "CenterY", "storage": "float" },
+      { "name": "CenterZ", "storage": "float" },
+      { "name": "Radius", "storage": "float" },
       { "name": "ShadowMinX", "storage": "float" },
       { "name": "ShadowMinY", "storage": "float" },
       { "name": "ShadowMinZ", "storage": "float" },

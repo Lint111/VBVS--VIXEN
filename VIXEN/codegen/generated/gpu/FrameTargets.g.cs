@@ -62,6 +62,26 @@ namespace Vixen.Codegen.Gpu
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
             set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         }
+        public float CenterX
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float CenterY
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float CenterZ
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
+        public float Radius
+        {
+            get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+            set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
+        }
         public float ShadowMinX
         {
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
@@ -143,7 +163,7 @@ namespace Vixen.Codegen.Gpu
 
     public static partial class Make
     {
-        public static InstanceBand InstanceBand(uint variantRecipeId = default, uint band = default, float shadowMinX = default, float shadowMinY = default, float shadowMinZ = default, float shadowMaxX = default, float shadowMaxY = default, float shadowMaxZ = default) => new InstanceBand { variantRecipeId = variantRecipeId, band = band, shadowMinX = shadowMinX, shadowMinY = shadowMinY, shadowMinZ = shadowMinZ, shadowMaxX = shadowMaxX, shadowMaxY = shadowMaxY, shadowMaxZ = shadowMaxZ };
+        public static InstanceBand InstanceBand(uint variantRecipeId = default, uint band = default, float centerX = default, float centerY = default, float centerZ = default, float radius = default, float shadowMinX = default, float shadowMinY = default, float shadowMinZ = default, float shadowMaxX = default, float shadowMaxY = default, float shadowMaxZ = default) => new InstanceBand { variantRecipeId = variantRecipeId, band = band, centerX = centerX, centerY = centerY, centerZ = centerZ, radius = radius, shadowMinX = shadowMinX, shadowMinY = shadowMinY, shadowMinZ = shadowMinZ, shadowMaxX = shadowMaxX, shadowMaxY = shadowMaxY, shadowMaxZ = shadowMaxZ };
         public static InstanceRecipe InstanceRecipe(uint recipeId = default, uint lodSlot = default, float shadowRadius = default) => new InstanceRecipe { recipeId = recipeId, lodSlot = lodSlot, shadowRadius = shadowRadius };
         public static RecipeLodBand RecipeLodBand(float maxQ = default, uint variantRecipeId = default) => new RecipeLodBand { maxQ = maxQ, variantRecipeId = variantRecipeId };
     }
@@ -159,6 +179,10 @@ namespace Vixen.Codegen.Gpu
     {
         public uint variantRecipeId;
         public uint band;
+        public float centerX;
+        public float centerY;
+        public float centerZ;
+        public float radius;
         public float shadowMinX;
         public float shadowMinY;
         public float shadowMinZ;
