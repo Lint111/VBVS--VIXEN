@@ -469,6 +469,13 @@ void main() {
     PAYLOAD_INSTANCE_INDEX(hitRecords[slot]) = worldHit.instIdx;
     PAYLOAD_EMISSION(hitRecords[slot]) = worldHit.emission;
     PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = policyStencilWord;
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+    hitRecords[slot]._pad1[0] = visibilityCandidates;
+    hitRecords[slot]._pad1[1] = visibilitySteps;
+    hitRecords[slot]._pad1[2] = rankReads;
+    // A skipped analytic tile issues no rays.
+    hitRecords[slot]._pad2 = uint[3](0u, 0u, 0u);
+#endif
 
 #ifdef VIXEN_POLICY_STENCIL
     recordPolicyStencilPrimary(policyStencilWord);

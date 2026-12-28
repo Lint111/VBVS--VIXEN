@@ -334,6 +334,11 @@ void main() {
     #endif
     uint beforeWord = PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]);
     uint afterWord = (beforeWord & ~0xFu) | (visBits & 0xFu);
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+    PAYLOAD_DEBUG_WORD(hitRecords[slot], 0) = visibilityCandidates;
+    PAYLOAD_DEBUG_WORD(hitRecords[slot], 1) = visibilitySteps;
+    PAYLOAD_DEBUG_WORD(hitRecords[slot], 2) = visibilityRays;
+#endif
     PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = afterWord;
 #ifdef VIXEN_POLICY_STENCIL
     recordPolicyStencilAnalytic(beforeWord, afterWord);

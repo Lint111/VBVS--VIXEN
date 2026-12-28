@@ -3,7 +3,7 @@
 #include <iostream>
 #include "EnvironmentFlags.h"
 #include "FrameTrace.h"
-#include "graph/LookdevSceneDefinition.h"
+#include "LookdevLoadTier.h"
 #include "Nodes/CameraNode.h"
 #include "Nodes/LightingConfigNode.h"
 #include "Nodes/DeviceNode.h"
@@ -2080,6 +2080,12 @@ public:
         } else if (!storedSdfScene) {
             auto instances = Vixen::App::Lookdev::BodyInstances(
                 recipes, scenarios_.front().lighting, &materialTable, haveStoredHull);
+            if (const char* tier = std::getenv("VIXEN_LOOKDEV_LOAD_TIER")) {
+                const int level = std::stoi(tier);
+                if (level < 0 || size_t(level) >= Vixen::App::Lookdev::kTierSide.size())
+                    throw std::runtime_error("Invalid lookdev load tier");
+                instances = Vixen::App::Lookdev::BuildTier(instances, level, 0, 0.0f);
+            }
             if (exposureRoom) {
                 using Vixen::App::Lookdev::Material;
                 for (const auto& [recipeId, material] : {std::pair{kExposureRoomRecipeId, Material::Hull},

@@ -1,3 +1,10 @@
+uint readRankWord(int index) {
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+    ++rankReads;
+#endif
+    return tileRankWords[index].bits;
+}
+
 // A summary bit names a nonempty word. A leaf bit names a contiguous
 // rank page. Exhaust the exact page before descending to the next bit.
 struct TileCursor {
@@ -11,7 +18,7 @@ TileCursor cameraCursor(TileBinView view, ivec2 tile) {
     int stride = view.tilesX * view.tilesY;
     int address = tile.x + tile.y * view.tilesX;
     return TileCursor(address, stride, leaves, 0, 0, 0, 0,
-        tileRankWords[root * stride + address].bits, 0u, 0u, 0xffffffffu);
+        readRankWord(root * stride + address), 0u, 0u, 0xffffffffu);
 }
 
 int popRankBit(inout uint bits) {
@@ -26,10 +33,10 @@ int nextCameraRank(inout TileCursor c, TileBinView view) {
             if (c.summaryBits == 0u) {
                 if (c.rootBits == 0u) return -1;
                 c.summary = popRankBit(c.rootBits);
-                c.summaryBits = tileRankWords[(c.leaves + c.summary) * c.stride + c.tile].bits;
+                c.summaryBits = readRankWord((c.leaves + c.summary) * c.stride + c.tile);
             }
             c.leaf = 32 * c.summary + popRankBit(c.summaryBits);
-            c.leafBits = tileRankWords[c.leaf * c.stride + c.tile].bits;
+            c.leafBits = readRankWord(c.leaf * c.stride + c.tile);
         }
         c.nextRank = (32 * c.leaf + popRankBit(c.leafBits)) * view.pageSize;
         c.endRank = c.nextRank + min(view.pageSize, view.callCount - c.nextRank);

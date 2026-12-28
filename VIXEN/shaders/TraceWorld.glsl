@@ -84,6 +84,14 @@ struct WorldHit {
 ivec2 g_primaryTilePixel;
 #endif
 
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+// One invocation per pixel. The capture reads both triplets after the
+// analytic wave. No atomics, new bindings or timing-build instructions.
+uint visibilityCandidates = 0u;
+uint visibilitySteps = 0u;
+uint visibilityRays = 0u;
+uint rankReads = 0u;
+#endif
 #ifdef VIXEN_INSTANCE_LOD_BANDS
 // Reject only at the start of a complete range. No reciprocal on parallel
 // axes, including signed zero. The legacy marcher can set the exhaustion
@@ -421,6 +429,9 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
         // GB0: every instance the loop actually examines for this ray is a candidate.
         incrLeafInstrCandidate();
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+        ++visibilityCandidates;
+#endif
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);
         vec3 instOrigin, instDir;
@@ -457,6 +468,9 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
                 preserveLegacyProcedural ? instanceTranslation(instanceIndex) : vec3(0.0),
                 instOrigin, instDir, conservativeSdfStepScale, worldUnitsPerInstUnit,
                 rayFootprintBase, rayFootprintPerT, 0.0, cutoff, false);
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+            visibilitySteps += candidate.steps;
+#endif
 #ifdef VIXEN_GPU_TRACE_HOOKS
             instanceIterCount[instIdx] = candidate.steps;
 #endif
@@ -979,6 +993,9 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
     vec3 rayDir    = dir;
     g_lastShadowCompositionRegime = 1u;
     g_lastShadowCompositionSourceMask = 0u;
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+    ++visibilityRays;
+#endif
 
 #ifdef VIXEN_RTQUERY_TRAVERSAL
     // W-RTQUERY Slice A round 3 -- THE HOIST REDESIGN: same hoist as TraceWorld's
@@ -1007,6 +1024,9 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
 #endif
         BodyInstance inst = bodyInstances[instIdx];
         const uint instanceIndex = uint(instIdx);
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+        ++visibilityCandidates;
+#endif
         if (skipPointLightSource && isPointLightSourceInstance(instanceIndex, inst, pointLightPosition)) {
             continue;
         }
@@ -1038,6 +1058,9 @@ bool TraceWorldShadowImpl(vec3 origin, vec3 dir, float tmin, float tmax,
                 instOrigin, instDir, conservativeSdfStepScale, worldUnitsPerInstUnit,
                 footprintBase, inst.recipeId < 2u ? footprintPerT : VIXEN_QUERY_RAY_SIZE_COEF,
                 tmin, tmax, true);
+#ifdef VIXEN_TEST_VISIBILITY_WORK
+            visibilitySteps += blocker.steps;
+#endif
             bool pHit = HasSurface(blocker);
             float pT = blocker.t * worldUnitsPerInstUnit;
             // A registry recipe's any-hit march already excludes its start surface; the
