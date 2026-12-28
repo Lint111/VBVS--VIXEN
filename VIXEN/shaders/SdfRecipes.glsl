@@ -545,14 +545,19 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
         // stays a miss, because it could have passed the surface into the light.
         hitNormal = normalize(recipeEntryFaceGradient(recipeId, ro, rd, closestT, closestT, params));
         hitT = closestT;
+#if defined(VIXEN_UBER_RECIPE_MATERIAL) || defined(VIXEN_SDF_TRACE_PROBE)
+        vec3 closestP = ro + rd * closestT;
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
-        recipeChannelsAt(recipeId, ro + rd * closestT, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
+        recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
+        float closestD = evalRecipeField(recipeId, closestP, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
+#else
+        float closestD = evalRecipeField(recipeId, closestP, params);
 #endif
 #ifdef VIXEN_SDF_TRACE_PROBE
-        vec3 closestP = ro + rd * closestT;
         sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_HIT, recipeId, gridDim,
-                              closestT, evalRecipeField(recipeId, closestP, params), closestP, hitNormal,
+                              closestT, closestD, closestP, hitNormal,
                               traceLastGridBound, tNear, tFar, traceLastStep);
+#endif
 #endif
         recordRecipeHitSteps(stepsUsed);
         return true;
