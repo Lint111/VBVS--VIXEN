@@ -230,7 +230,7 @@ std::string InjectShadowCast(std::string source, float distance) {
 }
 
 // Test-only camera rays: the 8x8 invocations at the dispatch origin each march one ray along the top face (y = 0.6) of a
-// box around the origin, `height` above it, through traceUberRecipeBody. A ray that finds no surface counts one MATERIAL
+// box around the origin, `height` above it, through the camera march. A ray that finds no surface counts one MATERIAL
 // evaluation, a class this fixture never uses. The invocation then ends, so its trace probe record stays the ray's own.
 // The bound of 1.0 lies inside the box's occupancy grid, as the bound of a real body does. A larger `boundRadius` starts
 // the rays outside the grid, where the march takes the plain relaxed step.
@@ -242,10 +242,12 @@ std::string InjectCameraRayAlongFace(std::string source, float height, float pix
         "    if (gl_GlobalInvocationID.x < 8u && gl_GlobalInvocationID.y < 8u) {\n"
         "        float castParams[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
         "        vec3 castNormal; float castT; uint castSteps;\n"
-        "        if (!traceUberRecipeBody(2u, vec3(0.0), " + std::to_string(boundRadius) + ", 0.9, vec3(-3.0, 0.6 + " + std::to_string(height) + ",\n"
-        "                                 (float(gl_GlobalInvocationID.y * 8u + gl_GlobalInvocationID.x) - 31.5) * 0.01),\n"
-        "                                 vec3(1.0, 0.0, 0.0), 1.0, " + std::to_string(pixelAngle) + ", castParams,\n"
-        "                                 0.0, 1e30, castNormal, castT, castSteps))\n"
+        "        vec3 castOrigin = vec3(-3.0, 0.6 + " + std::to_string(height) + ",\n"
+        "                               (float(gl_GlobalInvocationID.y * 8u + gl_GlobalInvocationID.x) - 31.5) * 0.01);\n"
+        "        vec3 castDir = vec3(1.0, 0.0, 0.0);\n"
+        "        vec2 interval = recipeInterval(castOrigin, castDir, vec3(0.0), " + std::to_string(boundRadius) + ");\n"
+        "        if (!traceUberRecipeBodyImpl(2u, interval, 0.9, castOrigin, castDir, 1.0, " + std::to_string(pixelAngle) + ",\n"
+        "                                     castParams, 0.0, 1e30, false, castNormal, castT, castSteps))\n"
         "            recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);\n"
         "        return;\n"
         "    }\n");
