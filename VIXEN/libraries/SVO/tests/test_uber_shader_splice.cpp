@@ -12,6 +12,7 @@
 #include <fstream>
 #include <sstream>
 #include <bit>
+#include <limits>
 #include <array>
 #include <unordered_set>
 #include <unordered_map>
@@ -784,4 +785,89 @@ TEST(UberShaderSplice, ClosedUnionCallsKeepSmoothGroupsAndShareEditedPrograms) {
     entry.bytecode[0].paramMask = 0;
     entry.bytecode.back() = combine(SdfOpCode::Subtract);
     EXPECT_TRUE(RecipeCalls(entry.bytecode).empty());
+}
+
+TEST(UberShaderSplice, CrossingSphereProofLimitOnlyChangesData) {
+    const auto compile = [](float x, const RecipeFieldCache& previous = {}) {
+        RecipeRegistry registry;
+        RecipeRegistry::RecipeEntry entry{};
+        entry.bytecode = {sphere({0,0,0}, 1), sphere({x,0,0}, 1), combine(SdfOpCode::Union)};
+        entry.boundRadius = 1100;
+        EXPECT_EQ(registry.Register(7, entry), RecipeRegistry::RegisterResult::Ok);
+        return CompileRecipes(registry, false, previous);
+    };
+    const auto first = compile(1024);
+    const auto edited = compile(1025, first.fields);
+    const auto restored = compile(1024, edited.fields);
+    ASSERT_TRUE(first.SameCode(edited));
+    EXPECT_TRUE(first.SameCode(compile(1025)));
+    EXPECT_TRUE(first.SameCode(restored));
+    EXPECT_EQ(first.words, restored.words);
+    EXPECT_NE(first.words, edited.words);
+    EXPECT_EQ(first.words.size(), edited.words.size());
+}
+
+TEST(UberShaderSplice, ValueEditsKeepUnionCodeAndOperandLayoutByteIdentical) {
+    const auto join = combine(SdfOpCode::Union);
+    const auto unit = sphere({0, 0, 0}, 1);
+    const auto compile = [](const std::vector<SdfInstruction>& program, bool material,
+                            const RecipeFieldCache& cache = {}) {
+        RecipeRegistry registry;
+        RecipeRegistry::RecipeEntry entry{};
+        entry.bytecode = program;
+        entry.boundRadius = 4096;
+        EXPECT_EQ(registry.Register(7, entry), RecipeRegistry::RegisterResult::Ok);
+        return CompileRecipes(registry, material, cache);
+    };
+    const auto sweep = [&](std::vector<SdfInstruction> program) {
+        for (bool material : {false, true}) {
+            SCOPED_TRACE(material);
+            const auto original = compile(program, material);
+            ASSERT_NE(original.functions.find("sdfCall_"), std::string::npos);
+            for (size_t i = 0; i < program.size(); ++i) {
+                SCOPED_TRACE(i);
+                for (float& word : program[i].data) {
+                    SCOPED_TRACE(&word - program[i].data);
+                    const float initial = word;
+                    for (float value : {-1025.f, -1024.f, -1.f, 0.f, 1.e-5f, 1.e-4f,
+                                        1000.f, 1024.f, 1025.f, std::numeric_limits<float>::infinity(),
+                                        std::numeric_limits<float>::quiet_NaN()}) {
+                        if (value == initial) continue;
+                        SCOPED_TRACE(value);
+                        word = value;
+                        const auto edited = compile(program, material, original.fields);
+                        ASSERT_EQ(original.functions, edited.functions);
+                        ASSERT_EQ(original.requirements, edited.requirements);
+                        ASSERT_TRUE(original.SameCode(edited));
+                        ASSERT_EQ(original.words.size(), edited.words.size());
+                        ASSERT_FALSE(ChangedRecipeWords(original.words, edited.words).empty());
+                    }
+                    word = initial;
+                }
+            }
+        }
+    };
+    sweep({unit, sphere({1024, 0, 0}, 1), join});
+    auto box = combine(SdfOpCode::RoundedBox);
+    std::fill_n(box.data, 3, 1.f);
+    auto ellipsoid = box;
+    ellipsoid.opCode = static_cast<uint8_t>(SdfOpCode::Ellipsoid);
+    sweep({unit, box, ellipsoid, combine(SdfOpCode::SmoothUnion, .5f), join});
+}
+
+TEST(UberShaderSplice, ADeclaredDefaultMaterialCanCrossZeroWithoutChangingCode) {
+    const auto compile = [](uint32_t material, const RecipeFieldCache& previous = {}) {
+        RecipeRegistry registry;
+        RecipeRegistry::RecipeEntry entry{};
+        entry.bytecode = {sphere({}, 1)};
+        entry.defaultMaterialId = material;
+        EXPECT_EQ(registry.Register(7, entry), RecipeRegistry::RegisterResult::Ok);
+        return CompileRecipes(registry, false, previous);
+    };
+    const auto neutral = compile(0);
+    const auto painted = compile(5, neutral.fields);
+    EXPECT_TRUE(neutral.SameCode(painted));
+    EXPECT_TRUE(painted.SameCode(compile(0, painted.fields)));
+    EXPECT_TRUE(painted.material);
+    EXPECT_EQ(std::bit_cast<uint32_t>(painted.words[painted.Metadata(0).operandBase]), 5u);
 }

@@ -185,3 +185,30 @@ TEST(InstanceBoundDerivation, CameraSplitsOnlyCertifiedFramesAndKeepsWorldParent
         EXPECT_EQ(rows[i].radius, rows[i-6].radius);
     }
 }
+
+TEST(InstanceBoundDerivation, UnprovedUnionUsesParentUntilTheNextCertifiedEdit) {
+    using namespace Vixen::RenderGraph;
+    Vixen::SVO::Recipe::RecipeFieldCache cache;
+    const BodyInstanceGpu bodies[]{Procedural(7, glm::mat4(1.f))};
+    std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
+    for (float x : {1024.f, 1025.f, 1024.f}) {
+        RecipeRegistry registry;
+        RecipeRegistry::RecipeEntry entry{};
+        SdfInstruction join{};
+        join.opCode = static_cast<uint8_t>(SdfOpCode::Union);
+        entry.bytecode = {Sphere({}, 1), Sphere({x,0,0}, 1), join};
+        entry.boundRadius = 1100;
+        ASSERT_EQ(registry.Register(7, entry), RecipeRegistry::RegisterResult::Ok);
+        cache = Vixen::SVO::Recipe::CompileRecipes(registry, false, cache).fields;
+        const auto spheres = CollectRecipeBoundSpheres(registry, cache);
+        const auto count = BuildCameraBounds(bodies, spheres, {}, rows);
+        if (x == 1025) {
+            ASSERT_EQ(count, 1);
+            EXPECT_EQ(rows[1].halfX, 0.f);
+            EXPECT_EQ(rows[1].radius, entry.boundRadius);
+        } else {
+            ASSERT_EQ(count, 2);
+            EXPECT_GT(rows[2].halfX, 1.f);
+        }
+    }
+}

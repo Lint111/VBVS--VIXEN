@@ -2324,4 +2324,18 @@ void main() {
     EXPECT_EQ(std::count(differences.begin(), differences.end(), 0u), differences.size());
     EXPECT_LT(*std::min_element(pixels.begin(), pixels.end()), 0.f);
     EXPECT_GT(*std::max_element(pixels.begin(), pixels.end()), 0.f);
+
+    // Cross the proof domain without recompiling either field. The edited
+    // sphere wins even inside the first sphere, where best is negative.
+    entry.bytecode[1].data[3] = 1025.f;
+    RecipeRegistry edited;
+    ASSERT_EQ(edited.Register(7u, entry), RecipeRegistry::RegisterResult::Ok);
+    const auto next = CompileRecipes(edited, true, fields.fields);
+    ASSERT_TRUE(fields.SameCode(next));
+    ASSERT_EQ(fields.words.size(), next.words.size());
+    std::memcpy(upload.data(), next.words.data(), bytes);
+    ASSERT_NO_FATAL_FAILURE(RenderRecipeTape(compiled.spirv, upload, {}, 128, 64, pixels, differences, elapsed));
+    ASSERT_EQ(differences.size(), 128u * 64u);
+    EXPECT_EQ(std::count(differences.begin(), differences.end(), 0u), differences.size());
+    EXPECT_LT(*std::max_element(pixels.begin(), pixels.end()), -1000.f);
 }
