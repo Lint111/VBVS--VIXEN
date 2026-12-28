@@ -2103,7 +2103,7 @@ public:
             }
             SetBodyInstances(std::move(instances));
         }
-        if (std::getenv("VIXEN_LOOKDEV_READBACK") || std::getenv("VIXEN_LOOKDEV_REPLAY_PIXELS")) {
+        if (lodSwitch || std::getenv("VIXEN_LOOKDEV_READBACK") || std::getenv("VIXEN_LOOKDEV_REPLAY_PIXELS")) {
             auto* records = dynamic_cast<Vixen::RenderGraph::StorageBufferNode*>(
                 graph->GetInstanceByName("hit_record_buffer"));
             if (!records) throw std::runtime_error("missing shadow snapshot source");
@@ -2464,7 +2464,7 @@ public:
         captureWallMs_ += MsBetween(captureStart, CaptureClock::now());
 #endif
         if (std::getenv("VIXEN_LOOKDEV_READBACK") && !ExportLightingReadback(scenario)) return false;
-        if (std::getenv("VIXEN_LOOKDEV_REPLAY_PIXELS") && !ReplayPixels(scenario)) return false;
+        if ((scenario.lodSwitch || std::getenv("VIXEN_LOOKDEV_REPLAY_PIXELS")) && !CheckAndReplayHits(scenario)) return false;
         if (std::getenv("VIXEN_LOOKDEV_DEPTH_READBACK") && !ExportDepthReadback(scenario)) return false;
         ++capturedCount_;
 
@@ -3004,7 +3004,7 @@ private:
     // scan of the field along each shadow ray, and the agreement of the replay with the HitRecords
     // of the surrounding pixels. With VIXEN_LOOKDEV_REPLAY_SUPERSAMPLE it also writes the window
     // around each pixel at 16 x 16 rays per pixel (<capture>.replay-<x>-<y>.pgm). Registry recipes on axis-aligned, uniformly scaled instances.
-    bool ReplayPixels(const CaptureScenario& scenario) {
+    bool CheckAndReplayHits(const CaptureScenario& scenario) {
         using Vixen::SVO::Recipe::RecipeMarchExit;
         using Vixen::SVO::Recipe::RecipeMarchReplay;
         using Vixen::SVO::Recipe::RecipeMarchReplayInput;
@@ -3069,6 +3069,29 @@ private:
         }
         std::memcpy(records.data(), mapped, records.size() * sizeof(Record));
         vkUnmapMemory(device->device, snapshotMemory_);
+
+        // Matching pictures can hide the same invalid winner in both frames. The LOD
+        // pad top is at y = -1.2 and the sphere and its bumps end at y = -1.
+        // The plane halfway across that gap identifies the body independently of its slot.
+        if (scenario.lodSwitch) {
+            const auto& bodies = bodyScene->GetInstances();
+            for (size_t pixel = 0; pixel < records.size(); ++pixel) {
+                const auto& record = records[pixel];
+                if ((flagsOf(record) & 1u) == 0u) continue;
+                const auto index = instanceIndexOf(record);
+                const auto normal = normalOf(record);
+                const float y = positionOf(record).y;
+                const auto expected = y < -1.1f ? kLodFixturePadRecipeId : kLodFixtureRecipeId;
+                if (index >= bodies.size() || bodies[index].material.recipeId != expected ||
+                    !std::isfinite(y) || !std::isfinite(glm::dot(normal, normal))) {
+                    ADD_FAILURE() << scenario.filename << " invalid LOD hit at pixel " << pixel
+                                  << " instance=" << index << " normal=(" << normal.x << ','
+                                  << normal.y << ',' << normal.z << ')';
+                    break;
+                }
+            }
+            if (!std::getenv("VIXEN_LOOKDEV_REPLAY_PIXELS")) return true;
+        }
 
         // The lights are static over a capture; a short capture has not written every ring slot,
         // so take a slot that holds them.
