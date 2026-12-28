@@ -30,7 +30,7 @@
     { "owner": "vixen:lod-bands", "clrType": "Vixen.Codegen.Gpu.InstanceRecipe", "root": false, "order": 2, "kind": "instance_recipe", "identity": { "kind": "implicit" }, "fields": [
       { "name": "RecipeId", "storage": "uint" },
       { "name": "LodSlot", "storage": "uint" },
-      { "name": "ShadowCullable", "storage": "uint" }
+      { "name": "ShadowRadius", "storage": "float" }
     ] },
     { "owner": "vixen:lod-bands", "clrType": "Vixen.Codegen.Gpu.RecipeLodBand", "root": false, "order": 3, "kind": "recipe_lod_band", "identity": { "kind": "implicit" }, "fields": [
       { "name": "MaxQ", "storage": "float" },

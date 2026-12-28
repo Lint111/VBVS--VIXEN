@@ -219,11 +219,11 @@ public static class TileBinPrepareSystem
                 int end = first + Math.Min(span, count - first);
                 for (int j = first; j < end; j++)
                 {
-                    float r = bounds[j].radius;
+                    float r = recipes[j].shadowRadius;
                     float x = bounds[j].centerX;
                     float y = bounds[j].centerY;
                     float z = bounds[j].centerZ;
-                    if (recipes[j].shadowCullable == 0u || !(r > 0.0f && r < 1.0e15f &&
+                    if (!(r > 0.0f && r < 1.0e15f &&
                         Math.Abs(x) < 1.0e15f && Math.Abs(y) < 1.0e15f && Math.Abs(z) < 1.0e15f))
                         valid = false;
                     lowX = Math.Min(lowX, x - r);

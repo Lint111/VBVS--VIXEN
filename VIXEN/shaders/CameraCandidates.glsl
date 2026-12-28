@@ -17,8 +17,13 @@ TileCursor cameraCursor(TileBinView view, ivec2 tile) {
     int root = leaves + (leaves + 31) / 32;
     int stride = view.tilesX * view.tilesY;
     int address = tile.x + tile.y * view.tilesX;
-    return TileCursor(address, stride, leaves, 0, 0, 0, 0,
-        readRankWord(root * stride + address), 0u, 0u, 0xffffffffu);
+    // Start at the first level with more than one possible child. A
+    // one-word tile needs neither of its two redundant directory reads.
+    TileCursor c = TileCursor(address, stride, leaves, 0, 0, 0, 0, 0u, 0u, 0u, 0xffffffffu);
+    if (leaves == 1) c.leafBits = readRankWord(address);
+    else if (leaves <= 32) c.summaryBits = readRankWord(leaves * stride + address);
+    else c.rootBits = readRankWord(root * stride + address);
+    return c;
 }
 
 int popRankBit(inout uint bits) {

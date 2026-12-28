@@ -31,7 +31,9 @@ public static class LodBandKinds
     public static readonly KindSchema InstanceRecipe = Simple(
         F<UInt>("RecipeId").Dynamic(),
         F<UInt>("LodSlot").Dynamic(),
-        F<UInt>("ShadowCullable").Dynamic());
+        // World reach about the parent center across selectable fields.
+        // Zero leaves the range unpruned.
+        F<Float>("ShadowRadius").Dynamic());
 
     public static readonly KindSchema RecipeLodBand = Simple(
         F<Float>("MaxQ").Dynamic(),

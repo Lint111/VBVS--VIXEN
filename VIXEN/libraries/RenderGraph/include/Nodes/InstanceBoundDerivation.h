@@ -94,6 +94,39 @@ inline bool PositiveUniformFrame(const Vixen::SVO::BodyInstanceGpu& instance) {
         m[1][2] == 0.f && m[2][0] == 0.f && m[2][1] == 0.f;
 }
 
+// An LOD shell has its own analyzed sphere. A zero radius forces traversal
+// of the group. Keep the tighter base sphere for projection and LOD selection.
+inline float ShadowRangeRadius(const Vixen::SVO::BodyInstanceGpu& instance,
+                               const Vixen::Codegen::Gpu::InstanceBound& parent,
+                               const RecipeBoundSpheres& recipes, const RecipeLodBandTable& ladders) {
+    const auto& material = instance.material;
+    if (material.providerKind != 1u || !PositiveUniformFrame(instance) || !(parent.radius > 0.f))
+        return 0.f;
+    // applyInstanceBound replaces the sphere of every selected variant.
+    if (material.recipeId < 2u || (material.recipeFrame && material.recipeBoundRadius > 0.f))
+        return parent.radius;
+    const auto slot = ladders.SlotOf(material.recipeId);
+    if (!slot) return parent.radius;
+    const size_t first = size_t(slot) * kLodBandsPerRecipe;
+    if (first + kLodBandsPerRecipe > ladders.rows.size()) return 0.f;
+
+    const auto& frame = instance.transform.localToWorld;
+    const glm::dvec3 center(parent.centerX, parent.centerY, parent.centerZ);
+    float radius = parent.radius;
+    for (size_t i = first; i < first + kLodBandsPerRecipe; ++i) {
+        const auto id = ladders.rows[i].variantRecipeId;
+        if (id == kLodSelfRecipe || (i > first && id == ladders.rows[i - 1].variantRecipeId)) continue;
+        const auto it = recipes.find(id);
+        if (id < 2u || it == recipes.end() || !(it->second.radius > 0.f)) return 0.f;
+        const auto& shell = it->second;
+        const auto other = Vixen::SVO::TransformPoint(frame, shell.center);
+        const double reach = glm::distance(center, glm::dvec3(other)) + double(shell.radius) * frame.rows[0][0];
+        if (!std::isfinite(reach)) return 0.f;
+        radius = std::max(radius, std::nextafter(float(reach), std::numeric_limits<float>::infinity()));
+    }
+    return radius;
+}
+
 // Keep source order within a parent. One prefix feeds every world query,
 // independently of camera rejection. The suffix has no per-instance cap.
 inline int32_t BuildCameraBounds(std::span<const Vixen::SVO::BodyInstanceGpu> instances,

@@ -352,7 +352,7 @@ protected:
         ASSERT_EQ(rows.size(), bodies + ranks);
         std::vector<InstanceRecipe> recipes(bodies);
         for (uint32_t i = 0; i < bodies; ++i)
-            recipes[i] = {100u + i, scene.hasLadders ? i % kLodSlots : 0u, scene.hasLadders ? 0u : 1u};
+            recipes[i] = {100u + i, scene.hasLadders ? i % kLodSlots : 0u, scene.hasLadders ? 0.f : scene.bounds[i].radius};
         std::vector<RecipeLodBand> lodBands;
         for (uint32_t row = 0; row < kLodSlots * 4u; ++row)
             lodBands.push_back({0.004f * static_cast<float>(1u << (row % 4u)), !scene.hasLadders || row % 5u == 0u ? UINT32_MAX : 700u + row});

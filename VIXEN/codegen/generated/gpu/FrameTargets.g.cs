@@ -113,7 +113,7 @@ namespace Vixen.Codegen.Gpu
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
             set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         }
-        public uint ShadowCullable
+        public float ShadowRadius
         {
             get => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
             set => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
@@ -144,7 +144,7 @@ namespace Vixen.Codegen.Gpu
     public static partial class Make
     {
         public static InstanceBand InstanceBand(uint variantRecipeId = default, uint band = default, float shadowMinX = default, float shadowMinY = default, float shadowMinZ = default, float shadowMaxX = default, float shadowMaxY = default, float shadowMaxZ = default) => new InstanceBand { variantRecipeId = variantRecipeId, band = band, shadowMinX = shadowMinX, shadowMinY = shadowMinY, shadowMinZ = shadowMinZ, shadowMaxX = shadowMaxX, shadowMaxY = shadowMaxY, shadowMaxZ = shadowMaxZ };
-        public static InstanceRecipe InstanceRecipe(uint recipeId = default, uint lodSlot = default, uint shadowCullable = default) => new InstanceRecipe { recipeId = recipeId, lodSlot = lodSlot, shadowCullable = shadowCullable };
+        public static InstanceRecipe InstanceRecipe(uint recipeId = default, uint lodSlot = default, float shadowRadius = default) => new InstanceRecipe { recipeId = recipeId, lodSlot = lodSlot, shadowRadius = shadowRadius };
         public static RecipeLodBand RecipeLodBand(float maxQ = default, uint variantRecipeId = default) => new RecipeLodBand { maxQ = maxQ, variantRecipeId = variantRecipeId };
     }
 
@@ -173,7 +173,7 @@ namespace Vixen.Codegen.Gpu
     {
         public uint recipeId;
         public uint lodSlot;
-        public uint shadowCullable;
+        public float shadowRadius;
         public static implicit operator InstanceRecipeRef(InstanceRecipe _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
         public static implicit operator global::Undertow.Modding.KindRef<InstanceRecipeRef>(InstanceRecipe _) => throw new System.InvalidOperationException("Kind paths are compile-time syntax only.");
     }

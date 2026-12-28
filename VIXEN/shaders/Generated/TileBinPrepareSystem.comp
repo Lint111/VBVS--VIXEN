@@ -60,7 +60,7 @@ struct TileBinView {
 struct InstanceRecipe {
     uint recipeId;
     uint lodSlot;
-    uint shadowCullable;
+    float shadowRadius;
 };
 #endif // INSTANCERECIPE_GLSL
 #ifndef RECIPELODBAND_GLSL
@@ -357,11 +357,11 @@ void TileBinPrepareSystem_Part2(in TileBinView view, int i) {
             int end = first + min(span, count - first);
             for (int j = first; j < end; j++)
             {
-                float r = bounds.values[j].radius;
+                float r = recipes.values[j].shadowRadius;
                 float x = bounds.values[j].centerX;
                 float y = bounds.values[j].centerY;
                 float z = bounds.values[j].centerZ;
-                if (recipes.values[j].shadowCullable == 0u || !(r > 0.0 && r < 1.0e15 && abs(x) < 1.0e15 && abs(y) < 1.0e15 && abs(z) < 1.0e15))
+                if (!(r > 0.0 && r < 1.0e15 && abs(x) < 1.0e15 && abs(y) < 1.0e15 && abs(z) < 1.0e15))
                 {
                     valid = false;
                 }

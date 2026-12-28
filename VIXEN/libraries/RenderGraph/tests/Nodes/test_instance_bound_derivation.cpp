@@ -212,3 +212,28 @@ TEST(InstanceBoundDerivation, UnprovedUnionUsesParentUntilTheNextCertifiedEdit) 
         }
     }
 }
+
+TEST(InstanceBoundDerivation, ShadowRadiusCoversEverySelectableShellWithoutChangingCameraDepth) {
+    using namespace Vixen::RenderGraph;
+    RecipeBoundSpheres recipes{{7u, {{1, 0, 0}, 2}}, {8u, {{-5, 0, 0}, 1}},
+                               {9u, {{1, 0, 0}, 3}}};
+    RecipeLodBandTable bands;
+    AppendRecipeLodBandRows(bands.rows, {});
+    bands.slotByRecipe[7] = 1;
+    bands.rows.insert(bands.rows.end(), {{1, kLodSelfRecipe}, {2, 8}, {3, 9}, {4, 9}});
+    auto body = Procedural(7, glm::scale(glm::translate(glm::mat4(1.f), {3,4,5}), glm::vec3(2.f)));
+    const auto radius = [&] {
+        return ShadowRangeRadius(body, DeriveInstanceBound(body, recipes), recipes, bands);
+    };
+    EXPECT_FLOAT_EQ(DeriveInstanceBound(body, recipes).radius, 4.f);
+    EXPECT_NEAR(radius(), 14.f, 1e-4f);
+    recipes.erase(8);
+    EXPECT_EQ(radius(), 0.f);  // a missing shell must force a visit
+    body.material.recipeFrame = 4;
+    body.material.recipeBoundRadius = 5.f;
+    EXPECT_EQ(radius(), 10.f); // the same animation bound overrides each variant
+    body.material.providerKind = 0;
+    EXPECT_EQ(radius(), 0.f);
+    body = Procedural(7, glm::scale(glm::mat4(1.f), {1, 2, 1}));
+    EXPECT_EQ(radius(), 0.f);
+}

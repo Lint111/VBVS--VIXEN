@@ -326,7 +326,7 @@
         "per": "invocation",
         "source": "body",
         "lopsFixed": 48,
-        "lopsUnit": 808,
+        "lopsUnit": 804,
         "depth": 2,
         "unboundedLoops": 5,
         "terms": [
@@ -340,7 +340,7 @@
           },
           {
             "domains": "?*?",
-            "lops": 164
+            "lops": 160
           }
         ]
       },
