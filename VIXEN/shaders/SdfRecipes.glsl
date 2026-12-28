@@ -246,7 +246,7 @@ VisibilityRoot fieldVisibility(BodyInstance inst, uint recipe, vec3 center, vec3
         vec3 p = ro + rd * t;
         float d = HasSurface(root) ? evalRecipeField(recipe, p, inst.recipeParams) : probeLastD;
         vec3 gradient = HasSurface(root) ? (shadow ? vec3(0.0) :
-            recipeEntryFaceGradient(recipe, ro, rd, t, root.outsideT, inst.recipeParams)) :
+            normalize(recipeEntryFaceGradient(recipe, ro, rd, t, root.outsideT, inst.recipeParams))) :
             recipeFieldGradient(recipe, p, inst.recipeParams);
         uint term = HasSurface(root) ? SDF_TRACE_TERM_HIT :
             IsStalled(root) ? SDF_TRACE_TERM_STALLED :

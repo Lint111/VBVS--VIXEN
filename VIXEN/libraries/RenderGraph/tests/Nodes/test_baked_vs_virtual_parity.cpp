@@ -138,6 +138,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <vector>
@@ -353,7 +354,7 @@ struct ParityRecipe {
     std::vector<Vixen::SVO::Recipe::SdfInstruction> localSpaceProgram;  // bake-grid-unit radii, centered at origin (local to bakeCenter)
     glm::vec3 bakeCenter;    // internal bake-grid coordinate (BakeRecipeInstructionsToSdfWorld arg only)
     glm::vec3 worldTarget;   // actual rendered-world camera target — SAME for both paths
-    uint32_t defaultMaterialId = 0;
+    std::optional<uint32_t> defaultMaterialId;
     bool expectOccupancyGrid;  // whether DeriveOccupancyGrid should succeed for worldSpaceProgram
     // Authored bound (optional — 0 radius means "let ApplyRecipeBoundsDefaults derive/default
     // it"). MUST be set explicitly whenever worldSpaceProgram uses an opcode outside
