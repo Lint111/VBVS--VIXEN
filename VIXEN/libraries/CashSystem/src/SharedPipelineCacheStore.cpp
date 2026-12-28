@@ -118,12 +118,47 @@ std::filesystem::path SharedPipelineCacheEntryPath(
     return SharedPipelineCachePath(props, kind).replace_extension() / entryName;
 }
 
+CacheFileStatus LoadPipelineCacheEntryOrTurn(
+    const std::filesystem::path& path,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    uint64_t pipelineKey,
+    std::vector<uint8_t>& blob,
+    ::Vixen::FileKeyLock& turn,
+    const std::function<void()>& onWait,
+    std::string* reason
+) {
+    const auto status = LoadSharedPipelineCacheBlob(path, props, kind, blob, reason);
+    if (status == CacheFileStatus::Loaded) return status;
+
+    auto lockFile = path.parent_path();
+    lockFile += ".lock";
+    std::string lockError;
+    bool waited = false;
+    turn = ::Vixen::FileKeyLock::Acquire(lockFile, pipelineKey, [&] {
+        waited = true;
+        if (onWait) onWait();
+    }, &lockError);
+    if (!turn.Owned()) {
+        SetReason(reason, "no turn: " + lockError);
+        return status;
+    }
+    // Another owner may have stored the entry since the first look.
+    std::string loadReason;
+    const auto afterTurn = LoadSharedPipelineCacheBlob(path, props, kind, blob, &loadReason);
+    if (afterTurn == CacheFileStatus::Loaded || waited) turn.Release();
+    SetReason(reason, afterTurn != CacheFileStatus::Loaded && waited
+        ? "the process that compiled it left no usable result " + loadReason : loadReason);
+    return afterTurn;
+}
+
 PipelineCacheEntry OpenPipelineCacheEntry(
     VkDevice device,
     const VkPhysicalDeviceProperties& props,
     std::string_view kind,
     uint64_t pipelineKey,
-    std::string* reason
+    std::string* reason,
+    const std::function<void()>& onWait
 ) {
     PipelineCacheEntry entry;
     entry.path = SharedPipelineCacheEntryPath(props, kind, pipelineKey);
@@ -134,7 +169,8 @@ PipelineCacheEntry OpenPipelineCacheEntry(
 
     std::vector<uint8_t> blob;
     std::string loadReason;
-    const auto status = LoadSharedPipelineCacheBlob(entry.path, props, kind, blob, &loadReason);
+    const auto status = LoadPipelineCacheEntryOrTurn(
+        entry.path, props, kind, pipelineKey, blob, entry.compileTurn, onWait, &loadReason);
     if (status == CacheFileStatus::Loaded) {
         VkPipelineCacheCreateInfo seeded{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
         seeded.initialDataSize = blob.size();
@@ -146,8 +182,8 @@ PipelineCacheEntry OpenPipelineCacheEntry(
         }
         entry.cache = VK_NULL_HANDLE;
         SetReason(reason, "vkCreatePipelineCache rejected the stored entry " + entry.path.string());
-    } else if (status != CacheFileStatus::Missing) {
-        SetReason(reason, "invalid entry " + entry.path.string() + ": " + loadReason);
+    } else if (status != CacheFileStatus::Missing || !entry.compileTurn.Owned()) {
+        SetReason(reason, "no usable entry " + entry.path.string() + ": " + loadReason);
     }
 
     VkPipelineCacheCreateInfo empty{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};

@@ -61,7 +61,13 @@ constexpr uint32_t kCameraWordBase = Vixen::RenderGraph::Mirror::kCameraVisibili
 
 }  // namespace
 
-class InstanceOcclusionCullDeviceTest : public ComputeDeviceTest {};
+class InstanceOcclusionCullDeviceTest : public ComputeDeviceTest {
+protected:
+    // Runs the shader once over a uniform distance-4 wall. `mask` is the skip mask before and after;
+    // only its first `boundWords` words are bound to the shader.
+    void RunCull(const std::vector<Vixen::SVO::BodyInstanceGpu>& instances, const Vixen::Gpu::OctreeConfig& config,
+                 const CullPush& push, std::vector<uint32_t>& mask, uint32_t boundWords);
+};
 
 TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
     std::cout << "[ cull ] selected physical device: '" << selectedDeviceName_ << "'\n";
@@ -115,21 +121,36 @@ TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
     ASSERT_EQ(mirrorCameraWord0, (1u << 0) | (1u << 2))
         << "mirror precondition drifted — fix the mirror suite first";
 
+    std::vector<uint32_t> result(std::begin(seededMask), std::end(seededMask));
+    ASSERT_NO_FATAL_FAILURE(RunCull({std::begin(instances), std::end(instances)}, config, push, result, kWords));
+
+    // The parity proof: shader == mirror on identical inputs in the camera region;
+    // the independent low ownership region is preserved byte-for-byte.
+    EXPECT_EQ(result[0], seededMask[0]);
+    EXPECT_EQ(result[kCameraWordBase], mirrorCameraWord0);
+    for (uint32_t w = 1; w < kWords; ++w) {
+        if (w == kCameraWordBase) continue;
+        EXPECT_EQ(result[w], 0u) << "word " << w << " must stay untouched";
+    }
+}
+
+void InstanceOcclusionCullDeviceTest::RunCull(const std::vector<Vixen::SVO::BodyInstanceGpu>& instances,
+                                              const Vixen::Gpu::OctreeConfig& config, const CullPush& push,
+                                              std::vector<uint32_t>& mask, uint32_t boundWords) {
     // --- Device resources --------------------------------------------------
-    const std::vector<Vixen::SVO::BodyInstanceGpu> instanceValues(
-        std::begin(instances), std::end(instances));
-    const auto materialData = Vixen::SVO::PackInstanceMaterials(instanceValues);
-    const auto transformData = Vixen::SVO::PackInstanceTransforms(instanceValues);
+    const VkDeviceSize maskBytes = mask.size() * sizeof(uint32_t);
+    const auto materialData = Vixen::SVO::PackInstanceMaterials(instances);
+    const auto transformData = Vixen::SVO::PackInstanceTransforms(instances);
     VkBuffer instBuf{}, transformBuf{}, cfgBuf{}, maskBuf{};
     VkDeviceMemory instMem{}, transformMem{}, cfgMem{}, maskMem{};
     CreateHostBuffer(materialData.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, instBuf, instMem, false);
     CreateHostBuffer(transformData.size(), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, transformBuf, transformMem, false);
     CreateHostBuffer(sizeof(config), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, cfgBuf, cfgMem, false);
-    CreateHostBuffer(sizeof(seededMask), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, maskBuf, maskMem, false);
+    CreateHostBuffer(maskBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, maskBuf, maskMem, false);
     UploadBuffer(instMem, materialData.data(), materialData.size());
     UploadBuffer(transformMem, transformData.data(), transformData.size());
     UploadBuffer(cfgMem, &config, sizeof(config));
-    UploadBuffer(maskMem, seededMask, sizeof(seededMask));
+    UploadBuffer(maskMem, mask.data(), maskBytes);
 
     // Tile-max image: 16x16 R32_SFLOAT storage, cleared to the 4.0 wall.
     VkImage tileImage{}; VkDeviceMemory tileMem{}; VkImageView tileView{};
@@ -223,7 +244,7 @@ TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
 
     VkDescriptorBufferInfo bufInfos[4] = {
         {instBuf, 0, VK_WHOLE_SIZE}, {cfgBuf, 0, VK_WHOLE_SIZE},
-        {maskBuf, 0, VK_WHOLE_SIZE}, {transformBuf, 0, VK_WHOLE_SIZE}};
+        {maskBuf, 0, boundWords * sizeof(uint32_t)}, {transformBuf, 0, VK_WHOLE_SIZE}};
     VkDescriptorImageInfo imgInfo{VK_NULL_HANDLE, tileView, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet writes[5] = {};
     const uint32_t bufBindings[4] = {0u, 1u, 3u, 4u};
@@ -300,21 +321,11 @@ TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
     ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
     ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
-    uint32_t result[kWords] = {};
     {
         void* m = nullptr;
-        ASSERT_EQ(vkMapMemory(logicalDevice_, maskMem, 0, sizeof(result), 0, &m), VK_SUCCESS);
-        std::memcpy(result, m, sizeof(result));
+        ASSERT_EQ(vkMapMemory(logicalDevice_, maskMem, 0, maskBytes, 0, &m), VK_SUCCESS);
+        std::memcpy(mask.data(), m, static_cast<size_t>(maskBytes));
         vkUnmapMemory(logicalDevice_, maskMem);
-    }
-
-    // The parity proof: shader == mirror on identical inputs in the camera region;
-    // the independent low ownership region is preserved byte-for-byte.
-    EXPECT_EQ(result[0], seededMask[0]);
-    EXPECT_EQ(result[kCameraWordBase], mirrorCameraWord0);
-    for (uint32_t w = 1; w < kWords; ++w) {
-        if (w == kCameraWordBase) continue;
-        EXPECT_EQ(result[w], 0u) << "word " << w << " must stay untouched";
     }
 
     // --- Cleanup -----------------------------------------------------------
@@ -330,4 +341,33 @@ TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
     vkDestroyBuffer(logicalDevice_, transformBuf, nullptr); vkFreeMemory(logicalDevice_, transformMem, nullptr);
     vkDestroyBuffer(logicalDevice_, cfgBuf, nullptr);   vkFreeMemory(logicalDevice_, cfgMem, nullptr);
     vkDestroyBuffer(logicalDevice_, maskBuf, nullptr);  vkFreeMemory(logicalDevice_, maskMem, nullptr);
+}
+
+// The mask holds a fixed number of words. Bodies past it have no word, which the reader takes as
+// "not skipped"; the cull must not write behind the range it was given for them.
+TEST_F(InstanceOcclusionCullDeviceTest, BodiesPastTheMaskAreNotWritten) {
+    std::cout << "[ cull ] selected physical device: '" << selectedDeviceName_ << "'\n";
+    constexpr uint32_t kBodies = (kWords - kCameraWordBase + 1u) * 32u;  // one word more than the mask holds
+    std::vector<Vixen::SVO::BodyInstanceGpu> instances(kBodies);
+    for (auto& inst : instances) {
+        Vixen::SVO::SetInstanceTranslationComponent(inst, 2, 5.0f);  // behind the wall: occluded
+        Vixen::SVO::SetInstanceUniformScale(inst, 1.0f);
+        inst.material.octreeIndex = 0u;
+        inst.material.providerKind = 0u;
+    }
+    Vixen::Gpu::OctreeConfig config{};
+    config.traceBoundsMaxX = 0.125f; config.traceBoundsMaxY = 0.125f; config.traceBoundsMaxZ = 0.5f;
+    config.localToWorld = glm::mat4(1.0f);
+    config.worldToLocal = glm::mat4(1.0f);
+    CullPush push{};
+    push.prevViewProj = glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 100.0f);
+    push.dims[0] = kSrcW; push.dims[1] = kSrcH; push.dims[2] = kBodies;
+
+    std::vector<uint32_t> mask(4u * kWords, 0u);  // only the first kWords are bound
+    ASSERT_NO_FATAL_FAILURE(RunCull(instances, config, push, mask, kWords));
+
+    for (uint32_t w = kCameraWordBase; w < kWords; ++w)
+        EXPECT_EQ(mask[w], ~0u) << "word " << w << ": every body it covers is occluded";
+    for (uint32_t w = kWords; w < mask.size(); ++w)
+        EXPECT_EQ(mask[w], 0u) << "word " << w << " lies behind the bound mask";
 }

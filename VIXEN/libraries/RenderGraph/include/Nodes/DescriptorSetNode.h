@@ -92,6 +92,8 @@ protected:
 	void TypedCleanupImpl(TypedCleanupContext& ctx) override;
 
 private:
+    friend class DescriptorSetNodeTestAccess;
+
     // Node state flags (bitwise combinable)
     enum class NodeFlags : uint8_t {
         None                = 0,
@@ -174,6 +176,13 @@ private:
         SlotRole roleFilter = SlotRole::Dependency,
         Vixen::Vulkan::Resources::IRenderTarget* swapchainInfo = nullptr
     );
+
+    // Says on stderr which declared binding was not written and why, once per change of the reason.
+    // Only a binding that holds a resource gets here. NOT reported: a binding nobody connected, one
+    // whose slot is still empty, and one beyond the resource list; ValidateAndFilterBinding skips them.
+    void ReportUnwritten(const ::ShaderManagement::SpirvDescriptorBinding& binding, const DescriptorHandleVariant& handle,
+                         const Vixen::Vulkan::Resources::IRenderTarget* swapchainInfo);
+    std::unordered_map<uint32_t, std::string> unwrittenBindings_;  // by binding: the reason last reported
 
     // Descriptor write helpers - extracted from BuildDescriptorWrites for readability
     // Uses DescriptorResourceEntry which contains handle + slotRole + debugCapture

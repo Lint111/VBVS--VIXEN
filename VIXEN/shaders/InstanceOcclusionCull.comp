@@ -165,6 +165,9 @@ void main() {
     if (wordIdx >= wordCount) return;
 
     uint cameraWordIdx = kInstanceMaskWordCount + wordIdx;
+    // Bodies past the end of the mask stay visible: SceneBindings.glsl reads a
+    // word outside the buffer as not skipped.
+    if (cameraWordIdx >= skipMask.length()) return;
     uint word = skipMask[cameraWordIdx];
     for (uint lane = 0u; lane < 32u; ++lane) {
         uint instIdx = wordIdx * 32u + lane;

@@ -209,20 +209,45 @@ std::string EnableSdfTraceProbe(std::string source) {
 
 // Test-only any-hit cast: the 8x8 invocations at the dispatch origin each march one occlusion ray at the
 // sphere through traceUberRecipeBodyAnyHit (what the shadow wave calls), so the counters see shadow rays
-// that certify hits. It only touches counters; the primary march is unchanged.
-std::string InjectShadowCast(std::string source) {
+// that certify hits. It only touches counters; the primary march is unchanged. `distance` moves the origin out
+// along the same line; a ray that finds no hit counts one MATERIAL evaluation, a class this fixture never uses.
+std::string InjectShadowCast(std::string source, float distance) {
     const std::string marker = "void main() {\n";
     const size_t at = source.find(marker);
     if (at == std::string::npos) return {};
     source.insert(at + marker.size(),
         "    if (gl_GlobalInvocationID.x < 8u && gl_GlobalInvocationID.y < 8u) {\n"
-        "        vec3 castRo = vec3(0.0, 1.2, 3.2);\n"
+        "        vec3 castRo = normalize(vec3(0.0, 1.2, 3.2)) * " + std::to_string(distance) + ";\n"
         "        vec3 castRd = normalize(-castRo + vec3((float(gl_GlobalInvocationID.x) - 3.5) * 0.03,\n"
         "                                                (float(gl_GlobalInvocationID.y) - 3.5) * 0.03, 0.0));\n"
         "        float castParams[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
         "        float castT; uint castSteps;\n"
-        "        traceUberRecipeBodyAnyHit(2u, vec3(0.0), 4.0, 0.9, castRo, castRd, 1.0, 0.002, castParams,\n"
-        "                                  0.0, 1e30, castT, castSteps);\n"
+        "        if (!traceUberRecipeBodyAnyHit(2u, vec3(0.0), 4.0, 0.9, castRo, castRd, 1.0, 0.002, castParams,\n"
+        "                                  0.0, 1e30, castT, castSteps))\n"
+        "            recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);\n"
+        "    }\n");
+    return source;
+}
+
+// Test-only camera rays: the 8x8 invocations at the dispatch origin each march one ray along the top face (y = 0.6) of a
+// box around the origin, `height` above it, through traceUberRecipeBody. A ray that finds no surface counts one MATERIAL
+// evaluation, a class this fixture never uses. The invocation then ends, so its trace probe record stays the ray's own.
+// The bound of 1.0 lies inside the box's occupancy grid, as the bound of a real body does. A larger `boundRadius` starts
+// the rays outside the grid, where the march takes the plain relaxed step.
+std::string InjectCameraRayAlongFace(std::string source, float height, float pixelAngle, float boundRadius) {
+    const std::string marker = "void main() {\n";
+    const size_t at = source.find(marker);
+    if (at == std::string::npos) return {};
+    source.insert(at + marker.size(),
+        "    if (gl_GlobalInvocationID.x < 8u && gl_GlobalInvocationID.y < 8u) {\n"
+        "        float castParams[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
+        "        vec3 castNormal; float castT; uint castSteps;\n"
+        "        if (!traceUberRecipeBody(2u, vec3(0.0), " + std::to_string(boundRadius) + ", 0.9, vec3(-3.0, 0.6 + " + std::to_string(height) + ",\n"
+        "                                 (float(gl_GlobalInvocationID.y * 8u + gl_GlobalInvocationID.x) - 31.5) * 0.01),\n"
+        "                                 vec3(1.0, 0.0, 0.0), 1.0, " + std::to_string(pixelAngle) + ", castParams,\n"
+        "                                 0.0, 1e30, castNormal, castT, castSteps))\n"
+        "            recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);\n"
+        "        return;\n"
         "    }\n");
     return source;
 }
@@ -1384,8 +1409,13 @@ protected:
             rawSource = EnableRecipeEvalCounters(std::move(rawSource));
             ASSERT_FALSE(rawSource.empty()) << "failed to enable the recipe eval counters";
             if (injectShadowCast_) {
-                rawSource = InjectShadowCast(std::move(rawSource));
+                rawSource = InjectShadowCast(std::move(rawSource), shadowCastDistance_);
                 ASSERT_FALSE(rawSource.empty()) << "failed to inject the shadow cast";
+            }
+            if (cameraRayHeight_ > 0.0f) {
+                rawSource = InjectCameraRayAlongFace(std::move(rawSource), cameraRayHeight_, cameraRayPixelAngle_,
+                                                     cameraRayBoundRadius_);
+                ASSERT_FALSE(rawSource.empty()) << "failed to inject the camera rays";
             }
         }
         if (outSdfTraces != nullptr) {
@@ -1465,6 +1495,10 @@ protected:
     bool recipeEvalCountersVariant_ = false;
     bool captureRayTraceHeader_ = false;
     bool injectShadowCast_ = false;
+    float shadowCastDistance_ = 3.4176015f;  // |(0, 1.2, 3.2)|
+    float cameraRayHeight_ = 0.0f;  // 0 = no injected camera rays
+    float cameraRayPixelAngle_ = 0.0f;
+    float cameraRayBoundRadius_ = 1.0f;
     Vixen::RenderGraph::Debug::TraceBufferHeader lastRayTraceHeader_{};
 
     void CompileBakedShader() {
@@ -2219,6 +2253,108 @@ TEST_F(BakedVsVirtualParityTest, RecipeEvalCountersMatchTheMarchOracle) {
     EXPECT_GT(header.recipeNearSurfaceSteps, 0u);
     EXPECT_LE(header.recipeNearSurfaceSteps, traversal);
     EXPECT_LE(header.recipeNearSurfaceNoGridSkip, header.recipeNearSurfaceSteps);
+}
+
+// Far from its origin a ray's distance is a coarse float: at 2250 the next value is 0.00024 away. A ray that comes
+// closer to the surface than that can no longer move, and must take the surface it stands on as its hit. It used to
+// read the same point until its 2048 steps were gone and then count as a miss.
+TEST_F(BakedVsVirtualParityTest, ARayTooFarOutToMoveCloserHitsTheSurface) {
+    const RecipeEvalScene scene = MakeRecipeEvalScene();
+    std::vector<uint8_t> rgba;
+    std::vector<HitRecordCpu> hits;
+    recipeEvalCountersVariant_ = true;
+    captureRayTraceHeader_ = true;
+    injectShadowCast_ = true;
+    shadowCastDistance_ = 2250.0f;
+    ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, RecipeEvalScene::kW, RecipeEvalScene::kH, scene.pc, hits));
+    namespace Dbg = Vixen::RenderGraph::Debug;
+    const auto& counts = lastRayTraceHeader_.recipeEvalCounts;
+    const uint32_t evaluations = counts[static_cast<uint32_t>(Dbg::RecipeEvalClass::ShadowAnyHit)];
+    const uint32_t misses = counts[static_cast<uint32_t>(Dbg::RecipeEvalClass::Material)];
+    std::printf("[RECIPE_FAR_RAY] evaluations=%u misses=%u of 64\n", evaluations, misses);
+    EXPECT_GE(evaluations, 64u);
+    EXPECT_EQ(misses, 0u) << "every ray points at the sphere";
+    EXPECT_LE(evaluations, 64u * 32u) << "a ray kept reading the same point";
+}
+
+// A camera ray almost along a face takes steps as small as its distance to it and uses up its budget there. Within a
+// quarter of a pixel of the face the pixel holds that face; it used to stay background.
+TEST_F(BakedVsVirtualParityTest, ACameraRayThatRunsOutOfStepsWithinAQuarterPixelOfTheSurfaceHitsIt) {
+    RecipeEvalScene scene = MakeRecipeEvalScene();
+    scene.recipe.name = "crawl_box";
+    scene.recipe.worldSpaceProgram = {boxAt(glm::vec3(0.6f))};
+    recipeEvalCountersVariant_ = true;
+    captureRayTraceHeader_ = true;
+    cameraRayHeight_ = 1e-4f;
+    uint32_t leftTheBound = 0;
+    const auto missesAt = [&](float pixelAngle, std::vector<SdfTraceCpu>& rays) {
+        cameraRayPixelAngle_ = pixelAngle;
+        std::vector<uint8_t> rgba;
+        std::vector<HitRecordCpu> hits;
+        std::vector<SdfTraceCpu> traces;
+        RenderVirtual(scene.recipe, rgba, RecipeEvalScene::kW, RecipeEvalScene::kH, scene.pc, hits, true, &traces);
+        rays.clear();
+        leftTheBound = 0;
+        for (const auto& trace : traces)
+            if (trace.Termination() == Vixen::SVO::SdfTraceTermination::Exit) ++leftTheBound;
+        if (traces.size() == size_t(RecipeEvalScene::kW) * RecipeEvalScene::kH)
+            for (uint32_t y = 0; y < 8; ++y)
+                for (uint32_t x = 0; x < 8; ++x) rays.push_back(traces[y * RecipeEvalScene::kW + x]);
+        return lastRayTraceHeader_.recipeEvalCounts[
+            static_cast<uint32_t>(Vixen::RenderGraph::Debug::RecipeEvalClass::Material)];
+    };
+    // Without a pixel size nothing ends these rays but their budget, so this run says how many steps each one has.
+    std::vector<SdfTraceCpu> budgets, rays;
+    const uint32_t missesWithoutAPixel = missesAt(0.0f, budgets);
+    ASSERT_EQ(budgets.size(), 64u);
+    const uint32_t leftTheBoundWithoutAPixel = leftTheBound;
+    const uint32_t misses = missesAt(0.002f, rays);
+    ASSERT_EQ(rays.size(), 64u);
+    std::printf("[RECIPE_CRAWL_RAY] steps=%u budget=%u t=%.6f misses=%u of 64, without a pixel %u\n",
+                rays[0].steps, budgets[0].steps, rays[0].t, misses, missesWithoutAPixel);
+    for (size_t i = 0; i < rays.size(); ++i) {
+        EXPECT_EQ(budgets[i].Termination(), Vixen::SVO::SdfTraceTermination::Budget) << "ray " << i;
+        ASSERT_EQ(rays[i].steps, budgets[i].steps) << "the case has to use up the budget, ray " << i;
+    }
+    EXPECT_EQ(missesWithoutAPixel, 64u) << "without a pixel size the ray stays a miss";
+    EXPECT_EQ(misses, 0u) << "a quarter pixel is 0.0012 here, the face is 0.0001 away";
+    for (const auto& ray : rays) {
+        EXPECT_TRUE(ray.Hit()) << "the probe must say what the picture shows";
+        EXPECT_GT(ray.t, 2.39f);  // the face starts at 2.4
+        EXPECT_GT(ray.gradient[1], 0.99f);
+    }
+    EXPECT_GT(leftTheBoundWithoutAPixel, 100u) << "camera rays beside the box march past tFar";
+}
+
+// Outside the occupancy grid no cell says how far the way is free. A camera ray took a step of up to eight times the
+// relaxed distance there all the same and jumped over what lay in between.
+TEST_F(BakedVsVirtualParityTest, ACameraRayThatStartsOutsideTheGridHitsTheSurface) {
+    RecipeEvalScene scene = MakeRecipeEvalScene();
+    scene.recipe.name = "ball_seen_from_outside_the_grid";
+    scene.recipe.worldSpaceProgram = {sphereAt(glm::vec3(0.0f, 0.6f, 0.0f), 0.2f)};
+    recipeEvalCountersVariant_ = true;
+    captureRayTraceHeader_ = true;
+    cameraRayHeight_ = 1e-4f;
+    cameraRayPixelAngle_ = 0.0005f;
+    cameraRayBoundRadius_ = 4.0f;  // the rays start at x = -3, inside this bound and far outside the grid of the ball
+    std::vector<uint8_t> rgba;
+    std::vector<HitRecordCpu> hits;
+    std::vector<SdfTraceCpu> traces;
+    ASSERT_NO_FATAL_FAILURE(RenderVirtual(scene.recipe, rgba, RecipeEvalScene::kW, RecipeEvalScene::kH, scene.pc, hits, true, &traces));
+    ASSERT_EQ(traces.size(), size_t(RecipeEvalScene::kW) * RecipeEvalScene::kH);
+    uint32_t lost = 0, wrong = 0, crossing = 0;
+    for (uint32_t i = 0; i < 64; ++i) {
+        const auto& ray = traces[(i / 8) * RecipeEvalScene::kW + i % 8];
+        const float z = (float(i) - 31.5f) * 0.01f, inside = 0.2f * 0.2f - 1e-8f - z * z;
+        if (inside <= 0.0f) continue;
+        ++crossing;
+        if (!ray.Hit()) ++lost;
+        else if (std::abs(ray.t - (3.0f - std::sqrt(inside))) > 2e-3f) ++wrong;
+    }
+    std::printf("[RECIPE_OUTSIDE_RAY] crossing=%u lost=%u wrong=%u\n", crossing, lost, wrong);
+    ASSERT_EQ(crossing, 40u);
+    EXPECT_EQ(lost, 0u);
+    EXPECT_EQ(wrong, 0u);
 }
 
 TEST_F(BakedVsVirtualParityTest, RecipeEvalCountersAreZeroWithoutTheVariant) {

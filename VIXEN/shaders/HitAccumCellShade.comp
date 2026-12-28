@@ -169,12 +169,13 @@ void main() {
     for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
         Light light = lights[i];
         if (light.kind == 2u) {
-            Lo += albedo * lightRadiance(light);
+            Lo += albedo * light.radiance;
             continue;
         }
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, rc.avgPos, distanceToLight);
-        float attenuation = lightRangeAttenuation(light, distanceToLight);
+        float attenuation;
+        vec3 arriving = lightArriving(light, distanceToLight, attenuation);
         float NdotL = max(dot(normal, lightDir), 0.0);
         if (NdotL <= 0.0 || attenuation <= 0.0) continue;
         float originBias = max(
@@ -193,7 +194,7 @@ void main() {
             vis = occluded ? 0.0 : 1.0;
         }
         if (vis > 0.0) {
-            Lo += evalBRDF(albedo, roughness, normal, V, lightDir) * lightRadiance(light) * attenuation;
+            Lo += evalBRDF(albedo, roughness, normal, V, lightDir) * arriving * attenuation;
         }
     }
 

@@ -19,6 +19,8 @@ public:
 
     bool Start(std::string& error);
     void Poll(const Handler& handler);
+    // Whether a client has not taken its whole answer yet; one that never does is dropped after two minutes.
+    bool HasUnsentAnswer() const;
     void SetPresentedFrame(uint64_t frame) { presentedFrame_ = frame; }
     uint64_t PresentedFrame() const { return presentedFrame_; }
     const std::string& DescriptorPath() const { return descriptorPath_; }

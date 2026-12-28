@@ -114,7 +114,7 @@ if(VIXEN_WSL_DZN_ICD)
 endif()
 set_target_properties(test_rendergraph_criticalnodes_infra2 PROPERTIES FOLDER "Tests/RenderGraph Tests")
 vixen_gtest_discover_tests(RenderGraph test_rendergraph_criticalnodes_infra2
-    GPU_TESTS "^BodyOctreeLifetimeTest\\..*")
+    GPU_TESTS "^BodyOctree(Lifetime|RayQuery|RayQuerySync)Test\\..*")
 message(STATUS "[RenderGraph Tests] Added: test_rendergraph_criticalnodes_infra2 (merged: pick_ray/instance_buffer/pick_id_target/dynamic_instance_buffer/mvp_uniform/acceleration_structure/body_octree_lifetime)")
 
 # ===========================================================================
@@ -235,6 +235,24 @@ add_custom_command(
     COMMENT "Compiling BodyInstanceRayMarch.comp -> SPIR-V (bundled glslc, VIXEN_GPU_TRACE_HOOKS=1 for instanceIterCount readback tests)"
     VERBATIM)
 add_custom_target(body_instance_raymarch_spv DEPENDS ${_brm_spv})
+
+# The instance and box number a ray query reads back from the TLAS (BodyOctreeRayQueryTest).
+set(_rt_ids_src "${CMAKE_CURRENT_SOURCE_DIR}/shaders/RtCandidateIds.comp")
+set(_rt_ids_spv "${CMAKE_CURRENT_BINARY_DIR}/RtCandidateIds.spv")
+add_custom_command(
+    OUTPUT ${_rt_ids_spv}
+    COMMAND ${VIXEN_GLSLC}
+            -fshader-stage=compute
+            -I ${_brm_shader_dir}
+            --target-env=vulkan1.2
+            ${_rt_ids_src}
+            -o ${_rt_ids_spv}
+    DEPENDS ${_rt_ids_src} "${_brm_shader_dir}/RtCandidateIds.glsl"
+    COMMENT "Compiling RtCandidateIds.comp -> SPIR-V (ray-query instance metadata)"
+    VERBATIM)
+add_custom_target(rt_candidate_ids_spv DEPENDS ${_rt_ids_spv})
+add_dependencies(test_rendergraph_criticalnodes_infra2 rt_candidate_ids_spv)
+target_compile_definitions(test_rendergraph_criticalnodes_infra2 PRIVATE RT_CANDIDATE_IDS_SPV="${_rt_ids_spv}")
 
 # The LightingConfig cel-mode parity test must reflect the shader that consumes
 # the new fields. BodyInstanceRayMarch.comp keeps LightingConfig as plumbing and

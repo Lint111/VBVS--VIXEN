@@ -50,6 +50,8 @@ bool isCloserHit(float candidateT, uint candidateInstIdx, float bestT, uint best
 // oi = bodyInstances[ci].octreeIndex.
 layout(set = 0, binding = VXB_rtQueryTlas) uniform accelerationStructureEXT rtQueryTlas;
 
+#include "RtCandidateIds.glsl"
+
 // ----------------------------------------------------------------------------
 // traverseRayQueryWorld -- closest-hit search over the per-brick-AABB TLAS,
 // hoisted OUT of the per-instance loop: called ONCE with the true world ray,
@@ -148,9 +150,8 @@ bool traverseRayQueryWorld(vec3 worldOrigin, vec3 worldDirUnit,
         // instanceCustomIndex is the INSTANCE index (BodyOctreeSceneNode::
         // EnsureRtQueryTlasBuilt, round-3 hoist redesign) -- derive the octree
         // exactly like TraceWorld's own instance loop does.
-        const uint packedIndex = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false));
-        const uint ci = packedIndex & 0xFFu;
-        const uint proxyBase = packedIndex >> 8u;
+        uint ci; uint proxyBase;
+        rtCandidateIds(rq, ci, proxyBase);
         const uint brickIdx = rayQueryGetIntersectionPrimitiveIndexEXT(rq, false);
         if (ci >= bodyInstances.length() || proxyBase + brickIdx >= rtQueryProxyAabbs.length()) {
             continue;
@@ -472,9 +473,8 @@ bool traverseRayQueryWorldAnyHit(vec3 worldOrigin, vec3 worldDirUnit,
         if (rayQueryGetIntersectionTypeEXT(rq, false) != gl_RayQueryCandidateIntersectionAABBEXT) {
             continue;
         }
-        const uint packedIndex = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false));
-        const uint ci = packedIndex & 0xFFu;
-        const uint proxyBase = packedIndex >> 8u;
+        uint ci; uint proxyBase;
+        rtCandidateIds(rq, ci, proxyBase);
         const uint brickIdx = rayQueryGetIntersectionPrimitiveIndexEXT(rq, false);
         if (ci >= bodyInstances.length() || proxyBase + brickIdx >= rtQueryProxyAabbs.length()) {
             continue;

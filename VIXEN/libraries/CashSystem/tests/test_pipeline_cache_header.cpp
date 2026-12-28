@@ -11,11 +11,27 @@
 #include <ShaderModuleCacher.h>
 #include <RuntimeCachePaths.h>
 
+#include <atomic>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
+#include <mutex>
+#include <string>
 #include <thread>
+#include <utility>
+
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <csignal>
+#endif
 
 namespace {
 
@@ -420,4 +436,267 @@ TEST(SharedPipelineCacheEntry, SweepRemovesOnlyTheTemporariesOfDeadWriters) {
     EXPECT_TRUE(std::filesystem::exists(shortName));
     EXPECT_EQ(Vixen::SweepDeadAtomicWriteTemporaries(directory), 0u);
     EXPECT_EQ(Vixen::SweepDeadAtomicWriteTemporaries(sandbox.root / "missing"), 0u);
+}
+
+// ---- One turn per key --------------------------------------------------------------------------
+
+TEST(FileKeyLock, ASecondOwnerWaitsForTheSameKeyOnly) {
+    SharedStoreSandbox sandbox;
+    const auto file = sandbox.root / "new-directory" / "compute.lock";
+    constexpr uint64_t kKey = 0x8123456789abcdefull;
+    auto first = Vixen::FileKeyLock::Acquire(file, kKey);
+    ASSERT_TRUE(first.Owned());
+
+    bool otherKeyWaited = false;
+    EXPECT_TRUE(Vixen::FileKeyLock::Acquire(file, kKey + 1, [&] { otherKeyWaited = true; }).Owned());
+    EXPECT_FALSE(otherKeyWaited);
+
+    std::promise<void> waitsOrDone;
+    std::once_flag once;
+    const auto signal = [&] { std::call_once(once, [&] { waitsOrDone.set_value(); }); };
+    std::atomic<bool> released{false};
+    auto second = std::async(std::launch::async, [&] {
+        const auto lock = Vixen::FileKeyLock::Acquire(file, kKey, signal);
+        const bool inTurn = lock.Owned() && released.load();
+        signal();
+        return inTurn;
+    });
+    waitsOrDone.get_future().wait();
+    released = true;
+    first.Release();
+    EXPECT_TRUE(second.get()) << "the second owner got the turn before the first gave it back";
+    EXPECT_FALSE(first.Owned());
+}
+
+TEST(FileKeyLock, AFileThatCannotBeOpenedIsReported) {
+    SharedStoreSandbox sandbox;
+    std::string error;
+    EXPECT_FALSE(Vixen::FileKeyLock::Acquire(sandbox.root, 1, {}, &error).Owned());  // a directory
+    EXPECT_FALSE(error.empty());
+}
+
+// Test processes that start together all miss the same entry. One compiles, the others wait for its result:
+// on 2026-12-26 a cold run compiled 52 programs 110 times (finding editor1-20261226-003).
+TEST(SharedPipelineCacheEntry, WhoeverMissesAnEntryThatIsBeingCompiledGetsItsResult) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    constexpr uint64_t kKey = 0xeeull;
+    const auto path = sandbox.root / "compute" / "00000000000000ee.bin";
+    const auto compiled = EntryBlob(0x55);
+
+    std::vector<uint8_t> blob;
+    Vixen::FileKeyLock compiling;
+    ASSERT_EQ(CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKey, blob, compiling),
+              CashSystem::CacheFileStatus::Missing);
+
+    std::promise<void> waitsOrDone;
+    std::once_flag once;
+    const auto signal = [&] { std::call_once(once, [&] { waitsOrDone.set_value(); }); };
+    std::vector<uint8_t> received;
+    Vixen::FileKeyLock second;
+    auto other = std::async(std::launch::async, [&] {
+        const auto status = CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKey, received, second, signal);
+        signal();
+        return status;
+    });
+    waitsOrDone.get_future().wait();
+    ASSERT_EQ(CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", compiled, 0, 0),
+              CashSystem::PipelineCacheEntryPersist::Stored);
+    compiling.Release();
+
+    EXPECT_EQ(other.get(), CashSystem::CacheFileStatus::Loaded) << "the second one compiles the same pipeline again";
+    EXPECT_EQ(received, compiled);
+    EXPECT_FALSE(second.Owned()) << "nothing is left to compile, so the turn must be free";
+}
+
+TEST(SharedPipelineCacheEntry, WhenTheOwnerStoresNothingTheNextOneCompiles) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    const auto path = sandbox.root / "compute" / "00000000000000ef.bin";
+    std::vector<uint8_t> blob;
+    {
+        Vixen::FileKeyLock failed;
+        ASSERT_EQ(CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", 0xef, blob, failed),
+                  CashSystem::CacheFileStatus::Missing);
+        EXPECT_TRUE(failed.Owned());
+    }
+    Vixen::FileKeyLock next;
+    EXPECT_EQ(CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", 0xef, blob, next),
+              CashSystem::CacheFileStatus::Missing);
+    EXPECT_TRUE(next.Owned());
+}
+
+// When the result cannot be stored (a full disk, a driver without cache data), those who waited for it compile side
+// by side, as they would without a turn, and not one after the other.
+TEST(SharedPipelineCacheEntry, NobodyWaitsTwiceForAResultThatIsNeverStored) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    constexpr uint64_t kKey = 0xf4ull;
+    const auto path = sandbox.root / "compute" / "00000000000000f4.bin";
+    std::vector<uint8_t> blob;
+    Vixen::FileKeyLock owner;
+    ASSERT_EQ(CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKey, blob, owner),
+              CashSystem::CacheFileStatus::Missing);
+
+    constexpr int kWaiters = 3;
+    std::promise<void> allWaitOrDone;
+    std::atomic<int> signalled{0};
+    struct Outcome { CashSystem::CacheFileStatus status; bool waited; bool keptTurn; };
+    std::vector<std::future<Outcome>> waiters;
+    for (int i = 0; i < kWaiters; ++i) {
+        waiters.push_back(std::async(std::launch::async, [&] {
+            Outcome outcome{};
+            bool said = false;
+            const auto signal = [&] {
+                if (!std::exchange(said, true) && signalled.fetch_add(1) + 1 == kWaiters) allWaitOrDone.set_value();
+            };
+            std::vector<uint8_t> mine;
+            Vixen::FileKeyLock turn;
+            outcome.status = CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKey, mine, turn,
+                                                                      [&] { outcome.waited = true; signal(); });
+            signal();
+            outcome.keptTurn = turn.Owned();
+            return outcome;
+        }));
+    }
+    allWaitOrDone.get_future().wait();
+    owner.Release();  // nothing was stored
+    for (auto& waiter : waiters) {
+        const Outcome outcome = waiter.get();
+        EXPECT_EQ(outcome.status, CashSystem::CacheFileStatus::Missing);
+        EXPECT_TRUE(outcome.waited);
+        EXPECT_FALSE(outcome.keptTurn) << "the next one waits until this one has compiled";
+    }
+}
+
+// ---- An owner that is killed --------------------------------------------------------------------
+
+namespace {
+
+constexpr uint64_t kKilledOwnerKey = 0xf0ull;
+
+std::FILE* OpenProcessOutput(const std::string& command) {
+#ifdef _WIN32
+    return ::_popen(('"' + command + '"').c_str(), "r");  // cmd.exe removes the outer quotes
+#else
+    return ::popen(command.c_str(), "r");
+#endif
+}
+void CloseProcessOutput(std::FILE* output) {
+#ifdef _WIN32
+    ::_pclose(output);
+#else
+    ::pclose(output);
+#endif
+}
+bool KillProcess(uint64_t id) {
+#ifdef _WIN32
+    const HANDLE process = ::OpenProcess(PROCESS_TERMINATE, FALSE, static_cast<DWORD>(id));
+    if (!process) return false;
+    const bool killed = ::TerminateProcess(process, 9) != FALSE;
+    ::CloseHandle(process);
+    return killed;
+#else
+    return ::kill(static_cast<pid_t>(id), SIGKILL) == 0;
+#endif
+}
+
+// The other process of the test below is this program again, with the entry's path in the environment: before its
+// first test it takes the turn, says so, and keeps it until it is killed.
+class OwnerProcess : public testing::Environment {
+    void SetUp() override {
+        const char* path = std::getenv("VIXEN_TEST_PIPELINE_OWNER_OF");
+        if (!path || !*path) return;
+        std::vector<uint8_t> blob;
+        Vixen::FileKeyLock turn;
+        CashSystem::LoadPipelineCacheEntryOrTurn(path, MakeProps(0x1002, 0x744C, 0x42), "compute", kKilledOwnerKey, blob, turn);
+        std::printf("%s %llu\n", turn.Owned() ? "OWNER" : "NO-TURN", static_cast<unsigned long long>(Vixen::CurrentProcessId()));
+        std::fflush(stdout);
+        if (!turn.Owned()) std::_Exit(1);
+        std::this_thread::sleep_for(std::chrono::minutes(10));  // decides nothing: it ends an orphan if the test itself is killed
+        std::_Exit(1);
+    }
+};
+[[maybe_unused]] const auto* const g_ownerProcess = testing::AddGlobalTestEnvironment(new OwnerProcess);
+
+}  // namespace
+
+TEST(SharedPipelineCacheEntry, WhenTheOwnersProcessIsKilledTheWaitingOneCompiles) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    const auto path = sandbox.root / "compute" / "00000000000000f0.bin";
+    SetEnvironment("VIXEN_TEST_PIPELINE_OWNER_OF", path.string().c_str());
+    std::FILE* owner = OpenProcessOutput('"' + (Vixen::ExecutableDirectory() / "test_pipeline_cache_header").string() +
+        "\" --gtest_filter=PipelineCacheHeader.EmptyBlobFails");
+    ASSERT_NE(owner, nullptr);
+    unsigned long long ownerProcess = 0;
+    std::string output;
+    for (char line[512]; ownerProcess == 0 && std::fgets(line, sizeof(line), owner) != nullptr; output += line) {
+        if (std::sscanf(line, "OWNER %llu", &ownerProcess) != 1) ownerProcess = 0;
+    }
+    SetEnvironment("VIXEN_TEST_PIPELINE_OWNER_OF", "");
+    ASSERT_NE(ownerProcess, 0u) << "the other process did not get the turn:\n" << output;
+
+    // Killed only when this process is certainly waiting. Without a wait the promise would never be set, so the
+    // load itself ends the wait too.
+    std::promise<void> waitsOrDone;
+    std::once_flag once;
+    std::atomic<bool> waited{false};
+    std::vector<uint8_t> blob;
+    Vixen::FileKeyLock turn;
+    auto next = std::async(std::launch::async, [&] {
+        const auto status = CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKilledOwnerKey, blob, turn,
+            [&] { waited = true; std::call_once(once, [&] { waitsOrDone.set_value(); }); });
+        std::call_once(once, [&] { waitsOrDone.set_value(); });
+        return status;
+    });
+    waitsOrDone.get_future().wait();
+    EXPECT_TRUE(KillProcess(ownerProcess));
+    EXPECT_EQ(next.get(), CashSystem::CacheFileStatus::Missing);
+    EXPECT_TRUE(waited.load()) << "the turn of the other process kept nobody waiting";
+    EXPECT_FALSE(turn.Owned()) << "the others would wait a second time";
+    CloseProcessOutput(owner);
+}
+
+TEST(SharedPipelineCacheEntry, ADamagedResultIsNotLoadedAndTheWaitingOneCompiles) {
+    SharedStoreSandbox sandbox;
+    const auto props = MakeProps(0x1002, 0x744C, 0x42);
+    constexpr uint64_t kKey = 0xf2ull;
+    const auto path = sandbox.root / "compute" / "00000000000000f2.bin";
+    std::vector<uint8_t> blob;
+    Vixen::FileKeyLock first;
+    ASSERT_EQ(CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKey, blob, first),
+              CashSystem::CacheFileStatus::Missing);
+    std::promise<void> waitsOrDone;
+    std::once_flag once;
+    const auto signal = [&] { std::call_once(once, [&] { waitsOrDone.set_value(); }); };
+    Vixen::FileKeyLock second;
+    std::string reason;
+    auto next = std::async(std::launch::async, [&] {
+        const auto status = CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKey, blob, second, signal, &reason);
+        signal();
+        return status;
+    });
+    waitsOrDone.get_future().wait();
+    ASSERT_EQ(CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", EntryBlob(0x66), 0, 0),
+              CashSystem::PipelineCacheEntryPersist::Stored);
+    {
+        std::fstream file(path, std::ios::in | std::ios::out | std::ios::binary);
+        file.seekp(-1, std::ios::end);
+        file.put('\x7f');
+    }
+    first.Release();
+    EXPECT_EQ(next.get(), CashSystem::CacheFileStatus::Rejected);
+    EXPECT_TRUE(blob.empty());
+    EXPECT_FALSE(reason.empty());
+    EXPECT_FALSE(second.Owned()) << "the others would wait a second time";
+
+    const auto fresh = EntryBlob(0x77);
+    ASSERT_EQ(CashSystem::StorePipelineCacheEntryBlob(path, props, "compute", fresh, 0, 0),
+              CashSystem::PipelineCacheEntryPersist::Stored);
+    Vixen::FileKeyLock third;
+    EXPECT_EQ(CashSystem::LoadPipelineCacheEntryOrTurn(path, props, "compute", kKey, blob, third),
+              CashSystem::CacheFileStatus::Loaded);
+    EXPECT_EQ(blob, fresh);
+    EXPECT_FALSE(third.Owned());
 }

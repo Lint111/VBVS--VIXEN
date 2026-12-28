@@ -26,7 +26,7 @@
  * WHAT THIS PROVES vs DEFERS (honest scope):
  *   PROVES (validation catches these on a real driver):
  *     - per-frame ring upload does NOT destroy/recreate per frame (no destroy-while-bound),
- *     - grow path (EnsureRingAllocated behind vkDeviceWaitIdle) reallocates with no
+ *     - grow path (after the slot fence) reallocates with no
  *       destroy-while-bound and capacity actually grows,
  *     - Cleanup(Recompile) keeps the buffers (no "destroyed object still in use"),
  *     - Cleanup(FinalTeardown)+vkDestroyDevice reports NO leaked objects, no double-free.
@@ -57,16 +57,31 @@
 #include "Recipe/SdfInstruction.h"
 #include "TestVkValidation.h"
 #include "VulkanGlobalNames.h"                        // VixenSelectWslGpuIcd
+#include "Memory/DeviceBudgetManager.h"
+#include "Memory/DirectAllocator.h"
+#include "ShaderCompiler.h"
 
 #include <vulkan/vulkan.h>
 
+#include <algorithm>
+#include <array>
 #include <cmath>
+#include <cstddef>
 #include <cstring>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <functional>
+#include <iostream>
+#include <iterator>
+#include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 using namespace Vixen::RenderGraph;
@@ -77,12 +92,20 @@ namespace Vixen::RenderGraph {
 // Check the device bytes as well as the host copies. A rollback that only resets
 // the serial, or restores a handle after overwriting its memory, must fail.
 struct RecipeSceneProbe {
+    // Feed the ray-query builder a controlled shell directory. The ID shader reads only
+    // the TLAS, so the first octree can occupy a large prefix without baking a large world.
+    static void SetProxyCount(BodyOctreeSceneNode& scene, uint32_t index, size_t count) {
+        scene.shellCache_.perOctree.at(index).proxyAabbs.assign(count,
+            Vixen::SVO::ShellProxyAabb{{-1.f, -1.f, -1.f}, 0, {1.f, 1.f, 1.f}, index});
+        ++scene.rtQueryGeometryEpoch_;
+    }
+
     static auto Handles(const BodyOctreeSceneNode& scene) {
         return std::tuple{scene.occupancyGridBuffer_, scene.boundPerFrame_.GetUniformBuffer(0),
                           scene.glyphOutlineBuffer_, scene.glyphOutlineFlatBuffer_,
                           scene.rtQueryGeometryEpoch_, scene.recipeLodBandGeneration_,
                           scene.pendingRetire_.size(), scene.uploadLedger_.size(),
-                          scene.rtQueryTlas_, scene.lodBandTablePerFrame_.GetUniformBuffer(0),
+                          scene.CurrentRtQueryTlas(), scene.lodBandTablePerFrame_.GetUniformBuffer(0),
                           scene.callOrderPerFrame_.GetUniformBuffer(0),
                           scene.recipePerFrame_.GetUniformBuffer(0), scene.bandPerFrame_.GetUniformBuffer(0)};
     }
@@ -295,6 +318,9 @@ protected:
     uint32_t                 queueFamily_    = 0;
     std::string              selectedDeviceName_;
     bool                     deviceConfirmed_ = false;
+    // Set by a fixture that knows the layer takes settings: it then also checks synchronization,
+    // reads by shaders included, whatever the environment says.
+    bool                     checkSynchronization_ = false;
 
     // The VulkanDevice shell the node consumes. The node only reads ->device and *->gpu
     // and calls vkGetPhysicalDeviceMemoryProperties(*gpu); it never calls CreateDevice.
@@ -303,6 +329,16 @@ protected:
 
     PFN_vkCreateDebugUtilsMessengerEXT  pfnCreateMessenger_  = nullptr;
     PFN_vkDestroyDebugUtilsMessengerEXT pfnDestroyMessenger_ = nullptr;
+
+    static bool LayerHasSettings(const char* layer) {
+        uint32_t count = 0;
+        vkEnumerateInstanceExtensionProperties(layer, &count, nullptr);
+        std::vector<VkExtensionProperties> offered(count);
+        vkEnumerateInstanceExtensionProperties(layer, &count, offered.data());
+        return std::any_of(offered.begin(), offered.end(), [](const VkExtensionProperties& extension) {
+            return std::strcmp(extension.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0;
+        });
+    }
 
     // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
     // fallback when no real GPU is visible.
@@ -336,11 +372,11 @@ protected:
         VkApplicationInfo appInfo{};
         appInfo.sType            = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         appInfo.pApplicationName = "test_body_octree_lifetime";
-        appInfo.apiVersion       = VK_API_VERSION_1_2;
+        appInfo.apiVersion       = VK_API_VERSION_1_3;
 
         // ponytail: validation is a debug aid — only enabled when the SDK layer is installed
         const auto  enabledLayers = EnabledValidationLayers();
-        const char* extensions[]  = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
+        std::vector<const char*> extensions{VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
 
         // Wire the messenger into instance creation so create/destroy-instance messages
         // are also captured (no-op when the layer is absent — messages simply don't arrive).
@@ -361,10 +397,24 @@ protected:
         instInfo.pApplicationInfo        = &appInfo;
         instInfo.enabledLayerCount       = static_cast<uint32_t>(enabledLayers.size());
         instInfo.ppEnabledLayerNames     = enabledLayers.empty() ? nullptr : enabledLayers.data();
-        instInfo.enabledExtensionCount   = 1;
-        instInfo.ppEnabledExtensionNames = extensions;
+
+        const VkBool32 on = VK_TRUE;
+        const VkLayerSettingEXT syncSettings[] = {
+            {"VK_LAYER_KHRONOS_validation", "validate_sync", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on},
+            {"VK_LAYER_KHRONOS_validation", "syncval_shader_accesses_heuristic",
+             VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &on}};
+        VkLayerSettingsCreateInfoEXT layerSettings{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
+        layerSettings.settingCount = static_cast<uint32_t>(std::size(syncSettings));
+        layerSettings.pSettings = syncSettings;
+        if (checkSynchronization_) {
+            extensions.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+            msgInfo.pNext = &layerSettings;
+        }
+        instInfo.enabledExtensionCount   = static_cast<uint32_t>(extensions.size());
+        instInfo.ppEnabledExtensionNames = extensions.data();
 
         VkResult res = vkCreateInstance(&instInfo, nullptr, &instance_);
+        msgInfo.pNext = nullptr;  // the messenger below takes this struct without the layer settings
         ASSERT_EQ(res, VK_SUCCESS)
             << "vkCreateInstance failed (rc=" << res << ") — is a Vulkan device available?";
 
@@ -521,9 +571,13 @@ protected:
     // ---- Validation assertions ------------------------------------------------
     void ExpectNoValidationErrors(const char* phase) {
         std::lock_guard<std::mutex> lock(g_sink.mu);
+        std::string distinct;  // every different message once, in the order in which they came
+        for (auto error = g_sink.errors.begin(); error != g_sink.errors.end(); ++error) {
+            if (std::find(g_sink.errors.begin(), error, *error) != error) continue;
+            distinct += "\n" + std::to_string(std::count(error, g_sink.errors.end(), *error)) + "x " + *error;
+        }
         EXPECT_TRUE(g_sink.errors.empty())
-            << "[" << phase << "] " << g_sink.errors.size() << " validation ERROR(s); first: "
-            << (g_sink.errors.empty() ? "" : g_sink.errors.front());
+            << "[" << phase << "] " << g_sink.errors.size() << " validation ERROR(s):" << distinct;
         for (const std::string& w : g_sink.warnings) {
             EXPECT_FALSE(IsLifetimeMessage(w))
                 << "[" << phase << "] lifetime-relevant validation WARNING: " << w;
@@ -560,9 +614,7 @@ protected:
 // THE TEST: drive the real node lifecycle on a real device under validation.
 // ---------------------------------------------------------------------------
 TEST_F(BodyOctreeLifetimeTest, RealNodeRingLifecycleHasNoValidationErrors) {
-    // Print the selected device so the run output PROVES it ran on the software rasterizer.
-    std::cout << "[ device ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
+    std::cout << "[ device ] selected physical device: '" << selectedDeviceName_ << "'\n";
 
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
     auto nodeBase = nodeType.CreateInstance("body_octree_lifetime");
@@ -662,7 +714,7 @@ TEST_F(BodyOctreeLifetimeTest, RealNodeRingLifecycleHasNoValidationErrors) {
 
     // =========================================================================
     // STEP 3 — Grow path: SetInstances with a LARGER count, then Compile again.
-    //          EnsureRingAllocated must vkDeviceWaitIdle + reallocate. Assert:
+    //          Execute grows each slot after its fence. Assert:
     //          no validation error (no destroy-while-bound) and capacity grew.
     // (Exercises Critical 2.)
     // =========================================================================
@@ -864,6 +916,71 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     ExpectNoValidationErrors("recipe publication including discarded buffers");
 }
 
+// The editor can submit bodies after the graph's recompile point and draw in the same frame.
+// Every submitted body must be in that frame: a body that is left out is missing on screen.
+// ---------------------------------------------------------------------------
+TEST_F(BodyOctreeLifetimeTest, BodiesAddedAfterTheRecompilePointAreDrawnInTheSameFrame) {
+    using C = BodyOctreeSceneNodeConfig;
+    BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
+    auto nodeBase = nodeType.CreateInstance("body_octree_same_frame_growth");
+    auto* node = dynamic_cast<BodyOctreeSceneNode*>(nodeBase.get());
+    ASSERT_NE(node, nullptr);
+
+    Resource deviceRes;  SetHandleVal<VulkanDevice*>(deviceRes, deviceShell_.get());
+    Resource poolRes;    SetHandleVal<VkCommandPool>(poolRes, commandPool_);
+    Resource frameRes;   SetHandleVal<uint32_t>(frameRes, 0u);
+    node->SetInput(C::VULKAN_DEVICE_IN_Slot::index,    0, &deviceRes);
+    node->SetInput(C::COMMAND_POOL_Slot::index,        0, &poolRes);
+    node->SetInput(C::CURRENT_FRAME_INDEX_Slot::index, 0, &frameRes);
+
+    constexpr uint32_t kBefore = 4u;
+    node->SetInstances(MakeInstances(kBefore, 0.0f));
+    node->Setup();
+    ASSERT_NO_THROW(node->Compile());
+    node->ClearNeedsRecompile();
+    for (uint32_t frame = 0u; frame < FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT; ++frame) {
+        SetHandleVal<uint32_t>(frameRes, frame);
+        ASSERT_NO_THROW(node->Execute());
+    }
+    ASSERT_EQ(node->GetOutput(C::INSTANCE_COUNT_Slot::index, 0)->GetHandle<int32_t>(),
+              static_cast<int32_t>(kBefore));
+
+    // More bodies than any slot holds, the old ones unchanged; then every ring slot draws once without a Compile.
+    constexpr uint32_t kAfter = 3u * kBefore;
+    node->SetInstances(MakeInstances(kAfter, 0.0f));
+    const auto bytesOf = [&](uint32_t slot) {
+        VkMemoryRequirements requirements{};
+        vkGetBufferMemoryRequirements(logicalDevice_, node->GetOutput(slot, 0)->GetHandle<VkBuffer>(), &requirements);
+        return requirements.size;
+    };
+    for (uint32_t frame = 0u; frame < FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT; ++frame) {
+        SetHandleVal<uint32_t>(frameRes, frame);
+        ASSERT_NO_THROW(node->Execute());
+        EXPECT_EQ(node->GetOutput(C::INSTANCE_COUNT_Slot::index, 0)->GetHandle<int32_t>(),
+                  static_cast<int32_t>(kAfter)) << "frame " << frame << " left a submitted body out";
+        EXPECT_GE(bytesOf(C::INSTANCE_BUFFER_Slot::index), kAfter * sizeof(Vixen::SVO::BodyInstanceMaterialGpu));
+        EXPECT_GE(bytesOf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index),
+                  kAfter * sizeof(Vixen::SVO::BodyInstanceTransformGpu));
+        EXPECT_GE(bytesOf(C::INSTANCE_BOUND_BUFFER_Slot::index), kAfter * sizeof(Vixen::Codegen::Gpu::InstanceBound));
+        const auto* rows = node->GetInstanceTransformRows(frame);
+        ASSERT_NE(rows, nullptr);
+        for (uint32_t row = 0; row < kAfter; ++row) {
+            EXPECT_EQ(std::memcmp(&rows[row], &node->GetInstances()[row].transform, sizeof(rows[row])), 0)
+                << "ring slot " << frame << " has a wrong transform for body " << row;
+        }
+    }
+    EXPECT_FALSE(node->NeedsRecompile()) << "a new body must not rebuild the graph";
+    ExpectNoValidationErrors("same-frame growth");
+
+    vkDeviceWaitIdle(logicalDevice_);
+    node->Cleanup(CleanupReason::FinalTeardown);
+    nodeBase.reset();
+    ReleaseDeviceShell();
+    DestroyDeviceAndCommandPool();
+    ExpectNoValidationErrors("same-frame growth device destroy");
+}
+
+// ---------------------------------------------------------------------------
 // Recipe-Parameterization M3 Task 9 — THE MOST IMPORTANT CLAIM IN THIS PLAN:
 // pure recipeParams[] value updates (same registered bytecode, same instance count) must
 // NEVER trigger BodyOctreeSceneNode::SetInstances's recompile-avoidance logic to fire
@@ -1319,6 +1436,811 @@ TEST_F(BodyOctreeLifetimeTest, ShellCachePopulatedThroughNodeCompile) {
     ReleaseDeviceShell();
     DestroyDeviceAndCommandPool();
     ExpectNoValidationErrors("shellcache device destroy");
+}
+
+// ---------------------------------------------------------------------------
+// Ray-query structures: a changed instance list rebuilds only what changed.
+// Runs on a device with ray queries: the real GPU on Windows; on Linux the software driver,
+// because the WSL GPU translation layer has none.
+// ---------------------------------------------------------------------------
+class BodyOctreeRayQueryTest : public BodyOctreeLifetimeTest {
+protected:
+    using C = BodyOctreeSceneNodeConfig;
+    static constexpr uint32_t kFramesInFlight = FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
+
+    std::unique_ptr<CashSystem::MainCacher> cacher_;
+    std::unique_ptr<NodeTypeRegistry> registry_;
+    std::unique_ptr<RenderGraph> graph_;
+    BodyOctreeSceneNodeType nodeType_{"BodyOctreeScene"};
+    std::unique_ptr<NodeInstance> nodeBase_;
+    BodyOctreeSceneNode* node_ = nullptr;
+    Resource deviceRes_, poolRes_, frameRes_;
+    uint32_t frame_ = 0;
+    std::array<VkFence, kFramesInFlight> frameDone_{};
+
+    void SetUp() override {
+#if defined(__linux__)
+        const char* software = "/usr/share/vulkan/icd.d/lvp_icd.json";
+        if (std::getenv("VK_ICD_FILENAMES") == nullptr && std::filesystem::exists(software)) {
+            ::setenv("VK_ICD_FILENAMES", software, 1);
+            restoreIcd_ = true;
+        }
+#endif
+        ASSERT_NO_FATAL_FAILURE(BodyOctreeLifetimeTest::SetUp());
+        ReleaseDeviceShell();
+        DestroyDeviceAndCommandPool();
+
+        // The production device path: it enables the ray-query features and resolves their entry points.
+        deviceShell_ = std::make_unique<VulkanDevice>(&physicalDevice_);
+        vkGetPhysicalDeviceProperties(physicalDevice_, &deviceShell_->gpuProperties);
+        vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &deviceShell_->gpuMemoryProperties);
+        deviceShell_->GetPhysicalDeviceQueuesAndProperties();
+        deviceShell_->graphicsQueueIndex = queueFamily_;
+        Vixen::CapabilityGraph probe;
+        probe.BuildStandardCapabilities();
+        probe.ObservePhysicalDevice(physicalDevice_);
+        std::vector<const char*> layers;
+        std::vector<const char*> extensions;
+        for (const char* name : VulkanDevice::GetRayQueryLightingExtensions()) {
+            if (!probe.IsDeviceExtensionAvailable(name)) {
+                GTEST_SKIP() << selectedDeviceName_ << " has no ray queries (" << name << ")";
+            }
+            extensions.push_back(name);
+        }
+        ASSERT_TRUE(static_cast<bool>(deviceShell_->CreateDevice(layers, extensions)));
+        logicalDevice_ = deviceShell_->device;
+        deviceShell_->GetDeviceQueue();
+        ASSERT_NO_FATAL_FAILURE(CreateCommandPool());
+        deviceShell_->SetBudgetManager(std::make_shared<ResourceManagement::DeviceBudgetManager>(
+            std::make_shared<ResourceManagement::DirectAllocator>(physicalDevice_, logicalDevice_),
+            physicalDevice_, ResourceManagement::DeviceBudgetManager::Config{}));
+
+        cacher_ = std::make_unique<CashSystem::MainCacher>();
+        registry_ = std::make_unique<NodeTypeRegistry>();
+        graph_ = std::make_unique<RenderGraph>(registry_.get(), nullptr, nullptr, cacher_.get());
+        nodeBase_ = nodeType_.CreateInstance("ray_query_rebuild");
+        node_ = dynamic_cast<BodyOctreeSceneNode*>(nodeBase_.get());
+        ASSERT_NE(node_, nullptr);
+        node_->SetOwningGraph(graph_.get());
+        SetHandleVal<VulkanDevice*>(deviceRes_, deviceShell_.get());
+        SetHandleVal<VkCommandPool>(poolRes_, commandPool_);
+        SetHandleVal<uint32_t>(frameRes_, 0u);
+        node_->SetInput(C::VULKAN_DEVICE_IN_Slot::index, 0, &deviceRes_);
+        node_->SetInput(C::COMMAND_POOL_Slot::index, 0, &poolRes_);
+        node_->SetInput(C::CURRENT_FRAME_INDEX_Slot::index, 0, &frameRes_);
+
+        // Three stored shapes and four bodies. Keep identity transforms for the ID rays.
+        std::vector<Vixen::SVO::SdfBodyOctree> shapes;
+        for (const float radius : {8.0f, 10.0f, 12.0f}) {
+            const Vixen::SVO::RecipeParams params{radius, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f};
+            auto baked = Vixen::SVO::BakeRecipeToSdfWorld(
+                Vixen::SVO::RECIPE_SPHERE, glm::vec3(16.0f), params, 32, 2.0f);
+            shapes.push_back(Vixen::SVO::BuildSdfBodyOctree(baked, 3));
+        }
+        auto pool = Vixen::SVO::ConcatenateSdf({&shapes[0], &shapes[1], &shapes[2]});
+        for (uint32_t i = 0; i < pool.count; ++i)
+            pool.configs[i].localToWorld = pool.configs[i].worldToLocal = glm::mat4(1.0f);
+        node_->SetRecipePool(std::move(pool));
+        node_->SetInstances(MakeInstances(4, 0.0f));
+        node_->Setup();
+        ASSERT_NO_THROW(node_->Compile());
+        node_->ClearNeedsRecompile();
+        ASSERT_EQ(node_->GetRtQueryBuildCounts().blas, 3u);
+        RecipeSceneProbe::SetProxyCount(*node_, 0, 1);
+        RecipeSceneProbe::SetProxyCount(*node_, 1, 1);
+        for (uint32_t i = 0; i < 2u * kFramesInFlight; ++i) ASSERT_NO_FATAL_FAILURE(Frame());
+        ExpectNoValidationErrors("ray-query setup");
+    }
+
+    void TearDown() override {
+        if (nodeBase_) {
+            vkDeviceWaitIdle(logicalDevice_);
+            node_->Cleanup(CleanupReason::FinalTeardown);
+            nodeBase_.reset();
+        }
+        for (VkFence& done : frameDone_) {
+            if (done != VK_NULL_HANDLE) vkDestroyFence(logicalDevice_, std::exchange(done, VK_NULL_HANDLE), nullptr);
+        }
+        graph_.reset();
+        if (deviceShell_) deviceShell_->SetBudgetManager(nullptr);
+        ReleaseDeviceShell();
+        DestroyDeviceAndCommandPool();
+        ExpectNoValidationErrors("ray-query device destroy");
+        BodyOctreeLifetimeTest::TearDown();
+#if defined(__linux__)
+        if (restoreIcd_) ::unsetenv("VK_ICD_FILENAMES");
+#endif
+    }
+
+    // Like frame sync, a frame starts once the frame that last used its ring slot is done. Without that the node may
+    // free or overwrite what the GPU still reads, and a slow machine decides whether the test passes.
+    void Frame() {
+        const uint32_t slot = frame_++ % kFramesInFlight;
+        VkFence& done = frameDone_[slot];
+        if (done == VK_NULL_HANDLE) {
+            const VkFenceCreateInfo info{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+            ASSERT_EQ(vkCreateFence(logicalDevice_, &info, nullptr, &done), VK_SUCCESS);
+        } else {
+            ASSERT_EQ(vkWaitForFences(logicalDevice_, 1, &done, VK_TRUE, UINT64_MAX), VK_SUCCESS);
+            ASSERT_EQ(vkResetFences(logicalDevice_, 1, &done), VK_SUCCESS);
+        }
+        SetHandleVal<uint32_t>(frameRes_, slot);
+        ASSERT_NO_THROW(node_->Execute());
+        ASSERT_EQ(vkQueueSubmit(deviceShell_->queue, 0, nullptr, done), VK_SUCCESS);
+        EXPECT_NE(node_->GetOutput(C::RTQUERY_TLAS_Slot::index, 0)->GetHandle<VkAccelerationStructureKHR>(),
+                  VK_NULL_HANDLE);
+    }
+
+    // What a ray along +z from `origin` reads back from the current instance level.
+    struct RayIds {
+        uint32_t boxes = 0, instance = 0, box = 0;           // closest-hit walk
+        uint32_t anyBoxes = 0, anyInstance = 0, anyBox = 0;  // any-hit walk
+    };
+    void TraceIds(const glm::vec3& origin, RayIds& ids);
+
+    // Bodies of the second octree on a line, 100 apart, so a ray along +z through one meets only that one.
+    static std::vector<Vixen::SVO::BodyInstanceGpu> ShellBodiesInARow(uint32_t n) {
+        std::vector<Vixen::SVO::BodyInstanceGpu> bodies(n);
+        for (uint32_t i = 0; i < n; ++i) {
+            Vixen::SVO::SetInstanceTranslationComponent(bodies[i], 0, 100.0f * static_cast<float>(i));
+            Vixen::SVO::SetInstanceUniformScale(bodies[i], 1.0f);
+            bodies[i].material.octreeIndex = 1u;
+        }
+        return bodies;
+    }
+
+    void Publish(std::vector<Vixen::SVO::BodyInstanceGpu> bodies) {
+        ASSERT_NO_THROW(node_->SetInstances(std::move(bodies)));
+        if (node_->NeedsRecompile()) {
+            ASSERT_NO_THROW(node_->Compile());
+            node_->ClearNeedsRecompile();
+        }
+        ASSERT_NO_FATAL_FAILURE(Frame());
+    }
+
+    BodyOctreeSceneNode::RtQueryBuildCounts Since(const BodyOctreeSceneNode::RtQueryBuildCounts& before) const {
+        const auto now = node_->GetRtQueryBuildCounts();
+        return {now.blas - before.blas, now.tlas - before.tlas, now.deviceWaits - before.deviceWaits};
+    }
+
+    bool restoreIcd_ = false;
+};
+
+TEST_F(BodyOctreeRayQueryTest, AMovedBodyRebuildsNoShapeAndDoesNotWaitForTheDevice) {
+    const auto before = node_->GetRtQueryBuildCounts();
+    constexpr uint32_t kFrames = 3u * kFramesInFlight;
+    for (uint32_t i = 0; i < kFrames; ++i) {
+        Vixen::SVO::BodyInstanceRowDelta delta{};
+        delta.row = 1u;
+        delta.instance = node_->GetInstances()[1];
+        Vixen::SVO::SetInstanceTranslationComponent(delta.instance, 0, 10.0f + static_cast<float>(i));
+        ASSERT_TRUE(node_->UpdateInstanceRows({&delta, 1u}));
+        ASSERT_NO_FATAL_FAILURE(Frame());
+    }
+    const auto built = Since(before);
+    EXPECT_EQ(built.blas, 0u) << "no shape changed";
+    EXPECT_EQ(built.tlas, kFrames) << "one instance level per moved frame";
+    EXPECT_EQ(built.deviceWaits, 0u);
+    ExpectNoValidationErrors("moved body");
+}
+
+TEST_F(BodyOctreeRayQueryTest, AnAddedBodyRebuildsOnlyAShapeThatIsNew) {
+    node_->SetInstances(MakeInstances(3, 0.0f));
+    ASSERT_NO_FATAL_FAILURE(Frame());
+
+    auto before = node_->GetRtQueryBuildCounts();
+    node_->SetInstances(MakeInstances(4, 0.0f));
+    ASSERT_NO_FATAL_FAILURE(Frame());
+    auto built = Since(before);
+    EXPECT_EQ(built.blas, 0u) << "the added body uses a shape that exists";
+    EXPECT_EQ(built.tlas, 1u);
+    EXPECT_EQ(built.deviceWaits, 0u);
+
+    // Only the first shell changes shape. Every later proxy base moves.
+    before = node_->GetRtQueryBuildCounts();
+    RecipeSceneProbe::SetProxyCount(*node_, 0, 2);
+    ASSERT_NO_FATAL_FAILURE(Frame());
+    built = Since(before);
+    EXPECT_EQ(built.blas, 1u) << "only the changed shell";
+    EXPECT_EQ(built.deviceWaits, 0u);
+
+    for (uint32_t i = 0; i < 2u * kFramesInFlight; ++i) ASSERT_NO_FATAL_FAILURE(Frame());
+    ExpectNoValidationErrors("added body");
+}
+
+TEST_F(BodyOctreeRayQueryTest, TheSameListSentAgainRebuildsNothing) {
+    const auto before = node_->GetRtQueryBuildCounts();
+    for (uint32_t i = 0; i < 2u * kFramesInFlight; ++i) {
+        node_->SetInstances(MakeInstances(4, 0.0f));
+        ASSERT_NO_FATAL_FAILURE(Frame());
+    }
+    const auto built = Since(before);
+    EXPECT_EQ(built.blas, 0u);
+    EXPECT_EQ(built.tlas, 0u);
+    EXPECT_EQ(built.deviceWaits, 0u);
+    ExpectNoValidationErrors("same list");
+}
+
+// The instance index once had 8 of the 24 custom-index bits, so the 257th body threw.
+TEST_F(BodyOctreeRayQueryTest, MoreThan256BodiesBuildTheInstanceLevel) {
+    for (const uint32_t bodies : {256u, 257u, 637u}) {
+        SCOPED_TRACE(bodies);
+        const auto before = node_->GetRtQueryBuildCounts();
+        ASSERT_NO_THROW(node_->SetInstances(MakeInstances(bodies, 0.0f)));
+        if (node_->NeedsRecompile()) {
+            ASSERT_NO_THROW(node_->Compile());
+            node_->ClearNeedsRecompile();
+        }
+        ASSERT_NO_FATAL_FAILURE(Frame());
+        EXPECT_GE(Since(before).tlas, 1u);
+    }
+    ExpectNoValidationErrors("more than 256 bodies");
+}
+
+// The first box of a shape once had 16 bits, so a shape behind 65,535 other boxes threw.
+TEST_F(BodyOctreeRayQueryTest, AShapeBehindMoreThan65535BoxesBuildsTheInstanceLevel) {
+    auto bodies = MakeInstances(4, 0.0f);
+    bodies.back().material.octreeIndex = 1u;
+    const auto before = node_->GetRtQueryBuildCounts();
+    ASSERT_NO_THROW(RecipeSceneProbe::SetProxyCount(*node_, 0, 65'537u));
+    ASSERT_NO_THROW(node_->SetInstances(std::move(bodies)));
+    ASSERT_NO_FATAL_FAILURE(Frame());
+    EXPECT_GE(Since(before).tlas, 1u);
+    ExpectNoValidationErrors("a shape behind many boxes");
+}
+
+void BodyOctreeRayQueryTest::TraceIds(const glm::vec3& origin, RayIds& ids) {
+    const VkDevice device = logicalDevice_;
+    ASSERT_EQ(vkDeviceWaitIdle(device), VK_SUCCESS);  // the frame's structure build has finished
+
+    std::ifstream file(RT_CANDIDATE_IDS_SPV, std::ios::binary);
+    const std::string code((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    ASSERT_FALSE(code.empty()) << "missing SPIR-V at " RT_CANDIDATE_IDS_SPV;
+    std::vector<uint32_t> words(code.size() / 4u);
+    std::memcpy(words.data(), code.data(), words.size() * 4u);
+
+    VkBuffer buffer{};
+    VkDeviceMemory memory{};
+    VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bufferInfo.size = sizeof(RayIds);
+    bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    ASSERT_EQ(vkCreateBuffer(device, &bufferInfo, nullptr, &buffer), VK_SUCCESS);
+    VkMemoryRequirements needs{};
+    vkGetBufferMemoryRequirements(device, buffer, &needs);
+    constexpr VkMemoryPropertyFlags kHost =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    const auto& types = deviceShell_->gpuMemoryProperties;
+    uint32_t type = 0;
+    while (type < types.memoryTypeCount && !((needs.memoryTypeBits >> type & 1u) != 0u &&
+                                             (types.memoryTypes[type].propertyFlags & kHost) == kHost)) ++type;
+    ASSERT_LT(type, types.memoryTypeCount);
+    VkMemoryAllocateInfo allocation{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    allocation.allocationSize = needs.size;
+    allocation.memoryTypeIndex = type;
+    ASSERT_EQ(vkAllocateMemory(device, &allocation, nullptr, &memory), VK_SUCCESS);
+    ASSERT_EQ(vkBindBufferMemory(device, buffer, memory, 0), VK_SUCCESS);
+    void* mapped = nullptr;
+    ASSERT_EQ(vkMapMemory(device, memory, 0, sizeof(RayIds), 0, &mapped), VK_SUCCESS);
+    std::memset(mapped, 0, sizeof(RayIds));
+
+    VkDescriptorSetLayoutBinding bindings[2]{};
+    bindings[0] = {0u, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    bindings[1] = {1u, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u, VK_SHADER_STAGE_COMPUTE_BIT, nullptr};
+    VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    setInfo.bindingCount = 2u;
+    setInfo.pBindings = bindings;
+    VkDescriptorSetLayout setLayout{};
+    ASSERT_EQ(vkCreateDescriptorSetLayout(device, &setInfo, nullptr, &setLayout), VK_SUCCESS);
+    const VkPushConstantRange push{VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(glm::vec4)};
+    VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layoutInfo.setLayoutCount = 1u;
+    layoutInfo.pSetLayouts = &setLayout;
+    layoutInfo.pushConstantRangeCount = 1u;
+    layoutInfo.pPushConstantRanges = &push;
+    VkPipelineLayout layout{};
+    ASSERT_EQ(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout), VK_SUCCESS);
+    VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    moduleInfo.codeSize = words.size() * 4u;
+    moduleInfo.pCode = words.data();
+    VkShaderModule module{};
+    ASSERT_EQ(vkCreateShaderModule(device, &moduleInfo, nullptr, &module), VK_SUCCESS);
+    VkComputePipelineCreateInfo pipelineInfo{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    pipelineInfo.stage = {VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO};
+    pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    pipelineInfo.stage.module = module;
+    pipelineInfo.stage.pName = "main";
+    pipelineInfo.layout = layout;
+    VkPipeline pipeline{};
+    ASSERT_EQ(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1u, &pipelineInfo, nullptr, &pipeline), VK_SUCCESS);
+
+    const VkDescriptorPoolSize sizes[2]{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1u},
+                                        {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1u}};
+    VkDescriptorPoolCreateInfo poolInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    poolInfo.maxSets = 1u;
+    poolInfo.poolSizeCount = 2u;
+    poolInfo.pPoolSizes = sizes;
+    VkDescriptorPool pool{};
+    ASSERT_EQ(vkCreateDescriptorPool(device, &poolInfo, nullptr, &pool), VK_SUCCESS);
+    VkDescriptorSetAllocateInfo setAllocation{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+    setAllocation.descriptorPool = pool;
+    setAllocation.descriptorSetCount = 1u;
+    setAllocation.pSetLayouts = &setLayout;
+    VkDescriptorSet set{};
+    ASSERT_EQ(vkAllocateDescriptorSets(device, &setAllocation, &set), VK_SUCCESS);
+    const VkAccelerationStructureKHR tlas =
+        node_->GetOutput(C::RTQUERY_TLAS_Slot::index, 0)->GetHandle<VkAccelerationStructureKHR>();
+    VkWriteDescriptorSetAccelerationStructureKHR tlasInfo{
+        VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+    tlasInfo.accelerationStructureCount = 1u;
+    tlasInfo.pAccelerationStructures = &tlas;
+    const VkDescriptorBufferInfo resultInfo{buffer, 0u, sizeof(RayIds)};
+    VkWriteDescriptorSet writes[2]{};
+    for (uint32_t i = 0; i < 2u; ++i) {
+        writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+        writes[i].dstSet = set;
+        writes[i].dstBinding = i;
+        writes[i].descriptorCount = 1u;
+        writes[i].descriptorType = bindings[i].descriptorType;
+    }
+    writes[0].pNext = &tlasInfo;
+    writes[1].pBufferInfo = &resultInfo;
+    vkUpdateDescriptorSets(device, 2u, writes, 0u, nullptr);
+
+    VkCommandBufferAllocateInfo commandInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+    commandInfo.commandPool = commandPool_;
+    commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+    commandInfo.commandBufferCount = 1u;
+    VkCommandBuffer commands{};
+    ASSERT_EQ(vkAllocateCommandBuffers(device, &commandInfo, &commands), VK_SUCCESS);
+    VkCommandBufferBeginInfo begin{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+    begin.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+    ASSERT_EQ(vkBeginCommandBuffer(commands, &begin), VK_SUCCESS);
+    VkMemoryBarrier barrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+    barrier.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
+    barrier.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+                         VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, 0u, 1u, &barrier, 0u, nullptr, 0u, nullptr);
+    vkCmdBindPipeline(commands, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+    vkCmdBindDescriptorSets(commands, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0u, 1u, &set, 0u, nullptr);
+    const glm::vec4 from(origin, 0.0f);
+    vkCmdPushConstants(commands, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0u, sizeof(from), &from);
+    vkCmdDispatch(commands, 1u, 1u, 1u);
+    barrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+    barrier.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    vkCmdPipelineBarrier(commands, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT,
+                         0u, 1u, &barrier, 0u, nullptr, 0u, nullptr);
+    ASSERT_EQ(vkEndCommandBuffer(commands), VK_SUCCESS);
+    VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+    submit.commandBufferCount = 1u;
+    submit.pCommandBuffers = &commands;
+    ASSERT_EQ(vkQueueSubmit(deviceShell_->queue, 1u, &submit, VK_NULL_HANDLE), VK_SUCCESS);
+    ASSERT_EQ(vkQueueWaitIdle(deviceShell_->queue), VK_SUCCESS);
+    std::memcpy(&ids, mapped, sizeof(RayIds));
+
+    vkFreeCommandBuffers(device, commandPool_, 1u, &commands);
+    vkDestroyDescriptorPool(device, pool, nullptr);
+    vkDestroyPipeline(device, pipeline, nullptr);
+    vkDestroyShaderModule(device, module, nullptr);
+    vkDestroyPipelineLayout(device, layout, nullptr);
+    vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
+    vkDestroyBuffer(device, buffer, nullptr);
+    vkFreeMemory(device, memory, nullptr);
+}
+
+// The instance index once had 8 of the 24 custom-index bits: a ray that met body 256 read body 0.
+TEST_F(BodyOctreeRayQueryTest, ARayReadsBackABodyPastIndex255) {
+    ASSERT_NO_FATAL_FAILURE(Publish(ShellBodiesInARow(637u)));
+    for (const uint32_t body : {0u, 255u, 256u, 636u}) {
+        SCOPED_TRACE(body);
+        RayIds ids;
+        ASSERT_NO_FATAL_FAILURE(TraceIds({100.0f * static_cast<float>(body), 0.0f, -10.0f}, ids));
+        EXPECT_GE(ids.boxes, 1u);
+        EXPECT_EQ(ids.instance, body);
+        EXPECT_EQ(ids.box, 1u) << "the second shell starts at box 1";
+        EXPECT_GE(ids.anyBoxes, 1u);
+        EXPECT_EQ(ids.anyInstance, body);
+        EXPECT_EQ(ids.anyBox, 1u);
+    }
+    ExpectNoValidationErrors("rays at more than 256 bodies");
+}
+
+// The first box of a shape once had 16 bits: box 65,537 read box 1.
+TEST_F(BodyOctreeRayQueryTest, ARayReadsBackABoxPast65535) {
+    ASSERT_NO_THROW(RecipeSceneProbe::SetProxyCount(*node_, 0, 65'537u));
+    ASSERT_NO_FATAL_FAILURE(Publish(ShellBodiesInARow(4u)));
+    RayIds ids;
+    ASSERT_NO_FATAL_FAILURE(TraceIds({300.0f, 0.0f, -10.0f}, ids));
+    EXPECT_GE(ids.boxes, 1u);
+    EXPECT_EQ(ids.instance, 3u);
+    EXPECT_EQ(ids.box, 65'537u);
+    EXPECT_GE(ids.anyBoxes, 1u);
+    EXPECT_EQ(ids.anyInstance, 3u);
+    EXPECT_EQ(ids.anyBox, 65'537u);
+    ExpectNoValidationErrors("a ray at a box past 65535");
+}
+
+// The transform stream copies only the rows a ring slot misses; every slot must still hold the
+// whole list on the frame that reads it, also after rows were removed and added back.
+TEST_F(BodyOctreeRayQueryTest, EveryFrameReadsTheWholeListFromItsRingSlot) {
+    const auto drawAndCompare = [&](uint32_t step) {
+        const uint32_t slot = frame_ % kFramesInFlight;
+        ASSERT_NO_FATAL_FAILURE(Frame());
+        const auto* rows = node_->GetInstanceTransformRows(slot);
+        ASSERT_NE(rows, nullptr);
+        const auto& instances = node_->GetInstances();
+        for (size_t row = 0; row < instances.size(); ++row) {
+            EXPECT_EQ(std::memcmp(&rows[row], &instances[row].transform, sizeof(rows[row])), 0)
+                << "step " << step << " slot " << slot << " row " << row;
+        }
+    };
+    for (uint32_t step = 0; step < 6u * kFramesInFlight; ++step) {
+        if (step % 7u == 0u) {
+            node_->SetInstances(MakeInstances(step % 2u == 0u ? 2u : 4u, static_cast<float>(step)));
+        } else if (step % 3u != 0u) {
+            Vixen::SVO::BodyInstanceRowDelta delta{};
+            delta.row = step % static_cast<uint32_t>(node_->GetInstances().size());
+            delta.instance = node_->GetInstances()[delta.row];
+            Vixen::SVO::SetInstanceTranslationComponent(delta.instance, 2, 0.5f * static_cast<float>(step));
+            ASSERT_TRUE(node_->UpdateInstanceRows({&delta, 1u}));
+        }
+        ASSERT_NO_FATAL_FAILURE(drawAndCompare(step));
+    }
+
+    // The list outgrows every slot while the old rows keep their bytes: a grown slot needs all of them again.
+    const auto before = node_->GetRtQueryBuildCounts();
+    auto longer = node_->GetInstances();
+    const auto added = MakeInstances(16, 0.0f);
+    longer.insert(longer.end(), added.begin() + static_cast<std::ptrdiff_t>(longer.size()), added.end());
+    node_->SetInstances(std::move(longer));
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) ASSERT_NO_FATAL_FAILURE(drawAndCompare(100u + i));
+    EXPECT_EQ(Since(before).deviceWaits, 0u);
+    EXPECT_FALSE(node_->NeedsRecompile());
+    ExpectNoValidationErrors("ring rows");
+}
+
+// What orders the instance-level build and the shaders that read it in the renderer: both are
+// submissions on one queue, and the build's command buffer ends in a barrier. No semaphore is waited
+// on between them and the host does not wait. This test has the same. Its queue holds two more kinds of
+// submission, both without commands: the gate before the build, and the frame's fence between the build and
+// the trace. A fence makes nothing visible to a later submission, so a missing barrier is still an ERROR.
+class BodyOctreeRayQuerySyncTest : public BodyOctreeRayQueryTest {
+protected:
+    void SetUp() override {
+        g_sink.Reset();
+        const auto layers = EnabledValidationLayers();
+        if (layers.empty()) GTEST_SKIP() << "the Vulkan validation layer is not installed";
+        if (!LayerHasSettings(layers.front())) GTEST_SKIP() << "the validation layer takes no settings";
+        checkSynchronization_ = true;
+        BodyOctreeRayQueryTest::SetUp();
+    }
+
+    static constexpr uint32_t kSteps = 3u * kFramesInFlight;
+
+    // A body with a shell box of two units.
+    static Vixen::SVO::BodyInstanceGpu BoxAt(float x) {
+        Vixen::SVO::BodyInstanceGpu body{};
+        Vixen::SVO::SetInstanceTransform(body, glm::mat4(1.0f));
+        Vixen::SVO::SetInstanceTranslationComponent(body, 0, x);
+        body.material.octreeIndex = 0u;
+        return body;
+    }
+
+    // Where the test has put the first and the last body of the list.
+    struct Placed {
+        float first, last;
+    };
+
+    // Runs kSteps frames, each while the frame before it is still held back on the queue: `change` edits
+    // the list, the node draws it, and a shader traces a ray at the last body and reads its row. `change`
+    // returns the positions it asked for, never what the node holds; nothing when the node refused.
+    void TraceWhileTheFrameBeforeIsHeld(const std::function<std::optional<Placed>(uint32_t step)>& change);
+};
+
+TEST_F(BodyOctreeRayQuerySyncTest, ATraceSubmittedAfterTheBuildReadsTheMovedBodyWithoutAHostWait) {
+    node_->SetInstances({BoxAt(0.0f)});
+    ASSERT_NO_FATAL_FAILURE(Frame());
+    const auto moveTo = [&](float x) {
+        Vixen::SVO::BodyInstanceRowDelta delta{0u, node_->GetInstances()[0]};
+        Vixen::SVO::SetInstanceTranslationComponent(delta.instance, 0, x);
+        return node_->UpdateInstanceRows({&delta, 1u});
+    };
+    // One moved row with the queue open: a build that waits for the device fails here, by its count.
+    // Below, the queue is held back and such a wait could not return.
+    const auto before = node_->GetRtQueryBuildCounts();
+    ASSERT_TRUE(moveTo(-3.0f));
+    ASSERT_NO_FATAL_FAILURE(Frame());
+    ASSERT_EQ(Since(before).tlas, 1u);
+    ASSERT_EQ(Since(before).deviceWaits, 0u) << "a moved body waited for the whole device";
+
+    TraceWhileTheFrameBeforeIsHeld([&](uint32_t step) -> std::optional<Placed> {
+        const float x = 3.0f * static_cast<float>(step + 1u);
+        if (!moveTo(x)) return std::nullopt;
+        return Placed{x, x};
+    });
+}
+
+// Every frame needs a larger buffer in its own ring slot than that slot has, while the frame before it
+// still has to read the buffer of another slot.
+TEST_F(BodyOctreeRayQuerySyncTest, AListThatOutgrowsItsRingSlotLeavesTheHeldFramesTheirBuffers) {
+    const auto rowsAt = [](uint32_t step) { return (16u << (step / kFramesInFlight)) + step % kFramesInFlight; };
+    const auto xOfRow = [](uint32_t row) { return 3.0f * static_cast<float>(row + 1u); };
+    const auto grow = [&](uint32_t rows) {
+        auto bodies = node_->GetInstances();
+        for (uint32_t row = static_cast<uint32_t>(bodies.size()); row < rows; ++row) {
+            bodies.push_back(BoxAt(xOfRow(row)));
+        }
+        node_->SetInstances(std::move(bodies));
+    };
+    node_->SetInstances({BoxAt(xOfRow(0u))});
+    for (uint32_t i = 0; i < kFramesInFlight; ++i) ASSERT_NO_FATAL_FAILURE(Frame());
+
+    // The first growth with the queue open: a slot that waits for the device fails here, by its count.
+    // The set-up has room for five transforms, so the sixth body makes every stream of the slot grow.
+    const auto before = node_->GetRtQueryBuildCounts();
+    grow(6u);
+    ASSERT_NO_FATAL_FAILURE(Frame());
+    ASSERT_EQ(Since(before).deviceWaits, 0u) << "a grown ring slot waited for the whole device";
+    for (uint32_t i = 1; i < kFramesInFlight; ++i) ASSERT_NO_FATAL_FAILURE(Frame());
+
+    TraceWhileTheFrameBeforeIsHeld([&](uint32_t step) -> std::optional<Placed> {
+        grow(rowsAt(step));
+        return Placed{xOfRow(0u), xOfRow(rowsAt(step) - 1u)};
+    });
+    EXPECT_FALSE(node_->NeedsRecompile());
+}
+
+void BodyOctreeRayQuerySyncTest::TraceWhileTheFrameBeforeIsHeld(
+    const std::function<std::optional<Placed>(uint32_t step)>& change) {
+    // What one trace reports: the x translation of the instance its ray meets, and of the first and the
+    // last row in the instance buffer of the frame's ring slot.
+    struct Seen {
+        float hit, first, last;
+    };
+    constexpr Seen kUnread{-1.0f, -1.0f, -1.0f};
+    struct Push {
+        float x;
+        uint32_t lastRow;
+    };
+    std::array<Seen, kSteps> expected{};
+
+    constexpr const char* kTrace = R"(#version 460
+#extension GL_EXT_ray_query : require
+layout(local_size_x = 1) in;
+layout(set = 0, binding = 0) uniform accelerationStructureEXT bodies;
+layout(set = 0, binding = 1, std430) writeonly buffer Result { float hit; float first; float last; } result;
+struct BodyInstanceTransform { vec4 localToWorldRows[3]; vec4 worldToLocalRows[3]; };
+layout(set = 0, binding = 2, std430) readonly buffer Rows { BodyInstanceTransform rows[]; };
+layout(push_constant) uniform Push { float x; uint lastRow; } push;
+void main() {
+    rayQueryEXT query;
+    rayQueryInitializeEXT(query, bodies, gl_RayFlagsNoneEXT, 0xFF, vec3(push.x, 0.0, 10.0), 0.0, vec3(0.0, 0.0, -1.0), 100.0);
+    float x = -1.0;
+    while (rayQueryProceedEXT(query)) x = rayQueryGetIntersectionObjectToWorldEXT(query, false)[3].x;
+    result.hit = x;
+    result.first = rows[0].localToWorldRows[0].w;
+    result.last = rows[push.lastRow].localToWorldRows[0].w;
+})";
+    ShaderManagement::ShaderCompiler compiler;
+    ShaderManagement::CompilationOptions options;
+    options.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
+    options.targetSpirvVersion = 150;
+    const auto compiled = compiler.Compile(ShaderManagement::ShaderStage::Compute, kTrace, "main", options);
+    ASSERT_TRUE(compiled.success) << compiled.GetFullLog();
+
+    const VkDevice device = logicalDevice_;
+    VkShaderModuleCreateInfo moduleInfo{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
+    moduleInfo.codeSize = compiled.spirv.size() * sizeof(uint32_t);
+    moduleInfo.pCode = compiled.spirv.data();
+    VkShaderModule shader = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreateShaderModule(device, &moduleInfo, nullptr, &shader), VK_SUCCESS);
+
+    const std::array<VkDescriptorSetLayoutBinding, 3> bindings{{
+        {0, VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {1, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr},
+        {2, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 1, VK_SHADER_STAGE_COMPUTE_BIT, nullptr}}};
+    VkDescriptorSetLayoutCreateInfo setInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO};
+    setInfo.bindingCount = static_cast<uint32_t>(bindings.size());
+    setInfo.pBindings = bindings.data();
+    VkDescriptorSetLayout setLayout = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreateDescriptorSetLayout(device, &setInfo, nullptr, &setLayout), VK_SUCCESS);
+    const VkPushConstantRange pushRange{VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(Push)};
+    VkPipelineLayoutCreateInfo layoutInfo{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO};
+    layoutInfo.setLayoutCount = 1;
+    layoutInfo.pSetLayouts = &setLayout;
+    layoutInfo.pushConstantRangeCount = 1;
+    layoutInfo.pPushConstantRanges = &pushRange;
+    VkPipelineLayout layout = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreatePipelineLayout(device, &layoutInfo, nullptr, &layout), VK_SUCCESS);
+    VkComputePipelineCreateInfo pipelineInfo{VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO};
+    pipelineInfo.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
+    pipelineInfo.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
+    pipelineInfo.stage.module = shader;
+    pipelineInfo.stage.pName = "main";
+    pipelineInfo.layout = layout;
+    VkPipeline pipeline = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &pipelineInfo, nullptr, &pipeline), VK_SUCCESS);
+
+    // Every step writes its own part of the result buffer: two traces share no memory they write.
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(physicalDevice_, &properties);
+    const VkDeviceSize stride = std::max<VkDeviceSize>(properties.limits.minStorageBufferOffsetAlignment, sizeof(Seen));
+    VkBufferCreateInfo bufferInfo{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
+    bufferInfo.size = stride * kSteps;
+    bufferInfo.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT;
+    VkBuffer results = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreateBuffer(device, &bufferInfo, nullptr, &results), VK_SUCCESS);
+    VkMemoryRequirements needs{};
+    vkGetBufferMemoryRequirements(device, results, &needs);
+    VkPhysicalDeviceMemoryProperties memories{};
+    vkGetPhysicalDeviceMemoryProperties(physicalDevice_, &memories);
+    constexpr VkMemoryPropertyFlags kHost =
+        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    VkMemoryAllocateInfo memoryInfo{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
+    memoryInfo.allocationSize = needs.size;
+    memoryInfo.memoryTypeIndex = VK_MAX_MEMORY_TYPES;
+    for (uint32_t i = 0; i < memories.memoryTypeCount; ++i) {
+        if ((needs.memoryTypeBits & (1u << i)) && (memories.memoryTypes[i].propertyFlags & kHost) == kHost) {
+            memoryInfo.memoryTypeIndex = i;
+            break;
+        }
+    }
+    ASSERT_NE(memoryInfo.memoryTypeIndex, VK_MAX_MEMORY_TYPES);
+    VkDeviceMemory memory = VK_NULL_HANDLE;
+    ASSERT_EQ(vkAllocateMemory(device, &memoryInfo, nullptr, &memory), VK_SUCCESS);
+    ASSERT_EQ(vkBindBufferMemory(device, results, memory, 0), VK_SUCCESS);
+    void* mapped = nullptr;
+    ASSERT_EQ(vkMapMemory(device, memory, 0, VK_WHOLE_SIZE, 0, &mapped), VK_SUCCESS);
+    const auto resultAt = [&](uint32_t step) {
+        return reinterpret_cast<Seen*>(static_cast<std::byte*>(mapped) + stride * step);
+    };
+
+    const std::array<VkDescriptorPoolSize, 2> sizes{{{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kSteps},
+                                                     {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2u * kSteps}}};
+    VkDescriptorPoolCreateInfo descriptorInfo{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO};
+    descriptorInfo.maxSets = kSteps;
+    descriptorInfo.poolSizeCount = static_cast<uint32_t>(sizes.size());
+    descriptorInfo.pPoolSizes = sizes.data();
+    VkDescriptorPool descriptors = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreateDescriptorPool(device, &descriptorInfo, nullptr, &descriptors), VK_SUCCESS);
+    std::array<VkFence, kSteps> traced{};
+
+    // Step i starts on the GPU once the gate reaches i + 1. The host opens it only up to two steps
+    // back, so the step before is always still pending when the next list is written: the frames
+    // overlap by construction, not by speed. (Two is what the graph allows: it waits for the oldest
+    // submission when two of its own are outstanding.) The gate is ahead of the build, so it orders
+    // nothing between the build and the trace.
+    VkSemaphoreTypeCreateInfo gateType{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+    gateType.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+    VkSemaphoreCreateInfo gateInfo{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+    gateInfo.pNext = &gateType;
+    VkSemaphore gate = VK_NULL_HANDLE;
+    ASSERT_EQ(vkCreateSemaphore(device, &gateInfo, nullptr, &gate), VK_SUCCESS);
+    struct Gate {
+        VkDevice device;
+        VkSemaphore semaphore;
+        uint64_t opened = 0;
+        void Open(uint64_t steps) {
+            if (steps <= opened) return;
+            VkSemaphoreSignalInfo signal{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
+            signal.semaphore = semaphore;
+            signal.value = opened = steps;
+            EXPECT_EQ(vkSignalSemaphore(device, &signal), VK_SUCCESS);
+        }
+        ~Gate() { Open(kSteps); }  // a failed step must not leave the queue held for the teardown
+    } hold{device, gate};
+
+    ASSERT_EQ(vkQueueWaitIdle(deviceShell_->queue), VK_SUCCESS);  // the frames of the set-up are done
+    const auto before = node_->GetRtQueryBuildCounts();
+    for (uint32_t step = 0; step < kSteps; ++step) {
+        *resultAt(step) = kUnread;
+        VkFenceCreateInfo fenceInfo{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
+        ASSERT_EQ(vkCreateFence(device, &fenceInfo, nullptr, &traced[step]), VK_SUCCESS);
+        if (step >= 2u) hold.Open(step - 1u);
+        // What frame sync does: a frame starts once the frame that last used its ring slot is done.
+        if (step >= kFramesInFlight) {
+            ASSERT_EQ(vkWaitForFences(device, 1, &traced[step - kFramesInFlight], VK_TRUE, UINT64_MAX), VK_SUCCESS);
+        }
+
+        const uint64_t turn = step + 1u;
+        const VkPipelineStageFlags everything = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
+        VkTimelineSemaphoreSubmitInfo turnInfo{VK_STRUCTURE_TYPE_TIMELINE_SEMAPHORE_SUBMIT_INFO};
+        turnInfo.waitSemaphoreValueCount = 1;
+        turnInfo.pWaitSemaphoreValues = &turn;
+        VkSubmitInfo held{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        held.pNext = &turnInfo;
+        held.waitSemaphoreCount = 1;
+        held.pWaitSemaphores = &gate;
+        held.pWaitDstStageMask = &everything;
+        ASSERT_EQ(vkQueueSubmit(deviceShell_->queue, 1, &held, VK_NULL_HANDLE), VK_SUCCESS);
+
+        const auto placed = change(step);
+        ASSERT_TRUE(placed.has_value()) << "step " << step << ": the node refused the change";
+        const Push push{placed->last, static_cast<uint32_t>(node_->GetInstances().size()) - 1u};
+        expected[step] = {placed->last, placed->first, placed->last};
+        ASSERT_NO_FATAL_FAILURE(Frame());  // submits the build
+        const VkAccelerationStructureKHR bodies =
+            node_->GetOutput(C::RTQUERY_TLAS_Slot::index, 0)->GetHandle<VkAccelerationStructureKHR>();
+        const VkBuffer rows = node_->GetOutput(C::INSTANCE_TRANSFORM_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+
+        VkDescriptorSetAllocateInfo setAllocate{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO};
+        setAllocate.descriptorPool = descriptors;
+        setAllocate.descriptorSetCount = 1;
+        setAllocate.pSetLayouts = &setLayout;
+        VkDescriptorSet set = VK_NULL_HANDLE;
+        ASSERT_EQ(vkAllocateDescriptorSets(device, &setAllocate, &set), VK_SUCCESS);
+        VkWriteDescriptorSetAccelerationStructureKHR bodiesWrite{
+            VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+        bodiesWrite.accelerationStructureCount = 1;
+        bodiesWrite.pAccelerationStructures = &bodies;
+        const VkDescriptorBufferInfo resultRange{results, stride * step, sizeof(Seen)};
+        const VkDescriptorBufferInfo rowRange{rows, 0, VK_WHOLE_SIZE};
+        std::array<VkWriteDescriptorSet, 3> writes{};
+        for (uint32_t i = 0; i < writes.size(); ++i) {
+            writes[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            writes[i].dstSet = set;
+            writes[i].dstBinding = i;
+            writes[i].descriptorCount = 1;
+            writes[i].descriptorType = bindings[i].descriptorType;
+        }
+        writes[0].pNext = &bodiesWrite;
+        writes[1].pBufferInfo = &resultRange;
+        writes[2].pBufferInfo = &rowRange;
+        vkUpdateDescriptorSets(device, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+
+        VkCommandBufferAllocateInfo commandInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
+        commandInfo.commandPool = commandPool_;
+        commandInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        commandInfo.commandBufferCount = 1;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        ASSERT_EQ(vkAllocateCommandBuffers(device, &commandInfo, &cmd), VK_SUCCESS);
+        VkCommandBufferBeginInfo beginInfo{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO};
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        ASSERT_EQ(vkBeginCommandBuffer(cmd, &beginInfo), VK_SUCCESS);
+        vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pipeline);
+        vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
+        vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(push), &push);
+        vkCmdDispatch(cmd, 1, 1, 1);
+        // Covers this step's result only, so it cannot order anything else.
+        VkBufferMemoryBarrier toHost{VK_STRUCTURE_TYPE_BUFFER_MEMORY_BARRIER};
+        toHost.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        toHost.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+        toHost.srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toHost.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+        toHost.buffer = results;
+        toHost.offset = resultRange.offset;
+        toHost.size = resultRange.range;
+        vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0,
+                             0, nullptr, 1, &toHost, 0, nullptr);
+        ASSERT_EQ(vkEndCommandBuffer(cmd), VK_SUCCESS);
+        VkSubmitInfo submit{VK_STRUCTURE_TYPE_SUBMIT_INFO};
+        submit.commandBufferCount = 1;
+        submit.pCommandBuffers = &cmd;
+        ASSERT_EQ(vkQueueSubmit(deviceShell_->queue, 1, &submit, traced[step]), VK_SUCCESS);
+    }
+    hold.Open(kSteps);
+    ASSERT_EQ(vkWaitForFences(device, kSteps, traced.data(), VK_TRUE, UINT64_MAX), VK_SUCCESS);
+
+    for (uint32_t step = 0; step < kSteps; ++step) {
+        const Seen& seen = *resultAt(step);
+        EXPECT_FLOAT_EQ(seen.hit, expected[step].hit) << "step " << step << " did not hit the body at its own position";
+        EXPECT_FLOAT_EQ(seen.first, expected[step].first) << "step " << step << " lost the first row of its ring slot";
+        EXPECT_FLOAT_EQ(seen.last, expected[step].last) << "step " << step << " lost the last row of its ring slot";
+    }
+    const auto built = Since(before);
+    EXPECT_EQ(built.tlas, kSteps);
+    EXPECT_EQ(built.deviceWaits, 0u);
+
+    vkDestroySemaphore(device, gate, nullptr);
+    for (const VkFence fence : traced) vkDestroyFence(device, fence, nullptr);
+    vkDestroyDescriptorPool(device, descriptors, nullptr);
+    vkUnmapMemory(device, memory);
+    vkDestroyBuffer(device, results, nullptr);
+    vkFreeMemory(device, memory, nullptr);
+    vkDestroyPipeline(device, pipeline, nullptr);
+    vkDestroyPipelineLayout(device, layout, nullptr);
+    vkDestroyDescriptorSetLayout(device, setLayout, nullptr);
+    vkDestroyShaderModule(device, shader, nullptr);
+    ExpectNoValidationErrors("trace after the build");
 }
 
 }  // namespace

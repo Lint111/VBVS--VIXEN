@@ -69,6 +69,31 @@ bool AtomicWriteFile(
 /// safe. Not recursive. Returns the number of files removed.
 std::size_t SweepDeadAtomicWriteTemporaries(const std::filesystem::path& directory) noexcept;
 
+/// The exclusive turn on one key of a lock file, among all threads and processes of this machine.
+/// The operating system gives the turn back when its owner releases it or ends in any way, so a killed
+/// process leaves nothing behind. The file holds no data: all keys of a store share one empty file.
+/// Two keys that differ only in the lowest bit share a turn, which costs a wait and nothing else.
+class FileKeyLock {
+public:
+    FileKeyLock() = default;
+    FileKeyLock(FileKeyLock&& other) noexcept;
+    FileKeyLock& operator=(FileKeyLock&& other) noexcept;
+    ~FileKeyLock();
+
+    /// Waits until the turn is free. `onWait` is called once, before the wait, when another owner has it.
+    /// An unowned result means that the file cannot be opened or locked; `error` says why.
+    static FileKeyLock Acquire(const std::filesystem::path& file, std::uint64_t key,
+                               const std::function<void()>& onWait = {}, std::string* error = nullptr);
+
+    bool Owned() const noexcept { return m_handle != kNone; }
+    void Release() noexcept;
+
+private:
+    static constexpr std::intptr_t kNone = -1;
+    std::intptr_t m_handle = kNone;  // HANDLE or file descriptor; closing it ends the lock
+    std::uint64_t m_offset = 0;      // the locked byte
+};
+
 /// Byte convenience wrapper over AtomicWriteFile.
 bool AtomicWriteBytes(
     const std::filesystem::path& destination,

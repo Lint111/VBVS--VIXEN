@@ -243,7 +243,7 @@ TEST(EmitterSamplingRecipe, DrawsInstancesByPowerOnTheSurfaceWithUnitAreaPdf) {
         const EmitterSampleCpu s = SampleEmitter(scene.cpu, rng);
         ASSERT_GT(s.pdf, 0.0f);
         ASSERT_EQ(s.key & 3u, 1u);
-        const uint32_t inst = (s.key >> 2u) & 0xFFu;
+        const uint32_t inst = s.instanceIdx;
         ++hits[inst];
         sumInvPdf += 1.0 / s.pdf;
         const BodyInstanceGpu& bi = scene.instances[inst];
@@ -313,7 +313,7 @@ TEST(EmitterSamplingSparse, LandsInEmissiveOctantsAndPdfIntegratesToClusterArea)
         const EmitterSampleCpu s = SampleEmitter(scene.cpu, rng);
         ASSERT_GT(s.pdf, 0.0f);
         ASSERT_EQ(s.key & 3u, 2u);
-        const uint32_t inst = (s.key >> 2u) & 0xFFu;
+        const uint32_t inst = s.instanceIdx;
         ++hits[inst];
         sumInvPdf += 1.0 / s.pdf;
         const BodyInstanceGpu& bi = scene.instances[inst];
@@ -394,6 +394,31 @@ TEST(EmitterSamplingRng, NextFloatNeverReachesOne) {
     }
 }
 
+// The sample once kept 8 bits of the instance index, so body 256 was lit with body 0's normal.
+TEST(EmitterPHatMirror, ABodyPastIndex255UsesItsOwnNormal) {
+    Scene scene(false, false);
+    for (uint32_t i = 0; i < 256u; ++i)
+        scene.instances.push_back(MakeInstance(1, 0, kGridRecipe, {100, 0, 0}, 1.0f, {1, 1, 1}, 0.0f));  // dark
+    scene.instances.push_back(MakeInstance(1, 0, kGridRecipe, {0, 0, 0}, 1.0f, {1, 1, 1}, 1.0f));
+    scene.table = BuildEmitterTable(scene.instances, scene.shapes, EmitterRootPowers(scene.cat));
+    scene.cpu.instances = scene.instances;
+
+    uint32_t rng = 31337u, facing = 0;
+    const glm::vec3 x(0.0f, 0.0f, 200.0f), n(0.0f, 0.0f, -1.0f);
+    for (uint32_t i = 0; i < 500; ++i) {
+        const EmitterSampleCpu s = SampleEmitter(scene.cpu, rng);
+        ASSERT_GT(s.pdf, 0.0f);
+        const glm::vec3 d = s.position - x;
+        const float dist2 = glm::dot(d, d);
+        const glm::vec3 w = d / std::sqrt(dist2);
+        const float cosE = std::max(glm::dot(glm::normalize(s.position), -w), 0.0f);  // body 256 is at the origin
+        const float expected = EmitterLuminance(s.radiance) * std::max(glm::dot(n, w), 0.0f) * cosE / dist2;
+        ASSERT_NEAR(EmitterPHat(scene.cpu, s, x, n), expected, 2e-2f * expected + 1e-7f) << "sample " << i;
+        facing += cosE > 0.1f;
+    }
+    EXPECT_GT(facing, 100u);
+}
+
 TEST(EmitterPHatMirror, MatchesClosedFormForAnalyticSphere) {
     Scene scene(true, false);
     uint32_t rng = 31337u;
@@ -402,7 +427,7 @@ TEST(EmitterPHatMirror, MatchesClosedFormForAnalyticSphere) {
     uint32_t checked = 0;
     for (uint32_t i = 0; i < 2000; ++i) {
         const EmitterSampleCpu s = SampleEmitter(scene.cpu, rng);
-        const uint32_t inst = (s.key >> 2u) & 0xFFu;
+        const uint32_t inst = s.instanceIdx;
         const BodyInstanceGpu& bi = scene.instances[inst];
         if (bi.material.recipeId != kGridRecipe) continue;
         const glm::vec3 centre(bi.transform.localToWorld.rows[0][3], bi.transform.localToWorld.rows[1][3],

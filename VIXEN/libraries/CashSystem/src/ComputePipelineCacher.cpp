@@ -252,8 +252,11 @@ void ComputePipelineCacher::CreateComputePipeline(
     // This pipeline's own driver data, from the shared store when a run on this device and driver
     // already compiled it (any build tree), empty otherwise.
     std::string entryReason;
-    const PipelineCacheEntry entry = OpenPipelineCacheEntry(
-        m_device->device, m_device->gpuProperties, kSharedCacheKind, ComputeKey(ci), &entryReason);
+    PipelineCacheEntry entry = OpenPipelineCacheEntry(
+        m_device->device, m_device->gpuProperties, kSharedCacheKind, ComputeKey(ci), &entryReason, [&] {
+            std::cerr << "[ComputePipelineCacher] " << ci.shaderKey
+                      << " is being compiled by another process; waiting for its result\n";
+        });
     if (!entryReason.empty()) {
         std::cerr << "[ComputePipelineCacher] pipeline cache entry for " << ci.shaderKey << ": " << entryReason
                   << " (the driver compiles this pipeline and the entry is rewritten)\n";
@@ -303,6 +306,7 @@ void ComputePipelineCacher::CreateComputePipeline(
         }
         vkDestroyPipelineCache(m_device->device, entry.cache, nullptr);
     }
+    entry.compileTurn.Release();
 
     VK_CHECK_THROW(result, "[ComputePipelineCacher::CreateComputePipeline] Failed to create compute pipeline: " + std::to_string(result));
 

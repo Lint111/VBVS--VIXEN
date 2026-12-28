@@ -1,4 +1,5 @@
 #include "VulkanGraphApplication.h"
+#include "Recipe/RecipeIngest.h"
 #include "MainCacher.h"
 #include "Recipe/RecipeServices.h"            // R841: kernel-owned recipe analysis/GPU services
 #include "RecipeContentCacher.h"
@@ -630,6 +631,42 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::RegisterProce
         AdvanceRecipeEditSerial();
     }
     return result;
+}
+
+VulkanGraphApplication::PackRecipeRegistrationResult VulkanGraphApplication::RegisterPackRecipe(
+    uint32_t runtimeRecipeId, uint8_t provider, uint8_t recipe,
+    std::span<const uint8_t> vrc1Blob) {
+    // Pack enum values are the authored provider vocabulary: stored=0, procedural=1.
+    // A stored row is intentionally promoted to the procedural GPU provider here; the
+    // distinction only describes where its bytes came from in the pack.
+    if (provider > 1u)
+        return PackRecipeRegistrationResult::InvalidProvider;
+
+    if (provider == 1u) {
+        // The only built-in programs are the legacy analytic sphere pair. Their ids are
+        // stable shader contracts and do not need a RecipeRegistry entry.
+        if (recipe > 1u || !vrc1Blob.empty())
+            return PackRecipeRegistrationResult::InvalidBuiltInRecipe;
+        return PackRecipeRegistrationResult::Ok;
+    }
+
+    if (vrc1Blob.empty())
+        return PackRecipeRegistrationResult::MissingBlob;
+
+    Vixen::SVO::RecipeRegistry parsed;
+    const auto ingest = Vixen::SVO::IngestBlob(runtimeRecipeId, vrc1Blob.data(), vrc1Blob.size(), parsed);
+    if (ingest == Vixen::SVO::IngestResult::BadContainer)
+        return PackRecipeRegistrationResult::BadContainer;
+    if (ingest != Vixen::SVO::IngestResult::Ok)
+        return PackRecipeRegistrationResult::RegistryRejected;
+
+    const auto* entry = parsed.Get(runtimeRecipeId);
+    if (entry == nullptr)
+        return PackRecipeRegistrationResult::RegistryRejected;
+    return RegisterProceduralRecipe(runtimeRecipeId, *entry) ==
+            Vixen::SVO::RecipeRegistry::RegisterResult::Ok
+        ? PackRecipeRegistrationResult::Ok
+        : PackRecipeRegistrationResult::RegistryRejected;
 }
 
 // R860 RL0: each derived shell is a recipe of its own (its bound and grid analysed from its tape),

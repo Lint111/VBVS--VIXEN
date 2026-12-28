@@ -155,3 +155,28 @@ TEST(InputNodeAxes, FocusLossClearsAxesAndQueuedMouseMotion) {
     EXPECT_FALSE(cleared.IsKeyDown(EventBus::KeyCode::W));
     ExpectAxesBounded(cleared);
 }
+
+TEST(InputNodeAxes, AScriptedWheelTurnArrivesOnceLikeAPersons) {
+    InputNodeHarness input;
+    input.Node().InjectScroll(0.0, -1.0);
+    input.Node().InjectScroll(0.0, -0.5);
+    ExpectVec2(input.AdvanceFrame().wheelDelta, 0.0f, -1.5f);
+
+    ExpectVec2(input.AdvanceFrame().wheelDelta, 0.0f, 0.0f);
+}
+
+TEST(InputNodeAxes, AHostThatGivesKeysTheirMeaningSeesThemWithoutMovementOrDebugPicture) {
+    for (const bool engineKeys : {true, false}) {
+        InputNodeHarness input;
+        InputConfig config;
+        config.engineKeys = engineKeys;
+        input.Node().SetInputConfig(config);
+        for (EventBus::KeyCode key : {EventBus::KeyCode::W, EventBus::KeyCode::Left, EventBus::KeyCode::Key5})
+            input.Node().InjectKey(key, true);
+        const InputState& state = input.AdvanceFrame();
+        EXPECT_TRUE(state.IsKeyPressed(EventBus::KeyCode::Key5));
+        EXPECT_EQ(state.debugMode, engineKeys ? 5 : 0);
+        EXPECT_FLOAT_EQ(state.GetAxis(InputAxis::MoveForward), engineKeys ? 1.0f : 0.0f);
+        EXPECT_FLOAT_EQ(state.GetAxis(InputAxis::LookHorizontal), engineKeys ? -1.0f : 0.0f);
+    }
+}

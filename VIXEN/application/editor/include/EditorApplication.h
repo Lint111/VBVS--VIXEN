@@ -29,6 +29,7 @@
 #include "AppFlowRuntime.h"
 #include "AppFlowBlobFile.h"
 #include "RuntimeCachePaths.h"
+#include "KernelDispatch/TaskExecutor.h"
 #include "GaiaLayerViewDataProvider.h"  // Inc-B: Gaia-backed IViewDataProvider (was LayerControllerViewDataProvider)
 #include "ViewReconcileNode.h"         // Inc-B: per-frame .changed<LayerMask>() reconcile
 #include "EditorLayersViewBridge.h"  // Inc-A2: gaia/robin_hood ODR isolation seam -- see its file header
@@ -110,6 +111,13 @@ public:
 
     const Vixen::Editor::EditorDocumentModel& DocumentModel() const { return doc_; }
     const std::string& LastEditorError() const { return lastEditorError_; }
+    // True until a frame has taken the result, also when the work itself has ended.
+    bool IsTextSaveRunning() const { return textSave_.valid(); }
+    bool IsTextCompileRunning() const { return textCompile_.valid(); }
+    // Whether a picture that was asked for through the channel is still being made or sent.
+    [[nodiscard]] bool IsReadbackRunning() const {
+        return !channelReadbacks_.empty() || (appFlowChannel_ && appFlowChannel_->HasUnsentAnswer());
+    }
 
     // Captures one document revision and effective-parameter snapshot, bakes that entry into a
     // fresh CPU pool, and updates the shared virtual recipe instance. Returns false
@@ -154,7 +162,18 @@ private:
     void ClearEditorError();
     // E15: gives the AppFlow runtime the engine's event bus and mirrors its events into the channel log.
     void AttachAppFlowEventBus();
+    // JSON text of a picture, or the reason why there is none. The text can have megabytes, so nothing parses it again.
+    struct ReadbackAnswer {
+        std::string json;
+        std::string error;
+    };
     void StartPendingReadbacks();
+    // The JSON text of a finished picture, or nothing while it is not finished. Throws when it failed.
+    std::optional<std::string> TakeReadback(const std::string& key);
+    // The same for a picture that belongs to an answer which waited for it: that answer with a "readback" member.
+    std::optional<std::string> TakeDeferredAnswer(const std::string& key);
+    static ReadbackAnswer EncodeReadback(const AppFlowReadbackRing::Result& completed, const std::string& request,
+                                         VkExtent2D extent, std::chrono::steady_clock::time_point requestedAt);
 
     // Replays the consumer-owned handler wiring after AppFlowRuntime replaces its primitives.
     void RegisterAppFlowHandlers();
@@ -428,10 +447,13 @@ private:
         uint64_t requiredSerial = 0;  // dispatch-attached: the Update serial that reflects the action
         std::chrono::steady_clock::time_point requestedAt{};
         bool enqueued = false;
+        // Set once the pixels are here: a worker turns them into the answer, which may be read when `encoding` is ready.
+        std::shared_ptr<ReadbackAnswer> answer;
+        Vixen::KernelDispatch::CompletionHandle encoding;
     };
     std::unique_ptr<AppFlowReadbackRing> appFlowReadback_;
     std::unordered_map<std::string, PendingReadback> channelReadbacks_;
-    std::unordered_map<std::string, std::string> channelReadbackResults_;
+    std::unordered_map<std::string, ReadbackAnswer> channelReadbackResults_;
     std::unordered_map<std::string, std::string> channelDeferredDispatchResults_;
     std::shared_ptr<Vixen::Log::Logger> logger_;
 };

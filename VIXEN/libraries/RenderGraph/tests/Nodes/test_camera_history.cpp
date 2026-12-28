@@ -149,3 +149,25 @@ TEST(CameraHistory, ContinuousPoseUpdatesKeepEpochAndExplicitCutsAdvanceIt) {
     camera.ExecuteCamera();
     EXPECT_EQ(epoch(), first + 1u);
 }
+
+TEST(CameraHistory, ACameraThatTheHostDrivesDoesNotFollowTheWheel) {
+    for (const bool inputDriven : {true, false}) {
+        CameraNodeType type;
+        CameraProbe camera(&type);
+        camera.SetParameter(CameraNodeConfig::PARAM_INPUT_DRIVEN, inputDriven);
+        Vixen::Vulkan::Resources::RenderTargetData target;
+        target.extent = {500, 500};
+        auto targetResource = Resource::Create<Vixen::Vulkan::Resources::IRenderTarget*>(HandleDescriptor{"IRenderTarget*"});
+        targetResource.SetHandle<Vixen::Vulkan::Resources::IRenderTarget*>(&target);
+        camera.SetInput(CameraNodeConfig::SWAPCHAIN_PUBLIC.index, 0, &targetResource);
+        InputState turned;
+        turned.wheelDelta = {0.0f, -1.0f};
+        auto input = Resource::Create<InputStatePtr>(HandleDescriptor{"InputState*"});
+        input.SetHandle<InputStatePtr>(&turned);
+        camera.SetInput(CameraNodeConfig::INPUT_STATE.index, 0, &input);
+        camera.CompileCamera();
+        const glm::mat4 before = camera.GetCurrentViewProj();
+        camera.ExecuteCamera();
+        EXPECT_EQ(camera.GetCurrentViewProj() != before, inputDriven);
+    }
+}

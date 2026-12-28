@@ -3,6 +3,7 @@ using Undertow.Content.Gaia;
 using Undertow.Modding.Schema;
 using Undertow.Sim.Systems;
 using Unity.Mathematics;
+using Vixen.Lighting;
 using Yeroket.Util.KernelFramework;
 
 namespace Vixen.Codegen.Gpu;
@@ -153,9 +154,11 @@ public static class ShadeCelSystem
                     lightZ /= lightLength;
                 }
             }
-            float attenuation = light.kind == 1
-                ? (light.range <= 0.0f || distanceToLight >= light.range ? 0.0f : math.pow(1.0f - distanceToLight / light.range, 2.0f))
-                : 1.0f;
+            float attenuation = LightFalloffCallables.LightRangeFade(light.kind, light.range, distanceToLight);
+            float arriving = LightFalloffCallables.LightArrivingShare(light.kind, light.range, distanceToLight);
+            lightR *= arriving;
+            lightG *= arriving;
+            lightB *= arriving;
             float ndotl = math.max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
             if (ndotl <= 0.0f || attenuation <= 0.0f) continue;
             // Row zero is ambient; authored rows map to compact analytic bits.
@@ -324,7 +327,11 @@ public static class ShadeLambertGgxSystem
                 float lightLength = math.sqrt(lightX * lightX + lightY * lightY + lightZ * lightZ);
                 if (lightLength > 1e-6f) { lightX /= lightLength; lightY /= lightLength; lightZ /= lightLength; }
             }
-            float attenuation = light.kind == 1 ? (light.range <= 0.0f || distanceToLight >= light.range ? 0.0f : math.pow(1.0f - distanceToLight / light.range, 2.0f)) : 1.0f;
+            float attenuation = LightFalloffCallables.LightRangeFade(light.kind, light.range, distanceToLight);
+            float arriving = LightFalloffCallables.LightArrivingShare(light.kind, light.range, distanceToLight);
+            lightR *= arriving;
+            lightG *= arriving;
+            lightB *= arriving;
             float ndotl = math.max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
             if (ndotl <= 0.0f || attenuation <= 0.0f) continue;
             // Row zero is ambient; authored rows map to compact analytic bits.

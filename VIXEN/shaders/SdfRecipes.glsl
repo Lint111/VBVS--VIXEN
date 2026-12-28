@@ -48,6 +48,13 @@ float recipeLipschitzBound(uint recipeId, vec3 params) {
 // clears it before a trace and reads it after; an exhausted ray is never a silent miss.
 uint g_recipeTraceExhaustedRays = 0u;
 
+// True when a step no longer changes the ray's distance t, which is zero or positive here. The bits are compared
+// because a compiler may turn `t + step <= t` into `step <= 0`, which a stuck ray never fulfils. A NaN is not stuck.
+bool rayCannotMove(float t, float nextT) {
+    uint at = floatBitsToUint(t);
+    return at < 0x7F800000u && floatBitsToUint(nextT) <= at;
+}
+
 // Sphere-trace within the bounding sphere. Writes hitNormal/hitT on success.
 // footprintBase + t * footprintPerT is the ray's footprint width at t, in the units of
 // ro/rd (the pixel cone, RayFootprint.glsl). Where the bounded step falls below the
@@ -123,7 +130,7 @@ bool traceProceduralBody(uint recipeId, vec3 center, vec3 params, vec3 ro, vec3 
         float shellGap = length(p - center) - shellR;
         float step = max(max(d * stepScale, shellGap), footprint);
         float nextT = t + step;
-        if (nextT <= t) {
+        if (rayCannotMove(t, nextT)) {
             // The bounded estimate converged to float resolution at t: the surface is here.
             hitNormal = sdfGradient(recipeId, p, center, params);
             hitT      = t;
@@ -219,8 +226,7 @@ vec3 recipeFieldGradient(uint recipeId, vec3 p, float params[6]) {
 // occlusionOnly (any-hit rays: shadow and visibility queries) marches the same step sequence
 // and certifies the same first hit, so hitT and the hit/miss answer are those of the nearest-hit
 // form; it skips the surface payload nobody reads on those rays (the six-evaluation gradient
-// and the material evaluation, R892 B6). It also limits the relaxed-step boost to a real
-// per-cell bound, never the no-grid sentinel: an unproven boost overshoots distant occluders.
+// and the material evaluation, R892 B6).
 // Entry-face normal (SPT 906733a50217). A first hit's normal faces the ray, and central
 // differences over a smooth field of unit slope have length 2h. Two cases break that at a
 // convex edge and showed as isolated lit/dark pixels along glyph and body edges:
@@ -308,6 +314,9 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
     int stepBudget = clamp(32 + int(ceil(raySpan * 160.0)), 32, 2048);
     float lastRefinementT = -1e30;
     bool leftStartSurface = !occlusionOnly;
+    bool converged = false;
+    float closestT = tNear;
+    float closestGap = 1e30;  // distance to the surface beyond the cone's quarter pixel, at closestT
 #ifdef VIXEN_SDF_TRACE_PROBE
     float traceLastD = 1e30;
     float traceLastT = tNear;
@@ -354,12 +363,12 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
             // lengthened it beyond d * relaxation (counters variant only; the extra grid read is not in
             // the default shader).
             const float censusBound = sampleRecipeOccupancy(gridOffset, gridDim, gridAabbMin, gridCellSize, p);
-            const bool censusRaised = gridDim != 0u && (!occlusionOnly || censusBound < kNoGridSentinel) &&
+            const bool censusRaised = censusBound < kNoGridSentinel &&
                 d > 0.0 && min(censusBound, d * relaxation * 8.0) > d * relaxation;
             if (!occlusionOnly) recordRecipeNearSurface(d, t, pixelAngle, censusRaised);  // primary rays only (retrace L1)
         }
 #endif
-        if (d <= EPS_MIN) {
+        if (d <= EPS_MIN || converged) {
             vec3 gradient = vec3(0.0);
             if (!occlusionOnly) {
                 gradient = recipeEntryFaceGradient(recipeId, ro, rd, t, t, params);
@@ -379,6 +388,10 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
 #endif
             if (!occlusionOnly) recordRecipeHitSteps(stepsUsed);
             return true;
+        }
+        if (d - hitEpsilon < closestGap) {
+            closestGap = d - hitEpsilon;
+            closestT = t;
         }
         if (d <= hitEpsilon) {
             // The cone starts refinement but does not certify a hit. Fit the field along
@@ -495,11 +508,11 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
         // Repeat*/Elongate, RecipeBounds.h's whitelist-bail class) that's exactly the
         // overshoot that made twist_sphere march past its own thin shell for all 128 steps
         // (virtualHits==0) regardless of how small `relaxation` was tuned — the *8.0 factor
-        // downstream of it dominated. Gate the boost on gridDim != 0u so an ungridded recipe
-        // gets the plain relaxed step (no boost, no regression for gridded recipes' proof above).
+        // downstream of it dominated. The same holds for a point outside the grid of a gridded recipe:
+        // the bounding ball touches the sides of the grid, so a ray can start there. Without a real
+        // per-cell bound the march takes the plain relaxed step.
         float gridBound = sampleRecipeOccupancy(gridOffset, gridDim, gridAabbMin, gridCellSize, p);
-        const bool gridBoundIsReal = !occlusionOnly || gridBound < kNoGridSentinel;
-        float step = (gridDim != 0u && gridBoundIsReal)
+        float step = gridBound < kNoGridSentinel
             ? max(d * relaxation, min(gridBound, d * relaxation * 8.0))
             : d * relaxation;
         // Preserve the identity-scale stepping sequence used by legacy instances.
@@ -509,24 +522,47 @@ bool traceUberRecipeBodyImpl(uint recipeId, vec2 interval, float relaxation,
         traceLastGridBound = gridBound;
         traceLastStep = step;
 #endif
-        t += step;
+        float nextT = t + step;
+        if (rayCannotMove(t, nextT)) {
+            // The step is below the float resolution at t: every further sample would read this same point.
+            converged = true;
+            continue;
+        }
+        t = nextT;
         if (t > tEnd) {
 #ifdef VIXEN_SDF_TRACE_PROBE
             vec3 gradient = recipeFieldGradient(recipeId, traceLastP, params);
-            sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_BUDGET, recipeId,
+            sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_EXIT, recipeId,
                                   gridDim, traceLastT, traceLastD, traceLastP, gradient,
                                   traceLastGridBound, tNear, tFar, traceLastStep);
 #endif
             return false;
         }
     }
+    g_recipeTraceExhaustedRays += 1u;  // R716: exhausted before min(tFar,tMaxWorld), never silent
+    if (!occlusionOnly && pixelAngle > 0.0 && closestGap <= 0.0) {
+        // The ray crawled along a surface a small part of a pixel away: the pixel holds that surface. A shadow ray
+        // stays a miss, because it could have passed the surface into the light.
+        hitNormal = normalize(recipeEntryFaceGradient(recipeId, ro, rd, closestT, closestT, params));
+        hitT = closestT;
+#ifdef VIXEN_UBER_RECIPE_MATERIAL
+        recipeChannelsAt(recipeId, ro + rd * closestT, params, g_lastRecipeMaterialId, g_lastRecipeEmission);
+#endif
+#ifdef VIXEN_SDF_TRACE_PROBE
+        vec3 closestP = ro + rd * closestT;
+        sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_HIT, recipeId, gridDim,
+                              closestT, evalRecipeField(recipeId, closestP, params), closestP, hitNormal,
+                              traceLastGridBound, tNear, tFar, traceLastStep);
+#endif
+        recordRecipeHitSteps(stepsUsed);
+        return true;
+    }
 #ifdef VIXEN_SDF_TRACE_PROBE
     vec3 gradient = recipeFieldGradient(recipeId, traceLastP, params);
-    sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_EXIT, recipeId, gridDim,
+    sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy), stepsUsed, SDF_TRACE_TERM_BUDGET, recipeId, gridDim,
                           traceLastT, traceLastD, traceLastP, gradient, traceLastGridBound,
                           tNear, tFar, traceLastStep);
 #endif
-    g_recipeTraceExhaustedRays += 1u;  // R716: exhausted before min(tFar,tMaxWorld), never silent
     return false;
 }
 

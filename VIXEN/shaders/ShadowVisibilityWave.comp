@@ -295,7 +295,8 @@ void main() {
             if (light.kind == 2u) continue;
             float distanceToLight;
             vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
-            float attenuation = lightRangeAttenuation(light, distanceToLight);
+            float attenuation;
+            lightArriving(light, distanceToLight, attenuation);
 
             // Same NdotL-before-trace gate as the merged shader (audit C3):
             // a light the surface faces away from contributes provably zero,

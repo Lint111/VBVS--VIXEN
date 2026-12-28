@@ -1,9 +1,11 @@
 #pragma once
 
 #include "CacheCodec.h"
+#include "RuntimeCachePaths.h"
 
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <string_view>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -54,11 +56,28 @@ bool PersistPipelineCacheToSharedStore(
 std::filesystem::path SharedPipelineCacheEntryPath(
     const VkPhysicalDeviceProperties& props, std::string_view kind, uint64_t pipelineKey);
 
+// Loads the entry at `path`. Without a usable entry it takes the pipeline's turn, which all processes share:
+// when another owner has it, `onWait` is called, and after the wait the entry of that owner is loaded. So a
+// pipeline that several processes need is compiled once. When the result is not Loaded, the caller compiles and
+// stores, and then gives `turn` back if it owns it. Nobody waits twice for one pipeline: when the other owner
+// failed, was killed or could not store its result, everybody who waited compiles at once, without the turn. A
+// store that cannot be locked costs duplicate work only.
+CacheFileStatus LoadPipelineCacheEntryOrTurn(
+    const std::filesystem::path& path,
+    const VkPhysicalDeviceProperties& props,
+    std::string_view kind,
+    uint64_t pipelineKey,
+    std::vector<uint8_t>& blob,
+    ::Vixen::FileKeyLock& turn,
+    const std::function<void()>& onWait = {},
+    std::string* reason = nullptr);
+
 struct PipelineCacheEntry {
     VkPipelineCache cache = VK_NULL_HANDLE;  // owned by the caller: vkDestroyPipelineCache when done
     std::filesystem::path path;
     size_t seedSize = 0;        // bytes loaded from the store; 0 = the cache started empty
     uint64_t seedChecksum = 0;  // CacheChecksum64 of those bytes
+    ::Vixen::FileKeyLock compileTurn;  // owned while this process compiles the pipeline; release it after the persist
     bool Seeded() const noexcept { return seedSize != 0; }
 };
 
@@ -70,7 +89,8 @@ PipelineCacheEntry OpenPipelineCacheEntry(
     const VkPhysicalDeviceProperties& props,
     std::string_view kind,
     uint64_t pipelineKey,
-    std::string* reason = nullptr);
+    std::string* reason = nullptr,
+    const std::function<void()>& onWait = {});
 
 enum class PipelineCacheEntryPersist : uint8_t { Unchanged, Stored, Failed };
 

@@ -11,8 +11,10 @@
 #include "MessageBus.h"
 #include "graph/LookdevSceneDefinition.h"
 #include "Nodes/CameraNode.h"
+#include "Nodes/UIRenderNode.h"
 
 #include <gtest/gtest.h>
+#include <stb_image_write.h>
 
 #include <array>
 #include <chrono>
@@ -20,8 +22,10 @@
 #include <filesystem>
 #include <fstream>
 #include <functional>
+#include <future>
 #include <memory>
 #include <string>
+#include <utility>
 
 namespace {
 
@@ -35,6 +39,38 @@ void SetEnv(const char* name, const std::string& value) {
 #else
     ::setenv(name, value.c_str(), 1);
 #endif
+}
+
+std::string DecodeBase64(const std::string& text) {
+    static const std::string kDigits = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string bytes;
+    uint32_t bits = 0;
+    int count = 0;
+    for (const char c : text) {
+        const size_t digit = kDigits.find(c);
+        if (digit == std::string::npos) break;   // the padding at the end
+        bits = (bits << 6) | static_cast<uint32_t>(digit);
+        if ((count += 6) < 8) continue;
+        count -= 8;
+        bytes.push_back(static_cast<char>((bits >> count) & 0xffu));
+    }
+    return bytes;
+}
+
+// A PNG from its signature to its last chunk, with the size that the answer names.
+void ExpectWholePng(const Json& picture) {
+    ASSERT_EQ(picture.value("mimeType", "?"), "image/png");
+    const std::string png = DecodeBase64(picture.at("pixelsBase64").get_ref<const std::string&>());
+    ASSERT_GT(png.size(), 32u);
+    EXPECT_EQ(png.substr(1, 3), "PNG");
+    EXPECT_EQ(png.substr(png.size() - 8, 4), "IEND");
+    const auto number = [&](size_t at) {
+        uint32_t value = 0;
+        for (size_t i = at; i < at + 4; ++i) value = value << 8 | static_cast<uint8_t>(png[i]);
+        return value;
+    };
+    EXPECT_EQ(number(16), picture.at("width").get<uint32_t>());
+    EXPECT_EQ(number(20), picture.at("height").get<uint32_t>());
 }
 
 class EditorSession : public ::testing::Test {
@@ -154,8 +190,12 @@ protected:
     }
     // The editor looks at the pack's texts every 15 frames in which none of this runs.
     Work PackTexts() {
-        return {"save or compile of a text", [this] { return PackState("saving") || PackState("compiling"); },
+        return {"save or compile of a text", [this] { return app_->IsTextSaveRunning() || app_->IsTextCompileRunning(); },
                 [] { return false; }};
+    }
+
+    Work Pictures() {
+        return {"picture", [this] { return app_->IsReadbackRunning(); }, [] { return false; }};
     }
 
     // Ticks until `done`, or until it is certain that it will not come.
@@ -174,9 +214,29 @@ protected:
         return testing::AssertionSuccess();
     }
 
-    bool PackState(const char* state) {
-        return Request("appflow.read", Json::object()).at("result").at("pack").at(state).get<bool>();
+    // Ticks until the answer to a sent request is here. It is read beside the frames, since a picture is larger than what
+    // the connection holds.
+    Json Answer(Sock s) {
+        if (s == kBadSock) {
+            ADD_FAILURE() << "the request was not sent";
+            return {};
+        }
+        auto answer = std::async(std::launch::async, [this, s] { return client_.Receive(s); });
+        const auto arrived = TicksUntil([&] { return answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready; }, Pictures());
+        EXPECT_TRUE(arrived);
+        if (!arrived) ::shutdown(s, 2);   // both directions: no frame answers any more, so the reader must not wait
+        return answer.get();
     }
+
+    // Ticks until the panels have their documents. The editor mounts them one after the other, between the frames.
+    testing::AssertionResult PanelsAreMounted() {
+        auto* ui = static_cast<Vixen::RenderGraph::UIRenderNode*>(app_->GetRenderGraph()->GetInstanceByName("ui_composite_render"));
+        if (!ui) return testing::AssertionFailure() << "the session has no UI";
+        return TicksUntil([ui] { return ui->PendingMountCount() == 0; },
+            {"panel mount", [ui, before = ui->PendingMountCount()]() mutable { return std::exchange(before, ui->PendingMountCount()) != ui->PendingMountCount(); },
+             [ui] { return !ui->DocumentRefusals().empty(); }});
+    }
+
     Json EditorState() { return Request("appflow.read", Json::object()).at("result").at("editor"); }
 
     // Ticks until the picture of the latest edit is on the screen.
@@ -201,21 +261,11 @@ protected:
         return TicksUntil([this] { return !app_->IsProceduralShaderSwapPending(); }, ShaderBuilds());
     }
 
-    Json ReceiveReadback(Sock socket) {
-        int remaining = 600;
-        return client_.Receive(socket, [&] {
-            return remaining-- > 0 && Ticks(1) == TickStatus::Running;
-        });
-    }
-
     // Where the document's body is in the picture: x, y, width, height.
     Json BodyRectangle() {
         const Sock s = client_.Send("appflow.readback", {{"format", "raw"}, {"selection",
             {{"type", "sceneInstance"}, {"reference", {{"type", "bodyInstance"}, {"index", 0}}}}}});
-        EXPECT_NE(s, kBadSock);
-        if (s == kBadSock) return {};
-        EXPECT_EQ(Ticks(30), TickStatus::Running);
-        const Json reply = ReceiveReadback(s);
+        const Json reply = Answer(s);
         if (!reply.value("ok", false)) {
             ADD_FAILURE() << reply.dump().substr(0, 400);
             return {};
@@ -227,9 +277,7 @@ protected:
     // A readback allocates the channel's staging buffers and command pools on the graph's device.
     void ReadBackOneFrame() {
         const Sock s = client_.Send("appflow.readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "raw"}});
-        ASSERT_NE(s, kBadSock);
-        ASSERT_EQ(Ticks(30), TickStatus::Running);
-        const Json reply = ReceiveReadback(s);
+        const Json reply = Answer(s);
         ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
     }
 
@@ -238,6 +286,27 @@ protected:
     }
     glm::vec3 CameraPosition() { return Camera().GetCameraPositionForTest(); }
     float CameraDistance() { return glm::length(CameraPosition() - Camera().GetOrbitCenterForTest()); }
+
+    // The view is 60 degrees high and 15% wider than what it frames.
+    bool IsInView(const glm::vec3& center, float radius) {
+        return glm::length(Camera().GetOrbitCenterForTest() - center) + radius <= 0.5f * CameraDistance() / 1.15f + 0.01f;
+    }
+
+    // A boulder is a body and the boxes of half extent 2 * size that its set places on a box of half extent 2.
+    void ExpectTheBoulderInView(float size, const char* when) {
+        const glm::vec3 origin = Vixen::App::Lookdev::kStageAnchor;
+        EXPECT_TRUE(IsInView(origin + glm::vec3(32.0f), 14.0f)) << "the body, " << when;
+        EXPECT_TRUE(IsInView(origin, 2.0f + 2.0f * size)) << "the placed boxes, " << when;
+    }
+
+    void ExpectFramingShowsTheBoulder(const std::string& recipe, float size) {
+        ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", recipe}}));
+        ASSERT_EQ(app_->OpenRecipeId(), recipe) << app_->LastEditorError();
+        ASSERT_TRUE(PictureIsLive());   // the camera moves with the new picture
+        ExpectTheBoulderInView(size, "after opening");
+        ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
+        ExpectTheBoulderInView(size, "after F");
+    }
 
     std::filesystem::path directory_;
     std::unique_ptr<EditorApplication> app_;
@@ -257,6 +326,93 @@ TEST_F(EditorSession, QuitAfterAReadbackTearsDownCleanly) {
 
 // Escape means "cancel" in an editor. With no panel to dismiss and no edit to cancel it used to close the
 // application on the spot, unsaved work included.
+// The same frame as raw pixels and as a PNG: encoding those pixels here gives the same bytes.
+TEST_F(EditorSession, APngHasTheBytesOfItsFrame) {
+    const Json now = Request("appflow.read", Json::object());
+    const uint64_t frame = now.at("result").at("frame").get<uint64_t>() + 4;
+    const auto ask = [&](const char* format) {
+        return client_.Send("appflow.readback", {{"selection", {{"type", "fullFrame"}}}, {"format", format}, {"frame", frame}});
+    };
+    const Sock rawRequest = ask("raw"), pngRequest = ask("png");
+    const Json raw = Answer(rawRequest), png = Answer(pngRequest);
+    ASSERT_TRUE(raw.value("ok", false)) << raw.dump().substr(0, 400);
+    ASSERT_TRUE(png.value("ok", false)) << png.dump().substr(0, 400);
+    ASSERT_EQ(raw.at("result").at("frame"), frame);
+    ASSERT_EQ(png.at("result").at("frame"), frame);
+    EXPECT_EQ(raw.at("result").at("hash"), png.at("result").at("hash"));
+
+    auto pixels = DecodeBase64(raw.at("result").at("pixelsBase64").get_ref<const std::string&>());
+    const int width = raw.at("result").at("width"), height = raw.at("result").at("height");
+    ASSERT_EQ(pixels.size(), static_cast<size_t>(width) * height * 4);
+    if (raw.at("result").at("pixelFormat") == "BGRA8")
+        for (size_t p = 0; p < pixels.size(); p += 4) std::swap(pixels[p], pixels[p + 2]);
+    std::string expected;
+    ASSERT_NE(stbi_write_png_to_func([](void* out, void* data, int size) {
+        static_cast<std::string*>(out)->append(static_cast<const char*>(data), static_cast<size_t>(size));
+    }, &expected, width, height, 4, pixels.data(), width * 4), 0);
+    EXPECT_TRUE(DecodeBase64(png.at("result").at("pixelsBase64").get_ref<const std::string&>()) == expected)
+        << "the PNG differs from its frame's pixels";
+}
+
+// A picture takes some frames to arrive and is larger than what the connection holds.
+TEST_F(EditorSession, QuittingWaitsForThePicturesAskedBefore) {
+    const Sock picture = client_.Send("appflow.readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "png"}});
+    const Sock quit = client_.Send("appflow.quit", nullptr);
+    ASSERT_NE(picture, kBadSock);
+    ASSERT_NE(quit, kBadSock);
+    auto answer = std::async(std::launch::async, [&] { return client_.Receive(picture); });
+    EXPECT_FALSE(TicksUntil([] { return false; }, Pictures()));
+    EXPECT_EQ(app_->Tick(), TickStatus::WindowClosed);
+    app_->DeInitialize();
+    app_.reset();   // closes the connections, so a picture that was not sent does not keep the reader waiting
+
+    const Json reply = answer.get();
+    ASSERT_TRUE(reply.is_object()) << "the picture did not arrive completely";
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    ExpectWholePng(reply.at("result"));
+}
+
+// An action can ask for the picture of the first frame that shows it. The answer is the action's own, with the picture in it.
+TEST_F(EditorSession, AnActionIsAnsweredWithItsPicture) {
+    const Json reply = Answer(client_.Send("appflow.dispatch", {{"actionId", "ZoomCamera"}, {"params", {{"delta", 3.0}}},
+        {"readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "png"}}}}));
+    ASSERT_TRUE(reply.is_object()) << "the answer is not valid JSON";
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    const Json& result = reply.at("result");
+    EXPECT_EQ(result.size(), 7u) << "the action's six members and the picture";
+    EXPECT_EQ(result.at("dispatchResult").at("name"), "Ok");
+    EXPECT_EQ(result.at("actionId"), reply.at("id"));
+    for (const char* member : {"frame", "flowState", "undoDepth", "redoDepth"}) EXPECT_TRUE(result.contains(member)) << member;
+    ExpectWholePng(result.at("readback"));
+}
+
+TEST_F(EditorSession, AReloadIsAnsweredWithItsPicture) {
+    ASSERT_TRUE(PanelsAreMounted());
+    const Json reply = Answer(client_.Send("ui.reload",
+        {{"readback", {{"selection", {{"type", "fullFrame"}}}, {"format", "png"}}}}));
+    ASSERT_TRUE(reply.is_object()) << "the answer is not valid JSON";
+    ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+    const Json& result = reply.at("result");
+    EXPECT_EQ(result.size(), 4u) << "the reload's three members and the picture";
+    EXPECT_TRUE(result.at("ok").get<bool>());
+    EXPECT_FALSE(result.at("files").empty()) << "no panel was mounted";
+    EXPECT_TRUE(result.contains("frame"));
+    ExpectWholePng(result.at("readback"));
+}
+
+// When the picture cannot be taken, the whole request fails with the reason.
+TEST_F(EditorSession, ARequestWhosePictureFailsIsAnsweredWithTheReason) {
+    const Json picture{{"selection", {{"type", "selector"}, {"selector", "no-such-element"}}}, {"format", "png"}};
+    const Sock action = client_.Send("appflow.dispatch",
+        {{"actionId", "ZoomCamera"}, {"params", {{"delta", 3.0}}}, {"readback", picture}});
+    for (const Json& reply : {Answer(action), Answer(client_.Send("ui.reload", {{"readback", picture}}))}) {
+        ASSERT_TRUE(reply.is_object()) << "the answer is not valid JSON";
+        EXPECT_FALSE(reply.value("ok", true));
+        EXPECT_FALSE(reply.contains("result"));
+        EXPECT_NE(reply.value("error", "").find("UI selector did not resolve"), std::string::npos) << reply.dump().substr(0, 400);
+    }
+}
+
 TEST_F(EditorSession, EscapeWithNothingToCancelKeepsTheSessionOpen) {
     Request("appflow.input", {{"kind", "key"}, {"key", "Escape"}, {"action", "press"}});
     ASSERT_EQ(Ticks(3), TickStatus::Running);
@@ -293,6 +449,7 @@ TEST_F(EditorSession, ARecipeOpensInTheThreeQuarterViewAndTheNextOneKeepsTheDire
     ASSERT_TRUE(PictureIsLive());
     EXPECT_FLOAT_EQ(Camera().GetOrbitYaw(), 1.65f);
     EXPECT_FLOAT_EQ(Camera().GetOrbitPitch(), Vixen::App::Lookdev::kReviewPitchRadians + 0.1f);
+    ExpectTheBoulderInView(1.0f, "after the change of recipe");
 }
 
 // The capture tests ask for a view from above, where switching a layer changes the most pixels.
@@ -321,27 +478,16 @@ TEST_F(EditorSession, FramingShowsTheWholeDocumentAfterAnEdit) {
 
 // A document with a set has two parts to frame: its own layers and the elements that the set places.
 TEST_F(EditorSession, FramingShowsTheLayersAndTheElementsOfASet) {
-    const glm::vec3 origin = Vixen::App::Lookdev::kStageAnchor;
-    // The view is 60 degrees high and 15% wider than what it frames.
-    const auto isInView = [&](const glm::vec3& center, float radius) {
-        return glm::length(Camera().GetOrbitCenterForTest() - center) + radius <= 0.5f * CameraDistance() / 1.15f + 0.01f;
-    };
     ASSERT_NO_FATAL_FAILURE(OpenPack());
-    uint64_t builds = 0;
-    for (const float size : {1.0f, 3.0f}) {
-        const std::string recipe = size == 1.0f ? "probe:boulder" : "probe:boulder3";
-        ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", recipe}}));
-        ASSERT_EQ(app_->OpenRecipeId(), recipe) << app_->LastEditorError();
-        ASSERT_TRUE(PictureIsLive());   // the camera moves with the new picture
-        if (size == 1.0f) builds = app_->RecipeShaderBuildCount();
-        else EXPECT_EQ(app_->RecipeShaderBuildCount(), builds) << "resizing the same placed set changed shader code";
-        for (const char* when : {"after opening", "after F"}) {
-            EXPECT_TRUE(isInView(origin + glm::vec3(32.0f), 14.0f)) << recipe << ": the body, " << when;
-            // Boxes of half extent 2 * size stand on a box of half extent 2.
-            EXPECT_TRUE(isInView(origin, 2.0f + 2.0f * size)) << recipe << ": the placed boxes, " << when;
-            ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
-        }
-    }
+    ASSERT_NO_FATAL_FAILURE(ExpectFramingShowsTheBoulder("probe:boulder", 1.0f));
+    const auto builds = app_->RecipeShaderBuildCount();
+    ASSERT_NO_FATAL_FAILURE(ExpectFramingShowsTheBoulder("probe:boulder3", 3.0f));
+    EXPECT_EQ(app_->RecipeShaderBuildCount(), builds) << "resizing the same placed set changed shader code";
+}
+
+TEST_F(EditorSession, FramingShowsTheLayersAndTheLargerElementsOfASet) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ExpectFramingShowsTheBoulder("probe:boulder3", 3.0f);
 }
 
 // An edit compiles its pipelines on workers. Closing the editor must stop them before the device they use is gone.
@@ -605,9 +751,11 @@ TEST_F(EditorSession, SavingWhileATextCompilesKeepsTheChanges) {
     ASSERT_NO_FATAL_FAILURE(Dispatch("ToggleLayer", {{"layerIndex", 0}}));
     const uint32_t mask = app_->DocumentModel().EnabledMask();
     ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: knob,"));
-    ASSERT_TRUE(TicksUntil([&] { return PackState("compiling"); }, PackTexts()));
+    // A request takes a frame, and a compile can end within one. The frame after the look answers the save before it
+    // looks for a finished compile.
+    ASSERT_TRUE(TicksUntil([&] { return app_->IsTextCompileRunning(); }, PackTexts()));
     ASSERT_NO_FATAL_FAILURE(Dispatch("Save", Json::object()));
-    ASSERT_TRUE(TicksUntil([&] { return !PackState("saving"); }, PackTexts()));
+    ASSERT_TRUE(TicksUntil([&] { return !app_->IsTextSaveRunning(); }, PackTexts()));
     ASSERT_EQ(Ticks(2), TickStatus::Running);
     EXPECT_EQ(app_->DocumentModel().LayerName(1), "bulge");
     EXPECT_EQ(app_->DocumentModel().EnabledMask(), mask);

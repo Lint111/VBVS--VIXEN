@@ -6,6 +6,32 @@
 #include <span>
 #include <glm/glm.hpp>
 namespace yeroket::render {
+namespace callables::Vixen::Lighting::LightFalloffCallables {
+inline float LightRangeFade(uint32_t kind, float range, float distance) noexcept {
+    if (kind != 1u || range < 0.0f)
+    {
+        return 1.0f;
+    }
+    if (distance >= range)
+    {
+        return 0.0f;
+    }
+    float fade = 1.0f - distance / range;
+    return fade * fade;
+}
+
+} // namespace callables::Vixen::Lighting::LightFalloffCallables
+namespace callables::Vixen::Lighting::LightFalloffCallables {
+inline float LightArrivingShare(uint32_t kind, float range, float distance) noexcept {
+    if (kind != 1u || range >= 0.0f)
+    {
+        return 1.0f;
+    }
+    float squared = distance * distance;
+    return 1.0f / ((squared > 1E-06f ? squared : 1E-06f));
+}
+
+} // namespace callables::Vixen::Lighting::LightFalloffCallables
 struct alignas(16) Camera {
     std::array<float, 3> position;
     std::uint8_t _pad0[4];
@@ -396,7 +422,11 @@ inline void CORE_SHADE_CEL_BODY(const Color& color, const Normal& normal, const 
                 lightZ /= lightLength;
             }
         }
-        float attenuation = (light.kind == 1 ? ((light.range <= 0.0f || distanceToLight >= light.range ? 0.0f : glm::pow(1.0f - distanceToLight / light.range, 2.0f))) : 1.0f);
+        float attenuation = ::yeroket::render::callables::Vixen::Lighting::LightFalloffCallables::LightRangeFade(light.kind, light.range, distanceToLight);
+        float arriving = ::yeroket::render::callables::Vixen::Lighting::LightFalloffCallables::LightArrivingShare(light.kind, light.range, distanceToLight);
+        lightR *= arriving;
+        lightG *= arriving;
+        lightB *= arriving;
         float ndotl = glm::max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
         if (ndotl <= 0.0f || attenuation <= 0.0f)
         {
@@ -608,7 +638,11 @@ inline void CORE_SHADE_LAMBERT_GGX_BODY(const Camera& camera, const Color& color
                 lightZ /= lightLength;
             }
         }
-        float attenuation = (light.kind == 1 ? ((light.range <= 0.0f || distanceToLight >= light.range ? 0.0f : glm::pow(1.0f - distanceToLight / light.range, 2.0f))) : 1.0f);
+        float attenuation = ::yeroket::render::callables::Vixen::Lighting::LightFalloffCallables::LightRangeFade(light.kind, light.range, distanceToLight);
+        float arriving = ::yeroket::render::callables::Vixen::Lighting::LightFalloffCallables::LightArrivingShare(light.kind, light.range, distanceToLight);
+        lightR *= arriving;
+        lightG *= arriving;
+        lightB *= arriving;
         float ndotl = glm::max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0f);
         if (ndotl <= 0.0f || attenuation <= 0.0f)
         {

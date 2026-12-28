@@ -46,7 +46,8 @@ public:
                const IView* primary);
 
     /// The same for the host's primary document, which the host keeps itself: its document, or null when refused.
-    /// `view` may be null (a document without data) and `documentPath` empty (a model without a document).
+    /// It lies behind every other document of its z-index. `view` may be null (a document without data) and
+    /// `documentPath` empty (a model without a document).
     Rml::ElementDocument* LoadPrimary(Rml::Context& context, IView* view, const std::string& documentPath,
                                       UiDocumentWatch& watch, Rml::DataModelHandle& model);
 

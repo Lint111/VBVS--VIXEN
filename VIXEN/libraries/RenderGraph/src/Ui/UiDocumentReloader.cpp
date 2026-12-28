@@ -1,5 +1,6 @@
 #include "Ui/UiDocumentReloader.h"
 
+#include <RmlUi/Core/ComputedValues.h>
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -25,6 +26,18 @@ void Collect(Rml::Element& element, std::vector<UiDocumentState::Scroll>& out) {
     }
 }
 
+// The documents that lie over `doc` at equal z-index: RmlUi keeps them in the order they were loaded.
+std::vector<Rml::ElementDocument*> DocumentsAbove(Rml::Context& context, const Rml::ElementDocument* doc) {
+    std::vector<Rml::ElementDocument*> above;
+    bool found = false;
+    for (int i = 0; i < context.GetNumDocuments(); ++i) {
+        Rml::ElementDocument* const other = context.GetDocument(i);
+        if (found) above.push_back(other);
+        found = found || other == doc;
+    }
+    return above;
+}
+
 }  // namespace
 
 void UiDocumentReloader::Stamp(UiDocumentWatch& watch) {
@@ -43,6 +56,9 @@ Rml::ElementDocument* UiDocumentReloader::Load(Rml::Context& context, const std:
     Rml::ElementDocument* document = context.LoadDocument(path);
     const std::vector<std::string> opened = files_.EndTrack();
     errors = system_.EndCapture();
+    // The focus raises a document whose z-index is `auto`. 0 is the same place among the documents.
+    if (document && watch.staysBehind && document->GetComputedValues().z_index().type == Rml::Style::ZIndex::Auto)
+        document->SetProperty(Rml::PropertyId::ZIndex, Rml::Property(0, Rml::Unit::NUMBER));
 
     watch.path = path;
     watch.files.clear();
@@ -123,7 +139,9 @@ bool UiDocumentReloader::Reload(Rml::Context& context, Rml::ElementDocument*& do
     // A changed stylesheet must be re-read from disk, not served from RmlUi's cache.
     Rml::Factory::ClearStyleSheetCache();
     UiDocumentWatch fresh;
+    fresh.staysBehind = watch.staysBehind;
     std::vector<std::string> errors;
+    const std::vector<Rml::ElementDocument*> above = DocumentsAbove(context, doc);
     Rml::ElementDocument* next = Load(context, watch.path, fresh, errors);
     if (next) {
         // No focus change from Show(): the old focus (if any) is restored by id below, never stolen.
@@ -154,6 +172,9 @@ bool UiDocumentReloader::Reload(Rml::Context& context, Rml::ElementDocument*& do
         });
         return false;
     }
+
+    // RmlUi put the new document over all others; it takes the old one's place.
+    for (Rml::ElementDocument* other : above) other->PullToFront();
 
     if (doc) {
         Collect(*doc, state.scrolls);

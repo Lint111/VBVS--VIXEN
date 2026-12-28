@@ -39,6 +39,7 @@ struct UiWatchedFile {
 struct UiDocumentWatch {
     std::string path;
     std::vector<UiWatchedFile> files;
+    bool staysBehind = false;  ///< The host's primary document: the focus does not raise it over the others.
 };
 
 /// What a panel had at the moment of a swap, to re-apply to the new document once its data-bound rows
@@ -73,7 +74,7 @@ public:
     /// counts as unchanged and is retried at the next poll.
     [[nodiscard]] static bool Changed(const UiDocumentWatch& watch);
 
-    /// Reloads `doc` from disk. On success: `doc` is the new document (the old one is unloaded), `state`
+    /// Reloads `doc` from disk. On success: `doc` is the new document in the place of the old one, which is unloaded; `state`
     /// holds what to restore, `results` lists every watched file ok. On failure: `doc` and `watch` are
     /// untouched except the mtimes (the broken state is reported once, the next edit retries), `results`
     /// names the failing file with line/message. Returns success.

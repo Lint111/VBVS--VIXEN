@@ -299,6 +299,16 @@ struct IsCompleteType<T, std::void_t<decltype(sizeof(T))>> : std::true_type {};
 template<typename T>
 inline constexpr bool IsCompleteType_v = IsCompleteType<T>::value;
 
+/// A plain Vulkan handle, or an array of them, that a descriptor can hold.
+template<typename T>
+inline constexpr bool IsDescriptorHandle_v =
+    std::is_same_v<T, VkImageView> || std::is_same_v<T, std::vector<VkImageView>> ||
+    std::is_same_v<T, VkBuffer> || std::is_same_v<T, std::vector<VkBuffer>> ||
+    std::is_same_v<T, VkBufferView> || std::is_same_v<T, std::vector<VkBufferView>> ||
+    std::is_same_v<T, VkSampler> || std::is_same_v<T, std::vector<VkSampler>> ||
+    std::is_same_v<T, VkAccelerationStructureKHR> ||
+    std::is_same_v<T, std::vector<VkAccelerationStructureKHR>> || std::is_same_v<T, VkImage>;
+
 /**
  * @brief Check if a class type LOOKS like it should be a wrapper (heuristic)
  *
@@ -777,6 +787,7 @@ public:
      */
     void Clear() {
         storage_.Clear();
+        descriptorReader_ = nullptr;
         descriptorExtractor_ = nullptr;
         interfaces_.clear();
         isSet_ = false;
@@ -864,6 +875,16 @@ public:
         // Automatically deduce and set the correct ResourceType
         type_ = DeduceResourceType<T>();
         isSet_ = true;
+
+        // Only here is the handle's kind known: storage keeps a Vulkan handle as an untyped pointer.
+        descriptorReader_ = nullptr;
+        if constexpr (IsDescriptorHandle_v<CleanT>) {
+            // An array may be stored as a reference, so it is read back as it was stored.
+            using StoredT = std::conditional_t<std::is_pointer_v<CleanT>, CleanT, T>;
+            descriptorReader_ = [](const Resource& self) {
+                return DescriptorHandleVariant{self.template GetHandle<StoredT>()};
+            };
+        }
 
         // Capture descriptor extraction function for wrapper types
         // This enables GetDescriptorHandle() to extract the underlying handle
@@ -1048,6 +1069,8 @@ public:
     // Extract handle as DescriptorHandleVariant for inter-node communication
     // This method attempts to extract common descriptor handle types
     DescriptorHandleVariant GetDescriptorHandle() const {
+        if (descriptorReader_) return descriptorReader_(*this);
+
         // Try each descriptor type in order based on ResourceType (not arbitrary ordering)
         // This prevents ImageSamplerPair from incorrectly matching Buffer resources
         //
@@ -1225,6 +1248,9 @@ private:
     // knowing the concrete wrapper type at extraction time
     // Returns DescriptorHandleVariant containing the conversion_type value
     std::function<DescriptorHandleVariant()> descriptorExtractor_;
+
+    // Reads a plain Vulkan handle, or an array of them, as the kind SetHandle stored.
+    DescriptorHandleVariant (*descriptorReader_)(const Resource&) = nullptr;
 
     // Sampled Lighting Inc3 M5: optional per-entry hazard provenance for array-typed
     // sync resources (e.g. BufferSyncGathererNode's std::vector<VkBuffer> output).

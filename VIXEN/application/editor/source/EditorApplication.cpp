@@ -128,6 +128,24 @@ void TraceEditorLatency(const char* phase, const char* edge, long tick, int acti
 #endif
 }
 
+// A span that also ends when its scope is left by an exception. Edits that came through the channel carry an action,
+// so that a measurement can tell them from input in the window (-1).
+class EditorLatencySpan {
+public:
+    static constexpr int kChannelInput = -2;   // a selector or chord; an action id is its own number
+    EditorLatencySpan(const char* phase, long tick, int action) : phase_(phase), tick_(tick), action_(action) {
+        TraceEditorLatency(phase_, "begin", tick_, action_);
+    }
+    ~EditorLatencySpan() { TraceEditorLatency(phase_, "end", tick_, action_); }
+    EditorLatencySpan(const EditorLatencySpan&) = delete;
+    EditorLatencySpan& operator=(const EditorLatencySpan&) = delete;
+
+private:
+    const char* phase_;
+    long tick_;
+    int action_;
+};
+
 // Parses "0,45,75,105" into frame numbers. Malformed entries are skipped with a warning (same
 // never-abort contract as the rest of the capture controls).
 std::vector<long> ParseCaptureFrames(const std::string& spec, Vixen::Log::Logger* logger) {
@@ -4157,6 +4175,88 @@ void EditorApplication::PumpAppFlowChannel() {
     });
 }
 
+// Runs on a worker.
+EditorApplication::ReadbackAnswer EditorApplication::EncodeReadback(
+        const AppFlowReadbackRing::Result& completed, const std::string& request, VkExtent2D extent,
+        std::chrono::steady_clock::time_point requestedAt) {
+    if (!completed.error.empty()) {
+        return {{}, "R796: editor AppFlow readback completion failed: " + completed.error};
+    }
+    nlohmann::json response;
+    const auto responseStarted = std::chrono::steady_clock::now();
+    const nlohmann::json spec = nlohmann::json::parse(request);
+    const std::string format = spec.value("format", std::string("png"));
+    std::vector<uint8_t> pixels = completed.pixels;
+    const bool bgra = completed.format == VK_FORMAT_B8G8R8A8_UNORM ||
+                      completed.format == VK_FORMAT_B8G8R8A8_SRGB;
+    std::string encodedFormat = format;
+    if (format == "png") {
+        if (bgra) {
+            for (size_t p = 0; p + 3 < pixels.size(); p += 4) std::swap(pixels[p], pixels[p + 2]);
+        }
+        std::vector<uint8_t> png;
+        const int pngOk = stbi_write_png_to_func(
+            &AppendPngBytes, &png, static_cast<int>(completed.width),
+            static_cast<int>(completed.height), 4, pixels.data(),
+            static_cast<int>(completed.width * 4));
+        if (!pngOk || png.empty()) return {{}, "PNG encoding failed"};
+        encodedFormat = "png";
+        response = {
+            {"format", encodedFormat}, {"mimeType", "image/png"},
+            {"pixelsBase64", Base64Encode(png.data(), png.size())},
+            {"hash", Vixen::Hash::ComputeHash64(completed.pixels)},
+            {"pixelFormat", bgra ? "BGRA8" : "RGBA8"},
+            {"frame", completed.frame}, {"x", completed.x}, {"y", completed.y},
+            {"width", completed.width}, {"height", completed.height},
+            {"nativeWidth", extent.width}, {"nativeHeight", extent.height},
+            {"transferBytes", completed.transferBytes},
+            {"fullImageTransferFallback", completed.fullImageTransferFallback},
+            {"submitCpuUs", completed.enqueueCpuUs},
+            {"readbackRoundTripUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - requestedAt).count()}
+        };
+    } else {
+        response = {
+            {"format", "raw"}, {"mimeType", bgra ? "application/x-bgra8" : "application/x-rgba8"},
+            {"pixelsBase64", Base64Encode(completed.pixels.data(), completed.pixels.size())},
+            {"hash", Vixen::Hash::ComputeHash64(completed.pixels)},
+            {"pixelFormat", bgra ? "BGRA8" : "RGBA8"},
+            {"frame", completed.frame}, {"x", completed.x}, {"y", completed.y},
+            {"width", completed.width}, {"height", completed.height},
+            {"nativeWidth", extent.width}, {"nativeHeight", extent.height},
+            {"transferBytes", completed.transferBytes},
+            {"fullImageTransferFallback", completed.fullImageTransferFallback},
+            {"submitCpuUs", completed.enqueueCpuUs},
+            {"readbackRoundTripUs", std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - requestedAt).count()}
+        };
+    }
+    const uint64_t encodeHashCpuUs = static_cast<uint64_t>(
+        std::chrono::duration_cast<std::chrono::microseconds>(
+            std::chrono::steady_clock::now() - responseStarted).count());
+    response["mapCropCpuUs"] = completed.completionCpuUs;
+    response["encodeHashCpuUs"] = encodeHashCpuUs;
+    response["frameTimeImpactUs"] = completed.enqueueCpuUs + completed.completionCpuUs;   // the encoding is not on the frame thread
+    return {response.dump(), {}};
+}
+
+std::optional<std::string> EditorApplication::TakeReadback(const std::string& key) {
+    const auto found = channelReadbackResults_.find(key);
+    if (found == channelReadbackResults_.end()) return std::nullopt;
+    ReadbackAnswer answer = std::move(found->second);
+    channelReadbackResults_.erase(found);
+    if (!answer.error.empty()) throw std::runtime_error(answer.error);
+    return std::move(answer.json);
+}
+
+std::optional<std::string> EditorApplication::TakeDeferredAnswer(const std::string& key) {
+    if (!channelReadbackResults_.contains(key)) return std::nullopt;
+    auto deferred = channelDeferredDispatchResults_.extract(key);
+    std::string answer = std::move(deferred.mapped());
+    answer.pop_back();   // the object's closing brace
+    return answer + ",\"readback\":" + *TakeReadback(key) + "}";
+}
+
 void EditorApplication::StartPendingReadbacks() {
     using namespace Vixen::RenderGraph;
     using Vixen::Vulkan::Resources::IRenderTarget;
@@ -4165,18 +4265,26 @@ void EditorApplication::StartPendingReadbacks() {
     const auto timeout = EditorReadbackTimeout();
     for (auto it = channelReadbacks_.begin(); it != channelReadbacks_.end();) {
         PendingReadback& pending = it->second;
+        if (pending.encoding.IsValid() && pending.encoding.IsReady()) {
+            const auto encoded = pending.encoding.Result();
+            channelReadbackResults_[it->first] = encoded.Succeeded()
+                ? std::move(*pending.answer)
+                : ReadbackAnswer{{}, "R796: editor AppFlow readback encoding failed: " + encoded.errorMessage};
+            it = channelReadbacks_.erase(it);
+            continue;
+        }
         if (now - pending.requestedAt < timeout) {
             ++it;
             continue;
         }
         const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(now - pending.requestedAt).count();
-        const std::string phase = pending.enqueued ? "readback fence" : "render target/frame";
+        const std::string phase = pending.encoding.IsValid() ? "encoding" : pending.enqueued ? "readback fence" : "render target/frame";
         const std::string diagnostic =
             "R796: editor AppFlow readback timed out after " + std::to_string(elapsed) +
             "s while waiting for the " + phase + " (frame=" + std::to_string(pending.frame) +
             ", requiredUpdateSerial=" + std::to_string(pending.requiredSerial) + ")";
         VIXEN_LOG_ERROR(logger_, "[EditorApplication] " + diagnostic);
-        channelReadbackResults_[it->first] = nlohmann::json{{"error", diagnostic}}.dump();
+        channelReadbackResults_[it->first] = {{}, diagnostic};
         it = channelReadbacks_.erase(it);
     }
     if (channelReadbacks_.empty()) return;
@@ -4187,8 +4295,8 @@ void EditorApplication::StartPendingReadbacks() {
     auto* device = deviceNode ? deviceNode->GetVulkanDevice() : nullptr;
     if (!graph || !device) {
         for (auto it = channelReadbacks_.begin(); it != channelReadbacks_.end();) {
-            channelReadbackResults_[it->first] = nlohmann::json{{"error",
-                "R796: render graph/device is unavailable for editor AppFlow readback"}}.dump();
+            channelReadbackResults_[it->first] = {{},
+                "R796: render graph/device is unavailable for editor AppFlow readback"};
             it = channelReadbacks_.erase(it);
         }
         return;
@@ -4220,8 +4328,8 @@ void EditorApplication::StartPendingReadbacks() {
     if (target && !haveImageIndex) imageIndex = target->GetCurrentIndex();
     if (!target) {
         for (auto it = channelReadbacks_.begin(); it != channelReadbacks_.end();) {
-            channelReadbackResults_[it->first] = nlohmann::json{{"error",
-                "R796: native editor presentation render target is unavailable"}}.dump();
+            channelReadbackResults_[it->first] = {{},
+                "R796: native editor presentation render target is unavailable"};
             it = channelReadbacks_.erase(it);
         }
         return;
@@ -4356,8 +4464,8 @@ void EditorApplication::StartPendingReadbacks() {
             }
             pending.enqueued = true;
         } catch (const std::exception& exception) {
-            channelReadbackResults_[key] = nlohmann::json{{"error",
-                "R796: editor AppFlow readback failed: " + std::string(exception.what())}}.dump();
+            channelReadbackResults_[key] = {{},
+                "R796: editor AppFlow readback failed: " + std::string(exception.what())};
             it = channelReadbacks_.erase(it);
             continue;
         }
@@ -4368,72 +4476,14 @@ void EditorApplication::StartPendingReadbacks() {
     for (auto& completed : appFlowReadback_->Poll()) {
         auto pendingIt = channelReadbacks_.find(completed.key);
         if (pendingIt == channelReadbacks_.end()) continue;
-        nlohmann::json response;
-        if (!completed.error.empty()) {
-            response = {{"error", "R796: editor AppFlow readback completion failed: " + completed.error}};
-        } else {
-            const auto responseStarted = std::chrono::steady_clock::now();
-            const nlohmann::json spec = nlohmann::json::parse(pendingIt->second.spec);
-            const std::string format = spec.value("format", std::string("png"));
-            std::vector<uint8_t> pixels = completed.pixels;
-            const bool bgra = completed.format == VK_FORMAT_B8G8R8A8_UNORM ||
-                              completed.format == VK_FORMAT_B8G8R8A8_SRGB;
-            std::string encodedFormat = format;
-            if (format == "png") {
-                if (bgra) {
-                    for (size_t p = 0; p + 3 < pixels.size(); p += 4) std::swap(pixels[p], pixels[p + 2]);
-                }
-                std::vector<uint8_t> png;
-                const int pngOk = stbi_write_png_to_func(
-                    &AppendPngBytes, &png, static_cast<int>(completed.width),
-                    static_cast<int>(completed.height), 4, pixels.data(),
-                    static_cast<int>(completed.width * 4));
-                if (!pngOk || png.empty()) {
-                    response = {{"error", "PNG encoding failed"}};
-                } else {
-                    encodedFormat = "png";
-                    response = {
-                        {"format", encodedFormat}, {"mimeType", "image/png"},
-                        {"pixelsBase64", Base64Encode(png.data(), png.size())},
-                        {"hash", Vixen::Hash::ComputeHash64(completed.pixels)},
-                        {"pixelFormat", bgra ? "BGRA8" : "RGBA8"},
-                        {"frame", completed.frame}, {"x", completed.x}, {"y", completed.y},
-                        {"width", completed.width}, {"height", completed.height},
-                        {"nativeWidth", extent.width}, {"nativeHeight", extent.height},
-                        {"transferBytes", completed.transferBytes},
-                        {"fullImageTransferFallback", completed.fullImageTransferFallback},
-                        {"submitCpuUs", completed.enqueueCpuUs},
-                        {"readbackRoundTripUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                            std::chrono::steady_clock::now() - pendingIt->second.requestedAt).count()}
-                    };
-                }
-            } else {
-                response = {
-                    {"format", "raw"}, {"mimeType", bgra ? "application/x-bgra8" : "application/x-rgba8"},
-                    {"pixelsBase64", Base64Encode(completed.pixels.data(), completed.pixels.size())},
-                    {"hash", Vixen::Hash::ComputeHash64(completed.pixels)},
-                    {"pixelFormat", bgra ? "BGRA8" : "RGBA8"},
-                    {"frame", completed.frame}, {"x", completed.x}, {"y", completed.y},
-                    {"width", completed.width}, {"height", completed.height},
-                    {"nativeWidth", extent.width}, {"nativeHeight", extent.height},
-                    {"transferBytes", completed.transferBytes},
-                    {"fullImageTransferFallback", completed.fullImageTransferFallback},
-                    {"submitCpuUs", completed.enqueueCpuUs},
-                    {"readbackRoundTripUs", std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - pendingIt->second.requestedAt).count()}
-                };
-            }
-            if (!response.contains("error")) {
-                const uint64_t encodeHashCpuUs = static_cast<uint64_t>(
-                    std::chrono::duration_cast<std::chrono::microseconds>(
-                        std::chrono::steady_clock::now() - responseStarted).count());
-                response["mapCropCpuUs"] = completed.completionCpuUs;
-                response["encodeHashCpuUs"] = encodeHashCpuUs;
-                response["frameTimeImpactUs"] = completed.enqueueCpuUs + completed.completionCpuUs + encodeHashCpuUs;
-            }
-        }
-        channelReadbackResults_[completed.key] = response.dump();
-        channelReadbacks_.erase(pendingIt);
+        // A full frame takes hundreds of milliseconds to encode; the frame thread only hands the pixels over.
+        pendingIt->second.answer = std::make_shared<ReadbackAnswer>();
+        pendingIt->second.encoding = graph->GetMainCacher().GetTaskExecutor().SubmitBlocking(
+            [answer = pendingIt->second.answer, completed = std::move(completed), spec = pendingIt->second.spec,
+             requestedAt = pendingIt->second.requestedAt, extent] {
+                *answer = EncodeReadback(completed, spec, extent, requestedAt);
+                return true;
+            });
     }
 }
 
@@ -4600,19 +4650,7 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
     if (method == "appflow.dispatch") {
         const nlohmann::json actionRequestId = request.value("id", nlohmann::json(nullptr));
         const std::string actionKey = RequestKey(actionRequestId);
-        if (const auto deferred = channelDeferredDispatchResults_.find(actionKey);
-            deferred != channelDeferredDispatchResults_.end()) {
-            const auto pixels = channelReadbackResults_.find(actionKey);
-            if (pixels == channelReadbackResults_.end()) return std::nullopt;
-            const std::string deferredJson = deferred->second;
-            const nlohmann::json image = nlohmann::json::parse(pixels->second);
-            channelReadbackResults_.erase(pixels);
-            channelDeferredDispatchResults_.erase(deferred);
-            if (image.contains("error")) throw std::runtime_error(image.at("error").get<std::string>());
-            nlohmann::json response = nlohmann::json::parse(deferredJson);
-            response["readback"] = image;
-            return response.dump();
-        }
+        if (channelDeferredDispatchResults_.contains(actionKey)) return TakeDeferredAnswer(actionKey);
         if (params.contains("readback")) {
             const auto& visual = params.at("readback");
             if (!visual.is_object() || !visual.contains("selection") || !visual.at("selection").is_object()) {
@@ -4645,9 +4683,11 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
                 }
                 typedParams.emplace_back(schema.name, ParamValueAsString(supplied.at(schema.name), schema.type));
             }
+            const EditorLatencySpan span("dispatch", updateTick_, static_cast<int>(actionId));
             result = rt_.DispatchById(actionId, typedParams);
         } else if (hasSelector) {
             if (!params.at("selector").is_string()) throw std::runtime_error("selector must be a string");
+            const EditorLatencySpan span("dispatch", updateTick_, EditorLatencySpan::kChannelInput);
             result = rt_.DispatchBySelector(params.at("selector").get<std::string>());
         } else {
             const auto& chord = params.at("chord");
@@ -4668,6 +4708,7 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
                     throw std::runtime_error("unknown generated chord modifier");
                 }
             }
+            const EditorLatencySpan span("dispatch", updateTick_, EditorLatencySpan::kChannelInput);
             result = rt_.DispatchByKey({*key, mods});
         }
         const uint64_t requiredSerial = channelUpdateSerial_ + 1;
@@ -4775,7 +4816,7 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
             {"materials", std::move(materials)},
             {"pack", {{"root", pack_.PackRoot()}, {"id", pack_.PackId()}, {"recipes", std::move(recipes)},
                       {"open", openRecipeId_}, {"lastSaved", lastSavedPath_},
-                      {"saving", textSave_.valid()}, {"compiling", textCompile_.valid()}}},
+                      {"saving", IsTextSaveRunning()}, {"compiling", IsTextCompileRunning()}}},
             {"panelLayout", nlohmann::json::parse(Panels().LayoutJson())},
             {"diagnostic", {{"code", lastEditorDiagnosticCode_}, {"message", lastEditorError_}}},
             {"editor", {{"documentRevision", documentRevision},
@@ -4961,19 +5002,7 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
         // `readback` selection attached here is answered with that frame, like dispatch.
         const nlohmann::json reloadRequestId = request.value("id", nlohmann::json(nullptr));
         const std::string reloadKey = RequestKey(reloadRequestId);
-        if (const auto deferred = channelDeferredDispatchResults_.find(reloadKey);
-            deferred != channelDeferredDispatchResults_.end()) {
-            const auto pixels = channelReadbackResults_.find(reloadKey);
-            if (pixels == channelReadbackResults_.end()) return std::nullopt;
-            const std::string deferredJson = deferred->second;
-            const nlohmann::json image = nlohmann::json::parse(pixels->second);
-            channelReadbackResults_.erase(pixels);
-            channelDeferredDispatchResults_.erase(deferred);
-            if (image.contains("error")) throw std::runtime_error(image.at("error").get<std::string>());
-            nlohmann::json response = nlohmann::json::parse(deferredJson);
-            response["readback"] = image;
-            return response.dump();
-        }
+        if (channelDeferredDispatchResults_.contains(reloadKey)) return TakeDeferredAnswer(reloadKey);
         auto* ui = GetUiRenderNode();
         if (!ui || !ui->GetUiContext()) throw std::runtime_error("UI context is unavailable in this session");
         Vixen::RenderGraph::IUiCompositionHost::MountHandle handle = 0;
@@ -5006,6 +5035,8 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
     }
 
     if (method == "appflow.quit") {
+        // First the pictures that were asked for. A readback that never completes ends with its time limit.
+        if (IsReadbackRunning()) return std::nullopt;
         // Orderly shutdown through the same path a closed window takes (graph cleanup, system acknowledgements,
         // log and cache extraction), so a finished agent or test session does not end as a killed process.
         RecordAppFlowEvent("quit");
@@ -5038,14 +5069,7 @@ std::optional<std::string> EditorApplication::HandleAppFlowRequest(const std::st
     }
     if (method == "appflow.readback") {
         const std::string requestKey = RequestKey(request.value("id", nlohmann::json(nullptr)));
-        if (const auto ready = channelReadbackResults_.find(requestKey);
-            ready != channelReadbackResults_.end()) {
-            const std::string response = ready->second;
-            channelReadbackResults_.erase(ready);
-            const nlohmann::json decoded = nlohmann::json::parse(response);
-            if (decoded.contains("error")) throw std::runtime_error(decoded.at("error").get<std::string>());
-            return response;
-        }
+        if (auto picture = TakeReadback(requestKey)) return picture;
         if (channelReadbacks_.contains(requestKey)) return std::nullopt;
         if (!params.contains("selection") || !params.at("selection").is_object()) {
             throw std::runtime_error("readback requires a typed selection object");

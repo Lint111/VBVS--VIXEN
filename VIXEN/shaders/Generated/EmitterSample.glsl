@@ -6,5 +6,6 @@ struct EmitterSample {
     uint key;
     vec3 radiance;
     float pdf;
+    uint instanceIdx;
 };
 #endif // EMITTERSAMPLE_GLSL

@@ -443,23 +443,32 @@ std::unique_ptr<SpirvReflectionData> SpirvReflector::Reflect(const CompiledProgr
 
 bool SpirvReflector::CanPreserveWorkgroupBuiltinsWhenTiled(
     const std::vector<uint32_t>& spirvCode) {
-    if (spirvCode.empty()) return false;
-    SpvReflectShaderModule module{};
-    if (spvReflectCreateShaderModule(spirvCode.size() * sizeof(uint32_t),
-            spirvCode.data(), &module) != SPV_REFLECT_RESULT_SUCCESS) return false;
-    bool compatible = module.shader_stage == SPV_REFLECT_SHADER_STAGE_COMPUTE_BIT;
-    std::vector<const SpvReflectInterfaceVariable*> pending;
-    for (uint32_t i = 0; i < module.input_variable_count; ++i)
-        pending.push_back(module.input_variables[i]);
-    while (!pending.empty()) {
-        const auto* input = pending.back();
-        pending.pop_back();
-        if (input->built_in == SpvBuiltInNumWorkgroups) compatible = false;
-        for (uint32_t i = 0; i < input->member_count; ++i)
-            pending.push_back(&input->members[i]);
+    // The frame thread asks this whenever a pipeline changes, so it reads the declarations only: a complete reflection
+    // of a large shader takes tens of milliseconds, nearly all of it for the function bodies.
+    constexpr size_t kHeaderWords = 5;
+    if (spirvCode.size() <= kHeaderWords || spirvCode[0] != SpvMagicNumber) return false;
+    bool compute = false;
+    for (size_t at = kHeaderWords; at < spirvCode.size();) {
+        const uint32_t* const words = &spirvCode[at];
+        const uint32_t count = words[0] >> SpvWordCountShift;
+        if (count == 0 || count > spirvCode.size() - at) return false;
+        const auto isNumWorkgroups = [&](uint32_t decoration) {
+            return count > decoration + 1 && words[decoration] == SpvDecorationBuiltIn &&
+                words[decoration + 1] == SpvBuiltInNumWorkgroups;
+        };
+        switch (words[0] & SpvOpCodeMask) {
+            case SpvOpEntryPoint:
+                if (count < 2 || words[1] != SpvExecutionModelGLCompute) return false;
+                compute = true;
+                break;
+            case SpvOpDecorate: if (isNumWorkgroups(2)) return false; break;
+            case SpvOpMemberDecorate: if (isNumWorkgroups(3)) return false; break;
+            case SpvOpFunction: return compute;   // entry points and decorations come before the first function
+            default: break;
+        }
+        at += count;
     }
-    spvReflectDestroyShaderModule(&module);
-    return compatible;
+    return false;
 }
 
 std::unique_ptr<SpirvReflectionData> SpirvReflector::ReflectStage(

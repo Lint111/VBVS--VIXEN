@@ -209,13 +209,14 @@ vec3 PhotonCellClampedDiffuseFlux(FrameHitPayload rec) {
         if (light.kind == 2u) continue;
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, PAYLOAD_POSITION(rec), distanceToLight);
-        float attenuation = lightRangeAttenuation(light, distanceToLight);
+        float attenuation;
+        vec3 arriving = lightArriving(light, distanceToLight, attenuation);
         float ndotl = max(dot(PAYLOAD_NORMAL(rec), lightDir), 0.0);
         float visibility = 1.0;
         if (shadowConfig.enabled != 0u) {
             visibility = ((PAYLOAD_SHADOW_VISIBILITY(rec) >> i) & 1u) != 0u ? 1.0 : 0.0;
         }
-        flux += visibility * attenuation * ndotl * (PAYLOAD_ALBEDO(rec) / kPhotonCellPi) * lightRadiance(light);
+        flux += visibility * attenuation * ndotl * (PAYLOAD_ALBEDO(rec) / kPhotonCellPi) * arriving;
     }
     return clamp(flux, vec3(0.0), vec3(photonCellParams.misc0.y));
 }

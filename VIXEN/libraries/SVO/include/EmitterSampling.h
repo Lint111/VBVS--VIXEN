@@ -27,8 +27,10 @@ struct EmitterSampleCpu {
     uint32_t key = 0;
     glm::vec3 radiance{0.0f};
     float pdf = 0.0f;
+    uint32_t instanceIdx = 0;
+    uint32_t pad[3] = {};
 };
-static_assert(sizeof(EmitterSampleCpu) == 32, "EmitterSample std430 size");
+static_assert(sizeof(EmitterSampleCpu) == 48, "EmitterSample std430 size");
 
 inline constexpr uint32_t kEmitterHeaderWords = kEmitterPowerHeaderWords;
 inline constexpr uint32_t kEmitterMaxDepth = 24u;
@@ -133,6 +135,7 @@ EmitterSampleCpu SampleRecipe(const S& scene, uint32_t& rng, float pPipeline) {
     s.position = scene.ToWorldPoint(e.instIdx, pLocal);
     s.radiance = scene.RecipeRadiance(e.instIdx);
     s.pdf = pPipeline * (e.phi / t.phiRecipe) / e.areaInst;
+    s.instanceIdx = e.instIdx;
     s.key = 1u | ((e.instIdx & 0xFFu) << 2u) | ((origin & 0x3FFFFFu) << 10u);
     return s;
 }
@@ -230,6 +233,7 @@ EmitterSampleCpu SampleSparse(const S& scene, uint32_t& rng, float pPipeline) {
     s.position = scene.ToWorldPoint(e.instIdx, pNorm * kEmitterWorldGridSize);
     s.radiance = glm::vec3(octPhi / areaNorm);
     s.pdf = pPipeline * (e.phi / t.phiSparse) * (octPhi / rootPhi) / areaWorld;
+    s.instanceIdx = e.instIdx;
     s.key = 2u | ((e.instIdx & 0xFFu) << 2u) | ((((node & 0x7FFFFu) << 3u) | octant) << 10u);
     return s;
 }
@@ -260,7 +264,7 @@ float EmitterPHat(const S& scene, const EmitterSampleCpu& s, const glm::vec3& x,
     const glm::vec3 w = d / std::sqrt(dist2);
     const float cosR = std::max(glm::dot(n, w), 0.0f);
     float cosE = 1.0f;
-    if ((s.key & 3u) == 1u) cosE = std::max(glm::dot(scene.RecipeNormal((s.key >> 2u) & 0xFFu, s.position), -w), 0.0f);
+    if ((s.key & 3u) == 1u) cosE = std::max(glm::dot(scene.RecipeNormal(s.instanceIdx, s.position), -w), 0.0f);
     return EmitterLuminance(s.radiance) * cosR * cosE / dist2;
 }
 

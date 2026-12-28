@@ -190,6 +190,11 @@ the mask and undo depths back with `appflow.read`, writes `appflow_state_trail.l
 the scene target with `appflow.readback`. The old reopen-parity leg had no AppFlow action to be
 driven through and is not part of the channel-driven gate.
 
+`tools/measure-editor-latency.sh` (`.bat` on Windows) measures the time from an edit to the frame that shows it. It
+starts the editor of a benchmark build, dispatches through this channel, reads a region of every presented frame back
+and takes the times from the `[RECIPE/latency]` trace. With temporal anti-aliasing every frame differs from the last,
+so it compares each frame with the average pictures before and after the edit instead of looking for a changed pixel.
+
 `VIXEN_EDITOR_CAPTURE_FRAMES` and `VIXEN_EDITOR_CAPTURE_DIR` are separate capture-fixture controls;
 they are not part of the `VIXEN_EDITOR_SCRIPT` retirement unless a replacement capture fixture
 makes them redundant.

@@ -792,8 +792,7 @@ public:
     // Diagnostic: the RT-query TLAS instance epoch (moves once per requested TLAS rebuild).
     uint64_t BodyInstanceEpoch() const;
     bool UpdateBodyInstanceRows(std::span<const Vixen::SVO::BodyInstanceRowDelta> rows);
-    // Instances the host last asked for / the march loop actually iterates (0 when the body node is
-    // absent). The loop count is the requested count after the paired stream-capacity clamp.
+    // Staged rows and the count published with the current frame's buffers.
     int32_t RequestedBodyInstanceCount() const;
     int32_t MarchedBodyInstanceCount() const;
     // R802.1 external scene seam: drive the existing ray-march camera from a facade camera row.
@@ -819,6 +818,22 @@ public:
     // pipeline. Returns the registry's own RegisterResult (Ok / DuplicateId / BadOpCode / ...).
     Vixen::SVO::RecipeRegistry::RegisterResult RegisterProceduralRecipe(
         uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry);
+    // R918/R894: register one pack-owned recipe without baking its structure. Built-in
+    // procedural rows use the engine's fixed recipe ids (0=sphere, 1=displaced sphere).
+    // Stored rows are parsed from VRC1 into a temporary registry and then registered in the
+    // same procedural registry consumed by the GPU uber shader. This path deliberately never
+    // calls BakeRegistryToPool, SetRecipePool, or builds a shell octree.
+    enum class PackRecipeRegistrationResult {
+        Ok,
+        InvalidProvider,
+        InvalidBuiltInRecipe,
+        MissingBlob,
+        BadContainer,
+        RegistryRejected,
+    };
+    PackRecipeRegistrationResult RegisterPackRecipe(
+        uint32_t runtimeRecipeId, uint8_t provider, uint8_t recipe,
+        std::span<const uint8_t> vrc1Blob);
     // The registry the shader builders read: the entries as registered (bounds, occupancy grid,
     // glyph rows). Read-only; diagnostics replay a ray on the CPU against the same data.
     const Vixen::SVO::RecipeRegistry& ProceduralRecipes() const { return proceduralRecipes_; }

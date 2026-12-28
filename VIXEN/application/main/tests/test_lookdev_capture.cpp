@@ -2259,6 +2259,62 @@ public:
         std::fflush(stdout);
     }
 
+    // VIXEN_LOOKDEV_ROWS_BEFORE=<n> puts n dark copies of the first body, far outside the view, in
+    // front of the scene's rows. Compare two runs that both set it (100 and 300 rows must give the same picture),
+    // not with a run without it: that run never sends a new list on the first frame.
+    bool AddRowsBeforeTheScene() {
+        const char* requested = std::getenv("VIXEN_LOOKDEV_ROWS_BEFORE");
+        if (!requested || rowsBeforeAdded_) return true;
+        rowsBeforeAdded_ = true;
+        auto* scene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+            GetRenderGraph()->GetInstanceByName("body_octree_scene"));
+        if (!scene || scene->GetInstances().empty()) {
+            captureError_ = "VIXEN_LOOKDEV_ROWS_BEFORE: body_octree_scene has no instance rows";
+            return false;
+        }
+        Vixen::SVO::BodyInstanceGpu dark = scene->GetInstances().front();
+        for (float& channel : dark.material.color) channel = 0.0f;
+        dark.material.emission = 0.0f;
+        const float startX = dark.transform.localToWorld.rows[0][3] + 5000.0f;
+        std::vector<Vixen::SVO::BodyInstanceGpu> rows;
+        for (uint32_t i = 0; i < std::strtoul(requested, nullptr, 10); ++i) {
+            Vixen::SVO::SetInstanceTranslationComponent(dark, 0, startX + 100.0f * static_cast<float>(i));
+            rows.push_back(dark);
+        }
+        rows.insert(rows.end(), scene->GetInstances().begin(), scene->GetInstances().end());
+        std::printf("[ROWS_BEFORE] added=%s rows=%zu\n", requested, rows.size());
+        SetBodyInstances(std::move(rows));
+        return true;
+    }
+
+    // VIXEN_LOOKDEV_MOVE_BODY=<instance row> slides that body from its own place along world +X
+    // every frame, so a capture shows a moving body together with the shadow it casts.
+    bool MoveRequestedBody() {
+        const char* requested = std::getenv("VIXEN_LOOKDEV_MOVE_BODY");
+        if (!requested) return true;
+        auto* scene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+            GetRenderGraph()->GetInstanceByName("body_octree_scene"));
+        const uint32_t row = static_cast<uint32_t>(std::strtoul(requested, nullptr, 10));
+        if (!scene || row >= scene->GetInstances().size()) {
+            captureError_ = "VIXEN_LOOKDEV_MOVE_BODY: no body_octree_scene instance row " + std::string(requested);
+            return false;
+        }
+        constexpr float kUnitsPerFrame = 0.05f;
+        Vixen::SVO::BodyInstanceRowDelta delta{row, scene->GetInstances()[row]};
+        if (movedBodyFrames_ == 0) movedBodyStartX_ = delta.instance.transform.localToWorld.rows[0][3];
+        Vixen::SVO::SetInstanceTranslationComponent(
+            delta.instance, 0, movedBodyStartX_ + kUnitsPerFrame * static_cast<float>(++movedBodyFrames_));
+        if (!UpdateBodyInstanceRows({&delta, 1u})) {
+            captureError_ = "VIXEN_LOOKDEV_MOVE_BODY: the row update was refused";
+            return false;
+        }
+        const auto built = scene->GetRtQueryBuildCounts();
+        std::printf("[MOVING_BODY] frame=%u row=%u kind=%u shapes=%llu lists=%llu waits=%llu\n", movedBodyFrames_, row,
+                    delta.instance.material.providerKind, static_cast<unsigned long long>(built.blas),
+                    static_cast<unsigned long long>(built.tlas), static_cast<unsigned long long>(built.deviceWaits));
+        return true;
+    }
+
     bool Render() override {
 #if UNDERSET_NATIVE_BENCHMARK
         const auto frameStart = CaptureClock::now();
@@ -2307,6 +2363,7 @@ public:
             SetReconstructionViewportActive(true);
             NotifyReconstructionCameraCut();
         }
+        if (!AddRowsBeforeTheScene() || !MoveRequestedBody()) return false;
         VIXEN_FRAME_TRACE_END(harnessPre);
         if (!captureError_.empty() || !VulkanGraphApplication::Render()) return false;
         VIXEN_FRAME_TRACE_BEGIN(harnessPost, "harness", "capture-post-render");
@@ -3440,6 +3497,9 @@ private:
     size_t scenarioIndex_ = 0;
     size_t capturedCount_ = 0;
     uint32_t framesInScenario_ = 0;
+    bool rowsBeforeAdded_ = false;
+    uint32_t movedBodyFrames_ = 0;
+    float movedBodyStartX_ = 0.0f;
     bool modulePushChecked_ = false;
     std::string captureError_;
     std::string pickTrace_;

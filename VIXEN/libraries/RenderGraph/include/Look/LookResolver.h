@@ -71,6 +71,16 @@ inline yeroket::render::Light MakePointLight(float x, float y, float z,
     return light;
 }
 
+// The range of a light that has none and falls off with the square of the distance. Negative, so that a range that somebody
+// forgot to set (0) keeps the light dark.
+inline constexpr float kInverseSquareRange = -1.0f;
+
+// A light of physical strength, such as a star's: r, g, b are its radiant intensity (per steradian).
+inline yeroket::render::Light MakeInverseSquarePointLight(float x, float y, float z,
+    float r, float g, float b, float spillPurpose = 1.0f) {
+    return MakePointLight(x, y, z, r, g, b, kInverseSquareRange, spillPurpose);
+}
+
 // The fully resolved look. Defaults are the node's own, so an empty resolver reproduces the pre-resolver upload.
 struct ResolvedLook {
     // Exposure window (EV100 values and the key blend in log2 / EV space; the rest linearly).

@@ -34,16 +34,27 @@
 #include <utility>
 #include <vector>
 
+// Draws nothing; it keeps the colour of each geometry in the order it is drawn.
 class NullRenderInterface2 final : public Rml::RenderInterface {
 public:
-    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex>, Rml::Span<const int>) override { return 0; }
-    void RenderGeometry(Rml::CompiledGeometryHandle, Rml::Vector2f, Rml::TextureHandle) override {}
+    Rml::CompiledGeometryHandle CompileGeometry(Rml::Span<const Rml::Vertex> vertices, Rml::Span<const int>) override {
+        colours_.push_back(vertices.empty() ? Rml::ColourbPremultiplied() : vertices[0].colour);
+        return colours_.size();
+    }
+    void RenderGeometry(Rml::CompiledGeometryHandle geometry, Rml::Vector2f, Rml::TextureHandle) override {
+        drawn.push_back(colours_[geometry - 1]);
+    }
     void ReleaseGeometry(Rml::CompiledGeometryHandle) override {}
     void EnableScissorRegion(bool) override {}
     void SetScissorRegion(Rml::Rectanglei) override {}
     Rml::TextureHandle LoadTexture(Rml::Vector2i&, const Rml::String&) override { return 0; }
     Rml::TextureHandle GenerateTexture(Rml::Span<const Rml::byte>, Rml::Vector2i) override { return 0; }
     void ReleaseTexture(Rml::TextureHandle) override {}
+
+    std::vector<Rml::ColourbPremultiplied> drawn;
+
+private:
+    std::vector<Rml::ColourbPremultiplied> colours_;
 };
 
 class UiCompositionHostTest : public ::testing::Test {
@@ -66,10 +77,10 @@ protected:
         Rml::Shutdown();
     }
     // A document file for a mount; `body` is the style of its body.
-    std::string WriteDocument(const std::string& name, const std::string& body) {
+    std::string WriteDocument(const std::string& name, const std::string& body, const std::string& content = "<div>text</div>") {
         const auto path = std::filesystem::path(testing::TempDir()) / name;
         std::ofstream(path) << "<rml><head><style>body { " << body << " } div { position: absolute; left: 10px; top: 10px; }"
-                               "</style></head><body><div>text</div></body></rml>";
+                               "</style></head><body>" << content << "</body></rml>";
         return path.string();
     }
     static constexpr const char* kStretched = "position: absolute; top: 0; left: 0; right: 0; bottom: 0;";
@@ -389,6 +400,89 @@ TEST_F(UiCompositionHostTest, AViewCanBeSetAfterItsDocumentIsUnmounted) {
     view.SetBuilding(in);
 }
 
+// Documents of equal z-index lie in the order they were loaded, for drawing and for the mouse. A document that is loaded
+// again keeps its place: the HUD does not jump over the panels, nor a panel over the one mounted after it.
+class UiDocumentOrderTest : public UiCompositionHostTest {
+protected:
+    // A document that covers the whole context in one colour.
+    std::string Cover(const std::string& name, const std::string& colour) {
+        return WriteDocument(name, std::string(kStretched) + " background-color: " + colour + ";");
+    }
+    // The covering colours as drawn, back to front, and the document under the mouse.
+    std::string DrawnAndHit() {
+        ctx_->Update();  // the mouse hits what is laid out
+        ctx_->ProcessMouseMove(600, 300, 0);
+        renderIface_.drawn.clear();
+        ctx_->Render();
+        std::string order;
+        for (const auto& colour : renderIface_.drawn) {
+            if (colour == Rml::ColourbPremultiplied(255, 0, 0)) order += "red ";
+            if (colour == Rml::ColourbPremultiplied(0, 255, 0)) order += "green ";
+            if (colour == Rml::ColourbPremultiplied(0, 0, 255)) order += "blue ";
+        }
+        Rml::Element* const hit = ctx_->GetHoverElement();
+        Rml::ElementDocument* const document = hit ? hit->GetOwnerDocument() : nullptr;  // the context's root has none
+        return order + "| " + (document ? std::filesystem::path(document->GetSourceURL()).filename().string() : "nothing");
+    }
+    // A document over the left part of the context; the document under it is still under the mouse of DrawnAndHit.
+    std::string LeftPanel(const std::string& name, const std::string& colour, int width) {
+        return WriteDocument(name, "position: absolute; top: 0; left: 0; bottom: 0; width: " + std::to_string(width) +
+                                       "px; background-color: " + colour + ";");
+    }
+    void Click(int x, int y) {
+        ctx_->ProcessMouseMove(x, y, 0);
+        ctx_->ProcessMouseButtonDown(0, 0);
+        ctx_->ProcessMouseButtonUp(0, 0);
+    }
+    std::vector<Vixen::RenderGraph::UiReloadFileResult> results_;
+    Vixen::RenderGraph::UiDocumentState state_;
+};
+
+TEST_F(UiDocumentOrderTest, AReloadedPanelKeepsItsPlace) {
+    CountingView below("below"), middle("middle"), above("above");
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, below, Cover("below.rml", "#ff0000"), nullptr));
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 2, middle, Cover("middle.rml", "#00ff00"), nullptr));
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 3, above, Cover("above.rml", "#0000ff"), nullptr));
+    ASSERT_EQ(DrawnAndHit(), "red green blue | above.rml");
+
+    auto* entry = mounts_.Find(1);
+    ASSERT_TRUE(reloader_.Reload(*ctx_, entry->doc, entry->watch, results_, state_));
+    EXPECT_EQ(DrawnAndHit(), "red green blue | above.rml");
+    entry = mounts_.Find(2);
+    ASSERT_TRUE(reloader_.Reload(*ctx_, entry->doc, entry->watch, results_, state_));
+    EXPECT_EQ(DrawnAndHit(), "red green blue | above.rml");
+    entry = mounts_.Find(3);
+    ASSERT_TRUE(reloader_.Reload(*ctx_, entry->doc, entry->watch, results_, state_));
+    EXPECT_EQ(DrawnAndHit(), "red green blue | above.rml");
+}
+
+TEST_F(UiDocumentOrderTest, ARefusedReloadLeavesTheOrder) {
+    CountingView below("below"), above("above");
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, below, Cover("below.rml", "#ff0000"), nullptr));
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 2, above, Cover("above.rml", "#0000ff"), nullptr));
+    WriteDocument("below.rml", "");
+    auto* entry = mounts_.Find(1);
+    ASSERT_FALSE(reloader_.Reload(*ctx_, entry->doc, entry->watch, results_, state_));
+    EXPECT_EQ(DrawnAndHit(), "red blue | above.rml");
+}
+
+TEST_F(UiDocumentOrderTest, ThePrimaryDocumentLiesBehindTheOthersWheneverItIsLoaded) {
+    CountingView hud("hud"), panel("panel");
+    Vixen::RenderGraph::UiDocumentWatch watch;
+    Rml::DataModelHandle model;
+    const auto path = Cover("hud.rml", "#ff0000");
+    Rml::ElementDocument* document = mounts_.LoadPrimary(*ctx_, &hud, path, watch, model);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, panel, Cover("panel.rml", "#0000ff"), &hud));
+    ASSERT_EQ(DrawnAndHit(), "red blue | panel.rml");
+
+    // What the host does when the view's blob is loaded again.
+    ctx_->UnloadDocument(document);
+    Vixen::RenderGraph::UiDocumentMounts::RemoveModel(*ctx_, hud);
+    ASSERT_NE(mounts_.LoadPrimary(*ctx_, &hud, path, watch, model), nullptr);
+    EXPECT_EQ(DrawnAndHit(), "red blue | panel.rml");
+}
+
 // RmlUi keeps the last box of a document that is hidden. A place on the screen (a flyout's anchor, a click) must come
 // from an element that is shown.
 TEST_F(UiCompositionHostTest, HiddenElementHasNoRect) {
@@ -420,4 +514,57 @@ div { display: block; } #go { position: absolute; left: )") + left + R"(; top: 2
     other->GetElementById("group")->SetProperty("display", "none");
     ctx_->Update();
     EXPECT_FALSE(Vixen::RenderGraph::FindElementRect(*ctx_, "go", at)) << "a parent is not displayed";
+}
+
+// RmlUi raises a document that gets the focus. The primary document stays behind the others all the same.
+TEST_F(UiDocumentOrderTest, AClickBesideAPanelLeavesThePrimaryDocumentBehind) {
+    CountingView hud("hud"), panel("panel");
+    Vixen::RenderGraph::UiDocumentWatch watch;
+    Rml::DataModelHandle model;
+    ASSERT_NE(mounts_.LoadPrimary(*ctx_, &hud, Cover("hud.rml", "#ff0000"), watch, model), nullptr);
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, panel, LeftPanel("panel.rml", "#0000ff", 700), &hud));
+    ASSERT_EQ(DrawnAndHit(), "red blue | panel.rml");
+    Click(1000, 300);
+    EXPECT_EQ(DrawnAndHit(), "red blue | panel.rml");
+}
+
+TEST_F(UiDocumentOrderTest, ARestoredFocusLeavesThePrimaryDocumentBehind) {
+    CountingView hud("hud"), panel("panel");
+    Vixen::RenderGraph::UiDocumentWatch watch;
+    Rml::DataModelHandle model;
+    const auto path = WriteDocument("hud.rml", std::string(kStretched) + " background-color: #ff0000;", "<div id=\"field\">text</div>");
+    Rml::ElementDocument* document = mounts_.LoadPrimary(*ctx_, &hud, path, watch, model);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, panel, LeftPanel("panel.rml", "#0000ff", 700), &hud));
+    ASSERT_TRUE(document->GetElementById("field")->Focus());
+    mounts_.Find(1)->doc->PullToFront();
+    ASSERT_EQ(DrawnAndHit(), "red blue | panel.rml");
+
+    ASSERT_TRUE(reloader_.Reload(*ctx_, document, watch, results_, state_));
+    ctx_->Update();
+    ASSERT_TRUE(Vixen::RenderGraph::UiDocumentReloader::Restore(*ctx_, *document, state_));
+    EXPECT_EQ(ctx_->GetFocusElement(), document->GetElementById("field"));
+    EXPECT_EQ(DrawnAndHit(), "red blue | panel.rml");
+}
+
+TEST_F(UiDocumentOrderTest, AClickOnAPanelRaisesIt) {
+    CountingView lower("lower"), upper("upper");
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, lower, LeftPanel("lower.rml", "#ff0000", 1000), nullptr));
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 2, upper, LeftPanel("upper.rml", "#0000ff", 700), nullptr));
+    ASSERT_EQ(DrawnAndHit(), "red blue | upper.rml");
+    Click(900, 300);
+    EXPECT_EQ(DrawnAndHit(), "blue red | lower.rml");
+}
+
+TEST_F(UiDocumentOrderTest, ThePrimaryDocumentKeepsTheZIndexOfItsAuthor) {
+    CountingView hud("hud"), panel("panel");
+    Vixen::RenderGraph::UiDocumentWatch watch;
+    Rml::DataModelHandle model;
+    const auto path = WriteDocument("hud.rml", std::string(kStretched) + " background-color: #ff0000; z-index: 5;");
+    Rml::ElementDocument* document = mounts_.LoadPrimary(*ctx_, &hud, path, watch, model);
+    ASSERT_NE(document, nullptr);
+    ASSERT_TRUE(mounts_.Mount(*ctx_, 1, panel, Cover("panel.rml", "#0000ff"), &hud));
+    EXPECT_EQ(DrawnAndHit(), "blue red | hud.rml");
+    ASSERT_TRUE(reloader_.Reload(*ctx_, document, watch, results_, state_));
+    EXPECT_EQ(DrawnAndHit(), "blue red | hud.rml");
 }

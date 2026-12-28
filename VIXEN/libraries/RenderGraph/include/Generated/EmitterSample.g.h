@@ -12,10 +12,12 @@ struct alignas(16) EmitterSample {
     float radianceY;
     float radianceZ;
     float pdf;
+    uint32_t instanceIdx;
 };
-static_assert(sizeof(EmitterSample) == 32, "EmitterSample std430 size");
+static_assert(sizeof(EmitterSample) == 48, "EmitterSample std430 size");
 static_assert(offsetof(EmitterSample, positionX) == 0, "positionX@0");
 static_assert(offsetof(EmitterSample, key) == 12, "key@12");
 static_assert(offsetof(EmitterSample, radianceX) == 16, "radianceX@16");
 static_assert(offsetof(EmitterSample, pdf) == 28, "pdf@28");
+static_assert(offsetof(EmitterSample, instanceIdx) == 32, "instanceIdx@32");
 } // namespace Vixen::Gpu

@@ -41,10 +41,11 @@ struct RecipeMarchReplayInput {
 
 enum class RecipeMarchExit : std::uint8_t {
     BoundMiss,    // the ray misses the bound sphere or its interval is empty
-    Hit,          // a sample at or below EPS_MIN
+    Hit,          // a sample at or below EPS_MIN, or closer than the ray's own float resolution
     RefinedHit,   // a sign bracket found by the cone refinement
     LeftInterval, // marched past min(tFar, tMax)
     StartInside,  // an any-hit ray that never left its start surface inside the interval
+    ClosestHit,   // step budget used up within a quarter pixel of the surface; camera rays only
     Budget,       // step budget used up
 };
 
@@ -145,6 +146,9 @@ template <class Field>
     const int stepBudget = std::clamp(32 + static_cast<int>(std::ceil(raySpan * 160.0f)), 32, 2048);
     float lastRefinementT = -1e30f;
     bool leftStartSurface = !in.occlusionOnly;
+    bool converged = false;
+    float closestT = tNear;
+    float closestGap = 1e30f;
     for (int i = 0; i < stepBudget; ++i) {
         glm::vec3 p = ro + rd * t;
         const float d = field(p);
@@ -166,7 +170,7 @@ template <class Field>
                 continue;
             }
         }
-        if (d <= EPS_MIN) {
+        if (d <= EPS_MIN || converged) {
             if (!in.occlusionOnly)
                 out.gradient = EntryFaceGradient(field, ro, rd, t, t, out.gradientRetreated);
             out.hit = true;
@@ -174,6 +178,10 @@ template <class Field>
             out.outsideT = t;
             out.exit = RecipeMarchExit::Hit;
             return out;
+        }
+        if (d - hitEpsilon < closestGap) {
+            closestGap = d - hitEpsilon;
+            closestT = t;
         }
         if (d <= hitEpsilon) {
             const float probeSpan = std::max(std::max(t, 0.0f) * std::max(in.pixelAngle, 0.0f) *
@@ -235,18 +243,31 @@ template <class Field>
             }
         }
         const float gridBound = SampleOccupancy(in, p);
-        const bool gridBoundIsReal = !in.occlusionOnly || gridBound < kNoGridSentinel;
-        float step = (in.gridDim != 0u && gridBoundIsReal)
+        float step = gridBound < kNoGridSentinel
             ? std::max(d * in.relaxation, std::min(gridBound, d * in.relaxation * 8.0f))
             : d * in.relaxation;
         const float stepScale = std::clamp(in.conservativeStepScale, 0.0f, 1.0f);
         if (stepScale < 1.0f) step *= stepScale;
         out.samples.back().step = step;
-        t += step;
+        const float nextT = t + step;
+        if (nextT <= t) {
+            // The step is below the float resolution at t: every further sample would read this same point.
+            converged = true;
+            continue;
+        }
+        t = nextT;
         if (t > tEnd) {
             out.exit = RecipeMarchExit::LeftInterval;
             return out;
         }
+    }
+    if (!in.occlusionOnly && in.pixelAngle > 0.0f && closestGap <= 0.0f) {
+        out.gradient = EntryFaceGradient(field, ro, rd, closestT, closestT, out.gradientRetreated);
+        out.hit = true;
+        out.hitT = closestT;
+        out.outsideT = closestT;
+        out.exit = RecipeMarchExit::ClosestHit;
+        return out;
     }
     out.exit = RecipeMarchExit::Budget;
     return out;

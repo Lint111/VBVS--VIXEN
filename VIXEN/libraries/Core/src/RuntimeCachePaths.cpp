@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #ifdef _WIN32
@@ -30,6 +31,7 @@
 #ifdef _WIN32
 #include <process.h>
 #else
+#include <fcntl.h>
 #include <sys/types.h>
 #include <unistd.h>
 #endif
@@ -464,6 +466,95 @@ std::size_t SweepDeadAtomicWriteTemporaries(const std::filesystem::path& directo
         if (std::filesystem::remove(entries->path(), entryError) && !entryError) ++removed;
     }
     return removed;
+}
+
+#ifdef _WIN32
+namespace {
+OVERLAPPED OverlappedAt(std::uint64_t offset) noexcept {
+    OVERLAPPED at{};
+    at.Offset = static_cast<DWORD>(offset);
+    at.OffsetHigh = static_cast<DWORD>(offset >> 32);
+    return at;
+}
+} // namespace
+#endif
+
+FileKeyLock::FileKeyLock(FileKeyLock&& other) noexcept
+    : m_handle(std::exchange(other.m_handle, kNone)), m_offset(other.m_offset) {}
+
+FileKeyLock& FileKeyLock::operator=(FileKeyLock&& other) noexcept {
+    if (this != &other) {
+        Release();
+        m_handle = std::exchange(other.m_handle, kNone);
+        m_offset = other.m_offset;
+    }
+    return *this;
+}
+
+FileKeyLock::~FileKeyLock() { Release(); }
+
+void FileKeyLock::Release() noexcept {
+    if (!Owned()) return;
+#ifdef _WIN32
+    // An explicit unlock is immediate; after a plain close the system unlocks "when resources allow".
+    OVERLAPPED at = OverlappedAt(m_offset);
+    ::UnlockFileEx(reinterpret_cast<HANDLE>(m_handle), 0, 1, 0, &at);
+    ::CloseHandle(reinterpret_cast<HANDLE>(m_handle));
+#else
+    ::close(static_cast<int>(m_handle));
+#endif
+    m_handle = kNone;
+}
+
+FileKeyLock FileKeyLock::Acquire(const std::filesystem::path& file, std::uint64_t key,
+                                 const std::function<void()>& onWait, std::string* error) {
+    // One byte at the key's offset. Both systems lock bytes behind the end of the file.
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    FileKeyLock lock;
+    lock.m_offset = key >> 1;  // offsets of a file are 63 bits wide
+    const auto failed = [&](const char* what, auto code) {
+        if (error) *error = std::string(what) + " failed for " + file.string() + " with error " + std::to_string(code);
+        lock.Release();
+        return std::move(lock);
+    };
+#ifdef _WIN32
+    const HANDLE handle = ::CreateFileW(file.c_str(), GENERIC_READ | GENERIC_WRITE,
+                                        FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS,
+                                        FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (handle == INVALID_HANDLE_VALUE) return failed("CreateFileW", ::GetLastError());
+    lock.m_handle = reinterpret_cast<std::intptr_t>(handle);
+    const auto take = [&](DWORD mode) {
+        OVERLAPPED at = OverlappedAt(lock.m_offset);
+        return ::LockFileEx(handle, LOCKFILE_EXCLUSIVE_LOCK | mode, 0, 1, 0, &at) != FALSE;
+    };
+    if (take(LOCKFILE_FAIL_IMMEDIATELY)) return lock;
+    if (const DWORD code = ::GetLastError(); code != ERROR_LOCK_VIOLATION && code != ERROR_IO_PENDING) {
+        return failed("LockFileEx", code);
+    }
+    if (onWait) onWait();
+    if (!take(0)) return failed("LockFileEx", ::GetLastError());
+#else
+    const int descriptor = ::open(file.c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0666);
+    if (descriptor < 0) return failed("open", errno);
+    lock.m_handle = descriptor;
+    // Locks of the open file, not of the process: they also exclude threads and end with this descriptor.
+    const auto take = [&](int command) {
+        struct flock at{};
+        at.l_type = F_WRLCK;
+        at.l_whence = SEEK_SET;
+        at.l_start = static_cast<off_t>(lock.m_offset);
+        at.l_len = 1;
+        int result = 0;
+        do { result = ::fcntl(descriptor, command, &at); } while (result != 0 && errno == EINTR);
+        return result == 0;
+    };
+    if (take(F_OFD_SETLK)) return lock;
+    if (errno != EAGAIN && errno != EACCES) return failed("fcntl", errno);
+    if (onWait) onWait();
+    if (!take(F_OFD_SETLKW)) return failed("fcntl", errno);
+#endif
+    return lock;
 }
 
 bool AtomicWriteBytes(

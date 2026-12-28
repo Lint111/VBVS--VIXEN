@@ -7,7 +7,7 @@ namespace Vixen::RenderGraph {
 
 // Compile-time slot counts
 namespace UISelectionProviderNodeCounts {
-    static constexpr size_t INPUTS = 1;   // INPUT_STATE
+    static constexpr size_t INPUTS = 2;   // INPUT_STATE, UI_DRAWN
     static constexpr size_t OUTPUTS = 1;  // CANDIDATE (SelectionCandidate)
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
@@ -29,8 +29,9 @@ namespace UISelectionProviderNodeCounts {
  * pointer out of the resource graph while still letting the provider hit-test the live context.
  * Off the click edge — or with no context / no hit — it emits {hit=false} cheaply.
  *
- * Inputs (1):
+ * Inputs (2):
  *   - INPUT_STATE (InputState*, Execute)   mouse buttons (left-click edge) + cursor position.
+ *   - UI_DRAWN (VkCommandBuffer, Optional) order only: the hit test runs after UIRenderNode has updated the documents.
  *
  * Outputs (1):
  *   - CANDIDATE (SelectionCandidate)   this provider's per-click result (hit/miss + id/priority).
@@ -48,11 +49,20 @@ CONSTEXPR_NODE_CONFIG(UISelectionProviderNodeConfig,
     /// Provider layer priority (int). Higher occludes lower. Default 10 = UI layer (beats voxel 0).
     static constexpr const char* PARAM_PRIORITY = "priority";
 
-    // ===== INPUTS (1) =====
+    // ===== INPUTS (2) =====
     // Per-frame InputState (click edge + cursor position) — SlotRole::Execute + ReadOnly
     // (mirrors VoxelSelectionProviderNode's INPUT_STATE).
     INPUT_SLOT(INPUT_STATE, InputStatePtr, 0,
         SlotNullability::Required,
+        SlotRole::Execute,
+        SlotMutability::ReadOnly,
+        SlotScope::NodeLevel);
+
+    // Order only (UIRenderNodeConfig::COMMAND_BUFFERS; the value is not read). The context to hit-test is no graph
+    // resource, so without this edge nothing says whether a click sees the documents before or after this frame's
+    // update, and an unrelated connection can turn the order: a click then finds a button whose screen is gone.
+    INPUT_SLOT(UI_DRAWN, VkCommandBuffer, 1,
+        SlotNullability::Optional,
         SlotRole::Execute,
         SlotMutability::ReadOnly,
         SlotScope::NodeLevel);
@@ -69,6 +79,7 @@ CONSTEXPR_NODE_CONFIG(UISelectionProviderNodeConfig,
     UISelectionProviderNodeConfig() {
         HandleDescriptor inputStateDesc{"InputState*"};
         INIT_INPUT_DESC(INPUT_STATE, "input_state", ResourceLifetime::Persistent, inputStateDesc);
+        INIT_INPUT_DESC(UI_DRAWN, "ui_drawn", ResourceLifetime::Transient, BufferDescription{});
 
         HandleDescriptor candidateDesc{"SelectionCandidate"};
         INIT_OUTPUT_DESC(CANDIDATE, "candidate", ResourceLifetime::Transient, candidateDesc);
@@ -79,6 +90,7 @@ CONSTEXPR_NODE_CONFIG(UISelectionProviderNodeConfig,
 
     // Slot index validations
     static_assert(INPUT_STATE_Slot::index == 0, "INPUT_STATE must be at index 0");
+    static_assert(UI_DRAWN_Slot::index == 1, "UI_DRAWN must be at index 1");
     static_assert(CANDIDATE_Slot::index == 0, "CANDIDATE must be at index 0");
 
     // Type validations

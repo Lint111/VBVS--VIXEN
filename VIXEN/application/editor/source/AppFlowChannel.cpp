@@ -201,6 +201,10 @@ bool AppFlowChannel::Start(std::string& error) {
     return true;
 }
 
+bool AppFlowChannel::HasUnsentAnswer() const {
+    return std::ranges::any_of(impl_->peers, [](const Impl::Peer& peer) { return peer.outputOffset < peer.output.size(); });
+}
+
 void AppFlowChannel::Poll(const Handler& handler) {
     if (impl_->listener == kInvalidSocket) return;
 
@@ -285,13 +289,8 @@ void AppFlowChannel::Poll(const Handler& handler) {
             try {
                 auto result = handler(peer.request.dump());
                 if (result) {
-                    const Json resultJson = Json::parse(*result, nullptr, false);
-                    if (resultJson.is_discarded()) {
-                        peer.output = Json{{"id", peer.id}, {"ok", false},
-                                           {"error", "AppFlow handler returned invalid JSON"}}.dump();
-                    } else {
-                        peer.output = Json{{"id", peer.id}, {"ok", true}, {"result", resultJson}}.dump();
-                    }
+                    // A picture's text has megabytes, so it goes into the answer as it is.
+                    peer.output = R"({"id":)" + peer.id.dump() + R"(,"ok":true,"result":)" + *result + "}";
                     peer.output.push_back('\n');
                 }
             } catch (const std::exception& exception) {

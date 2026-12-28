@@ -241,30 +241,45 @@ BodyOctreeSceneNode::BodyOctreeSceneNode(const std::string& instanceName, NodeTy
     NODE_LOG_INFO("[BodyOctreeSceneNode] constructor");
 }
 
+namespace {
+
+using RowRange = std::pair<uint32_t, uint32_t>;  // [first, second); empty when first >= second
+
+void AddDirtyRows(std::vector<RowRange>& slots, size_t slotCount, RowRange rows) {
+    if (rows.first >= rows.second) return;
+    if (slots.size() < slotCount) slots.resize(slotCount, {0u, 0u});
+    for (RowRange& range : slots) {
+        range = range.first >= range.second
+            ? rows
+            : RowRange{std::min(range.first, rows.first), std::max(range.second, rows.second)};
+    }
+}
+
+// The span of rows whose bytes differ; rows past the end of `before` count as different.
+template <typename Row>
+RowRange ChangedRows(const std::vector<Row>& before, const std::vector<Row>& after) {
+    const size_t common = std::min(before.size(), after.size());
+    const auto same = [&](size_t i) { return std::memcmp(&before[i], &after[i], sizeof(Row)) == 0; };
+    size_t first = 0;
+    while (first < common && same(first)) ++first;
+    size_t last = after.size();
+    if (last == common) {
+        while (last > first && same(last - 1)) --last;
+    }
+    return {static_cast<uint32_t>(first), static_cast<uint32_t>(last)};
+}
+
+}  // namespace
+
 void BodyOctreeSceneNode::SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances) {
-    // Stash the new list. ExecuteImpl uploads it each frame into the current ring slot.
-    // Do NOT call MarkNeedsRecompile for a steady same-size update — the per-tick recompile
-    // cascade was the race root cause. Growth is the ONE case that NEEDS it: the ring is sized
-    // by CompileImpl's EnsureRingAllocated, so a list that no longer fits the current ring must
-    // force a recompile or the per-frame upload silently truncates (see ExecuteImpl's clamp).
+    // Stash the new list. ExecuteImpl uploads it each frame into the current ring slot and grows that
+    // slot first when the list no longer fits, so neither a value change nor a new body needs a recompile.
+    if (instances.size() > INT32_MAX) throw std::length_error("Instance stream exceeds shader address range");
     const int32_t previousInstanceCount = instanceCount_;
     instances_     = std::move(instances);
-    if (instances_.size() > INT32_MAX) throw std::length_error("Instance stream exceeds shader address range");
     instanceCount_ = static_cast<int32_t>(instances_.size());
     RefreshInstanceStreams();
     ++rtQueryInstanceEpoch_;
-    const VkDeviceSize neededTransformBytes = static_cast<VkDeviceSize>(
-        instanceTransforms_.size() * sizeof(Vixen::SVO::BodyInstanceTransformGpu));
-    const VkDeviceSize neededMaterialBytes = static_cast<VkDeviceSize>(
-        instanceMaterials_.size() * sizeof(Vixen::SVO::BodyInstanceMaterialGpu));
-    if (neededTransformBytes > transformRingCapacity_ || neededMaterialBytes > materialRingCapacity_ ||
-        (motionGuidesEnabled_ && instanceMotions_.size() * sizeof(Vixen::Gpu::BodyInstanceMotion) > motionRingCapacity_)) {
-        NODE_LOG_INFO("[BodyOctreeSceneNode] SetInstances: stream capacities exceeded (transforms=" +
-                      std::to_string(neededTransformBytes) + "/" + std::to_string(transformRingCapacity_) +
-                      "B, materials=" + std::to_string(neededMaterialBytes) + "/" +
-                      std::to_string(materialRingCapacity_) + "B) — requesting recompile to grow rings");
-        MarkNeedsRecompile();
-    }
     // Callers re-submit every frame; build the log string only when the count changes.
     if (instanceCount_ != previousInstanceCount) {
         NODE_LOG_INFO("[BodyOctreeSceneNode] SetInstances: " +
@@ -282,8 +297,11 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
     }
     bool geometryChanged = false;
     bool materialChanged = false;
-    uint32_t lo = ~0u;
-    uint32_t hi = 0;
+    RowRange materialRows{~0u, 0u};
+    RowRange transformRows{~0u, 0u};
+    const auto include = [](RowRange& rows, uint32_t row) {
+        rows = {std::min(rows.first, row), std::max(rows.second, row + 1u)};
+    };
     for (const Vixen::SVO::BodyInstanceRowDelta& delta : rows) {
         const uint32_t row = delta.row;
         const Vixen::SVO::BodyInstanceGpu& next = delta.instance;
@@ -303,51 +321,40 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
               next.material.recipeBoundCenterY != cur.material.recipeBoundCenterY ||
               next.material.recipeBoundCenterZ != cur.material.recipeBoundCenterZ ||
               next.material.recipeBoundRadius != cur.material.recipeBoundRadius));
-        instanceTransforms_[row] = next.transform;
+        if (transformChanged) {
+            instanceTransforms_[row] = next.transform;
+            include(transformRows, row);
+        }
         if (motionGuidesEnabled_ && row < instanceMotions_.size()) instanceMotions_[row] = next.motion;
         if (materialRowChanged) {
             instanceMaterials_[row] = next.material;
             materialChanged = true;
-            lo = std::min(lo, row);
-            hi = std::max(hi, row + 1u);
+            include(materialRows, row);
         }
         instances_[row] = next;
     }
-    if (materialChanged) {
-        if (materialDirtyRows_.size() < kRingSize) materialDirtyRows_.resize(kRingSize, {0u, 0u});
-        for (auto& range : materialDirtyRows_) {
-            range = range.first >= range.second ? std::pair<uint32_t, uint32_t>{lo, hi}
-                                                : std::pair<uint32_t, uint32_t>{std::min(range.first, lo),
-                                                                                std::max(range.second, hi)};
-        }
-    }
+    AddDirtyRows(materialDirtyRows_, kRingSize, materialRows);
+    AddDirtyRows(transformDirtyRows_, kRingSize, transformRows);
     if (materialChanged || geometryChanged) emitterTableDirty_ = true;
     if (geometryChanged) ++rtQueryInstanceEpoch_;
     return true;
 }
 
-int32_t BodyOctreeSceneNode::MarchedInstanceCount() const {
-    // Execute compares this with the staged size before publishing the full count.
-    int32_t capacity = std::min(
-        static_cast<int32_t>(transformRingCapacity_ / sizeof(Vixen::SVO::BodyInstanceTransformGpu)),
-        static_cast<int32_t>(materialRingCapacity_ / sizeof(Vixen::SVO::BodyInstanceMaterialGpu)));
-    if (motionGuidesEnabled_) capacity = std::min(capacity,
-        static_cast<int32_t>(motionRingCapacity_ / sizeof(Vixen::Gpu::BodyInstanceMotion)));
-    return std::max(0, std::min(instanceCount_, capacity));
-}
-
 void BodyOctreeSceneNode::RefreshInstanceStreams() {
-    instanceTransforms_.clear();
-    instanceTransforms_.reserve(instances_.size());
+    std::vector<Vixen::SVO::BodyInstanceTransformGpu> nextTransforms;
+    nextTransforms.reserve(instances_.size());
     instanceMotions_.clear();
     if (motionGuidesEnabled_) instanceMotions_.reserve(instances_.size());
     std::vector<Vixen::SVO::BodyInstanceMaterialGpu> nextMaterials;
     nextMaterials.reserve(instances_.size());
     for (const Vixen::SVO::BodyInstanceGpu& instance : instances_) {
-        instanceTransforms_.push_back(instance.transform);
+        nextTransforms.push_back(instance.transform);
         if (motionGuidesEnabled_) instanceMotions_.push_back(instance.motion);
         nextMaterials.push_back(instance.material);
     }
+
+    AddDirtyRows(transformDirtyRows_, kRingSize, ChangedRows(instanceTransforms_, nextTransforms));
+    instanceTransforms_ = std::move(nextTransforms);
 
     const bool materialsChanged = nextMaterials.size() != instanceMaterials_.size() ||
         (!nextMaterials.empty() &&
@@ -587,7 +594,17 @@ void BodyOctreeSceneNode::PublishRecipes(
         BuildCameraBounds(instances_, tables.bounds, tables.bands, rows);
         check("world bounds");
         const auto bytes = std::span(rows).size_bytes();
-        if (device && bytes > boundRingCapacity_) camera.Allocate(device, bytes);
+        // Execute grows individual fenced slots, so their capacities can differ.
+        // Prepare all four rings together before activating a larger program.
+        if (device && bytes) {
+            for (uint32_t slot = 0; slot < kRingSize; ++slot) {
+                if (!boundPerFrame_.IsInitialized() ||
+                    bytes > boundPerFrame_.GetFrameData(slot).uniformBufferSize) {
+                    camera.Allocate(device, bytes);
+                    break;
+                }
+            }
+        }
         check("camera rings");
 
         const auto retire = [&](const RecipeBuffer& next, VkBuffer old, VkDeviceMemory memory) {
@@ -832,15 +849,16 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // 3b) Hot transform and cold material rings — allocate once, persistent across recompile.
     // A placeholder capacity of at least 1 record keeps both descriptors valid for an empty scene.
     {
-        const VkDeviceSize transformBytes = static_cast<VkDeviceSize>(
-            instanceTransforms_.size() * sizeof(Vixen::SVO::BodyInstanceTransformGpu));
-        const VkDeviceSize materialBytes = static_cast<VkDeviceSize>(
-            instanceMaterials_.size() * sizeof(Vixen::SVO::BodyInstanceMaterialGpu));
-        EnsureRingAllocated(devicePtr,
-            std::max<VkDeviceSize>(transformBytes, sizeof(Vixen::SVO::BodyInstanceTransformGpu)),
-            std::max<VkDeviceSize>(materialBytes, sizeof(Vixen::SVO::BodyInstanceMaterialGpu)));
         BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_);
-        EnsureBoundsAllocated(devicePtr, std::max<size_t>(1, cameraBounds_.size()) * sizeof(cameraBounds_[0]));
+        // Only the first compile creates the slots. Later growth belongs to Execute, where the slot's
+        // fence has completed; here another frame may still read it.
+        if (!transformPerFrame_.IsInitialized())
+            for (uint32_t slot = 0; slot < kRingSize; ++slot) EnsureInstanceSlot(devicePtr, slot);
+        // Motion guides may be switched on after the first compile; their new slots are read by no frame yet.
+        if (motionGuidesEnabled_ && !motionPerFrame_.IsInitialized())
+            for (uint32_t slot = 0; slot < kRingSize; ++slot)
+                EnsureStorageSlot(motionPerFrame_, devicePtr, slot,
+                                  std::max<size_t>(instances_.size(), 1u) * sizeof(Vixen::Gpu::BodyInstanceMotion));
         EnsureLodBandTableAllocated(devicePtr, std::max<VkDeviceSize>(
             recipeLodBands_.rows.size() * sizeof(Vixen::Codegen::Gpu::RecipeLodBand),
             kLodBandsPerRecipe * sizeof(Vixen::Codegen::Gpu::RecipeLodBand)));
@@ -889,7 +907,7 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // instances. A null handle is an invalid descriptor (no nullDescriptor feature),
     // so a scene with nothing to instance gets an empty TLAS. ExecuteImpl rebuilds on change.
     EnsureRtQueryTlasBuilt(devicePtr);
-    ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS,                rtQueryTlas_);
+    ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS,                CurrentRtQueryTlas());
     // Raster-proxy B2 binder publishes the exact live count beside its buffer.
     ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER,            proxyAabbBuffer_);
     ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_COUNT,             proxyAabbCount_);
@@ -988,22 +1006,29 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_COUNT, proxyAabbCount_);
     }
 
-    if (MarchedInstanceCount() < instanceCount_) {
-        EnsureRingAllocated(device, instanceTransforms_.size() * sizeof(instanceTransforms_[0]),
-                            instanceMaterials_.size() * sizeof(instanceMaterials_[0]));
-    }
-    // Each transform stream is one contiguous span copied once per frame. The fence for
-    // frameIndex has already completed, so the corresponding in-flight slot is writable.
-    Vixen::SVO::BodyInstanceTransformGpu emptyTransform{};
-    const auto* transformSource = instanceTransforms_.empty() ? &emptyTransform : instanceTransforms_.data();
-    const size_t transformSourceBytes = instanceTransforms_.empty()
-        ? sizeof(emptyTransform)
-        : instanceTransforms_.size() * sizeof(Vixen::SVO::BodyInstanceTransformGpu);
-    void* transformMapped = transformPerFrame_.GetUniformBufferMapped(frameIndex);
-    if (transformMapped && transformSourceBytes != 0) {
-        std::memcpy(transformMapped, transformSource,
-                    std::min(static_cast<size_t>(transformRingCapacity_), transformSourceBytes));
-        VIXEN_LEDGER_WRITTEN(transformMapped, std::min(static_cast<size_t>(transformRingCapacity_), transformSourceBytes));
+    // The fence for frameIndex has already completed, so this slot may be replaced and written. It grows
+    // before the copy: the copy clears the slot's range, so a row that did not fit would never arrive.
+    // A value edit can change the child call count without changing the parent list.
+    const int32_t calls = BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_);
+    if (device != nullptr) EnsureInstanceSlot(device, frameIndex);
+
+    // Copy the transform rows this ring slot does not have yet.
+    if (frameIndex < transformDirtyRows_.size() &&
+        transformDirtyRows_[frameIndex].first < transformDirtyRows_[frameIndex].second) {
+        constexpr size_t kRow = sizeof(Vixen::SVO::BodyInstanceTransformGpu);
+        const Vixen::SVO::BodyInstanceTransformGpu emptyTransform{};
+        const auto* source = instanceTransforms_.empty() ? &emptyTransform : instanceTransforms_.data();
+        const size_t rows = std::max<size_t>(instanceTransforms_.size(), 1u);
+        RowRange& range = transformDirtyRows_[frameIndex];
+        if (void* mapped = transformPerFrame_.GetUniformBufferMapped(frameIndex)) {
+            const size_t end = std::min(static_cast<size_t>(range.second), rows);
+            if (range.first < end) {
+                void* target = static_cast<char*>(mapped) + range.first * kRow;
+                std::memcpy(target, source + range.first, (end - range.first) * kRow);
+                VIXEN_LEDGER_WRITTEN(target, (end - range.first) * kRow);
+            }
+            range = {0u, 0u};
+        }
     }
 
     if (motionGuidesEnabled_) {
@@ -1011,19 +1036,17 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         const auto* motions = instanceMotions_.empty() ? &emptyMotion : instanceMotions_.data();
         const size_t bytes = instanceMotions_.empty() ? sizeof(emptyMotion) : instanceMotions_.size() * sizeof(emptyMotion);
         if (auto* mappedMotion = motionPerFrame_.GetUniformBufferMapped(frameIndex)) {
-            const auto copied = std::min(size_t(motionRingCapacity_), bytes);
-            std::memcpy(mappedMotion, motions, copied);
-            VIXEN_LEDGER_WRITTEN(mappedMotion, copied);
+            std::memcpy(mappedMotion, motions, bytes);
+            VIXEN_LEDGER_WRITTEN(mappedMotion, bytes);
             if (octreeRepublished) {
                 auto* records = static_cast<Vixen::Gpu::BodyInstanceMotion*>(mappedMotion);
-                for (size_t i = 0; i < copied / sizeof(emptyMotion); ++i) records[i].valid = 0u;
+                for (size_t i = 0; i < bytes / sizeof(emptyMotion); ++i) records[i].valid = 0u;
             }
         }
         ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_MOTION_BUFFER, motionPerFrame_.GetUniformBuffer(frameIndex));
     }
 
     // Cold material bytes are uploaded only for slots dirtied by an instance change.
-    if (frameIndex >= materialDirty_.size()) materialDirty_.resize(kRingSize, true);
     if (materialDirty_[frameIndex]) {
         Vixen::SVO::BodyInstanceMaterialGpu emptyMaterial{};
         const auto* materialSource = instanceMaterials_.empty() ? &emptyMaterial : instanceMaterials_.data();
@@ -1032,9 +1055,8 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
             : instanceMaterials_.size() * sizeof(Vixen::SVO::BodyInstanceMaterialGpu);
         void* materialMapped = materialPerFrame_.GetUniformBufferMapped(frameIndex);
         if (materialMapped && materialSourceBytes != 0) {
-            std::memcpy(materialMapped, materialSource,
-                        std::min(static_cast<size_t>(materialRingCapacity_), materialSourceBytes));
-            VIXEN_LEDGER_WRITTEN(materialMapped, std::min(static_cast<size_t>(materialRingCapacity_), materialSourceBytes));
+            std::memcpy(materialMapped, materialSource, materialSourceBytes);
+            VIXEN_LEDGER_WRITTEN(materialMapped, materialSourceBytes);
             materialDirty_[frameIndex] = false;
             if (frameIndex < materialDirtyRows_.size()) materialDirtyRows_[frameIndex] = {0u, 0u};
         }
@@ -1044,7 +1066,7 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         constexpr size_t kRow = sizeof(Vixen::SVO::BodyInstanceMaterialGpu);
         void* materialMapped = materialPerFrame_.GetUniformBufferMapped(frameIndex);
         const size_t end = std::min(static_cast<size_t>(range.second),
-                                    static_cast<size_t>(materialRingCapacity_ / kRow));
+                                    instanceMaterials_.size());
         if (materialMapped && range.first < end) {
             std::memcpy(static_cast<char*>(materialMapped) + range.first * kRow,
                         instanceMaterials_.data() + range.first, (end - range.first) * kRow);
@@ -1058,11 +1080,7 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_TRANSFORM_BUFFER,
             transformPerFrame_.GetUniformBuffer(frameIndex));
 
-    // A value edit can change the certified frontier without changing the
-    // instance count. Grow before publishing either the rows or the count.
-    const int32_t calls = BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_);
-    const auto bytes = cameraBounds_.size() * sizeof(cameraBounds_[0]);
-    EnsureBoundsAllocated(device, std::max<size_t>(bytes, sizeof(cameraBounds_[0])));
+    const auto bytes = std::span(cameraBounds_).size_bytes();
     if (bytes) {
         void* mapped = boundPerFrame_.GetUniformBufferMapped(frameIndex);
         if (!mapped) throw std::runtime_error("Camera bounds unavailable");
@@ -1111,6 +1129,7 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
             lodBandTablePerFrame_.GetUniformBuffer(frameIndex));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER, bandPerFrame_.GetUniformBuffer(frameIndex));
 
+    // The slot was grown to the staged list above, so every submitted body is in this frame.
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_COUNT, instanceCount_);
 
     ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
@@ -1146,7 +1165,8 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     // every frame past the first successful build).
     if (device) {
         EnsureRtQueryTlasBuilt(device);
-        ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS, rtQueryTlas_);
+        ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS, CurrentRtQueryTlas());
+        if (rtQueryTlasBuilt_) rtQueryTlasSlots_[rtQueryTlasCurrent_].lastBoundFrame = executeFrame;
     }
 }
 
@@ -1765,52 +1785,9 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
     }
 }
 
-void BodyOctreeSceneNode::EnsureRingAllocated(VulkanDevice* device,
-                                               VkDeviceSize transformCapacity,
-                                               VkDeviceSize materialCapacity) {
-    const VkDeviceSize motionCapacity = motionGuidesEnabled_
-        ? std::max<VkDeviceSize>(sizeof(Vixen::Gpu::BodyInstanceMotion), instanceMotions_.size() * sizeof(Vixen::Gpu::BodyInstanceMotion)) : 0;
-    if (transformPerFrame_.IsInitialized() && materialPerFrame_.IsInitialized() &&
-        transformCapacity <= transformRingCapacity_ && materialCapacity <= materialRingCapacity_ &&
-        (!motionGuidesEnabled_ || (motionPerFrame_.IsInitialized() && motionCapacity <= motionRingCapacity_))) {
-        NODE_LOG_INFO("[BodyOctreeSceneNode] Reusing persistent instance rings (transforms=" +
-                      std::to_string(static_cast<uint64_t>(transformRingCapacity_)) +
-                      "B, materials=" + std::to_string(static_cast<uint64_t>(materialRingCapacity_)) + "B)");
-        return;
-    }
-
-    // Grow path: we must wait for all in-flight frames before destroying and recreating
-    // the ring. This is a RARE path (capacity overflow), not the per-frame path.
-    if (transformPerFrame_.IsInitialized() || materialPerFrame_.IsInitialized()) {
-        NODE_LOG_INFO("[BodyOctreeSceneNode] Growing instance rings — vkDeviceWaitIdle");
-        vkDeviceWaitIdle(device->device);
-        transformPerFrame_.Cleanup();
-        materialPerFrame_.Cleanup();
-        motionPerFrame_.Cleanup();
-        motionRingCapacity_ = 0;
-        transformRingCapacity_ = 0;
-        materialRingCapacity_ = 0;
-    }
-
-    // Allocate fresh, separately sized rings of kRingSize storage buffers.
-    transformPerFrame_.Initialize(device, kRingSize);
-    materialPerFrame_.Initialize(device, kRingSize);
-    if (motionGuidesEnabled_) motionPerFrame_.Initialize(device, kRingSize);
-    for (uint32_t i = 0; i < kRingSize; ++i) {
-        transformPerFrame_.CreateStorageBuffer(i, transformCapacity);
-        materialPerFrame_.CreateStorageBuffer(i, materialCapacity);
-        if (motionGuidesEnabled_) motionPerFrame_.CreateStorageBuffer(i, motionCapacity);
-    }
-    transformRingCapacity_ = transformCapacity;
-    materialRingCapacity_ = materialCapacity;
-    motionRingCapacity_ = motionCapacity;
-    materialDirty_.assign(kRingSize, true);
-    materialDirtyRows_.assign(kRingSize, {0u, 0u});
-
-    NODE_LOG_INFO("[BodyOctreeSceneNode] Allocated instance rings: " +
-                  std::to_string(kRingSize) + " x " +
-                  std::to_string(static_cast<uint64_t>(transformCapacity)) +
-                  "B transforms and " + std::to_string(static_cast<uint64_t>(materialCapacity)) + "B materials");
+void BodyOctreeSceneNode::WaitForDevice(VulkanDevice* device) {
+    ++rtQueryBuildCounts_.deviceWaits;
+    VK_CHECK_THROW(vkDeviceWaitIdle(device->device), "Unable to retire the LOD band table");
 }
 
 BodyOctreeSceneNode::PendingBounds::~PendingBounds() {
@@ -1835,23 +1812,52 @@ void BodyOctreeSceneNode::PendingBounds::Install(BodyOctreeSceneNode& scene) noe
     scene.callOrderPerFrame_.Swap(order);
     scene.recipePerFrame_.Swap(recipes);
     scene.bandPerFrame_.Swap(bands);
-    scene.boundRingCapacity_ = capacity;
+    scene.lodBandReportFrame_ = 0;
     scene.lastReportedBands_.clear();
 }
 
-void BodyOctreeSceneNode::EnsureBoundsAllocated(VulkanDevice* device, VkDeviceSize capacity) {
-    if (boundPerFrame_.IsInitialized() && capacity <= boundRingCapacity_) return;
-    PendingBounds next;
-    next.Allocate(device, capacity);
-    if (boundPerFrame_.IsInitialized())
-        VK_CHECK_THROW(vkDeviceWaitIdle(device->device), "Unable to retire camera rings");
-    next.Install(*this);
+// Makes one ring slot hold `bytes`. A slot that is too small is replaced by the smallest power of two that
+// fits; its contents are lost and true is returned. The caller must know that no frame still reads the slot.
+bool BodyOctreeSceneNode::EnsureStorageSlot(PerFrameResources& ring, VulkanDevice* device, uint32_t slot,
+                                            VkDeviceSize bytes) {
+    if (!ring.IsInitialized()) ring.Initialize(device, kRingSize);
+    if (ring.GetUniformBuffer(slot) != VK_NULL_HANDLE && bytes <= ring.GetFrameData(slot).uniformBufferSize)
+        return false;
+    ring.CreateStorageBuffer(slot, std::bit_ceil(bytes));
+    return true;
+}
+
+// Every per-instance stream of one ring slot holds the staged list; an empty list keeps one row, so the
+// descriptors stay valid.
+void BodyOctreeSceneNode::EnsureInstanceSlot(VulkanDevice* device, uint32_t slot) {
+    const VkDeviceSize rows = std::max<size_t>(instances_.size(), 1u);
+    materialDirty_.resize(kRingSize, true);
+    materialDirtyRows_.resize(kRingSize, {0u, 0u});
+    transformDirtyRows_.resize(kRingSize, {0u, 0u});
+    const bool grown = EnsureStorageSlot(transformPerFrame_, device, slot,
+                                         rows * sizeof(Vixen::SVO::BodyInstanceTransformGpu));
+    if (EnsureStorageSlot(materialPerFrame_, device, slot, rows * sizeof(Vixen::SVO::BodyInstanceMaterialGpu)))
+        materialDirty_[slot] = true;
+    if (motionGuidesEnabled_)
+        EnsureStorageSlot(motionPerFrame_, device, slot, rows * sizeof(Vixen::Gpu::BodyInstanceMotion));
+    const auto bounds = std::max<size_t>(cameraBounds_.size(), 1u);
+    EnsureStorageSlot(boundPerFrame_, device, slot, bounds * sizeof(Vixen::Codegen::Gpu::InstanceBound));
+    EnsureStorageSlot(callOrderPerFrame_, device, slot, bounds * sizeof(Vixen::Codegen::Gpu::InstanceOrder));
+    EnsureStorageSlot(recipePerFrame_, device, slot, rows * sizeof(Vixen::Codegen::Gpu::InstanceRecipe));
+    if (EnsureStorageSlot(bandPerFrame_, device, slot, rows * sizeof(Vixen::Codegen::Gpu::InstanceBand)))
+        lodBandReportFrame_ = 0;  // the new slot holds no bands yet: skip the report until each slot was used
+    if (grown) {
+        transformDirtyRows_[slot] = {0u, ~0u};
+        NODE_LOG_INFO("[BodyOctreeSceneNode] Instance ring slot " + std::to_string(slot) + " now holds " +
+                      std::to_string(transformPerFrame_.GetFrameData(slot).uniformBufferSize /
+                                     sizeof(Vixen::SVO::BodyInstanceTransformGpu)) + " bodies");
+    }
 }
 
 void BodyOctreeSceneNode::EnsureLodBandTableAllocated(VulkanDevice* device, VkDeviceSize capacity) {
     if (lodBandTablePerFrame_.IsInitialized() && capacity <= lodBandTableCapacity_) return;
     if (lodBandTablePerFrame_.IsInitialized()) {
-        vkDeviceWaitIdle(device->device);
+        WaitForDevice(device);
         lodBandTablePerFrame_.Cleanup();
     }
     lodBandTablePerFrame_.Initialize(device, kRingSize);
@@ -1864,8 +1870,7 @@ void BodyOctreeSceneNode::ReportLodBands(uint32_t frameIndex) {
     // The slot's previous frame has completed (the ring is writable), so its bands are final.
     const auto* bands = static_cast<const Vixen::Codegen::Gpu::InstanceBand*>(
         bandPerFrame_.GetUniformBufferMapped(frameIndex));
-    const size_t rows = std::min<size_t>(instances_.size(),
-        boundRingCapacity_ / sizeof(Vixen::Codegen::Gpu::InstanceBound));
+    const size_t rows = instances_.size();
     ++lodBandReportFrame_;
     if (bands == nullptr || lodBandReportFrame_ <= kRingSize) {
         lastReportedBands_.assign(rows, ~0u);
@@ -2098,34 +2103,30 @@ void BodyOctreeSceneNode::RetireOctreeBuffers(uint64_t retiredAtFrame) {
     retire(glyphOutlineBuffer_,  glyphOutlineMemory_);
     retire(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
 
-    // The RT acceleration structure references the shell/proxy source about to be replaced.
-    // Its AS handles and tracked buffer allocations are retired on the SAME clock so a still
-    // in-flight shadow wave cannot dereference a freed TLAS (the exact hazard the old
-    // vkDeviceWaitIdle-before-DestroyRtQueryTlas guarded).
-    for (RtQueryBlas& blas : rtQueryBlas_) {
-        if (blas.handle != VK_NULL_HANDLE) gen.accelStructures.push_back(blas.handle);
-        gen.allocations.push_back(blas.asAllocation);
-        gen.allocations.push_back(blas.aabbAllocation);
-    }
-    rtQueryBlas_.clear();
-    if (rtQueryTlas_ != VK_NULL_HANDLE) gen.accelStructures.push_back(rtQueryTlas_);
-    gen.allocations.push_back(rtQueryTlasAllocation_);
-    gen.allocations.push_back(rtQueryScratchAllocation_);
-    gen.allocations.push_back(rtQueryInstanceAllocation_);
-    rtQueryTlas_ = VK_NULL_HANDLE;
-    rtQueryTlasAllocation_ = {};
-    rtQueryScratchAllocation_ = {};
-    rtQueryInstanceAllocation_ = {};
+    // The ray-query structures hold their own copy of the boxes, so they do not refer to these
+    // buffers. The next refresh compares every shape with the new generation and replaces only
+    // the ones that differ.
     rtQueryTlasBuilt_ = false;
-    rtQueryTlasBuiltForInstanceCount_ = -1;
-    rtQueryTlasBuiltForOctreeCount_ = 0;
-    rtQueryTlasBuiltForGeometryEpoch_ = 0;
-    rtQueryTlasBuiltForInstanceEpoch_ = 0;
 
     if (!gen.buffers.empty() || !gen.accelStructures.empty() || !gen.allocations.empty()) {
         pendingRetire_.push_back(std::move(gen));
         ++retiredBufferGenerationCount_;
     }
+}
+
+void BodyOctreeSceneNode::DestroyRetired(VulkanDevice* device, RetiredBufferGeneration& gen) {
+    const auto vkDestroyAS = device->fpDestroyAccelerationStructure;
+    for (VkAccelerationStructureKHR as : gen.accelStructures) {
+        if (vkDestroyAS && as != VK_NULL_HANDLE) vkDestroyAS(device->device, as, nullptr);
+    }
+    for (ResourceManagement::BufferAllocation& alloc : gen.allocations) {
+        device->FreeBuffer(alloc);
+    }
+    for (auto& [buf, mem] : gen.buffers) {
+        if (buf != VK_NULL_HANDLE) vkDestroyBuffer(device->device, buf, nullptr);
+        if (mem != VK_NULL_HANDLE) vkFreeMemory(device->device, mem, nullptr);
+    }
+    gen = {};
 }
 
 // OOC R1: destroy retired generations whose retirement is at least kRingSize Execute frames old —
@@ -2135,8 +2136,6 @@ void BodyOctreeSceneNode::RetireOctreeBuffers(uint64_t retiredAtFrame) {
 void BodyOctreeSceneNode::ReclaimRetiredBuffers(uint64_t executeFrame) {
     VulkanDevice* device = GetDevice();
     if (!device) return;
-    VkDevice vkDevice = device->device;
-    const auto vkDestroyAS = device->fpDestroyAccelerationStructure;
 
     for (size_t i = 0; i < pendingRetire_.size();) {
         RetiredBufferGeneration& gen = pendingRetire_[i];
@@ -2144,16 +2143,7 @@ void BodyOctreeSceneNode::ReclaimRetiredBuffers(uint64_t executeFrame) {
         const uint64_t age = executeFrame - gen.retiredAtFrame;
         if (age < kRingSize) { ++i; continue; }  // some frame that bound it may still be in flight
 
-        for (VkAccelerationStructureKHR as : gen.accelStructures) {
-            if (vkDestroyAS && as != VK_NULL_HANDLE) vkDestroyAS(vkDevice, as, nullptr);
-        }
-        for (ResourceManagement::BufferAllocation& alloc : gen.allocations) {
-            device->FreeBuffer(alloc);
-        }
-        for (auto& [buf, mem] : gen.buffers) {
-            if (buf != VK_NULL_HANDLE) vkDestroyBuffer(vkDevice, buf, nullptr);
-            if (mem != VK_NULL_HANDLE) vkFreeMemory(vkDevice, mem, nullptr);
-        }
+        DestroyRetired(device, gen);
         NODE_LOG_INFO("[BodyOctreeSceneNode] ReclaimRetiredBuffers: freed retired generation "
                       "(retiredAtFrame=" + std::to_string(gen.retiredAtFrame) +
                       " executeFrame=" + std::to_string(executeFrame) + ")");
@@ -2500,6 +2490,65 @@ void BodyOctreeSceneNode::DestroyOctreeBuffers() {
     destroy(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_); // R768
 }
 
+// Command buffers of one refresh. R715: each build rides the graph's submission stream instead of
+// submit plus wait idle. A command buffer (and a BLAS's scratch) is released once the queue
+// timeline reaches it; queue order plus the barriers recorded in the TLAS command order the TLAS
+// after every BLAS and every later frame read after the TLAS.
+struct BodyOctreeSceneNode::RtQueryBuildCommands {
+    BodyOctreeSceneNode& node;
+    VkDevice device;
+    uint32_t queueFamily;
+    VkCommandPool pool = VK_NULL_HANDLE;
+
+    RtQueryBuildCommands(BodyOctreeSceneNode& owner, VkDevice vkDevice, uint32_t family)
+        : node(owner), device(vkDevice), queueFamily(family) {}
+    RtQueryBuildCommands(const RtQueryBuildCommands&) = delete;
+    RtQueryBuildCommands& operator=(const RtQueryBuildCommands&) = delete;
+    // The pool goes after everything issued so far, on the failure path too.
+    ~RtQueryBuildCommands() {
+        if (pool == VK_NULL_HANDLE) return;
+        (void)node.GetOwningGraph()->ReleaseAfterIssued(
+            &node, [vkDevice = device, buildPool = pool] { vkDestroyCommandPool(vkDevice, buildPool, nullptr); });
+    }
+
+    VkCommandBuffer Begin() {
+        if (pool == VK_NULL_HANDLE) {
+            VkCommandPoolCreateInfo poolInfo{};
+            poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
+            poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
+            poolInfo.queueFamilyIndex = queueFamily;
+            VK_CHECK_THROW(vkCreateCommandPool(device, &poolInfo, nullptr, &pool),
+                "[BodyOctreeSceneNode] ray-query build: vkCreateCommandPool failed");
+        }
+        VkCommandBufferAllocateInfo allocInfo{};
+        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
+        allocInfo.commandPool = pool;
+        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
+        allocInfo.commandBufferCount = 1;
+        VkCommandBuffer cmd = VK_NULL_HANDLE;
+        VK_CHECK_THROW(vkAllocateCommandBuffers(device, &allocInfo, &cmd),
+            "[BodyOctreeSceneNode] ray-query build: vkAllocateCommandBuffers failed");
+        VkCommandBufferBeginInfo beginInfo{};
+        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
+        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
+        vkBeginCommandBuffer(cmd, &beginInfo);
+        return cmd;
+    }
+
+    void Submit(VkCommandBuffer cmd, std::function<void()> release) { Submit(pool, cmd, std::move(release)); }
+    void Submit(VkCommandPool from, VkCommandBuffer cmd, std::function<void()> release) {
+        vkEndCommandBuffer(cmd);
+        VK_CHECK_THROW(node.GetOwningGraph()->SubmitOneShot(&node, from, cmd, std::move(release)),
+            "[BodyOctreeSceneNode] ray-query build: vkQueueSubmit failed");
+    }
+
+    // The last submit of a refresh takes the pool with it, which saves the marker submit above.
+    void SubmitLast(VkCommandBuffer cmd) {
+        const VkCommandPool last = std::exchange(pool, VK_NULL_HANDLE);
+        Submit(last, cmd, [vkDevice = device, last] { vkDestroyCommandPool(vkDevice, last, nullptr); });
+    }
+};
+
 // ============================================================================
 // W-RTQUERY Slice A: per-brick-AABB TLAS for the ray_query traversal backend
 // ============================================================================
@@ -2512,8 +2561,7 @@ void BodyOctreeSceneNode::DestroyOctreeBuffers() {
 // differently enough from the cacher's single-instance contract that reusing it would
 // mean bending the cacher's API, not the AS build itself). Mirrors
 // AccelerationStructureCacher::BuildBLAS/BuildTLAS's Vulkan call sequence verbatim
-// (same struct fills, same synchronous submit-and-wait -- this runs at most once per
-// scene-identity change, not per frame, so synchronous is fine here too).
+// with graph-ordered submissions and deferred command pool retirement.
 void BodyOctreeSceneNode::EnsureRtQueryTlasBuilt(VulkanDevice* device) {
     const RtLightingMode rtLightingMode = ParseRtLightingMode();
     if (rtLightingMode == RtLightingMode::Off) {
@@ -2537,104 +2585,57 @@ void BodyOctreeSceneNode::EnsureRtQueryTlasBuilt(VulkanDevice* device) {
         return;
     }
 
-    NODE_LOG_INFO("[BodyOctreeSceneNode] RayQueryLighting: (re)building proxy-AABB "
-                   "TLAS (" + std::to_string(concatenated_.count) + " octrees, " +
-                   std::to_string(instances_.size()) + " instances)");
-
-    if (rtQueryTlasBuilt_) {
-        // FrameSync guards ordinary buffer hazards, while the AS handle is an
-        // opaque graph resource. Wait at this rare epoch transition before
-        // retiring it, so a previous in-flight shadow wave cannot dereference
-        // the old TLAS during destruction.
-        vkDeviceWaitIdle(device->device);
-    }
-    DestroyRtQueryTlas();
-
-    VkDevice   vkDevice = device->device;
-    const auto vkCreateAS = device->fpCreateAccelerationStructure;
-    const auto vkGetASBuildSizes = device->fpGetAccelerationStructureBuildSizes;
-    const auto vkCmdBuildAS = device->fpCmdBuildAccelerationStructures;
-    const auto vkGetASDeviceAddress = device->fpGetAccelerationStructureDeviceAddress;
-    if (!vkCreateAS || !vkGetASBuildSizes || !vkCmdBuildAS || !vkGetASDeviceAddress) {
+    if (!device->fpCreateAccelerationStructure || !device->fpGetAccelerationStructureBuildSizes ||
+        !device->fpCmdBuildAccelerationStructures || !device->fpGetAccelerationStructureDeviceAddress) {
         NODE_LOG_WARNING("[BodyOctreeSceneNode] RayQueryLighting: RT function pointers "
                           "failed to resolve despite CapabilityGraph selection -- using DDA twin");
         return;
     }
 
-    // One-time command pool for the build submits below (destroyed by the last build's release).
-    VkCommandPoolCreateInfo poolInfo{};
-    poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-    poolInfo.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
-    poolInfo.queueFamilyIndex = device->graphicsQueueIndex;
-    VkCommandPool buildPool = VK_NULL_HANDLE;
-    VK_CHECK_THROW(vkCreateCommandPool(vkDevice, &poolInfo, nullptr, &buildPool), "[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkCreateCommandPool failed");
+    RtQueryBuildCommands commands{*this, device->device, device->graphicsQueueIndex};
+    const bool shapesCurrent = rtQueryTlasBuilt_ &&
+        rtQueryTlasBuiltForOctreeCount_   == concatenated_.count &&
+        rtQueryTlasBuiltForGeometryEpoch_ == rtQueryGeometryEpoch_;
+    const bool shapesChanged = !shapesCurrent && RefreshRtQueryBlas(device, commands);
+    std::vector<VkAccelerationStructureInstanceKHR> records = CollectRtQueryInstances();
+    const bool sameRecords = !rtQueryTlasSlots_.empty() && [&] {
+        const auto& built = rtQueryTlasSlots_[rtQueryTlasCurrent_].instances;
+        return built.size() == records.size() &&
+            (records.empty() || std::memcmp(built.data(), records.data(),
+                                            records.size() * sizeof(records[0])) == 0);
+    }();
+    if (shapesChanged || !sameRecords) BuildRtQueryTlas(device, commands, std::move(records));
 
-    // R715: each build rides the graph's submission stream instead of submit plus wait idle. The
-    // command buffer (and a BLAS's scratch) is released once the queue timeline reaches it; queue
-    // order plus the barriers recorded in the TLAS command order the TLAS after every BLAS and
-    // every later frame read after the TLAS.
-    auto submitOneShot = [&](VkCommandBuffer cmd, std::function<void()> release) {
-        VK_CHECK_THROW(GetOwningGraph()->SubmitOneShot(this, buildPool, cmd, std::move(release)), "[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkQueueSubmit failed");
-    };
-    // A failure path must not destroy the pool under its still-pending BLAS command buffers.
-    auto releasePool = [&] {
-        (void)GetOwningGraph()->ReleaseAfterIssued(
-            this, [vkDevice, buildPool] { vkDestroyCommandPool(vkDevice, buildPool, nullptr); });
-    };
-    auto beginOneShot = [&]() {
-        VkCommandBufferAllocateInfo allocInfo{};
-        allocInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
-        allocInfo.commandPool = buildPool;
-        allocInfo.level = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
-        allocInfo.commandBufferCount = 1;
-        VkCommandBuffer cmd = VK_NULL_HANDLE;
-        vkAllocateCommandBuffers(vkDevice, &allocInfo, &cmd);
-        VkCommandBufferBeginInfo beginInfo{};
-        beginInfo.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO;
-        beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(cmd, &beginInfo);
-        return cmd;
-    };
+    rtQueryTlasBuilt_ = true;
+    rtQueryTlasBuiltForInstanceCount_ = instanceCount_;
+    rtQueryTlasBuiltForOctreeCount_   = concatenated_.count;
+    rtQueryTlasBuiltForGeometryEpoch_ = rtQueryGeometryEpoch_;
+    rtQueryTlasBuiltForInstanceEpoch_ = rtQueryInstanceEpoch_;
+        },
+        [&] {
+            if (rtLightingMode == RtLightingMode::Force) {
+                throw std::runtime_error(
+                    "render_path_settings.rt_lighting=force requested, but CapabilityGraph has no RayQueryLighting capability");
+            }
+            static bool warnedOnce = false;
+            if (!warnedOnce) {
+                warnedOnce = true;
+                NODE_LOG_WARNING("[BodyOctreeSceneNode] RayQueryLighting unavailable -- "
+                                  "using the permanent composed-DDA shadow twin");
+            }
+        });
+}
 
-    // --- Per-octree BLAS: the compact shell proxy AABBs, in octree-local [0,1]^3 space ---
-    // Primitive order is deliberately the shell slot order emitted by ShellDerive. The
-    // shader uses the primitive index to address the same compact ChannelPool slot.
-    rtQueryBlas_.assign(concatenated_.count, RtQueryBlas{});
-    const auto& shellPool = shellCache_;
-    uint32_t proxyBase = 0u;
-
-    for (uint32_t oi = 0; oi < concatenated_.count; ++oi) {
-        if (oi >= shellPool.perOctree.size()) continue;
-        const auto& proxies = shellPool.perOctree[oi].proxyAabbs;
-        if (proxies.empty()) continue;  // non-Stored-SDF octrees have no shell proxy set
-        RtQueryBlas& blas = rtQueryBlas_[oi];
-        blas.proxyBase = proxyBase;
-        blas.proxyCount = static_cast<uint32_t>(proxies.size());
-        proxyBase += blas.proxyCount;
-
-        std::vector<VkAabbPositionsKHR> aabbs;
-        aabbs.reserve(proxies.size());
-        for (const auto& proxy : proxies) {
-            VkAabbPositionsKHR box{};
-            box.minX = proxy.minLocal[0];
-            box.minY = proxy.minLocal[1];
-            box.minZ = proxy.minLocal[2];
-            box.maxX = proxy.maxLocal[0];
-            box.maxY = proxy.maxLocal[1];
-            box.maxZ = proxy.maxLocal[2];
-            aabbs.push_back(box);
-        }
-        NODE_LOG_INFO("[RtQuery] BLAS proxy source octree=" + std::to_string(oi) +
-                      " proxyBase=" + std::to_string(blas.proxyBase) +
-                      " proxyCount=" + std::to_string(blas.proxyCount));
-        CreateDeviceAddressBuffer(device,
-            static_cast<VkDeviceSize>(aabbs.size() * sizeof(VkAabbPositionsKHR)),
+bool BodyOctreeSceneNode::RefreshRtQueryBlas(VulkanDevice* device, RtQueryBuildCommands& commands) {
+    const auto buildBlas = [&](RtQueryBlas& blas, const char* label) {
+        const VkDeviceSize boxBytes = blas.boxes.size() * sizeof(VkAabbPositionsKHR);
+        CreateDeviceAddressBuffer(device, boxBytes,
             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
             VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-            blas.aabbAllocation, "RTAccelStructures BLAS proxy AABBs");
+            blas.aabbAllocation, label);
         void* mapped = device->MapBuffer(blas.aabbAllocation);
-        if (!mapped) throw std::runtime_error("[BodyOctreeSceneNode] failed to map tracked BLAS proxy AABBs");
-        std::memcpy(mapped, aabbs.data(), aabbs.size() * sizeof(VkAabbPositionsKHR));
+        if (!mapped) throw std::runtime_error("[BodyOctreeSceneNode] failed to map tracked RT AABBs");
+        std::memcpy(mapped, blas.boxes.data(), boxBytes);
         device->UnmapBuffer(blas.aabbAllocation);
 
         VkAccelerationStructureGeometryAabbsDataKHR aabbsData{};
@@ -2643,13 +2644,11 @@ void BodyOctreeSceneNode::EnsureRtQueryTlasBuilt(VulkanDevice* device) {
             ? blas.aabbAllocation.deviceAddress
             : GetBufferDeviceAddress(device, blas.aabbAllocation.buffer);
         aabbsData.stride = sizeof(VkAabbPositionsKHR);
-
         VkAccelerationStructureGeometryKHR geometry{};
         geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
         geometry.geometryType = VK_GEOMETRY_TYPE_AABBS_KHR;
         geometry.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
         geometry.geometry.aabbs = aabbsData;
-
         VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
         buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
         buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
@@ -2657,54 +2656,105 @@ void BodyOctreeSceneNode::EnsureRtQueryTlasBuilt(VulkanDevice* device) {
         buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
         buildInfo.geometryCount = 1;
         buildInfo.pGeometries = &geometry;
-
-        uint32_t primitiveCount = static_cast<uint32_t>(aabbs.size());
+        const uint32_t primitiveCount = static_cast<uint32_t>(blas.boxes.size());
         VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
         sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-        vkGetASBuildSizes(vkDevice, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-                           &buildInfo, &primitiveCount, &sizeInfo);
-
+        device->fpGetAccelerationStructureBuildSizes(device->device,
+            VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, &primitiveCount, &sizeInfo);
         CreateDeviceAddressBuffer(device, sizeInfo.accelerationStructureSize,
             VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
-            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, blas.asAllocation, "RTAccelStructures BLAS");
-
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, blas.asAllocation, label);
         ResourceManagement::BufferAllocation scratchAllocation;
         CreateDeviceAddressBuffer(device, sizeInfo.buildScratchSize,
             VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
             scratchAllocation, "RTAccelStructures BLAS scratch");
-
         VkAccelerationStructureCreateInfoKHR createInfo{};
         createInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
         createInfo.buffer = blas.asAllocation.buffer;
         createInfo.size = sizeInfo.accelerationStructureSize;
         createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
-        VK_CHECK_THROW(vkCreateAS(vkDevice, &createInfo, nullptr, &blas.handle), "[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkCreateAccelerationStructureKHR (BLAS) failed");
-
+        VK_CHECK_THROW(device->fpCreateAccelerationStructure(device->device, &createInfo, nullptr, &blas.handle),
+            "[BodyOctreeSceneNode] vkCreateAccelerationStructureKHR (BLAS) failed");
         buildInfo.dstAccelerationStructure = blas.handle;
         buildInfo.scratchData.deviceAddress = scratchAllocation.deviceAddress != 0
             ? scratchAllocation.deviceAddress
             : GetBufferDeviceAddress(device, scratchAllocation.buffer);
-
         VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
         rangeInfo.primitiveCount = primitiveCount;
         const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
-
-        VkCommandBuffer cmd = beginOneShot();
-        vkCmdBuildAS(cmd, 1, &buildInfo, &pRangeInfo);
-        vkEndCommandBuffer(cmd);
-        submitOneShot(cmd, [device, scratchAllocation]() mutable { device->FreeBuffer(scratchAllocation); });
-
+        VkCommandBuffer cmd = commands.Begin();
+        device->fpCmdBuildAccelerationStructures(cmd, 1, &buildInfo, &pRangeInfo);
+        commands.Submit(cmd, [device, scratchAllocation]() mutable { device->FreeBuffer(scratchAllocation); });
+        ++rtQueryBuildCounts_.blas;
         VkAccelerationStructureDeviceAddressInfoKHR addrInfo{};
         addrInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR;
         addrInfo.accelerationStructure = blas.handle;
-        blas.deviceAddress = vkGetASDeviceAddress(vkDevice, &addrInfo);
+        blas.deviceAddress = device->fpGetAccelerationStructureDeviceAddress(device->device, &addrInfo);
+    };
+
+    // Replaced structures stay alive until the frames that could read them have completed.
+    RetiredBufferGeneration retired;
+    retired.retiredAtFrame = executeFrameCounter_;
+    bool changed = false;
+    const auto retire = [&](RtQueryBlas& blas) {
+        if (blas.handle == VK_NULL_HANDLE) return;
+        retired.accelStructures.push_back(blas.handle);
+        retired.allocations.push_back(blas.asAllocation);
+        retired.allocations.push_back(blas.aabbAllocation);
+        blas = {};
+        changed = true;
+    };
+    // The proxy base is per-instance metadata: a shape that only moved in the flat list is kept.
+    const auto refresh = [&](RtQueryBlas& blas, std::vector<VkAabbPositionsKHR> boxes,
+                             uint32_t proxyBase, const char* label) {
+        const bool same = blas.handle != VK_NULL_HANDLE && blas.boxes.size() == boxes.size() &&
+            std::memcmp(blas.boxes.data(), boxes.data(), boxes.size() * sizeof(VkAabbPositionsKHR)) == 0;
+        if (!same) {
+            retire(blas);
+            blas.boxes = std::move(boxes);
+            if (!blas.boxes.empty()) {
+                buildBlas(blas, label);
+                changed = true;
+            }
+        }
+        blas.proxyBase = proxyBase;
+        blas.proxyCount = static_cast<uint32_t>(blas.boxes.size());
+    };
+    const auto toBox = [](const float (&minLocal)[3], const float (&maxLocal)[3]) {
+        return VkAabbPositionsKHR{minLocal[0], minLocal[1], minLocal[2],
+                                  maxLocal[0], maxLocal[1], maxLocal[2]};
+    };
+
+    // --- Per-octree BLAS: the compact shell proxy AABBs, in octree-local [0,1]^3 space ---
+    // Primitive order is deliberately the shell slot order emitted by ShellDerive. The
+    // shader uses the primitive index to address the same compact ChannelPool slot.
+    for (size_t oi = concatenated_.count; oi < rtQueryBlas_.size(); ++oi) retire(rtQueryBlas_[oi]);
+    rtQueryBlas_.resize(concatenated_.count);
+    uint32_t proxyBase = 0u;
+    for (uint32_t oi = 0; oi < concatenated_.count; ++oi) {
+        std::vector<VkAabbPositionsKHR> boxes;  // stays empty for an octree without a shell proxy set
+        if (oi < shellCache_.perOctree.size()) {
+            const auto& proxies = shellCache_.perOctree[oi].proxyAabbs;
+            boxes.reserve(proxies.size());
+            for (const auto& proxy : proxies) boxes.push_back(toBox(proxy.minLocal, proxy.maxLocal));
+        }
+        refresh(rtQueryBlas_[oi], std::move(boxes), proxyBase, "RTAccelStructures BLAS");
+        proxyBase += rtQueryBlas_[oi].proxyCount;
     }
 
-    // --- TLAS: one instance per BodyOctreeSceneNode instance ---
-    // The instance owns the parent localToWorld affine; the octree config contributes
-    // the child localToWorld. Compose parent × child exactly once for this BLAS instance.
-    std::vector<VkAccelerationStructureInstanceKHR> vkInstances;
-    vkInstances.reserve(instances_.size());
+    if (!retired.accelStructures.empty()) {
+        pendingRetire_.push_back(std::move(retired));
+        ++retiredBufferGenerationCount_;
+    }
+
+    return changed;
+}
+
+// One record per drawable body instance. The instance owns the parent localToWorld affine; the
+// octree config contributes the child localToWorld. Compose parent x child exactly once.
+std::vector<VkAccelerationStructureInstanceKHR> BodyOctreeSceneNode::CollectRtQueryInstances() const {
+    std::vector<VkAccelerationStructureInstanceKHR> records;
+    records.reserve(instances_.size());
     for (uint32_t ii = 0; ii < static_cast<uint32_t>(instances_.size()); ++ii) {
         const Vixen::SVO::BodyInstanceGpu& inst = instances_[ii];
         const RtQueryBlas* sourceBlas = nullptr;
@@ -2723,167 +2773,154 @@ void BodyOctreeSceneNode::EnsureRtQueryTlasBuilt(VulkanDevice* device) {
         }
 
         VkAccelerationStructureInstanceKHR vkInst{};
-        // Keep the explicit parent×child affine and copy its 3x4 rows as-is.
+        // Keep the explicit parent x child affine and copy its 3x4 rows as-is.
         vkInst.transform = ToVkTransformMatrix(localToWorld);
-        // The 24-bit custom index carries the body-instance index in its low byte and
-        // the flattened proxy base in the upper 16 bits. This is the only per-instance
-        // metadata exposed to a ray-query shader, and recovers both records without a
-        // second AS metadata buffer.
-        const uint32_t proxyBaseForInstance = sourceBlas->proxyBase;
-        if (ii > 0xFFu || proxyBaseForInstance > 0xFFFFu) {
-            releasePool();
+        // A ray-query shader reads two 24-bit numbers per instance, so both records are found
+        // without a second metadata buffer: the custom index is the body-instance index, and the
+        // binding-table offset is the shape's first proxy box. No trace-rays pipeline uses this
+        // TLAS, so the offset never selects a hit shader. RayQueryTraversal.glsl reads both.
+        constexpr uint32_t kMaxInstanceMetadata = 0xFFFFFFu;
+        if (ii > kMaxInstanceMetadata || sourceBlas->proxyBase > kMaxInstanceMetadata) {
             throw std::runtime_error(
-                "[BodyOctreeSceneNode] RTAccelStructures proxy metadata exceeds VkAccelerationStructureInstanceKHR custom-index capacity");
+                "[BodyOctreeSceneNode] RTAccelStructures instance or proxy index exceeds the 24 bits of VkAccelerationStructureInstanceKHR");
         }
-        vkInst.instanceCustomIndex = (proxyBaseForInstance << 8u) | ii;
+        vkInst.instanceCustomIndex = ii;
         vkInst.mask = 0xFF;
-        vkInst.instanceShaderBindingTableRecordOffset = 0;
+        vkInst.instanceShaderBindingTableRecordOffset = sourceBlas->proxyBase;
         vkInst.flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         vkInst.accelerationStructureReference = sourceBlas->deviceAddress;
-        vkInstances.push_back(vkInst);
-
+        records.push_back(vkInst);
     }
+    return records;
+}
+
+void BodyOctreeSceneNode::BuildRtQueryTlas(
+    VulkanDevice* device, RtQueryBuildCommands& commands,
+    std::vector<VkAccelerationStructureInstanceKHR> instances) {
+    // A slot is free once every frame that bound it has completed. The current slot is not: the
+    // frame before this one bound it.
+    size_t slotIndex = 0;
+    while (slotIndex < rtQueryTlasSlots_.size() &&
+           executeFrameCounter_ - rtQueryTlasSlots_[slotIndex].lastBoundFrame < kRingSize) {
+        ++slotIndex;
+    }
+    if (slotIndex == rtQueryTlasSlots_.size()) rtQueryTlasSlots_.emplace_back();
+    RtQueryTlas& slot = rtQueryTlasSlots_[slotIndex];
 
     // No Stored-SDF instance (an empty or all-procedural scene) still gets a TLAS:
     // rtQueryTlas is statically used by the ray-query shaders, and a null handle is an
     // invalid descriptor without nullDescriptor. Zero primitives means no ray-query hits.
-    CreateDeviceAddressBuffer(device,
-        static_cast<VkDeviceSize>(std::max<size_t>(vkInstances.size(), 1u) *
-                                  sizeof(VkAccelerationStructureInstanceKHR)),
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
-        VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-        rtQueryInstanceAllocation_, "RTAccelStructures TLAS instances");
-    void* mappedInst = device->MapBuffer(rtQueryInstanceAllocation_);
-    if (!mappedInst) throw std::runtime_error("[BodyOctreeSceneNode] failed to map tracked TLAS instances");
-    if (!vkInstances.empty())
-        std::memcpy(mappedInst, vkInstances.data(), vkInstances.size() * sizeof(VkAccelerationStructureInstanceKHR));
-    device->UnmapBuffer(rtQueryInstanceAllocation_);
+    const uint32_t instanceCount = static_cast<uint32_t>(instances.size());
+    const bool grow = slot.handle == VK_NULL_HANDLE || slot.capacity < instanceCount;
+    const uint32_t capacity = grow ? std::bit_ceil(std::max(instanceCount, 1u)) : slot.capacity;
+    if (grow) {
+        RetiredBufferGeneration outgrown;
+        outgrown.accelStructures.push_back(slot.handle);
+        outgrown.allocations = {slot.asAllocation, slot.scratchAllocation, slot.instanceAllocation};
+        DestroyRetired(device, outgrown);
+        slot = {};
+        CreateDeviceAddressBuffer(device,
+            static_cast<VkDeviceSize>(capacity) * sizeof(VkAccelerationStructureInstanceKHR),
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR,
+            VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+            slot.instanceAllocation, "RTAccelStructures TLAS instances");
+    }
+    void* mapped = device->MapBuffer(slot.instanceAllocation);
+    if (!mapped) throw std::runtime_error("[BodyOctreeSceneNode] failed to map tracked TLAS instances");
+    if (!instances.empty()) std::memcpy(mapped, instances.data(), instances.size() * sizeof(instances[0]));
+    device->UnmapBuffer(slot.instanceAllocation);
 
     VkAccelerationStructureGeometryInstancesDataKHR instancesData{};
     instancesData.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR;
-    instancesData.data.deviceAddress = rtQueryInstanceAllocation_.deviceAddress != 0
-        ? rtQueryInstanceAllocation_.deviceAddress
-        : GetBufferDeviceAddress(device, rtQueryInstanceAllocation_.buffer);
+    instancesData.data.deviceAddress = slot.instanceAllocation.deviceAddress != 0
+        ? slot.instanceAllocation.deviceAddress
+        : GetBufferDeviceAddress(device, slot.instanceAllocation.buffer);
+    VkAccelerationStructureGeometryKHR geometry{};
+    geometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
+    geometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
+    geometry.geometry.instances = instancesData;
+    VkAccelerationStructureBuildGeometryInfoKHR buildInfo{};
+    buildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
+    buildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+    buildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
+    buildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
+    buildInfo.geometryCount = 1;
+    buildInfo.pGeometries = &geometry;
 
-    VkAccelerationStructureGeometryKHR tlasGeometry{};
-    tlasGeometry.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
-    tlasGeometry.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR;
-    tlasGeometry.geometry.instances = instancesData;
-
-    VkAccelerationStructureBuildGeometryInfoKHR tlasBuildInfo{};
-    tlasBuildInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR;
-    tlasBuildInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    tlasBuildInfo.flags = VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR;
-    tlasBuildInfo.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR;
-    tlasBuildInfo.geometryCount = 1;
-    tlasBuildInfo.pGeometries = &tlasGeometry;
-
-    uint32_t tlasInstanceCount = static_cast<uint32_t>(vkInstances.size());
-    VkAccelerationStructureBuildSizesInfoKHR tlasSizeInfo{};
-    tlasSizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
-    vkGetASBuildSizes(vkDevice, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR,
-                       &tlasBuildInfo, &tlasInstanceCount, &tlasSizeInfo);
-
-    CreateDeviceAddressBuffer(device, tlasSizeInfo.accelerationStructureSize,
-        VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
-        VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, rtQueryTlasAllocation_, "RTAccelStructures TLAS");
-    CreateDeviceAddressBuffer(device, tlasSizeInfo.buildScratchSize,
-        VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
-        rtQueryScratchAllocation_, "RTAccelStructures TLAS scratch");
-
-    VkAccelerationStructureCreateInfoKHR tlasCreateInfo{};
-    tlasCreateInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
-    tlasCreateInfo.buffer = rtQueryTlasAllocation_.buffer;
-    tlasCreateInfo.size = tlasSizeInfo.accelerationStructureSize;
-    tlasCreateInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
-    if (vkCreateAS(vkDevice, &tlasCreateInfo, nullptr, &rtQueryTlas_) != VK_SUCCESS) {
-        releasePool();
-        throw std::runtime_error("[BodyOctreeSceneNode] EnsureRtQueryTlasBuilt: vkCreateAccelerationStructureKHR (TLAS) failed");
+    if (grow) {
+        VkAccelerationStructureBuildSizesInfoKHR sizeInfo{};
+        sizeInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR;
+        device->fpGetAccelerationStructureBuildSizes(device->device,
+            VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &buildInfo, &capacity, &sizeInfo);
+        CreateDeviceAddressBuffer(device, sizeInfo.accelerationStructureSize,
+            VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR,
+            VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, slot.asAllocation, "RTAccelStructures TLAS");
+        CreateDeviceAddressBuffer(device, sizeInfo.buildScratchSize,
+            VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT,
+            slot.scratchAllocation, "RTAccelStructures TLAS scratch");
+        VkAccelerationStructureCreateInfoKHR createInfo{};
+        createInfo.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR;
+        createInfo.buffer = slot.asAllocation.buffer;
+        createInfo.size = sizeInfo.accelerationStructureSize;
+        createInfo.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
+        VK_CHECK_THROW(device->fpCreateAccelerationStructure(device->device, &createInfo, nullptr, &slot.handle),
+            "[BodyOctreeSceneNode] vkCreateAccelerationStructureKHR (TLAS) failed");
+        slot.capacity = capacity;
     }
+    buildInfo.dstAccelerationStructure = slot.handle;
+    buildInfo.scratchData.deviceAddress = slot.scratchAllocation.deviceAddress != 0
+        ? slot.scratchAllocation.deviceAddress
+        : GetBufferDeviceAddress(device, slot.scratchAllocation.buffer);
+    VkAccelerationStructureBuildRangeInfoKHR rangeInfo{};
+    rangeInfo.primitiveCount = instanceCount;
+    const VkAccelerationStructureBuildRangeInfoKHR* pRangeInfo = &rangeInfo;
 
-    tlasBuildInfo.dstAccelerationStructure = rtQueryTlas_;
-    tlasBuildInfo.scratchData.deviceAddress = rtQueryScratchAllocation_.deviceAddress != 0
-        ? rtQueryScratchAllocation_.deviceAddress
-        : GetBufferDeviceAddress(device, rtQueryScratchAllocation_.buffer);
-
-    VkAccelerationStructureBuildRangeInfoKHR tlasRangeInfo{};
-    tlasRangeInfo.primitiveCount = tlasInstanceCount;
-    const VkAccelerationStructureBuildRangeInfoKHR* pTlasRangeInfo = &tlasRangeInfo;
-
-    VkCommandBuffer tlasCmd = beginOneShot();
+    VkCommandBuffer cmd = commands.Begin();
     // The BLAS builds were earlier submissions on this queue: make their writes visible to the
     // TLAS build, then the TLAS visible to every later reader (the host no longer waits between).
     VkMemoryBarrier blasBuilt{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     blasBuilt.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
     blasBuilt.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR;
-    vkCmdPipelineBarrier(tlasCmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                          VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR, 0, 1, &blasBuilt,
                          0, nullptr, 0, nullptr);
-    vkCmdBuildAS(tlasCmd, 1, &tlasBuildInfo, &pTlasRangeInfo);
+    device->fpCmdBuildAccelerationStructures(cmd, 1, &buildInfo, &pRangeInfo);
+    ++rtQueryBuildCounts_.tlas;
     VkMemoryBarrier tlasBuilt{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     tlasBuilt.srcAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_WRITE_BIT_KHR;
     tlasBuilt.dstAccessMask = VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR | VK_ACCESS_SHADER_READ_BIT;
-    vkCmdPipelineBarrier(tlasCmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
+    vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR,
                          VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 1, &tlasBuilt, 0, nullptr, 0, nullptr);
-    vkEndCommandBuffer(tlasCmd);
-    submitOneShot(tlasCmd, [vkDevice, buildPool] { vkDestroyCommandPool(vkDevice, buildPool, nullptr); });
+    commands.SubmitLast(cmd);
 
-    rtQueryTlasBuilt_ = true;
-    rtQueryTlasBuiltForInstanceCount_ = instanceCount_;
-    rtQueryTlasBuiltForOctreeCount_   = concatenated_.count;
-    rtQueryTlasBuiltForGeometryEpoch_ = rtQueryGeometryEpoch_;
-    rtQueryTlasBuiltForInstanceEpoch_ = rtQueryInstanceEpoch_;
-
-    NODE_LOG_INFO("[BodyOctreeSceneNode] RayQueryLighting: TLAS built (" +
-                   std::to_string(vkInstances.size()) + " instances over " +
-                   std::to_string(rtQueryBlas_.size()) + " BLAS)");
-        },
-        [&] {
-            if (rtLightingMode == RtLightingMode::Force) {
-                throw std::runtime_error(
-                    "render_path_settings.rt_lighting=force requested, but CapabilityGraph has no RayQueryLighting capability");
-            }
-            static bool warnedOnce = false;
-            if (!warnedOnce) {
-                warnedOnce = true;
-                NODE_LOG_WARNING("[BodyOctreeSceneNode] RayQueryLighting unavailable -- "
-                                  "using the permanent composed-DDA shadow twin");
-            }
-        });
+    slot.instances = std::move(instances);
+    slot.lastBoundFrame = executeFrameCounter_;
+    rtQueryTlasCurrent_ = slotIndex;
 }
 
+VkAccelerationStructureKHR BodyOctreeSceneNode::CurrentRtQueryTlas() const {
+    return rtQueryTlasBuilt_ ? rtQueryTlasSlots_[rtQueryTlasCurrent_].handle : VK_NULL_HANDLE;
+}
+
+// Teardown only: the device is idle.
 void BodyOctreeSceneNode::DestroyRtQueryTlas() {
-    if (!GetDevice()) {
-        rtQueryBlas_.clear();
-        rtQueryTlas_ = VK_NULL_HANDLE;
-        rtQueryTlasBuilt_ = false;
-        rtQueryTlasBuiltForInstanceCount_ = -1;
-        rtQueryTlasBuiltForOctreeCount_ = 0;
-        rtQueryTlasBuiltForGeometryEpoch_ = 0;
-        rtQueryTlasBuiltForInstanceEpoch_ = 0;
-        return;
+    RetiredBufferGeneration all;
+    const auto take = [&all](const RtQueryBlas& blas) {
+        all.accelStructures.push_back(blas.handle);
+        all.allocations.push_back(blas.asAllocation);
+        all.allocations.push_back(blas.aabbAllocation);
+    };
+    for (const RtQueryBlas& blas : rtQueryBlas_) take(blas);
+    for (const RtQueryTlas& slot : rtQueryTlasSlots_) {
+        all.accelStructures.push_back(slot.handle);
+        all.allocations.insert(all.allocations.end(),
+                               {slot.asAllocation, slot.scratchAllocation, slot.instanceAllocation});
     }
-    VkDevice vkDevice = GetDevice()->device;
-    const auto vkDestroyAS = GetDevice()->fpDestroyAccelerationStructure;
-
-    for (RtQueryBlas& blas : rtQueryBlas_) {
-        if (vkDestroyAS && blas.handle != VK_NULL_HANDLE) vkDestroyAS(vkDevice, blas.handle, nullptr);
-        GetDevice()->FreeBuffer(blas.asAllocation);
-        GetDevice()->FreeBuffer(blas.aabbAllocation);
-    }
+    if (GetDevice()) DestroyRetired(GetDevice(), all);
     rtQueryBlas_.clear();
-
-    if (vkDestroyAS && rtQueryTlas_ != VK_NULL_HANDLE) vkDestroyAS(vkDevice, rtQueryTlas_, nullptr);
-    rtQueryTlas_ = VK_NULL_HANDLE;
-    GetDevice()->FreeBuffer(rtQueryTlasAllocation_);
-    GetDevice()->FreeBuffer(rtQueryScratchAllocation_);
-    GetDevice()->FreeBuffer(rtQueryInstanceAllocation_);
-
+    rtQueryTlasSlots_.clear();
+    rtQueryTlasCurrent_ = 0;
     rtQueryTlasBuilt_ = false;
-    rtQueryTlasBuiltForInstanceCount_ = -1;
-    rtQueryTlasBuiltForOctreeCount_ = 0;
-    rtQueryTlasBuiltForGeometryEpoch_ = 0;
-    rtQueryTlasBuiltForInstanceEpoch_ = 0;
 }
 
 void BodyOctreeSceneNode::DestroyBuffers() {
@@ -2917,12 +2954,9 @@ void BodyOctreeSceneNode::DestroyBuffers() {
     lodBandTableCapacity_ = 0;
     lodBandTableSlotGeneration_.clear();
     lastReportedBands_.clear();
-    motionRingCapacity_ = 0;
-    transformRingCapacity_ = 0;
-    materialRingCapacity_ = 0;
-    boundRingCapacity_ = 0;
     materialDirty_.clear();
     materialDirtyRows_.clear();
+    transformDirtyRows_.clear();
 
     NODE_LOG_INFO("[BodyOctreeSceneNode] All buffers destroyed");
 }

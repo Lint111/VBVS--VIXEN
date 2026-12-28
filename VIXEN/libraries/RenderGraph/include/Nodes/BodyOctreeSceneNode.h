@@ -36,6 +36,7 @@
 #include <future>
 #include <memory>
 #include <optional>
+#include <map>
 #include <utility>   // std::pair (OOC R1 retired-buffer ledger)
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -89,7 +90,7 @@ public:
  *   3. creates 4 GPU octree buffers (nodes / bricks / materials SSBOs + config UBO),
  *      host-visible/host-coherent, filled at create time,
  *   4. allocates a RING of kRingSize (= MAX_FRAMES_IN_FLIGHT) instance SSBOs (once,
- *      persistent across recompile; grown with vkDeviceWaitIdle on capacity overflow),
+ *      persistent across recompile; Execute grows the slot it is about to write),
  *   5. publishes the four octree slots plus INSTANCE_BUFFER (ring[0] as a compile-time
  *      placeholder) + INSTANCE_COUNT.
  *
@@ -100,9 +101,9 @@ public:
  *
  * Lifecycle (CRITICAL — see the WSL/Dozen recompile-frees-in-flight VM-panic trap):
  *   - Octree buffers: created once, persist across recompile, destroyed at FinalTeardown.
- *   - Instance ring: allocated once, persists across recompile; grown (behind
- *     vkDeviceWaitIdle) only on capacity overflow; destroyed at FinalTeardown.
- *   - No GPU resource is ever freed on the per-tick / per-recompile path.
+ *   - Instance ring: allocated once, persists across recompile; destroyed at FinalTeardown.
+ *     A slot too small for the staged list is replaced in Execute, after that slot's fence completed.
+ *   - No GPU resource that a frame in flight may still read is ever freed.
  *
  * Mirrors DynamicInstanceBufferNode's FR-7 ring pattern exactly.
  */
@@ -133,12 +134,21 @@ public:
 
     // TLAS rebuild requests so far (diagnostic; the bench reads the delta around an edit).
     uint64_t GetInstanceEpoch() const { return rtQueryInstanceEpoch_; }
+    // Ray-query structures built so far, and how often this node waited for the whole device.
+    struct RtQueryBuildCounts {
+        uint64_t blas = 0;
+        uint64_t tlas = 0;
+        uint64_t deviceWaits = 0;
+    };
+    const RtQueryBuildCounts& GetRtQueryBuildCounts() const { return rtQueryBuildCounts_; }
     void SetMotionGuidesEnabled(bool enabled) { motionGuidesEnabled_ = enabled; RefreshInstanceStreams(); }
 
     /// Instances the host asked for (the size of the last SetInstances list).
     int32_t RequestedInstanceCount() const { return instanceCount_; }
-    /// Instance rows currently backed by both streams. Execute grows the rings before publishing.
-    int32_t MarchedInstanceCount() const;
+    int32_t MarchedInstanceCount() const {
+        const auto* count = GetOutput(BodyOctreeSceneNodeConfig::INSTANCE_COUNT.index);
+        return count ? count->GetHandle<int32_t>() : 0;
+    }
 
     /**
      * @brief Reorder the current instance list front-to-back by distance from
@@ -180,6 +190,11 @@ public:
     }
     VkBuffer GetInstanceTransformBufferHandle(uint32_t ringSlot = 0) const {
         return transformPerFrame_.GetUniformBuffer(ringSlot % kRingSize);
+    }
+    // The transform rows a ring slot holds now (host-visible); null before the ring exists.
+    const Vixen::SVO::BodyInstanceTransformGpu* GetInstanceTransformRows(uint32_t ringSlot) const {
+        return static_cast<const Vixen::SVO::BodyInstanceTransformGpu*>(
+            transformPerFrame_.GetUniformBufferMapped(ringSlot % kRingSize));
     }
     VkBuffer GetGlyphOutlineBufferHandle() const { return glyphOutlineBuffer_; }
     VkBuffer GetGlyphOutlineFlatBufferHandle() const { return glyphOutlineFlatBuffer_; }
@@ -367,9 +382,6 @@ private:
     void CreateOctreeBuffers(Vixen::Vulkan::Resources::VulkanDevice* device,
                              bool publishingShellGeneration = false);  // complete pool generation
     void RefreshMaterialTableBuffer();                                 // replace the runtime material table only
-    void EnsureRingAllocated(Vixen::Vulkan::Resources::VulkanDevice* device,
-                             VkDeviceSize transformCapacity,
-                             VkDeviceSize materialCapacity);           // allocate/grow both instance rings
     // Build all four rings before replacing any live camera input.
     struct PendingBounds {
         PerFrameResources bounds, order, recipes, bands;
@@ -378,8 +390,11 @@ private:
         void Allocate(Vixen::Vulkan::Resources::VulkanDevice* device, VkDeviceSize bytes);
         void Install(BodyOctreeSceneNode& scene) noexcept;
     };
-    void EnsureBoundsAllocated(Vixen::Vulkan::Resources::VulkanDevice* device,
-                               VkDeviceSize capacity);
+    // The only place this node waits for the whole device, so that every such wait is counted.
+    void WaitForDevice(Vixen::Vulkan::Resources::VulkanDevice* device);
+    static bool EnsureStorageSlot(PerFrameResources& ring, Vixen::Vulkan::Resources::VulkanDevice* device,
+                                  uint32_t slot, VkDeviceSize bytes);
+    void EnsureInstanceSlot(Vixen::Vulkan::Resources::VulkanDevice* device, uint32_t slot);
     void EnsureLodBandTableAllocated(Vixen::Vulkan::Resources::VulkanDevice* device, VkDeviceSize capacity);
     // R860 RL0 measurement (VIXEN_LOD_BAND_STATS=1): reads the bands the GPU chose for the frame
     // that last used this ring slot and prints the band histogram and the instances that changed.
@@ -417,8 +432,17 @@ private:
     // CashSystem::AccelerationStructureCacher — that cacher is single-instance/single-AABB-
     // blob shaped; this needs one BLAS per octree's per-brick AABBs plus one TLAS instance
     // per BodyOctreeSceneNode instance with its own local-to-world transform and
-    // proxy-base metadata). Rebuilt whenever the source or instance epoch changes.
+    // proxy-base metadata). A changed instance list builds only the instance level (TLAS); a
+    // changed shape builds only that shape (BLAS). Neither waits for the device: a replaced
+    // structure is freed or reused once the frames that could read it have completed.
     void EnsureRtQueryTlasBuilt(Vixen::Vulkan::Resources::VulkanDevice* device);
+    struct RtQueryBuildCommands;
+    // Builds the shapes whose boxes changed and retires the replaced ones; true if any was built or removed.
+    bool RefreshRtQueryBlas(Vixen::Vulkan::Resources::VulkanDevice* device, RtQueryBuildCommands& commands);
+    std::vector<VkAccelerationStructureInstanceKHR> CollectRtQueryInstances() const;
+    void BuildRtQueryTlas(Vixen::Vulkan::Resources::VulkanDevice* device, RtQueryBuildCommands& commands,
+                          std::vector<VkAccelerationStructureInstanceKHR> instances);
+    VkAccelerationStructureKHR CurrentRtQueryTlas() const;
     void DestroyRtQueryTlas();
 
     // --- Surface-Shell ESVO cache ---
@@ -629,6 +653,7 @@ private:
         std::vector<ResourceManagement::BufferAllocation> allocations;
     };
     std::vector<RetiredBufferGeneration> pendingRetire_;
+    void DestroyRetired(Vixen::Vulkan::Resources::VulkanDevice* device, RetiredBufferGeneration& gen);
     uint64_t retiredBufferGenerationCount_ = 0;   // diagnostic: generations ever retired
     uint64_t reclaimedBufferGenerationCount_ = 0;  // diagnostic: generations ever reclaimed
 
@@ -666,7 +691,7 @@ private:
     std::vector<Vixen::Codegen::Gpu::InstanceBound> cameraBounds_;
     PerFrameResources callOrderPerFrame_;
     PerFrameResources boundPerFrame_;
-    // R860 RL0: InstanceRecipe and InstanceBand share the bound ring's instance capacity; the band
+    // R860 RL0: InstanceRecipe and InstanceBand grow with the other instance streams; the band
     // table ring re-uploads a slot only when its generation is older than the table's.
     PerFrameResources recipePerFrame_;
     PerFrameResources bandPerFrame_;
@@ -679,28 +704,37 @@ private:
     // Per ring slot: material rows [first, second) still to upload when the slot is not
     // wholly dirty. Empty when first >= second.
     std::vector<std::pair<uint32_t, uint32_t>> materialDirtyRows_;
-    VkDeviceSize transformRingCapacity_ = 0;
-    VkDeviceSize materialRingCapacity_ = 0;
-    VkDeviceSize motionRingCapacity_ = 0;
-    VkDeviceSize boundRingCapacity_ = 0;
+    // The same for the transform stream, which has no whole-slot flag: a new slot starts with every row.
+    std::vector<std::pair<uint32_t, uint32_t>> transformDirtyRows_;
 
     // --- W-RTQUERY Slice A: per-brick-AABB TLAS (VIXEN_RTQUERY_TRAVERSAL) ---
     // One BLAS per octree (the compact ShellProxyAabb records in octree-local [0,1]^3
     // space) + one shared TLAS with one instance per BodyOctreeSceneNode instance.
-    // Rebuilt when the geometry or instance epoch changes.
+    // A geometry epoch change compares the boxes of each shape; an instance epoch change compares
+    // the instance records. Only what differs is built.
     struct RtQueryBlas {
         VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
         ResourceManagement::BufferAllocation asAllocation{};
         ResourceManagement::BufferAllocation aabbAllocation{};
         VkDeviceAddress deviceAddress = 0;
+        std::vector<VkAabbPositionsKHR> boxes;  // what the structure was built from
         uint32_t proxyBase = 0;
         uint32_t proxyCount = 0;
     };
     std::vector<RtQueryBlas>    rtQueryBlas_;           // one per octree (concatenated_.count)
-    VkAccelerationStructureKHR  rtQueryTlas_        = VK_NULL_HANDLE;
-    ResourceManagement::BufferAllocation rtQueryTlasAllocation_{};
-    ResourceManagement::BufferAllocation rtQueryScratchAllocation_{};
-    ResourceManagement::BufferAllocation rtQueryInstanceAllocation_{};
+    // The instance level is a small set of reusable slots. A build takes a slot that no frame in
+    // flight can read, so a list that changes every frame cycles through them without allocating.
+    struct RtQueryTlas {
+        VkAccelerationStructureKHR handle = VK_NULL_HANDLE;
+        ResourceManagement::BufferAllocation asAllocation{};
+        ResourceManagement::BufferAllocation scratchAllocation{};
+        ResourceManagement::BufferAllocation instanceAllocation{};
+        uint32_t capacity = 0;         // instances the three buffers are sized for
+        uint64_t lastBoundFrame = 0;   // executeFrameCounter_ value of the last frame that bound it
+        std::vector<VkAccelerationStructureInstanceKHR> instances;  // what it was built from
+    };
+    std::vector<RtQueryTlas>     rtQueryTlasSlots_;
+    size_t                       rtQueryTlasCurrent_ = 0;
     bool                         rtQueryTlasBuilt_    = false;
     int32_t                      rtQueryTlasBuiltForInstanceCount_ = -1;
     uint32_t                     rtQueryTlasBuiltForOctreeCount_   = 0;
@@ -708,6 +742,7 @@ private:
     uint64_t                     rtQueryInstanceEpoch_ = 1;
     uint64_t                     rtQueryTlasBuiltForGeometryEpoch_ = 0;
     uint64_t                     rtQueryTlasBuiltForInstanceEpoch_ = 0;
+    RtQueryBuildCounts           rtQueryBuildCounts_{};
 };
 
 } // namespace Vixen::RenderGraph

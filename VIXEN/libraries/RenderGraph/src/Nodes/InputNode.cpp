@@ -360,6 +360,10 @@ void InputNode::InjectCursorPos(double x, double y) {
     QueueEvent({InputEvent::Type::CursorPos, 0, 0, x, y});
 }
 
+void InputNode::InjectScroll(double xoffset, double yoffset) {
+    QueueEvent({InputEvent::Type::Scroll, 0, 0, xoffset, yoffset});
+}
+
 void InputNode::InjectFocusLoss() {
     ClearInputOnFocusLoss();
 }
@@ -500,13 +504,14 @@ void InputNode::PopulateInputState() {
     }
     inputState_.UpdateAxesFromKeyState();
     // A UI text field owns the keyboard: typed letters are text, not movement.
-    if (keyboardCapturedByUi_) inputState_.axes.fill(0.0f);
+    const bool engineKeys = config_.engineKeys && !keyboardCapturedByUi_;
+    if (!engineKeys) inputState_.axes.fill(0.0f);
 
     // Update debug mode based on number key presses (0-9)
     // debugMode persists until another number is pressed
     using EventBus::KeyCode;
-    if (keyboardCapturedByUi_) {
-        // typing digits into a text field must not switch the debug mode
+    if (!engineKeys) {
+        // digits typed into a text field, or with a meaning of the host's, must not switch the debug mode
     } else if (inputState_.IsKeyPressed(KeyCode::Key0)) inputState_.debugMode = 0;
     else if (inputState_.IsKeyPressed(KeyCode::Key1)) inputState_.debugMode = 1;
     else if (inputState_.IsKeyPressed(KeyCode::Key2)) inputState_.debugMode = 2;

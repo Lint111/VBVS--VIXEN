@@ -12,6 +12,8 @@
 #include "DescriptorSetLayoutCacher.h"  // Phase 5: Helper functions
 #include "NodeHelpers/CacherHelpers.h"
 #include "Debug/DescriptorResourceTracker.h"  // Debug tracking
+#include <algorithm>
+#include <cstdio>
 #include <ShaderDataBundle.h>
 #include <glm/glm.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -571,9 +573,6 @@ void DescriptorSetNode::HandleStorageImage(
                          "VkImageView",
                          GetInstanceName() + "::HandleStorageImage");
 #endif
-    } else {
-        NODE_LOG_WARNING("[HandleStorageImage] Resource variant is neither SwapChainPublicVariables nor VkImageView, variant index=" +
-                      std::to_string(resourceVariant.index()) + " for binding " + std::to_string(binding.binding));
     }
 }
 
@@ -637,6 +636,7 @@ void DescriptorSetNode::HandleSampler(
     // Standalone sampler descriptor (no image)
     if (std::holds_alternative<VkSampler>(resourceVariant)) {
         VkSampler sampler = std::get<VkSampler>(resourceVariant);
+        if (sampler == VK_NULL_HANDLE) return;
         VkDescriptorImageInfo imageInfo{};
         imageInfo.sampler = sampler;
         imageInfo.imageView = VK_NULL_HANDLE;
@@ -655,7 +655,9 @@ void DescriptorSetNode::HandleSampler(
     // Handle vector of samplers (for array bindings)
     else if (std::holds_alternative<std::vector<VkSampler>>(resourceVariant)) {
         const auto& samplerArray = std::get<std::vector<VkSampler>>(resourceVariant);
-        if (!samplerArray.empty()) {
+        const bool complete = std::find(samplerArray.begin(), samplerArray.end(), VkSampler{VK_NULL_HANDLE}) ==
+                              samplerArray.end();
+        if (!samplerArray.empty() && complete) {
             // For array bindings, create one write with multiple samplers
             size_t startIdx = imageInfos.size();
             for (const auto& sampler : samplerArray) {
@@ -864,9 +866,6 @@ void DescriptorSetNode::HandleAccelerationStructure(
                          "VkAccelerationStructureKHR",
                          GetInstanceName() + "::HandleAccelerationStructure");
 #endif
-    } else {
-        NODE_LOG_WARNING("[HandleAccelerationStructure] Expected VkAccelerationStructureKHR but got variant index " +
-                        std::to_string(resourceVariant.index()) + " for binding " + std::to_string(binding.binding));
     }
 }
 
@@ -942,6 +941,8 @@ std::vector<VkWriteDescriptorSet> DescriptorSetNode::BuildDescriptorWrites(
         write.descriptorType = binding.descriptorType;
         write.descriptorCount = 1;
 
+        const size_t writtenBefore = writes.size();
+
         // Dispatch to type-specific handlers. The image handlers select the swapchain-image-derived
         // VIEW by viewImageIndex (image-indexed) — unchanged from before; only the SET OBJECT the
         // write targets (write.dstSet above) moved to setIndex.
@@ -978,9 +979,70 @@ std::vector<VkWriteDescriptorSet> DescriptorSetNode::BuildDescriptorWrites(
                               " for binding " + std::to_string(binding.binding));
                 break;
         }
+        if (writes.size() == writtenBefore) ReportUnwritten(binding, resourceVariant, swapchainInfo);
+        else unwrittenBindings_.erase(binding.binding);
     }
 
+    // An array binding adds several infos, so the storage may have moved since a write took its
+    // pointer. Infos are in write order: set every pointer now that nothing is added any more.
+    size_t nextImage = 0;
+    size_t nextBuffer = 0;
+    for (VkWriteDescriptorSet& write : writes) {
+        if (write.pImageInfo) {
+            write.pImageInfo = &imageInfos[nextImage];
+            nextImage += write.descriptorCount;
+        } else if (write.pBufferInfo) {
+            write.pBufferInfo = &bufferInfos[nextBuffer];
+            nextBuffer += write.descriptorCount;
+        }
+    }
     return writes;
+}
+
+void DescriptorSetNode::ReportUnwritten(const ShaderManagement::SpirvDescriptorBinding& binding,
+                                        const DescriptorHandleVariant& handle,
+                                        const Vixen::Vulkan::Resources::IRenderTarget* swapchainInfo) {
+    const auto expected = [&]() -> std::string {
+        switch (binding.descriptorType) {
+            case VK_DESCRIPTOR_TYPE_SAMPLER: return "sampler";
+            case VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER: return "combined image sampler";
+            case VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE: return "sampled image";
+            case VK_DESCRIPTOR_TYPE_STORAGE_IMAGE: return "storage image";
+            case VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER: return "uniform buffer";
+            case VK_DESCRIPTOR_TYPE_STORAGE_BUFFER: return "storage buffer";
+            case VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR: return "acceleration structure";
+            default: return "descriptor type " + std::to_string(static_cast<int>(binding.descriptorType));
+        }
+    };
+    const std::string actual = std::visit([&](const auto& held) -> std::string {
+        using HeldT = std::decay_t<decltype(held)>;
+        const std::string kind{Debug::GetHandleTypeNameForTracking(handle)};
+        if constexpr (std::is_pointer_v<HeldT>) {
+            return held == nullptr ? "null " + kind : kind;
+        } else if constexpr (requires { held.size(); held.begin(); }) {
+            using ElementT = typename HeldT::value_type;
+            const auto nulls = std::count(held.begin(), held.end(), ElementT{});
+            return "array of " + std::to_string(held.size()) + " " +
+                   std::string(Debug::GetHandleTypeNameForTracking(DescriptorHandleVariant{ElementT{}})) + " (" +
+                   std::to_string(nulls) + " null)";
+        } else {
+            return kind;
+        }
+    }, handle);
+
+    // HandleStorageImage leaves the write out before it looks at the handle.
+    const bool swapchainForbidsStorage = binding.descriptorType == VK_DESCRIPTOR_TYPE_STORAGE_IMAGE &&
+                                         swapchainInfo && !swapchainInfo->SupportsStorageImage();
+    const std::string reason = swapchainForbidsStorage
+        ? "the graph's swapchain images were created without VK_IMAGE_USAGE_STORAGE_BIT, so no storage image is written"
+        : "the shader declares a " + expected() + ", the resource holds " + actual;
+
+    std::string& reported = unwrittenBindings_[binding.binding];
+    if (reported == reason) return;
+    reported = reason;
+    // The logger is compiled out of Release; a binding the shader reads unwritten must still be visible.
+    std::fprintf(stderr, "[DescriptorSetNode] ERROR: node '%s' did not write binding %u '%s': %s\n",
+                 GetInstanceName().c_str(), binding.binding, binding.name.c_str(), reason.c_str());
 }
 
 void DescriptorSetNode::TypedCleanupImpl(TypedCleanupContext& ctx) {

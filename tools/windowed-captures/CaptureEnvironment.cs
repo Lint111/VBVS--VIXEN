@@ -22,7 +22,6 @@ internal static class CaptureEnvironment
 
     public static (string, string)[] Shared(string buildDirectory, string repository, string captureRoot)
     {
-        var cache = new CMakeCache(Path.Combine(buildDirectory, "CMakeCache.txt"));
         var result = new List<(string, string)>
         {
             // Captures read pixels back and need no visible window; VIXEN_HIDDEN_WINDOW=0 shows them.
@@ -40,6 +39,14 @@ internal static class CaptureEnvironment
                 Console.WriteLine($"Isolated runtime cache: {name}={path}");
             }
         }
+        return [.. result, .. Vulkan(buildDirectory, repository)];
+    }
+
+    /// <summary>The Vulkan driver, layers and libraries that this build was provisioned with.</summary>
+    public static (string, string)[] Vulkan(string buildDirectory, string repository)
+    {
+        var cache = new CMakeCache(Path.Combine(buildDirectory, "CMakeCache.txt"));
+        var result = new List<(string, string)>();
         string libraries = string.Join(':', LibraryDirectories(cache, repository).Where(Directory.Exists).Distinct()
             .Append(Text("LD_LIBRARY_PATH")).OfType<string>());
         if (libraries != "") result.Add(("LD_LIBRARY_PATH", libraries));
@@ -48,6 +55,9 @@ internal static class CaptureEnvironment
         if (cache["VIXEN_VULKAN_LAYER_PATH"] is { } layers) result.Add(("VK_LAYER_PATH", layers));
         return [.. result];
     }
+
+    /// <summary>What the build was configured with; null when the folder is not a build or does not have the entry.</summary>
+    public static string? Configured(string buildDirectory, string name) => new CMakeCache(Path.Combine(buildDirectory, "CMakeCache.txt"))[name];
 
     private static IEnumerable<string> LibraryDirectories(CMakeCache cache, string repository)
     {

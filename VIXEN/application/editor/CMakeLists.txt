@@ -395,6 +395,16 @@ if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGE
     endif()
 endif()
 
+if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    # The latency tool against a stand-in editor: no window and no GPU.
+    add_test(NAME vixen_editor_latency_tool_tests
+        COMMAND "${VIXEN_DOTNET}" test "${VIXEN_ROOT}/../tools/editor-latency.tests/EditorLatency.Tests.csproj"
+            -c Release --nologo)
+    set_tests_properties(vixen_editor_latency_tool_tests PROPERTIES
+        TIMEOUT 3600   # only a guard against a hang: 8 minutes were measured on a fully loaded machine
+        ENVIRONMENT "VIXEN_DOTNET=${VIXEN_DOTNET}")
+endif()
+
 if(BUILD_TESTS AND CMAKE_SYSTEM_NAME STREQUAL "Linux" AND TARGET VIXEN AND TARGET vixen_editor)
     add_test(NAME vixen_editor_appflow_channel_gate
         COMMAND bash -c

@@ -71,6 +71,7 @@
 #include <cstring>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -283,6 +284,9 @@ class ShadowCorrectnessTest
     : public Vixen::RenderGraph::Tests::RenderGraphHeavyVulkanTest {
 protected:
     void VerifyDirectionalShadow(bool registeredRecipes);
+    std::array<std::array<uint8_t, 3>, 4> LitPoint(const yeroket::render::Light& light);
+    // Set: the picture of this generated system alone, without the shade pass that draws over it.
+    std::optional<yeroket::render::RenderSystemId> generatedShading_;
     std::unique_ptr<TestQueueOwner> submitOwner_;
 
     template <typename T>
@@ -1274,7 +1278,8 @@ protected:
         // Pass 3: generated render-system face. It consumes the generated FrameHitPayload
         // directly and owns ShadedRadiance at the plan-declared rgba16f image binding.
         GeneratedPushConstants generatedPc{};
-        generatedPc.systemIndex = static_cast<uint32_t>(yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX);
+        generatedPc.systemIndex = static_cast<uint32_t>(
+            generatedShading_.value_or(yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX));
         generatedPc.extent[0] = w;
         generatedPc.extent[1] = h;
         generatedPc.frame = pc.accumFrameCount;
@@ -1307,7 +1312,7 @@ protected:
         vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadePipeline);
         vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, shadePipelineLayout, 0, 1, &shadeDescSet, 0, nullptr);
         vkCmdPushConstants(cmd, shadePipelineLayout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
-        vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
+        if (!generatedShading_) vkCmdDispatch(cmd, (w + 7) / 8, (h + 7) / 8, 1);
 
         VkImageMemoryBarrier toSrc{};
         toSrc.sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
@@ -1757,6 +1762,85 @@ TEST_F(ShadowCorrectnessTest, CelPointLightFalloffRemainsLocalThroughLastSlot) {
             if (fraction > 1.0f) EXPECT_LT(luminance, 6.0f) << "out-of-range receiver must be ambient-only";
         }
     }
+}
+
+// From the lit point at the origin to the light: oblique, so that the cel shading's spill shows.
+constexpr glm::vec3 kToLight(0.8f, 0.0f, 0.6f);
+
+// The colour of a sphere's nearest point, which is at the origin, lit by that light alone, in every built-in shading: cel and Lambert with
+// GGX of SpatialReuseShade.comp, then the same two as generated systems.
+std::array<std::array<uint8_t, 3>, 4> ShadowCorrectnessTest::LitPoint(const yeroket::render::Light& light) {
+    const glm::vec3 center(0.0f, 0.0f, -1.0f);
+    PushConstants pc{};
+    pc.cameraPos = center + glm::vec3(0, 0, 20);
+    pc.cameraDir = glm::vec3(0, 0, -1);
+    pc.cameraUp = glm::vec3(0, 1, 0);
+    pc.cameraRight = glm::vec3(1, 0, 0);
+    pc.fov = 0.02f; // the light is as little as 0.5 away: all of the picture is at the origin
+    pc.aspect = 1.0f;
+    pc.instanceCount = 1;
+    std::array<std::array<uint8_t, 3>, 4> seen{};
+    using enum yeroket::render::RenderSystemId;
+    for (uint32_t shading = 0; shading < seen.size(); ++shading) {
+        generatedShading_ = shading < 2 ? std::nullopt : std::optional(shading == 2 ? CORE_SHADE_CEL : CORE_SHADE_LAMBERT_GGX);
+        auto lighting = MakePointLighting(glm::vec3(0.0f), glm::vec3(0.0f), 1.0f, 0.0f);
+        lighting.lightingConfig.defaultRenderSystem = shading % 2;
+        lighting.support.lights[1] = yeroket::render::ProjectLightGpuFacet(light);
+        lighting.support.cel.light_spill_scale = 0.4f;
+        std::vector<uint8_t> rgba;
+        RenderSceneShaded({MakeProceduralSphere(center, 1.0f, 0.9f, 0.7f, 0.5f)}, lighting, MakeShadow(true), pc, 8, 8, rgba);
+        uint64_t hash = 14695981039346656037ull;
+        for (const uint8_t byte : rgba) hash = (hash ^ byte) * 1099511628211ull;
+        std::printf("[LIT] kind %u range %g shading %u at %g %g %g picture %016llx\n", light.kind, light.range, shading,
+                    light.local.Tx, light.local.Ty, light.local.Tz, static_cast<unsigned long long>(hash));
+        if (rgba.size() >= 8 * 8 * 4) std::copy_n(rgba.data() + (4 * 8 + 4) * 4, 3, seen[shading].data());
+    }
+    generatedShading_.reset();
+    return seen;
+}
+
+// A star that is near enough to be a point and the same star so far away that it is a direction: where the same light arrives,
+// a body looks the same. The cel shading clamps a light to 1 before anything else, so a strong light must be weakened first.
+TEST_F(ShadowCorrectnessTest, AnInverseSquareLightLooksLikeADirectionWithTheLightThatArrives) {
+    ASSERT_TRUE(softwareConfirmed_);
+    const glm::vec3 arriving(0.9f, 0.7f, 0.5f);
+    for (const float distance : {0.5f, 3.0f, 40.0f, 900.0f}) {
+        const glm::vec3 intensity = arriving * distance * distance;
+        const glm::vec3 at = kToLight * distance;
+        const auto point = LitPoint(MakeInverseSquarePointLight(at.x, at.y, at.z, intensity.r, intensity.g, intensity.b));
+        const auto direction = LitPoint(MakeDirectionalLight(kToLight.x, kToLight.y, kToLight.z, arriving.r, arriving.g, arriving.b));
+        for (size_t shading = 0; shading < point.size(); ++shading) {
+            EXPECT_GT(direction[shading][0], 20) << "the direction does not light the point";
+            for (size_t channel = 0; channel < 3; ++channel)
+                EXPECT_NEAR(point[shading][channel], direction[shading][channel], 1) << "distance " << distance << ", shading " << shading;
+        }
+    }
+}
+
+// The shaders and C++ have the falloff from one source: a point light looks like a direction with the strength that C++ computes.
+TEST_F(ShadowCorrectnessTest, ShadersAndCppAgreeOnTheFalloff) {
+    ASSERT_TRUE(softwareConfirmed_);
+    using namespace yeroket::render::callables::Vixen::Lighting::LightFalloffCallables;
+    EXPECT_FLOAT_EQ(LightRangeFade(1u, 8.0f, 2.0f), 0.5625f);
+    EXPECT_EQ(LightRangeFade(1u, 8.0f, 8.0f), 0.0f);
+    EXPECT_TRUE(std::isfinite(LightArrivingShare(1u, kInverseSquareRange, 0.0f)));
+    for (const float range : {8.0f, kInverseSquareRange})
+    for (const float distance : {2.0f, 5.0f, 7.9f}) {
+        const float shown = 0.9f * LightRangeFade(1u, range, distance) * LightArrivingShare(1u, range, distance);
+        const glm::vec3 at = kToLight * distance;
+        const auto lamp = LitPoint(MakePointLight(at.x, at.y, at.z, 0.9f, 0.9f, 0.9f, range));
+        const auto direction = LitPoint(MakeDirectionalLight(kToLight.x, kToLight.y, kToLight.z, shown, shown, shown));
+        for (size_t shading = 0; shading < lamp.size(); ++shading)
+            for (size_t channel = 0; channel < 3; ++channel)
+                EXPECT_NEAR(lamp[shading][channel], direction[shading][channel], 1) << "range " << range << ", distance " << distance << ", shading " << shading;
+    }
+}
+
+// A light with a range that somebody forgot to set stays dark. Only the light that says so has no end.
+TEST_F(ShadowCorrectnessTest, APointLightWithoutARangeIsDark) {
+    ASSERT_TRUE(softwareConfirmed_);
+    for (const auto& shading : LitPoint(MakePointLight(0.0f, 0.0f, 3.0f, 9.0f, 9.0f, 9.0f, 0.0f)))
+        EXPECT_EQ(shading, (std::array<uint8_t, 3>{}));
 }
 
 // The sphere recipe reads only its first inputs, so the other ones must not change the picture. Input 3 was also

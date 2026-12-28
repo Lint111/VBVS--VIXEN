@@ -31,3 +31,74 @@ TEST(PassThroughStorage_HandleTypes, CompileTimeRegistrationAndGetSet) {
     r.SetHandle<uint64_t>(123456789ull);
     EXPECT_EQ(r.GetHandle<uint64_t>(), 123456789ull);
 }
+
+// A Vulkan handle is a pointer to an opaque type, so reading one kind as another does not fail. The
+// descriptor kind must therefore come from what was stored: a sampler that comes out as an image
+// view is not written to its descriptor.
+template<typename HandleT>
+class DescriptorHandleKind : public ::testing::Test {};
+
+using SingleDescriptorHandles = ::testing::Types<VkImageView, VkBuffer, VkBufferView, VkSampler, VkImage,
+                                                 VkAccelerationStructureKHR>;
+TYPED_TEST_SUITE(DescriptorHandleKind, SingleDescriptorHandles);
+
+TYPED_TEST(DescriptorHandleKind, AHandleComesOutAsTheKindThatWasStored) {
+    const auto stored = reinterpret_cast<TypeParam>(uintptr_t(0x40));
+    Resource resource;
+    resource.SetHandle<TypeParam>(TypeParam{stored});
+    const DescriptorHandleVariant handle = resource.GetDescriptorHandle();
+    ASSERT_TRUE(std::holds_alternative<TypeParam>(handle)) << "alternative " << handle.index();
+    EXPECT_EQ(std::get<TypeParam>(handle), stored);
+}
+
+template<typename HandleT>
+class DescriptorHandleArrayKind : public ::testing::Test {};
+
+using ArrayDescriptorHandles =
+    ::testing::Types<VkImageView, VkBuffer, VkBufferView, VkSampler, VkAccelerationStructureKHR>;
+TYPED_TEST_SUITE(DescriptorHandleArrayKind, ArrayDescriptorHandles);
+
+TYPED_TEST(DescriptorHandleArrayKind, AnArrayComesOutAsTheKindThatWasStored) {
+    const std::vector<TypeParam> stored{reinterpret_cast<TypeParam>(uintptr_t(0x40)),
+                                        reinterpret_cast<TypeParam>(uintptr_t(0x80))};
+    Resource resource;
+    resource.SetHandle<std::vector<TypeParam>>(std::vector<TypeParam>{stored});
+    const DescriptorHandleVariant handle = resource.GetDescriptorHandle();
+    ASSERT_TRUE(std::holds_alternative<std::vector<TypeParam>>(handle)) << "alternative " << handle.index();
+    EXPECT_EQ(std::get<std::vector<TypeParam>>(handle), stored);
+}
+
+TEST(DescriptorHandleKindOverTime, TheLastStoredHandleDecidesAndAMovedResourceKeepsIt) {
+    Resource resource;
+    resource.SetHandle<VkBuffer>(reinterpret_cast<VkBuffer>(uintptr_t(0x40)));
+    resource.SetHandle<VkSampler>(reinterpret_cast<VkSampler>(uintptr_t(0x80)));
+    const Resource moved = std::move(resource);
+    const DescriptorHandleVariant handle = moved.GetDescriptorHandle();
+    ASSERT_TRUE(std::holds_alternative<VkSampler>(handle)) << "alternative " << handle.index();
+    EXPECT_EQ(std::get<VkSampler>(handle), reinterpret_cast<VkSampler>(uintptr_t(0x80)));
+}
+
+// An array passed by reference is kept as a reference to the caller's array, not as a copy.
+TEST(DescriptorHandleArrayReference, AnArrayStoredByReferenceComesOutWhole) {
+    std::vector<VkSampler> samplers{reinterpret_cast<VkSampler>(uintptr_t(0x40)),
+                                    reinterpret_cast<VkSampler>(uintptr_t(0x80))};
+    const std::vector<VkSampler>& constSamplers = samplers;
+    Resource byReference, byConstReference;
+    byReference.SetHandle(samplers);
+    byConstReference.SetHandle(constSamplers);
+    for (const Resource* resource : {&byReference, &byConstReference}) {
+        const DescriptorHandleVariant handle = resource->GetDescriptorHandle();
+        ASSERT_TRUE(std::holds_alternative<std::vector<VkSampler>>(handle)) << "alternative " << handle.index();
+        EXPECT_EQ(std::get<std::vector<VkSampler>>(handle), samplers);
+    }
+}
+
+TEST(DescriptorHandleArrayReference, AReferenceStoredAfterACopyReplacesIt) {
+    std::vector<VkSampler> next{reinterpret_cast<VkSampler>(uintptr_t(0x80))};
+    Resource resource;
+    resource.SetHandle(std::vector<VkSampler>{reinterpret_cast<VkSampler>(uintptr_t(0x40))});
+    resource.SetHandle(next);
+    const DescriptorHandleVariant handle = resource.GetDescriptorHandle();
+    ASSERT_TRUE(std::holds_alternative<std::vector<VkSampler>>(handle)) << "alternative " << handle.index();
+    EXPECT_EQ(std::get<std::vector<VkSampler>>(handle), next);
+}

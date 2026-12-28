@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include "Recipe/RecipeMarchReplay.h"
 #include "Recipe/SdfRecipeEval.h"
 #include "RecipeHash32TestVectors.h"
 #include <glm/glm.hpp>
@@ -2505,4 +2506,131 @@ TEST(RecipeEvalParity, DeclarePosition_OmittedOutParamDoesNotCrash) {
     float d = evalRecipe(prog.data(), (uint32_t)prog.size(), glm::vec3(1.0f, 2.0f, 3.0f),
                           std::span<const float>(params, 3));
     EXPECT_NEAR(d, -0.5f, 1e-5f);
+}
+
+// A ray that runs almost along a surface takes steps as small as its distance to it, and can use up its budget before
+// it gets anywhere. Within a quarter of a pixel of the surface the pixel holds that surface; it used to stay background.
+RecipeMarchReplay MarchAlongAPlane(float height, float pixelAngle, bool occlusionOnly) {
+    RecipeMarchReplayInput in;
+    in.boundRadius = 60.0f;
+    in.relaxation = 0.9f;
+    in.pixelAngle = pixelAngle;
+    in.occlusionOnly = occlusionOnly;
+    in.ro = glm::vec3(-70.0f, height, 0.0f);
+    in.rd = glm::vec3(1.0f, 0.0f, 0.0f);
+    return ReplayRecipeMarch(in, [](glm::vec3 p) { return p.y; });
+}
+
+TEST(RecipeMarch, ACameraRayThatRunsOutOfStepsWithinAQuarterPixelOfTheSurfaceHitsIt) {
+    const auto march = MarchAlongAPlane(1e-4f, 0.002f, false);
+    ASSERT_GE(march.samples.size(), 2048u) << "the case has to use up the budget";
+    EXPECT_TRUE(march.hit);
+    EXPECT_NEAR(march.gradient.y / glm::length(march.gradient), 1.0f, 1e-3f);
+}
+
+TEST(RecipeMarch, ARayThatRunsOutOfStepsStaysAMissFartherAwayOrWithoutAPixelOrAsAShadowRay) {
+    const auto farther = MarchAlongAPlane(0.02f, 0.001f, false);  // a quarter pixel is 0.012 where the budget ends
+    EXPECT_EQ(farther.exit, RecipeMarchExit::Budget);
+    EXPECT_FALSE(farther.hit);
+    EXPECT_FALSE(MarchAlongAPlane(1e-4f, 0.0f, false).hit);
+    EXPECT_FALSE(MarchAlongAPlane(1e-4f, 0.002f, true).hit);
+}
+
+// The occupancy grid is the box around the bounding ball, so the ball touches each side of it in one point. A camera ray
+// that enters there has its first sample at cell 16 of 16 or a rounding step past a side: outside the grid, where no
+// cell says how far the way is free. The march still took up to eight times the relaxed step and jumped over the shape.
+struct SideOfTheGrid {
+    static constexpr std::uint32_t kDim = 16;
+    static constexpr float kCell = 2.0f / kDim, kBall = 0.3f;
+    static float Field(glm::vec3 p) { return glm::length(p) - kBall; }
+
+    std::vector<float> grid;
+    SideOfTheGrid() {
+        for (std::uint32_t z = 0; z < kDim; ++z)
+            for (std::uint32_t y = 0; y < kDim; ++y)
+                for (std::uint32_t x = 0; x < kDim; ++x) {
+                    const glm::vec3 centre = glm::vec3(-1.0f) + (glm::vec3(x, y, z) + 0.5f) * kCell;
+                    grid.push_back(std::max(0.0f, std::abs(Field(centre)) - 0.5f * kCell * std::sqrt(3.0f)));
+                }
+    }
+    RecipeMarchReplay March(glm::vec3 ro, glm::vec3 rd, float boundRadius) const {
+        RecipeMarchReplayInput in;
+        in.boundRadius = boundRadius;
+        in.relaxation = 0.9f;
+        in.pixelAngle = 0.0005f;
+        in.gridDim = kDim;
+        in.gridAabbMin = glm::vec3(-1.0f);
+        in.gridCellSize = kCell;
+        in.grid = grid;
+        in.ro = ro;
+        in.rd = rd;
+        return ReplayRecipeMarch(in, Field);
+    }
+};
+
+TEST(RecipeMarch, ACameraRayThatEntersOnASideOfTheGridHitsTheSurface) {
+    const SideOfTheGrid scene;
+    const float past = 1.0f + 2.0f * std::numeric_limits<float>::epsilon();  // the first radius whose cell is past the side
+    for (int axis = 0; axis < 3; ++axis) {
+        for (const float side : {1.0f, -1.0f}) {
+            for (const float boundRadius : {1.0f, past}) {
+                SCOPED_TRACE(testing::Message() << "axis " << axis << " side " << side << " bound radius - 1 = " << boundRadius - 1.0f);
+                glm::vec3 ro(0.0f), rd(0.0f);
+                ro[axis] = 3.0f * side;
+                rd[axis] = -side;
+                const auto march = scene.March(ro, rd, boundRadius);
+                ASSERT_FALSE(march.samples.empty());
+                const float cell = (ro[axis] + rd[axis] * march.samples.front().t + 1.0f) / SideOfTheGrid::kCell;
+                if (boundRadius == 1.0f) ASSERT_EQ(cell, side > 0.0f ? 16.0f : 0.0f) << "the first sample has to lie on the side";
+                else if (side > 0.0f) ASSERT_GT(cell, 16.0f) << "the first sample has to lie past the side";
+                else ASSERT_LT(cell, 0.0f) << "the first sample has to lie past the side";
+                EXPECT_TRUE(march.hit);
+                EXPECT_NEAR(march.hitT, 3.0f - SideOfTheGrid::kBall, 1e-4f);
+            }
+        }
+    }
+}
+
+TEST(RecipeMarch, ACameraRayThatEntersOnASideOfTheGridAndMissesTheShapeStaysAMiss) {
+    const SideOfTheGrid scene;
+    for (int axis = 0; axis < 3; ++axis) {
+        for (const float side : {1.0f, -1.0f}) {
+            SCOPED_TRACE(testing::Message() << "axis " << axis << " side " << side);
+            glm::vec3 touch(0.0f), rd(0.0f);
+            touch[axis] = side;
+            rd[(axis + 1) % 3] = 0.4f;  // passes the centre at 0.4, the ball ends at 0.3
+            rd[axis] = -side * std::sqrt(1.0f - 0.4f * 0.4f);
+            const auto march = scene.March(touch - rd * 2.0f, rd, 1.000001f);
+            ASSERT_FALSE(march.samples.empty());
+            const float first = (touch - rd * 2.0f + rd * march.samples.front().t)[axis];
+            ASSERT_GT(first * side, 1.0f) << "the first sample has to lie past the side";
+            EXPECT_FALSE(march.hit);
+        }
+    }
+}
+
+// Far from its origin a ray's distance is a coarse float: at 2250 the next value is 0.00024 away. A ray that comes
+// closer to the surface than that can no longer move, and must take the surface it stands on as its hit. It used to
+// read the same point until its 2048 steps were gone and then count as a miss.
+TEST(RecipeMarch, ARayTooFarOutToMoveCloserHitsTheSurface) {
+    int rays = 0, hits = 0;
+    std::size_t longest = 0;
+    for (int y = 0; y < 8; ++y) {
+        for (int x = 0; x < 8; ++x) {
+            RecipeMarchReplayInput in;
+            in.boundRadius = 4.0f;
+            in.relaxation = 0.9f;
+            in.pixelAngle = 0.002f;
+            in.occlusionOnly = true;
+            in.ro = glm::normalize(glm::vec3(0.0f, 1.2f, 3.2f)) * 2250.0f;
+            in.rd = glm::normalize(-in.ro + glm::vec3((static_cast<float>(x) - 3.5f) * 0.03f,
+                                                      (static_cast<float>(y) - 3.5f) * 0.03f, 0.0f));
+            const auto march = ReplayRecipeMarch(in, [](glm::vec3 p) { return glm::length(p) - 0.8f; });
+            ++rays;
+            hits += march.hit ? 1 : 0;
+            longest = std::max(longest, march.samples.size());
+        }
+    }
+    EXPECT_EQ(hits, rays) << "every ray points at the sphere";
+    EXPECT_LE(longest, 32u) << "a ray kept reading the same point";
 }

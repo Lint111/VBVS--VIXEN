@@ -318,7 +318,7 @@ public:
             event += "capture;";
         }
         // `instances` is what the scenario asked for; `marched` is what the march loop iterates
-        // after the resident stream capacity clamp. Use the host tick shared with perf.csv.
+        // from the published ring slot. Use the host tick shared with perf.csv.
         timeline_ << frameCounter_ << ',' << leg->name << ',' << tier_ << ',' << currentCount_ << ','
                   << MarchedBodyInstanceCount() << ',' << event << ',' << renderMs << ',' << pose.eye.x << ',' << pose.eye.y << ',' << pose.eye.z << ',' << TraceGeneration() << '\n';
         if (frame_ + 1 == TotalFrames()) RecordVram(kLegs.size() - 1);

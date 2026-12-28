@@ -45,6 +45,7 @@ add_executable(test_rendergraph_core
     test_lightingconfig_parity.cpp
     test_shader_source_dir.cpp
     Nodes/test_camera_history.cpp
+    Nodes/test_input_axes.cpp
     Nodes/test_reconstruction_depth.cpp
     Nodes/test_instance_motion_history.cpp
     Nodes/test_reconstruction_jitter.cpp
@@ -319,6 +320,7 @@ if(TARGET GTest::gtest_main)
         Core/test_node_parameter_manager.cpp
         test_accumulation_gather.cpp
         test_passthroughstorage_handles.cpp
+        Nodes/test_descriptor_set_writes.cpp
     )
 
     # Link against the RenderGraph library target - includes propagate automatically

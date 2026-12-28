@@ -216,6 +216,8 @@ set(_schema_aa_callables "${_cg}/aa-callables")
 # Recipe LOD band choice (R860 RL0, R619.1): inlined into TileBinPrepareSystem, C++ face for SVO.
 set(_schema_lod_callables "${_cg}/lod-callables")
 set(_schema_recipe_callables "${_cg}/recipe-callables")
+# How a light weakens with distance (R619.1): inlined into the shade systems, GLSL face for LightEvaluation.glsl.
+set(_schema_light_callables "${_cg}/light-callables")
 set(_schema_gpu_generated "${_cg}/generated/gpu")
 set(_schema_gpu_staged "${CMAKE_CURRENT_BINARY_DIR}/gpu-schema-source")
 set(_schema_kernel_runtime "${_yk_root}/Packages/com.yeroket.utility.kernel-framework/Runtime")
@@ -425,6 +427,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_schema_aa_callables}" _schema_aa_callables_run)
         _codegen_to_wsl_path("${_schema_lod_callables}" _schema_lod_callables_run)
         _codegen_to_wsl_path("${_schema_recipe_callables}" _schema_recipe_callables_run)
+        _codegen_to_wsl_path("${_schema_light_callables}" _schema_light_callables_run)
+        _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/LightFalloff.glsl" _out_light_falloff_glsl_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/LodBand.g.hpp" _out_lod_band_hdr_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/RecipeFrame.g.hpp" _out_recipe_frame_hdr_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp" _out_temporal_resolve_hdr_run)
@@ -572,6 +576,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_aa_callables_run "${_schema_aa_callables}")
         set(_schema_lod_callables_run "${_schema_lod_callables}")
         set(_schema_recipe_callables_run "${_schema_recipe_callables}")
+        set(_schema_light_callables_run "${_schema_light_callables}")
+        set(_out_light_falloff_glsl_run "${VIXEN_ROOT}/shaders/Generated/LightFalloff.glsl")
         set(_out_lod_band_hdr_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/LodBand.g.hpp")
         set(_out_recipe_frame_hdr_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/RecipeFrame.g.hpp")
         set(_out_temporal_resolve_hdr_run "${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp")
@@ -1461,6 +1467,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             --schema "${_schema_gpu_systems_run}"
             --schema "${_schema_aa_callables_run}"
             --schema "${_schema_lod_callables_run}"
+            --schema "${_schema_light_callables_run}"
             --schema "${_schema_gpu_generated_run}"
             --schema "${_schema_kernel_runtime_run}"
             --schema "${_schema_kernel_runtime_run}/Channels"
@@ -1524,6 +1531,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         set(_render_systems_args
             "${_yk_dll_run}"
             --schema "${_schema_gpu_systems_run}"
+            --schema "${_schema_light_callables_run}"
             --schema "${_schema_gpu_generated_run}"
             --schema "${_schema_kernel_runtime_run}"
             --schema "${_schema_sim_framework_run}"
@@ -2119,6 +2127,22 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     add_custom_target(recipe_frame_regen
         COMMAND ${_CODEGEN_RUNNER} ${_recipe_frame_cpp_args}
         COMMENT "[codegen] regenerate RecipeFrame.g.hpp"
+        JOB_POOL msbuild
+        VERBATIM)
+
+    # --- Light falloff (R619.1): the [KernelCallable]s in codegen/light-callables/ are inlined into the shade systems by the
+    # emitters above, and RenderSystems.g.h carries their C++ face; this is the GLSL face that LightEvaluation.glsl includes.
+    set(_light_falloff_glsl_args
+        "${_yk_dll_run}"
+        --callable-glsl --schema "${_schema_light_callables_run}"
+        --out-glsl "${_out_light_falloff_glsl_run}")
+    vixen_add_codegen_check(light_falloff_glsl_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_light_falloff_glsl_args} --check
+        COMMENT "[codegen] golden check: LightFalloff.glsl matches the light falloff callables"
+        VERBATIM)
+    add_custom_target(light_falloff_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_light_falloff_glsl_args}
+        COMMENT "[codegen] regenerate LightFalloff.glsl"
         JOB_POOL msbuild
         VERBATIM)
 

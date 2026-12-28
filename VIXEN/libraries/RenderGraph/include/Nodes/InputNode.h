@@ -25,6 +25,7 @@ struct InputConfig {
     float       dragThresholdPx = 4.0f;   // in-press motion below this stays a "click"
     bool        wheelZoom       = true;   // scroll drives orbit distance (M4)
     float       wheelZoomSpeed  = 2.0f;   // world units per notch
+    bool        engineKeys      = true;   // movement, look and debug picture (0-9) keys; false: the host gives every key its meaning
 };
 
 /**
@@ -106,6 +107,7 @@ public:
     void InjectChar(char32_t codepoint);
     void InjectRawKey(int glfwKey, int glfwAction, int glfwMods);
     void InjectCursorPos(double x, double y);
+    void InjectScroll(double xoffset, double yoffset); // wheel notches as GLFW counts them: positive y is away from the user
     void InjectFocusLoss();
 
 protected:

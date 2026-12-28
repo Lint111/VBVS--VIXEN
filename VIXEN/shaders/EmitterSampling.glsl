@@ -36,7 +36,8 @@
 // sparse: u1 instance, one fresh draw per tree level (a single rescaled draw runs out of
 // float mantissa after ~8 levels), one octant draw, three point draws.
 // Sample key: [1:0] pipeline (1 recipe, 2 sparse) | [9:2] instIdx | [31:10] origin
-// (recipe: surface cell index; sparse: leaf node ordinal << 3 | octant).
+// (recipe: surface cell index; sparse: leaf node ordinal << 3 | octant). The key keeps only the low
+// 8 bits of instIdx: it identifies a sample, and the body is EmitterSample.instanceIdx.
 // ============================================================================
 #ifndef EMITTER_SAMPLING_GLSL
 #define EMITTER_SAMPLING_GLSL
@@ -89,6 +90,7 @@ EmitterSample emitterEmptySample() {
     s.key = 0u;
     s.radiance = vec3(0.0);
     s.pdf = 0.0;
+    s.instanceIdx = 0u;
     return s;
 }
 
@@ -141,6 +143,7 @@ EmitterSample emitterSampleRecipe(inout uint rng, float pPipeline) {
     s.position = emitterToWorldPoint(e.instIdx, pLocal);
     s.radiance = emitterRecipeRadiance(e.instIdx);
     s.pdf = pPipeline * (e.phi / t.phiRecipe) / e.areaInst;
+    s.instanceIdx = e.instIdx;
     s.key = 1u | ((e.instIdx & 0xFFu) << 2u) | ((origin & 0x3FFFFFu) << 10u);
     return s;
 }
@@ -242,6 +245,7 @@ EmitterSample emitterSampleSparse(inout uint rng, float pPipeline) {
     s.position = emitterToWorldPoint(e.instIdx, pNorm * kEmitterWorldGridSize);
     s.radiance = vec3(octPhi / areaNorm);
     s.pdf = pPipeline * (e.phi / t.phiSparse) * (octPhi / rootPhi) / areaWorld;
+    s.instanceIdx = e.instIdx;
     s.key = 2u | ((e.instIdx & 0xFFu) << 2u) | ((((node & 0x7FFFFu) << 3u) | octant) << 10u);
     return s;
 }
@@ -261,7 +265,7 @@ EmitterSample sampleEmitter(inout uint rng) {
 }
 
 // Unshadowed target |L_e| * max(n.w, 0) * cosE / dist^2 at receiver x with normal n.
-// Recipe emitters re-derive their normal from the key's instance (cosE); sparse clusters
+// Recipe emitters re-derive their normal from the sample's instance (cosE); sparse clusters
 // are sphere emitters (cosE = 1).
 float emitterPHat(EmitterSample s, vec3 x, vec3 n) {
     if (!(s.pdf > 0.0)) return 0.0;
@@ -271,7 +275,7 @@ float emitterPHat(EmitterSample s, vec3 x, vec3 n) {
     float cosR = max(dot(n, w), 0.0);
     float cosE = 1.0;
     if ((s.key & 3u) == 1u) {
-        cosE = max(dot(emitterRecipeNormal((s.key >> 2u) & 0xFFu, s.position), -w), 0.0);
+        cosE = max(dot(emitterRecipeNormal(s.instanceIdx, s.position), -w), 0.0);
     }
     return emitterLuminance(s.radiance) * cosR * cosE / dist2;
 }

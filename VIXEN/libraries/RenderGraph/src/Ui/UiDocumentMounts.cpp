@@ -77,8 +77,11 @@ Rml::ElementDocument* UiDocumentMounts::LoadPrimary(Rml::Context& context, IView
         }
     }
     if (documentPath.empty()) return nullptr;
+    watch.staysBehind = true;
     Rml::ElementDocument* doc = Show(context, modelName, documentPath, watch);
-    if (!doc && view) {
+    if (doc) {
+        doc->PushToBack();   // behind the mounted documents, also when the host loads it again after them
+    } else if (view) {
         RemoveModel(context, *view);
         model = {};
     }

@@ -246,6 +246,28 @@ void CORE_SHADE_UNLIT_OUTPUT_ENTRY(ivec2 pixel, ShadedRadiance value) {
 struct RenderSystemDispatchEntry { uint index; };
 const RenderSystemDispatchEntry RENDER_SYSTEM_DISPATCH[] = RenderSystemDispatchEntry[](RenderSystemDispatchEntry(0u), RenderSystemDispatchEntry(1u), RenderSystemDispatchEntry(2u));
 layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
+float LightRangeFade(uint kind, float range, float distance) {
+    if (kind != 1u || range < 0.0)
+    {
+        return 1.0;
+    }
+    if (distance >= range)
+    {
+        return 0.0;
+    }
+    float fade = 1.0 - distance / range;
+    return fade * fade;
+}
+
+float LightArrivingShare(uint kind, float range, float distance) {
+    if (kind != 1u || range >= 0.0)
+    {
+        return 1.0;
+    }
+    float squared = distance * distance;
+    return 1.0 / ((squared > 1E-06 ? squared : 1E-06));
+}
+
 void CORE_SHADE_CEL_BODY(in Color color, in Normal normal, in Position position, in Camera camera, in CelProfile profile, in uint lights, in ShadowVisibility shadow, in Uv uv, inout ShadedRadiance radiance, uint _renderPixelIndex) {
     float red = max(color.value[0], 0.0);
     float green = max(color.value[1], 0.0);
@@ -352,7 +374,11 @@ void CORE_SHADE_CEL_BODY(in Color color, in Normal normal, in Position position,
                 lightZ /= lightLength;
             }
         }
-        float attenuation = (light.kind == 1 ? ((light.range <= 0.0 || distanceToLight >= light.range ? 0.0 : pow(1.0 - distanceToLight / light.range, 2.0))) : 1.0);
+        float attenuation = LightRangeFade(light.kind, light.range, distanceToLight);
+        float arriving = LightArrivingShare(light.kind, light.range, distanceToLight);
+        lightR *= arriving;
+        lightG *= arriving;
+        lightB *= arriving;
         float ndotl = max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0);
         if (ndotl <= 0.0 || attenuation <= 0.0)
         {
@@ -568,7 +594,11 @@ void CORE_SHADE_LAMBERT_GGX_BODY(in Camera camera, in Color color, in Normal nor
                 lightZ /= lightLength;
             }
         }
-        float attenuation = (light.kind == 1 ? ((light.range <= 0.0 || distanceToLight >= light.range ? 0.0 : pow(1.0 - distanceToLight / light.range, 2.0))) : 1.0);
+        float attenuation = LightRangeFade(light.kind, light.range, distanceToLight);
+        float arriving = LightArrivingShare(light.kind, light.range, distanceToLight);
+        lightR *= arriving;
+        lightG *= arriving;
+        lightB *= arriving;
         float ndotl = max(normal.value[0] * lightX + normal.value[1] * lightY + normal.value[2] * lightZ, 0.0);
         if (ndotl <= 0.0 || attenuation <= 0.0)
         {
