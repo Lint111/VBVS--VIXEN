@@ -74,7 +74,7 @@ public:
                 auto radius=glm::length(part.high-center);
                 auto& w=weights[part.owner];
                 w=std::max(w,row.weight(center,radius,s.motion.margin(rowLead)));
-                if(part.kind==3) continue;
+                if(!part.usesRecipe()) continue;
                 auto& score=interest[part.chunk];
                 score=std::max(score,page.weight(center,radius,s.motion.margin(nearLead)));
                 auto& future=out.chunks[part.chunk];
@@ -101,14 +101,14 @@ public:
         auto batches=groupTiles(shapes,tags,camera.offsets,[&](auto i) {
             auto code=camera.entries[i].part;
             auto& p=parts.at(parts.size()<=65536 ? code&65535u : code);
-            return p.kind==3 ? uint32_t(shapes.size()-1) : p.chunk;
+            return !p.usesRecipe() ? uint32_t(shapes.size()-1) : p.chunk;
         });
         out.groups=batches.size();
         for(const auto& [key,tiles]:batches)
             out.pixels+=double(tiles.size())*key.size();
         std::array<float,2> signedInterest{};
         for(auto& p:parts) {
-            if(p.kind==3) {out.forecast.include(3,0,false); continue;}
+            if(!p.usesRecipe()) {out.forecast.include(p.kind,0,false); continue;}
             if(out.chunks[p.chunk]>0)
                 out.forecast.include(p.kind,s.atlas->selectors.at(p.chunk),p.cut!=0);
             if(p.cut) {

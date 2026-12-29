@@ -133,7 +133,7 @@ float voxelEmission(uint owner,vec3 world) {
 // Retain the local root through reduction. Reconstructing it from the
 // scaled world depth can move a gradient tap by an ulp at a cut.
 vec3 resolveField(uint a, uint index, VisibilityRoot root, vec3 origin, vec3 dir, bool needNormal,
-                  out vec3 normal, out uint material, out float emission) {
+                  out vec3 normal, out uint material, out float emission, out float roughness) {
     BodyInstance inst = bodyInstances[index];
     uint recipe = instanceFieldRecipe(int(index), inst.recipeId);
     vec3 ro, rd;
@@ -142,10 +142,42 @@ vec3 resolveField(uint a, uint index, VisibilityRoot root, vec3 origin, vec3 dir
     instanceRay(inst, index, origin, dir, ro, rd, units, scale, world);
     vec3 p = ro + rd * root.t;
     vec3 color = bodyTint(inst);
+    roughness = .5;
     emission = inst.emission;
     material = 0u;
     normal = vec3(0.0);
     uint kind=brickWord(a+10u);
+    if (kind==4u) {
+        g_octreeIdx=int(inst.octreeIndex);
+        int side=octreeConfig.bricksPerAxis;
+        vec3 grid=(octreeConfig.worldToLocal*vec4(p,1.)).xyz*float(side*8);
+        if (octreeConfig.formatId==FORMAT_BINARY) {
+            vec3 ray=normalize(mat3(octreeConfig.worldToLocal)*rd);
+            vec3 cell=clamp(floor(grid+ray*.0002),vec3(0),vec3(side*8-1));
+            uint indexInGrid=_gridToLookupIdx(ivec3(cell)/8,side);
+            uint slot=brickLookup[octreeConfig.brickLookupBase+indexInGrid];
+            if (slot==0xffffffffu) return color;
+            uint brick=uint(octreeConfig.brickArrayBase)+slot;
+            material=brickData[brick*VX_VOXELS_PER_BRICK+voxelNumber(uvec3(cell))];
+            if (material<uint(materials.length())) {
+                color*=materials[material].albedo;
+                roughness=materials[material].roughness;
+            }
+            vec3 offset=grid-cell-.5;
+            vec3 d=abs(offset);
+            int axis=d.x>=max(d.y,d.z) ? 0 : (d.y>=d.z ? 1 : 2);
+            normal[axis]=ray[axis]>0. ? -1. : 1.;
+        } else {
+            vec3 albedo;
+            float intensity;
+            sampleHitShadingChannels(grid,vec3(1.),.5,albedo,roughness,intensity);
+            color*=albedo;
+            if (intensity>0.) emission=intensity;
+            if (needNormal) normal=sdfGradientStored(grid,g_octreeIdx);
+        }
+        if (needNormal) normal=instanceLocalToWorldNormal(index,normal);
+        return color;
+    }
     if (kind==1u || kind==2u) {
         vec3 rest=toRest(a,origin+dir*(root.t*units));
         vec3 q=organPos(a,rest);
@@ -244,6 +276,7 @@ Candidates lightCandidates(vec3 origin, vec3 dir, vec3 direction, bool point) {
     return solar;
 }
 
+uvec2 targetAddress;
 uint targetPart=0xffffffffu;
 bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool anyHit,
                      uint receiver, uint emitter, bool point, vec3 source, float footprint, out uint owner, out vec2 best) {
@@ -274,9 +307,11 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
         if (body==receiver || body==emitter) continue;
         if (point && isPointLightSourceInstance(body,bodyInstances[body],source)) continue;
         vec2 candidate;
-        if (!tracePart(a,origin,dir,vec2(range.x,best.x),footprint,anyHit,candidate)) continue;
+        uvec2 address;
+        if (!tracePart(a,origin,dir,vec2(range.x,best.x),footprint,anyHit,candidate,address)) continue;
         if (anyHit) {targetPart=part; return true;}
         if (isCloserHit(candidate.x,body,best.x,owner)) {
+            targetAddress=address;
             targetPart=part;
             best=candidate;
             owner=body;
@@ -339,7 +374,9 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     if (found) {
         vec2 local = best * length(instanceWorldToLocalVector(owner,dir));
         VisibilityRoot root = VisibilityRoot(local.x,local.y,0u,1u);
-        hit.color = resolveField(partAddress(targetPart),owner,root,origin,dir,true,hit.normal,material,hit.emission);
+        hit.color = resolveField(partAddress(targetPart),owner,root,origin,dir,true,hit.normal,material,hit.emission,hit.roughness);
+        hit.brickIndex=targetAddress.x;
+        hit.voxelIdx=targetAddress.y;
     }
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
     hit.materialId = material;

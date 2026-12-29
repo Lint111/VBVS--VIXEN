@@ -747,9 +747,40 @@ inline std::vector<GPUMaterial> BuildDefaultMaterialPalette() {
 // Single-octree serialization
 // ===========================================================================
 
-/**
- * Serialize one ShellOctree into CPU byte buffers in the shader's exact format.
- */
+// Both storage formats publish the same sparse payload index per grid cell.
+inline void BuildBrickLookup(const Octree& tree, SerializedOctree& out,
+                             glm::ivec3& brickCellMin, glm::ivec3& brickCellMax) {
+    const int bpa = tree.bricksPerAxis;
+    const uint32_t tableSize = static_cast<uint32_t>(bpa) *
+                               static_cast<uint32_t>(bpa) *
+                               static_cast<uint32_t>(bpa);
+    std::vector<uint32_t> lookupTable(tableSize, 0xFFFFFFFFu);
+    for (const auto& kv : tree.root->brickGridToBrickView) {
+        const uint32_t key = kv.first;
+        const uint32_t brickViewIdx = kv.second;
+        const uint32_t gx = (key)       & 0x3FFu;
+        const uint32_t gy = (key >> 10) & 0x3FFu;
+        const uint32_t gz = (key >> 20) & 0x3FFu;
+        const uint32_t flatIdx = gx
+                               + gy * static_cast<uint32_t>(bpa)
+                               + gz * static_cast<uint32_t>(bpa) * static_cast<uint32_t>(bpa);
+        if (flatIdx < tableSize) {
+            lookupTable[flatIdx] = brickViewIdx;
+            brickCellMin.x = std::min(brickCellMin.x, static_cast<int>(gx));
+            brickCellMin.y = std::min(brickCellMin.y, static_cast<int>(gy));
+            brickCellMin.z = std::min(brickCellMin.z, static_cast<int>(gz));
+            brickCellMax.x = std::max(brickCellMax.x, static_cast<int>(gx));
+            brickCellMax.y = std::max(brickCellMax.y, static_cast<int>(gy));
+            brickCellMax.z = std::max(brickCellMax.z, static_cast<int>(gz));
+        }
+    }
+
+    out.brickGridLookup.resize(tableSize * sizeof(uint32_t));
+    if (!lookupTable.empty()) {
+        std::memcpy(out.brickGridLookup.data(), lookupTable.data(), out.brickGridLookup.size());
+    }
+}
+
 inline SerializedOctree Serialize(const ShellOctree& shell) {
     if (!shell.octree || !shell.world) {
         throw std::runtime_error("ShellOctreeGpu::Serialize: shell missing octree or world");
@@ -803,6 +834,9 @@ inline SerializedOctree Serialize(const ShellOctree& shell) {
         std::memcpy(out.bricks.data(), brickWords.data(), out.bricks.size());
     }
 
+    glm::ivec3 lo(std::numeric_limits<int>::max()), hi(std::numeric_limits<int>::min());
+    BuildBrickLookup(*oct, out, lo, hi);
+
     // --- materials: the default palette (VoxelSceneCacher.cpp:414-451).
     const std::vector<GPUMaterial> palette = detail::BuildDefaultMaterialPalette();
     out.materials.resize(palette.size() * sizeof(GPUMaterial));
@@ -833,16 +867,7 @@ inline SerializedOctree Serialize(const ShellOctree& shell) {
     // to keep sizeof(OctreeConfig)==256 — see the struct's stride-trap note).
     constexpr float kWorldGridSize = 10.0f;
 
-    // Baked-Perf M5 Task 5.1: this is the plain BINARY Serialize() path (not SDF) --
-    // it has no per-brick grid-lookup loop to derive a genuinely tighter bound from
-    // (that loop lives in SerializeSdf below), and oct->worldMin/worldMax are GRID-unit
-    // coordinates (e.g. (0,0,0)..(n,n,n)), not the normalized [0,1]^3 local space
-    // traceBoundsMin/Max is documented to hold -- writing them here unconverted would be
-    // a wrong-unit correctness bug, not a tighter bound. Leave both fields at their
-    // memset(0) default: getOctreeTraceBounds's validity check treats all-zero
-    // (min==max==(0,0,0)) as "no tighter bound than the full root," which is exactly
-    // this path's historical behavior (its predecessor gridMin/gridMax fields were never
-    // read by any dispatched shader either -- see the schema's own doc comment).
+    // Binary shells use the conservative full root.
     c.traceBoundsMinX = 0.0f; c.traceBoundsMinY = 0.0f; c.traceBoundsMinZ = 0.0f;
     c.traceBoundsMaxX = 0.0f; c.traceBoundsMaxY = 0.0f; c.traceBoundsMaxZ = 0.0f;
 
@@ -1215,39 +1240,8 @@ inline SerializedOctree SerializeSdf(const SdfBodyOctree& body) {
     // (traceBoundsMin/Max below) with no extra pass over the octree.
     glm::ivec3 brickCellMin(std::numeric_limits<int>::max());
     glm::ivec3 brickCellMax(std::numeric_limits<int>::min());
-    bool anyBrickAllocated = false;
-    {
-        const int bpa = oct->bricksPerAxis;
-        const uint32_t tableSize = static_cast<uint32_t>(bpa) *
-                                   static_cast<uint32_t>(bpa) *
-                                   static_cast<uint32_t>(bpa);
-        std::vector<uint32_t> lookupTable(tableSize, 0xFFFFFFFFu);
-        for (const auto& kv : oct->root->brickGridToBrickView) {
-            const uint32_t key = kv.first;
-            const uint32_t brickViewIdx = kv.second;
-            const uint32_t gx = (key)       & 0x3FFu;
-            const uint32_t gy = (key >> 10) & 0x3FFu;
-            const uint32_t gz = (key >> 20) & 0x3FFu;
-            const uint32_t flatIdx = gx
-                                   + gy * static_cast<uint32_t>(bpa)
-                                   + gz * static_cast<uint32_t>(bpa) * static_cast<uint32_t>(bpa);
-            if (flatIdx < tableSize) {
-                lookupTable[flatIdx] = brickViewIdx;
-                anyBrickAllocated = true;
-                brickCellMin.x = std::min(brickCellMin.x, static_cast<int>(gx));
-                brickCellMin.y = std::min(brickCellMin.y, static_cast<int>(gy));
-                brickCellMin.z = std::min(brickCellMin.z, static_cast<int>(gz));
-                brickCellMax.x = std::max(brickCellMax.x, static_cast<int>(gx));
-                brickCellMax.y = std::max(brickCellMax.y, static_cast<int>(gy));
-                brickCellMax.z = std::max(brickCellMax.z, static_cast<int>(gz));
-            }
-        }
-
-        out.brickGridLookup.resize(tableSize * sizeof(uint32_t));
-        if (!lookupTable.empty()) {
-            std::memcpy(out.brickGridLookup.data(), lookupTable.data(), out.brickGridLookup.size());
-        }
-    }
+    BuildBrickLookup(*oct, out, brickCellMin, brickCellMax);
+    const bool anyBrickAllocated = brickCellMin.x <= brickCellMax.x;
 
     // --- OctreeConfig (same header fields as binary Serialize)
     OctreeConfig& c = out.config;
@@ -1543,6 +1537,8 @@ inline ConcatenatedOctrees Concatenate(const std::vector<const ShellOctree*>& oc
         // Record bases BEFORE appending, then stamp them into this octree's config.
         s.config.nodeArrayBase = static_cast<int32_t>(nodeBase);
         s.config.brickArrayBase = static_cast<int32_t>(brickBase);
+        s.config.brickLookupBase = uint32_t(cat.brickGridLookup.size()/sizeof(uint32_t));
+        cat.brickGridLookup.insert(cat.brickGridLookup.end(), s.brickGridLookup.begin(), s.brickGridLookup.end());
         // tierRefTableBase (Task 3): s.tierRefs is always empty via this plain
         // Serialize() path (no tier-crossing construction path exists yet, M2),
         // so this simply stamps the correct (currently-unused) base for every

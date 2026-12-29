@@ -53,11 +53,12 @@ inline RecipeBoundSpheres CollectRecipeBoundSpheres(const Vixen::SVO::RecipeRegi
     return spheres;
 }
 
+inline constexpr float kStoredLocalSpan = 10.0f; // unit octree to instance space
+
 inline Vixen::Codegen::Gpu::InstanceBound DeriveInstanceBound(const Vixen::SVO::BodyInstanceGpu& instance,
                                                               const RecipeBoundSpheres& recipes) {
     constexpr uint32_t kProviderProcedural = 1u;  // SceneBindings.glsl PROVIDER_PROCEDURAL
     constexpr uint32_t kFirstRegistryRecipe = 2u;  // ids 0/1 are the legacy analytic spheres
-    constexpr float kStoredLocalSpan = 10.0f;      // kWorldGridSize: octree [0,1]^3 -> local units
 
     const auto& material = instance.material;
     RecipeBoundSphere local;

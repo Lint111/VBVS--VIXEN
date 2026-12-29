@@ -1,5 +1,6 @@
 #pragma once
 #include "Nodes/InstanceBoundDerivation.h"
+#include "SdfRecipes.h"
 #include "Generated/LodBand.g.hpp"
 #include "Recipe/RecipeServices.h"
 #include "Recipe/generated/SdfCoreKernels.g.hpp"
@@ -98,7 +99,8 @@ struct Part {
     uint32_t chunk;
     // A plant part stores a local ellipsoid frame. Radius along its
     // second axis is half its length. Wind shears the complete plant.
-    uint32_t kind=0;
+    uint32_t kind=0; // field, trunk, leaf, planet, stored
+    bool usesRecipe() const { return kind < 3; }
     float phase=0;
     glm::vec3 center{};
     float rootY=0;
@@ -390,11 +392,10 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
     for (uint32_t i=0; i<instances.size(); ++i) {
         const auto& inst=instances[i];
         // A moving recipe supplies its own range, independent of the static LOD shells.
-        const auto id = inst.material.recipeFrame ? inst.material.recipeId :
+        const bool stored = inst.material.providerKind == Vixen::SVO::PROVIDER_STORED;
+        const auto id = stored || inst.material.recipeFrame ? inst.material.recipeId :
             SelectField(inst.material.recipeId,bands,view,bounds[i],selectedBands[i]);
         selection.push_back(id);
-        if (inst.material.providerKind!=1)
-            throw std::runtime_error("stored octrees have no registered distance field");
         const bool uniform = PositiveUniformFrame(inst);
         const auto& m=inst.transform.localToWorld;
         const float scale = Vixen::SVO::MinimumAxisScale(m);
@@ -409,6 +410,14 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
             }
             parts.push_back({lo,id,hi,i,scale,chunk,kind});
         };
+        if (stored) {
+            // The instance frame encloses the complete octree, including empty
+            // cells that may become occupied in the next published generation.
+            placeBox(glm::vec3(0),glm::vec3(kStoredLocalSpan),inst.material.octreeIndex,4);
+            continue;
+        }
+        if (inst.material.providerKind!=Vixen::SVO::PROVIDER_PROCEDURAL)
+            throw std::invalid_argument("unknown body provider");
         const auto root=Vixen::SVO::TransformPoint(m,glm::vec3(0));
         if (id<2) {
             auto r=glm::vec3(bounds[i].radius);

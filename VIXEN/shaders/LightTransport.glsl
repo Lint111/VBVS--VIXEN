@@ -180,10 +180,11 @@ void compileTile(uint id,uint depth) {
         Path path=paths[pathLimit-head];
         vec3 unused;
         uint material;
-        float emission;
+        float emission,roughness;
         vec3 albedo=resolveField(a,owner,VisibilityRoot(0.,0.,0u,1u),
-            path.p,path.dir,false,unused,material,emission);
-        float metal=defaultMetallic,roughness=defaultRoughness;
+            path.p,path.dir,false,unused,material,emission,roughness);
+        float metal=defaultMetallic;
+        if (brickWord(a+10u)!=4u) roughness=defaultRoughness;
         if (material!=0u && material<uint(materials.length())) {
             metal=materials[material].metalness;
             roughness=materials[material].roughness;
@@ -205,8 +206,8 @@ vec3 surfaceNormal(uint id,vec3 p,vec3 incoming) {
     uint a=loadShape(id), owner=brickWord(a+7u);
     vec3 n;
     uint material;
-    float emission;
-    resolveField(a,owner,VisibilityRoot(0.,0.,0u,1u),p,incoming,true,n,material,emission);
+    float emission,roughness;
+    resolveField(a,owner,VisibilityRoot(0.,0.,0u,1u),p,incoming,true,n,material,emission,roughness);
     return dot(n,n)>1e-16 ? n : -incoming;
 }
 

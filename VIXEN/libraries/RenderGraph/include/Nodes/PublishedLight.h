@@ -119,7 +119,7 @@ struct Publication {
         : recipe(key.recipe),instances(key.instances),selection(selected) {
         reserve(2*bodies.size());
         glm::vec3 lo(FLT_MAX),hi(-FLT_MAX);
-        for (auto& p:parts) if (p.kind==3 || !blocks[p.chunk]->emission) {
+        for (auto& p:parts) if (!p.usesRecipe() || !blocks[p.chunk]->emission) {
             lo=glm::min(lo,p.low);
             hi=glm::max(hi,p.high);
         }
@@ -130,7 +130,7 @@ struct Publication {
         unsigned removed=0;
         for (unsigned i=0;i<parts.size();i++) {
             const auto& p=parts[i];
-            if (p.kind==3) continue;
+            if (!p.usesRecipe()) continue;
             unsigned index=p.chunk;
             const auto& b=*blocks[index];
             if (!b.emission) {

@@ -28,6 +28,9 @@ uint octant(uvec3 p,uint shift) {
     uvec3 bits=(p>>shift)&1u;
     return bits.x+2u*bits.y+4u*bits.z;
 }
+vec3 deltaCoord(uint a,vec3 rest) {
+    return clamp(4.+(rest-brickVector(a+12u))/occupancyGrid[a+23u]*25.,0.,8.);
+}
 float deltaBrick(uint a,vec3 rest,uint level,float epsilon) {
     uint page=uint(abs(occupancyGrid[a+19u]));
     uint base=brickWord(brickHeader()+1u)-794u*page;
@@ -40,7 +43,7 @@ float deltaBrick(uint a,vec3 rest,uint level,float epsilon) {
         // Outside the page only additions can shorten a step.
         return occupancyGrid[a+19u]>0. ? -1e20 : (outside+.079)*units;
     }
-    vec3 p=clamp(4.+coord*25.,0.,8.);
+    vec3 p=deltaCoord(a,rest);
     uvec3 cell=min(uvec3(p),uvec3(7));
     if(level>0u) {
         uint quarter=octant(cell,2u);

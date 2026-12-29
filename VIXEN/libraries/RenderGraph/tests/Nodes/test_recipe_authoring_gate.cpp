@@ -65,7 +65,7 @@
 #include <algorithm>
 #include <array>
 #include <cctype>
-#include <chrono>
+#include "Nodes/TileBinViewProjection.h"
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -103,7 +103,7 @@ struct alignas(16) HitRecordCpu {
     uint32_t _albedoPad;
     float roughness;
     uint32_t flags;
-    uint32_t _pad0[1];
+    uint32_t instance;
     float hitT;
     float worldNormal[3];
     float primaryFootprint;
@@ -322,10 +322,10 @@ protected:
         if (zero) { void* m=nullptr; vkMapMemory(logicalDevice_, mem, 0, size, 0, &m); std::memset(m,0,size_t(size)); vkUnmapMemory(logicalDevice_, mem); }
     }
 
-    void RenderToRgba(VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
+    std::vector<glm::uvec2> picks;
+    void Render(BodyOctreeSceneNode& scene, VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
                       VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lookup,
                       const PushConstants& pc, uint32_t w, uint32_t h,
-                      std::vector<uint8_t>& rgba, double& ms,
                       std::vector<HitRecordCpu>* outHitRecords = nullptr) {
         ASSERT_TRUE(softwareConfirmed_);
         // Baked-perf-pipeline M2: RayTraceBuffer (binding 4) is real, non-placeholder -- see
@@ -402,6 +402,10 @@ protected:
 
         VkDescriptorImageInfo colI{VK_NULL_HANDLE,cv,VK_IMAGE_LAYOUT_GENERAL};
         VkDescriptorImageInfo idI{VK_NULL_HANDLE,iv,VK_IMAGE_LAYOUT_GENERAL};
+        const CameraData camera{pc.cameraPos,pc.time,pc.cameraDir,pc.fov,
+                                pc.cameraUp,pc.aspect,pc.cameraRight,pc.debugMode};
+        const auto view = MakeTileBinView(camera,w,h,pc.instanceCount);
+        VkDescriptorBufferInfo directory{scene.DistanceFrame(0,view),0,VK_WHOLE_SIZE};
         VkDescriptorBufferInfo nI{nodes,0,VK_WHOLE_SIZE}, brI{bricks,0,VK_WHOLE_SIZE},
             mI{mats,0,VK_WHOLE_SIZE}, trI{traceBuf,0,VK_WHOLE_SIZE}, cI{cfg,0,VK_WHOLE_SIZE},
             ctI{ctrBuf,0,VK_WHOLE_SIZE}, inI{inst,0,VK_WHOLE_SIZE},
@@ -422,9 +426,7 @@ protected:
             w.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w.pBufferInfo=info; return w;
         };
         const std::array<VkWriteDescriptorSet,18> writes = {
-            // This baked-only fixture has no procedural directory. Bind the zeroed
-            // placeholder so an unsupported draw is a miss, not an unbound read.
-            wB2(MarchBinding::OccupancyGridBuffer,&tierRefI),
+            wB2(MarchBinding::OccupancyGridBuffer,&directory),
             wI2(MarchBinding::outputImage,&colI), wB2(MarchBinding::ESVOBuffer,&nI), wB2(MarchBinding::BrickBuffer,&brI), wB2(MarchBinding::MaterialBuffer,&mI), wB2(MarchBinding::RayTraceBuffer,&trI),
             wB2(MarchBinding::OctreeConfigsSSBO,&cI), wB2(MarchBinding::ShaderCountersBuffer,&ctI), wI2(MarchBinding::idOutputImage,&idI), wB2(MarchBinding::BodyInstanceBuffer,&inI), wB2(MarchBinding::ChannelPoolBuffer,&sdI), wB2(MarchBinding::BrickLookupBuffer,&lkI), wB2(MarchBinding::MipPoolBuffer,&mpI),
             wB2(MarchBinding::InstanceIterDebugBuffer,&itI),  // Inc1 M4b: per-instance iteration debug
@@ -472,28 +474,26 @@ protected:
         VkImageMemoryBarrier toSrc{}; toSrc.sType=VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
         toSrc.oldLayout=VK_IMAGE_LAYOUT_GENERAL; toSrc.newLayout=VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
         toSrc.srcQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED; toSrc.dstQueueFamilyIndex=VK_QUEUE_FAMILY_IGNORED;
-        toSrc.image=cImg; toSrc.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
+        toSrc.image=iImg; toSrc.subresourceRange={VK_IMAGE_ASPECT_COLOR_BIT,0,1,0,1};
         toSrc.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT; toSrc.dstAccessMask=VK_ACCESS_TRANSFER_READ_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
             VK_PIPELINE_STAGE_TRANSFER_BIT,0,0,nullptr,0,nullptr,1,&toSrc);
 
-        const VkDeviceSize rbSz = VkDeviceSize(w)*h*4;
+        const VkDeviceSize rbSz = VkDeviceSize(w)*h*sizeof(glm::uvec2);
         VkBuffer rb=VK_NULL_HANDLE; VkDeviceMemory rbMem=VK_NULL_HANDLE;
         CreateHostBuffer(rbSz, VK_BUFFER_USAGE_TRANSFER_DST_BIT, rb, rbMem, false);
         VkBufferImageCopy cp{}; cp.imageSubresource={VK_IMAGE_ASPECT_COLOR_BIT,0,0,1}; cp.imageExtent={w,h,1};
-        vkCmdCopyImageToBuffer(cmd, cImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb, 1, &cp);
+        vkCmdCopyImageToBuffer(cmd, iImg, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, rb, 1, &cp);
         ASSERT_EQ(vkEndCommandBuffer(cmd), VK_SUCCESS);
 
         VkSubmitInfo si{}; si.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO; si.commandBufferCount=1; si.pCommandBuffers=&cmd;
         ASSERT_TRUE(softwareConfirmed_);
-        const auto t0 = std::chrono::steady_clock::now();
         ASSERT_EQ(vkQueueSubmit(queue_,1,&si,VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
-        const auto t1 = std::chrono::steady_clock::now();
-        ms = double(std::chrono::duration_cast<std::chrono::milliseconds>(t1-t0).count());
 
         void* mapped=nullptr; ASSERT_EQ(vkMapMemory(logicalDevice_,rbMem,0,rbSz,0,&mapped), VK_SUCCESS);
-        rgba.assign(size_t(w)*h*4, 0); std::memcpy(rgba.data(), mapped, size_t(rbSz));
+        picks.resize(size_t(w)*h);
+        std::memcpy(picks.data(),mapped,size_t(rbSz));
         vkUnmapMemory(logicalDevice_, rbMem);
 
         if (outHitRecords != nullptr) {
@@ -502,6 +502,14 @@ protected:
             outHitRecords->assign(size_t(w) * h, HitRecordCpu{});
             std::memcpy(outHitRecords->data(), hrMapped, size_t(hitRecordBufSize));
             vkUnmapMemory(logicalDevice_, dHitRecordMem);
+            for (size_t i=0;i<picks.size();++i) {
+                const auto& rec=outHitRecords->at(i);
+                if (rec.flags & kHitRecordFlagHit) {
+                    ASSERT_EQ(picks[i].y,rec.instance);
+                    ASSERT_LT(picks[i].y,uint32_t(pc.instanceCount));
+                    ASSERT_LT(picks[i].x & 1023u,512u);
+                } else ASSERT_EQ(picks[i],glm::uvec2(UINT32_MAX));
+            }
         }
 
         vkDeviceWaitIdle(logicalDevice_);
@@ -548,8 +556,8 @@ protected:
         VkBuffer cfgBuf  = node->GetOutput(C::OCTREE_CONFIG_BUFFER_Slot::index,  0)->GetHandle<VkBuffer>();
         VkBuffer instBuf = node->GetOutput(C::INSTANCE_BUFFER_Slot::index,       0)->GetHandle<VkBuffer>();
         VkBuffer instTransformBuf = node->GetOutput(C::INSTANCE_TRANSFORM_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-        VkBuffer sdfBuf  = node->GetOutput(C::OCTREE_SDF_BUFFER_Slot::index,     0)->GetHandle<VkBuffer>();
-        VkBuffer lookBuf = node->GetOutput(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index,0)->GetHandle<VkBuffer>();
+        VkBuffer sdfBuf  = node->GetOutput(C::SHELL_DATA_BUFFER_Slot::index,     0)->GetHandle<VkBuffer>();
+        VkBuffer lookBuf = node->GetOutput(C::SHELL_LOOKUP_BUFFER_Slot::index,0)->GetHandle<VkBuffer>();
 
         fn(nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf, sdfBuf, lookBuf);
 
@@ -633,6 +641,8 @@ TEST_F(RecipeAuthoringGateTest, CsgSubtractRendersNonTrivial) {
         auto nb = nt.CreateInstance("box_ablation");
         auto* nd = dynamic_cast<BodyOctreeSceneNode*>(nb.get());
         ASSERT_NE(nd, nullptr);
+        const auto lookup=boxResult.pool.brickGridLookup;
+        const auto side=boxResult.pool.configs.front().bricksPerAxis;
         nd->SetRecipePool(std::move(boxResult.pool));
         // Lazy-Procedural-Delta-Baseline Inc0 M1: pin eager residency so this test's
         // pixel gates (ablation-delta) keep exercising the full brick march once
@@ -646,12 +656,31 @@ TEST_F(RecipeAuthoringGateTest, CsgSubtractRendersNonTrivial) {
         ASSERT_NO_FATAL_FAILURE(RunNode(nd, nb, instances,
             [&](VkBuffer ns, VkBuffer br, VkBuffer mt, VkBuffer cfg,
                 VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lk) {
-            std::vector<uint8_t> rgba; double ms2 = 0.0;
             std::vector<HitRecordCpu> hitRecords;
-            ASSERT_NO_FATAL_FAILURE(RenderToRgba(ns,br,mt,cfg,inst,instTransform,sdf,lk,sharedPc,kW,kH,rgba,ms2,&hitRecords));
+            ASSERT_NO_FATAL_FAILURE(Render(*nd,ns,br,mt,cfg,inst,instTransform,sdf,lk,sharedPc,kW,kH,&hitRecords));
             for (uint32_t i = 0; i < kW*kH; ++i)
                 if ((hitRecords[i].flags & kHitRecordFlagHit) != 0u) ++boxOnlyPx;
-            std::printf("[CSG/ablation] Box only | px=%d | %.0f ms\n", boxOnlyPx, ms2);
+            // Compare against the original editable pool, before shell compaction.
+            int verified=0;
+            for (size_t i=0;i<hitRecords.size();++i) {
+                const auto& rec=hitRecords[i];
+                if (!(rec.flags & kHitRecordFlagHit)) continue;
+                glm::vec3 grid=glm::vec3(rec.worldPos[0],rec.worldPos[1],rec.worldPos[2])*
+                               (side*8.f/(kWorldGridSize*kRS));
+                // Choose cells clear of half-voxel ties in the two tangential axes.
+                if (grid.z<57.99f || grid.z>58.01f ||
+                    glm::any(glm::lessThan(glm::abs(glm::fract(glm::vec2(grid))-.5f),glm::vec2(.05f)))) continue;
+                glm::uvec3 cell(grid+.5f);
+                auto b=cell/8u;
+                uint32_t source=0;
+                std::memcpy(&source,lookup.data()+4*(b.x+side*(b.y+side*b.z)),4);
+                ASSERT_NE(source,UINT32_MAX);
+                uint32_t voxel=(cell.x&7u)+8*(cell.y&7u)+64*(cell.z&7u);
+                ASSERT_EQ(picks[i].x,(source<<10u)|voxel);
+                ++verified;
+            }
+            EXPECT_GT(verified,1000);
+            std::printf("[CSG/ablation] Box only | px=%d\n", boxOnlyPx);
         }));
     }
     ASSERT_GT(boxOnlyPx, 1000) << "Box-only baseline rendered too few pixels to be a useful ablation";
@@ -688,11 +717,10 @@ TEST_F(RecipeAuthoringGateTest, CsgSubtractRendersNonTrivial) {
             // M2c fix: pixel count + PNG both read HitRecordBuffer (still written post-
             // 784adff7/KI-018) instead of the dead colorImg — DO NOT revert to a colorImg
             // readback; see this file's HitRecordCpu comment.
-            std::vector<uint8_t> rgba; double ms = 0.0;
             std::vector<HitRecordCpu> hitRecords;
-            ASSERT_NO_FATAL_FAILURE(RenderToRgba(ns,br,mt,cfg,inst,instTransform,sdf,lk,sharedPc,kW,kH,rgba,ms,&hitRecords));
+            ASSERT_NO_FATAL_FAILURE(Render(*nd,ns,br,mt,cfg,inst,instTransform,sdf,lk,sharedPc,kW,kH,&hitRecords));
 
-            const char* outPath = "/tmp/recipe_gate.png";
+            const char* outPath = "recipe_gate.png";
             {
                 std::vector<uint8_t> rgb(size_t(kW)*kH*3);
                 for (uint32_t i = 0; i < kW*kH; ++i) {
@@ -708,8 +736,8 @@ TEST_F(RecipeAuthoringGateTest, CsgSubtractRendersNonTrivial) {
             for (uint32_t i = 0; i < kW*kH; ++i)
                 if ((hitRecords[i].flags & kHitRecordFlagHit) != 0u) ++csgPx;
 
-            std::printf("[CSG] Subtract(Box,Sphere) | px=%d | render=%.0f ms | -> %s\n",
-                        csgPx, ms, outPath);
+            std::printf("[CSG] Subtract(Box,Sphere) | px=%d | -> %s\n",
+                        csgPx, outPath);
         }));
     }
 
@@ -771,13 +799,12 @@ TEST_F(RecipeAuthoringGateTest, DefaultSceneRegression) {
         // M2c fix: hitPixels + PNG both read HitRecordBuffer (still written post-784adff7/
         // KI-018) instead of the dead colorImg — DO NOT revert to a colorImg readback; see
         // this file's HitRecordCpu comment.
-        std::vector<uint8_t> rgba; double ms = 0.0;
         std::vector<HitRecordCpu> hitRecords;
-        ASSERT_NO_FATAL_FAILURE(RenderToRgba(nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
-                                             VK_NULL_HANDLE, VK_NULL_HANDLE,
-                                             pc, kW, kH, rgba, ms, &hitRecords));
+        ASSERT_NO_FATAL_FAILURE(Render(*node,nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
+                                             sdfBuf, lookBuf,
+                                             pc, kW, kH, &hitRecords));
 
-        const char* outPath = "/tmp/recipe_default_scene.png";
+        const char* outPath = "recipe_default_scene.png";
         {
             std::vector<uint8_t> rgb(size_t(kW)*kH*3);
             for (uint32_t i = 0; i < kW*kH; ++i) {
@@ -794,10 +821,36 @@ TEST_F(RecipeAuthoringGateTest, DefaultSceneRegression) {
         for (uint32_t i = 0; i < kW*kH; ++i)
             if ((hitRecords[i].flags & kHitRecordFlagHit) != 0u) ++hitPixels;
 
-        std::printf("[DEFAULT] 3-body default scene | hitPixels=%d | render=%.0f ms | -> %s\n",
-                    hitPixels, ms, outPath);
+        std::printf("[DEFAULT] 3-body default scene | hitPixels=%d | -> %s\n",
+                    hitPixels, outPath);
 
+        for (uint32_t owner=0;owner<instances.size();++owner) {
+            EXPECT_TRUE(std::ranges::any_of(picks,[owner](auto id) {
+                return id.y==owner && (id.x>>10u)!=0u && (id.x&1023u)!=0u;
+            }));
+        }
         EXPECT_GT(hitPixels, 500)
             << "Default 3-shell scene produced no hits. SSBO binding-5 regression? PNG: " << outPath;
     }));
+}
+
+TEST_F(RecipeAuthoringGateTest, StoredAndProceduralShareNearestHit) {
+    constexpr uint32_t width=129;
+    const auto stored=MakeInst(-.5f,-.5f,-.5f,.1f,2u);
+    for (float offset : {-1.f,1.f}) {
+        auto sphere=MakeInst(0,0,offset,1.f,0u);
+        sphere.material.providerKind=Vixen::SVO::PROVIDER_PROCEDURAL;
+        sphere.material.recipeParams[0]=.15f;
+        const auto pc=MakeCamera({0,0,3},{0,0,0},width,width,2);
+        BodyOctreeSceneNodeType type("BodyOctreeScene");
+        auto base=type.CreateInstance("mixed");
+        auto* scene=dynamic_cast<BodyOctreeSceneNode*>(base.get());
+        ASSERT_NE(scene,nullptr);
+        RunNode(scene,base,{stored,sphere},[&](auto... buffers) {
+            std::vector<HitRecordCpu> hits;
+            ASSERT_NO_FATAL_FAILURE(Render(*scene,buffers...,pc,width,width,&hits));
+            EXPECT_EQ(picks[picks.size()/2].y,offset>0 ? 1u : 0u);
+            EXPECT_TRUE(std::ranges::any_of(picks,[](auto id){return id.y==0u && id.x>0u;}));
+        });
+    }
 }

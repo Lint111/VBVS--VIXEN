@@ -5,20 +5,72 @@
 #include "PartDirectory.glsl"
 #include "Plant.glsl"
 #include "PlanetExit.glsl"
+#include "StoredSdf.glsl"
 
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
 // Worker specializes only these inputs of the actual primary module.
-layout(constant_id=100) const uint fieldKinds=15u;
+layout(constant_id=100) const uint fieldKinds=31u;
 layout(constant_id=101) const uint fieldChunks=0xffffffffu;
 layout(constant_id=102) const uint fieldEdits=1u;
 #else
-const uint fieldKinds=15u, fieldChunks=0xffffffffu, fieldEdits=1u;
+const uint fieldKinds=31u, fieldChunks=0xffffffffu, fieldEdits=1u;
 #endif
+
+// A stored part uses the same bracket and world distance as a recipe.
+// Skip an unallocated brick in one step. In an occupied binary brick, stop
+// at the next voxel face. The displacement is in grid cells along the ray.
+float gridExit(vec3 p, vec3 direction, float edge) {
+    vec3 cell=floor(p/edge);
+    vec3 face=(cell+step(vec3(0.),direction))*edge;
+    vec3 advance=(face-p)/mix(direction,vec3(1.),equal(direction,vec3(0.)));
+    advance=mix(advance,vec3(3.402823e38),equal(direction,vec3(0.)));
+    return min(advance.x,min(advance.y,advance.z));
+}
+
+uint voxelNumber(uvec3 cell) {
+    uvec3 v=cell & 7u;
+    return v.x+8u*v.y+64u*v.z;
+}
+
+float storedStep(vec3 p, vec3 direction, uint sdfBase, out uvec2 address) {
+    address=uvec2(0xffffffffu);
+    int side=octreeConfig.bricksPerAxis;
+    vec3 cellPoint=clamp(p+direction*.0002,vec3(0.),vec3(float(side*8)-.0005));
+    ivec3 cell=ivec3(cellPoint);
+    uint grid=octreeConfig.brickLookupBase;
+    uint slot=brickLookup[grid+_gridToLookupIdx(cell/8,side)];
+    if (slot==0xffffffffu) return gridExit(cellPoint,direction,8.)+.0002;
+    uint voxel=voxelNumber(uvec3(cell));
+    uint source=uint(octreeConfig.brickArrayBase);
+    if (octreeConfig.formatId==FORMAT_BINARY) {
+        source+=slot;
+        if (brickData[source*VX_VOXELS_PER_BRICK+voxel]==0u)
+            return gridExit(cellPoint,direction,1.)+.0002;
+        address=uvec2(source,voxel);
+        return 0.;
+    }
+    float value=sampleSdfTrilinearAtBase(p,g_octreeIdx,sdfBase);
+    // A missing stencil corner contributes the positive pool sentinel.
+    if (value>100.) return 1.;
+    // Integer grid locations are SDF sample centres. Attribute the hit
+    // to the closest sample, including across compact brick boundaries.
+    if (value<=.001) {
+        ivec3 sampleCell=ivec3(clamp(p+.5,vec3(0.),vec3(side*8-1)));
+        uint sampleSlot=brickLookup[grid+_gridToLookupIdx(sampleCell/8,side)];
+        if (sampleSlot!=0xffffffffu) {
+            slot=sampleSlot;
+            voxel=voxelNumber(uvec3(sampleCell));
+        }
+    }
+    address=uvec2(source+brickLookup[grid+uint(side*side*side)+slot],voxel);
+    return value;
+}
 
 // A single forward bracket in world metres. The plant inverse map is
 // affine along a ray, so the directional scale stays constant through
 // the entire march. Every ray sees the same phase and voxel overrides.
-bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool shadow, out vec2 bracket) {
+bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool shadow, out vec2 bracket, out uvec2 address) {
+    address=uvec2(0u);
     vec3 lo=brickVector(a)-origin, hi=brickVector(a+4u)-origin;
     vec2 t=forwardSlabs(lo,hi,dir);
     t.x=max(t.x,range.x);
@@ -48,6 +100,27 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
         velocity=instanceWorldToLocalVector(owner,dir);
         scale=1./length(velocity);
     }
+    bool stored=(fieldKinds&16u)!=0u && kind==4u;
+    uint sdfBase=0u;
+    if (stored) {
+        uint index=brickWord(a+9u);
+        if (index>=uint(configs.length())) return false;
+        g_octreeIdx=int(index);
+        int side=octreeConfig.bricksPerAxis;
+        if (side<=0 || octreeConfig.brickSize!=8) return false;
+        if (octreeConfig.formatId==FORMAT_STORED_SDF) {
+            if ((octreeConfig._tailPad[0]&3u)!=3u) return false;
+            sdfBase=channelBaseFloats(SEM_SDF);
+            if (sdfBase==0xffffffffu) return false;
+        } else if (octreeConfig.formatId!=FORMAT_BINARY || octreeConfig.brickResident==0u) return false;
+        float width=float(side*8);
+        local=(octreeConfig.worldToLocal*vec4(local,1.)).xyz*width;
+        velocity=mat3(octreeConfig.worldToLocal)*velocity*width;
+        scale=1./length(velocity);
+        vec2 lattice=forwardSlabs(-local,vec3(width)-local,velocity);
+        t=vec2(max(t.x,lattice.x),min(t.y,lattice.y));
+        if (t.x>=t.y) return false;
+    }
     bool planet=(fieldKinds&8u)!=0u && kind==3u;
     vec3 shape;
     if (planet) shape=vec3(bodyInstances[owner].recipeParams[0],
@@ -63,12 +136,25 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     // tolerance would classify the bounding box as a hit on a small sphere.
     float epsilon = planet ? min(.55,.0001*shape.x*scale) : .00015*scale;
     float floorStep=max(.00002*scale,planet ? .45*epsilon : span/512.);
+    if (stored) {
+        epsilon=octreeConfig.formatId==FORMAT_BINARY ? 0. : .001*scale;
+        floorStep=.0001*scale;
+    }
     float dt=0.,last=0.,previous=0.;
     vec3 q0=local+t.x*velocity;
-    for (int step=0;step<1024;++step) {
+    int limit=stored ? max(1024,octreeConfig.bricksPerAxis*48) : 1024;
+    for (int step=0;step<limit;++step) {
         vec3 q=q0+dt*velocity;
         float d;
-        if (planet) {
+        if (stored) {
+            d=storedStep(q,velocity*scale,sdfBase,address)*scale;
+            if (address.x==0xffffffffu) {
+                dt+=max(floorStep,d);
+                if (dt>=span) return false;
+                previous=0.;
+                continue;
+            }
+        } else if (planet) {
             float lip=recipeLipschitzBound(bodyInstances[owner].recipeId,shape);
             float signedDistance=evalSdf(bodyInstances[owner].recipeId,q,vec3(0),shape);
             d=signedDistance*scale/lip;
@@ -84,6 +170,13 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
         }
         if (d<=epsilon) {
             if (d<0. && previous>0.) dt=mix(last,dt,previous/(previous-d));
+            if (plant && occupancyGrid[a+19u]!=0.) {
+                vec3 rest=toRest(a,origin+dir*(t.x+dt));
+                if (abs(deltaBrick(a,rest,0u,0.))<.0009) {
+                    vec3 cell=deltaCoord(a,rest);
+                    address=uvec2(uint(abs(occupancyGrid[a+19u])),voxelNumber(min(uvec3(cell),uvec3(7))));
+                }
+            }
             bracket=t.x+vec2(dt,last);
             return true;
         }

@@ -841,7 +841,8 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // Surface-Shell ESVO cache — publish descriptor-valid placeholders until the
     // first complete generation is produced and re-emitted by ExecuteImpl.
     ctx.Out(BodyOctreeSceneNodeConfig::SHELL_DATA_BUFFER,           shellDataBuffer_);
-    ctx.Out(BodyOctreeSceneNodeConfig::SHELL_LOOKUP_BUFFER,         shellLookupBuffer_);
+    ctx.Out(BodyOctreeSceneNodeConfig::SHELL_LOOKUP_BUFFER,
+                shellCache_.compact.configs.empty() ? brickLookupBuffer_ : shellLookupBuffer_);
     // W-RTQUERY Slice A: consumers write this handle into their descriptor sets as
     // Compile returns, like the shell handles above, so build it here from the staged
     // instances. A null handle is an invalid descriptor (no nullDescriptor feature),
@@ -941,7 +942,8 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     }
     if (shellDataBuffer_ != VK_NULL_HANDLE) {
         ctx.Out(BodyOctreeSceneNodeConfig::SHELL_DATA_BUFFER, shellDataBuffer_);
-        ctx.Out(BodyOctreeSceneNodeConfig::SHELL_LOOKUP_BUFFER, shellLookupBuffer_);
+        ctx.Out(BodyOctreeSceneNodeConfig::SHELL_LOOKUP_BUFFER,
+                shellCache_.compact.configs.empty() ? brickLookupBuffer_ : shellLookupBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER, proxyAabbBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_COUNT, proxyAabbCount_);
     }
@@ -1043,7 +1045,8 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER, glyphOutlineFlatBuffer_);
         // Publish shell handles with the config created from the same complete pool.
         ctx.Out(BodyOctreeSceneNodeConfig::SHELL_DATA_BUFFER, shellDataBuffer_);
-        ctx.Out(BodyOctreeSceneNodeConfig::SHELL_LOOKUP_BUFFER, shellLookupBuffer_);
+        ctx.Out(BodyOctreeSceneNodeConfig::SHELL_LOOKUP_BUFFER,
+                shellCache_.compact.configs.empty() ? brickLookupBuffer_ : shellLookupBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER, proxyAabbBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::PROXY_AABB_COUNT, proxyAabbCount_);
     }
@@ -1105,7 +1108,7 @@ BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key ke
     next.pages=RecipeJit::compactPages(next.parts);
     if (placed.size()>WorldTileDispatch::tileCount) throw std::length_error("world tile budget");
     for (auto& p:placed) {
-        next.fields.include(p.kind,p.kind==3 ? 0 : atlas.selectors.at(p.chunk),p.cut!=0);
+        next.fields.include(p.kind,p.usesRecipe() ? atlas.selectors.at(p.chunk) : 0,p.cut!=0);
         if (p.cut) {
             ++next.altered;
         }
@@ -2329,7 +2332,28 @@ Vixen::SVO::ShellPool BodyOctreeSceneNode::DeriveShellCache(
     params.shellDilation = shellDilation;
     params.bakeNormals = bakeNormals;
     params.workerCount = workerCount;
-    return Vixen::SVO::DeriveShellPool(source, params);
+    auto shell = Vixen::SVO::DeriveShellPool(source, params);
+    // Publish each grid followed by the compact slot -> source brick map.
+    // A pick must still address the editable source after shell compaction.
+    auto& grid = shell.compact.brickGridLookup;
+    std::vector<uint8_t> packed;
+    packed.reserve(grid.size());
+    for (size_t i=0; i<shell.compact.configs.size(); ++i) {
+        auto& config = shell.compact.configs[i];
+        const size_t side = config.bricksPerAxis;
+        const size_t start = size_t(config.brickLookupBase)*sizeof(uint32_t);
+        const size_t end = start + side*side*side*sizeof(uint32_t);
+        if (end > grid.size()) throw std::runtime_error("incomplete shell grid");
+        config.brickLookupBase = uint32_t(packed.size()/sizeof(uint32_t));
+        packed.insert(packed.end(), grid.begin()+start, grid.begin()+end);
+        const auto& sourceIds = shell.perOctree[i].shellLookup;
+        if (!sourceIds.empty()) {
+            const auto* data = reinterpret_cast<const uint8_t*>(sourceIds.data());
+            packed.insert(packed.end(), data, data + sourceIds.size()*sizeof(uint32_t));
+        }
+    }
+    grid = std::move(packed);
+    return shell;
 }
 
 void BodyOctreeSceneNode::CreateShellBuffers(VulkanDevice* device) {
