@@ -418,8 +418,13 @@ TEST(UberShaderSplice, ElevenPlacementsStayUnrolledAcrossColdAndWarmBuilds) {
     EXPECT_EQ(cold.requirements.find("YK_RECIPE_NEEDS_SdfCore_Cylinder "), std::string::npos);
     EXPECT_EQ(cold.functions, warm.functions);
     EXPECT_EQ(cold.words, warm.words);
-    EXPECT_EQ(CountOccurrences(cold.functions, "SdfCore_Transform("), 11u);
-    EXPECT_EQ(CountOccurrences(cold.functions, "SdfCore_Union("), 11u);
+    // The module also contains an unrelated union in the live edit evaluator.
+    // Check the actual lowered field and require its fixed selector on both builds.
+    const auto& field = *cold.fields.at(9);
+    EXPECT_TRUE(field.edit.empty());
+    EXPECT_EQ(CountOccurrences(field.function, "SdfCore_Transform("), 11u);
+    EXPECT_EQ(CountOccurrences(field.function, "SdfCore_Union("), 11u);
+    EXPECT_EQ(field.function.find("editedField("), std::string::npos);
     EXPECT_EQ(cold.functions.find("Tape"), std::string::npos);
     for (const char* shader : {"BodyInstanceRayMarch.comp", "ShadowVisibilityWave.comp", "ShadowRayTrace.comp", "ProbeGather.comp"}) {
         const auto raw = ReadFile(std::string(VIXEN_SHADERS_DIR) + "/" + shader);
