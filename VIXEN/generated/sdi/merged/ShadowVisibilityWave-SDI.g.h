@@ -101,26 +101,36 @@ namespace Set0 {
     };
 
     struct Binding9 {
-        static constexpr const char* NAME = "InstanceBandBuffer";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 9;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
-    struct Binding10 {
         static constexpr const char* NAME = "InstanceIterDebugBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 10;
+        static constexpr uint32_t BINDING = 9;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 1;
         static constexpr const char* FEATURES[1] = {"VIXEN_GPU_TRACE_HOOKS"};
     };
 
-    struct Binding12 {
+    struct Binding10 {
         static constexpr const char* NAME = "InstanceSkipMaskBuffer";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 10;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr uint32_t FEATURE_COUNT = 0;
+    };
+
+    struct Binding11 {
+        static constexpr const char* NAME = "LightTreeBufferSSBO";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 11;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr uint32_t FEATURE_COUNT = 1;
+        static constexpr const char* FEATURES[1] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
+    };
+
+    struct Binding12 {
+        static constexpr const char* NAME = "LightingConfigSSBO";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 12;
         static constexpr uint32_t COUNT = 1;
@@ -129,17 +139,16 @@ namespace Set0 {
     };
 
     struct Binding13 {
-        static constexpr const char* NAME = "LightTreeBufferSSBO";
+        static constexpr const char* NAME = "MaterialBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 13;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 1;
-        static constexpr const char* FEATURES[1] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
+        static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding14 {
-        static constexpr const char* NAME = "LightingConfigSSBO";
+        static constexpr const char* NAME = "MipPoolBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 14;
         static constexpr uint32_t COUNT = 1;
@@ -148,7 +157,7 @@ namespace Set0 {
     };
 
     struct Binding15 {
-        static constexpr const char* NAME = "MaterialBuffer";
+        static constexpr const char* NAME = "OccupancyGridBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 15;
         static constexpr uint32_t COUNT = 1;
@@ -157,7 +166,7 @@ namespace Set0 {
     };
 
     struct Binding16 {
-        static constexpr const char* NAME = "MipPoolBuffer";
+        static constexpr const char* NAME = "OctreeConfigsSSBO";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 16;
         static constexpr uint32_t COUNT = 1;
@@ -166,88 +175,59 @@ namespace Set0 {
     };
 
     struct Binding17 {
-        static constexpr const char* NAME = "OccupancyGridBuffer";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 17;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
-    struct Binding18 {
-        static constexpr const char* NAME = "OctreeConfigsSSBO";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 18;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
-    struct Binding19 {
         static constexpr const char* NAME = "PolicyStencilTileBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 19;
+        static constexpr uint32_t BINDING = 17;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadWrite;
         static constexpr uint32_t FEATURE_COUNT = 2;
         static constexpr const char* FEATURES[2] = {"VIXEN_POLICY_STENCIL", "VIXEN_POLICY_STENCIL_TILES"};
     };
 
-    struct Binding20 {
+    struct Binding18 {
         static constexpr const char* NAME = "RayTraceBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 20;
+        static constexpr uint32_t BINDING = 18;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadWrite;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding21 {
-        static constexpr const char* NAME = "RtQueryProxyAabbBuffer";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 21;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 1;
-        static constexpr const char* FEATURES[1] = {"VIXEN_RTQUERY_TRAVERSAL"};
-    };
-
-    struct Binding24 {
         static constexpr const char* NAME = "ShadowConfigSSBO";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 24;
+        static constexpr uint32_t BINDING = 21;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding25 {
+    struct Binding22 {
         static constexpr const char* NAME = "SpatialReservoirDebugBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 25;
+        static constexpr uint32_t BINDING = 22;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 1;
         static constexpr const char* FEATURES[1] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
     };
 
-    struct Binding26 {
+    struct Binding23 {
         static constexpr const char* NAME = "TierRefTableBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 26;
+        static constexpr uint32_t BINDING = 23;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding29 {
-        static constexpr const char* NAME = "rtQueryTlas";
+    struct Binding25 {
+        static constexpr const char* NAME = "WorldPhotonTiles";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 29;
+        static constexpr uint32_t BINDING = 25;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 1;
-        static constexpr const char* FEATURES[1] = {"VIXEN_RTQUERY_TRAVERSAL"};
+        static constexpr Access ACCESS = Access::ReadWrite;
+        static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
 } // namespace Set0
@@ -262,22 +242,20 @@ using ESVOBuffer = Set0::Binding5;
 using GlyphOutlineBuffer = Set0::Binding6;
 using GlyphOutlineFlatBuffer = Set0::Binding7;
 using HitRecordBuffer = Set0::Binding8;
-using InstanceBandBuffer = Set0::Binding9;
-using InstanceIterDebugBuffer = Set0::Binding10;
-using InstanceSkipMaskBuffer = Set0::Binding12;
-using LightTreeBufferSSBO = Set0::Binding13;
-using LightingConfigSSBO = Set0::Binding14;
-using MaterialBuffer = Set0::Binding15;
-using MipPoolBuffer = Set0::Binding16;
-using OccupancyGridBuffer = Set0::Binding17;
-using OctreeConfigsSSBO = Set0::Binding18;
-using PolicyStencilTileBuffer = Set0::Binding19;
-using RayTraceBuffer = Set0::Binding20;
-using RtQueryProxyAabbBuffer = Set0::Binding21;
-using ShadowConfigSSBO = Set0::Binding24;
-using SpatialReservoirDebugBuffer = Set0::Binding25;
-using TierRefTableBuffer = Set0::Binding26;
-using rtQueryTlas = Set0::Binding29;
+using InstanceIterDebugBuffer = Set0::Binding9;
+using InstanceSkipMaskBuffer = Set0::Binding10;
+using LightTreeBufferSSBO = Set0::Binding11;
+using LightingConfigSSBO = Set0::Binding12;
+using MaterialBuffer = Set0::Binding13;
+using MipPoolBuffer = Set0::Binding14;
+using OccupancyGridBuffer = Set0::Binding15;
+using OctreeConfigsSSBO = Set0::Binding16;
+using PolicyStencilTileBuffer = Set0::Binding17;
+using RayTraceBuffer = Set0::Binding18;
+using ShadowConfigSSBO = Set0::Binding21;
+using SpatialReservoirDebugBuffer = Set0::Binding22;
+using TierRefTableBuffer = Set0::Binding23;
+using WorldPhotonTiles = Set0::Binding25;
 } // namespace Bind
 
 namespace Push {
@@ -409,12 +387,10 @@ struct MemberInfo {
     const char* const* features;
 };
 
-inline constexpr const char* const kFeatures_Set0_Binding10[] = {"VIXEN_GPU_TRACE_HOOKS"};
-inline constexpr const char* const kFeatures_Set0_Binding13[] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
-inline constexpr const char* const kFeatures_Set0_Binding19[] = {"VIXEN_POLICY_STENCIL", "VIXEN_POLICY_STENCIL_TILES"};
-inline constexpr const char* const kFeatures_Set0_Binding21[] = {"VIXEN_RTQUERY_TRAVERSAL"};
-inline constexpr const char* const kFeatures_Set0_Binding25[] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
-inline constexpr const char* const kFeatures_Set0_Binding29[] = {"VIXEN_RTQUERY_TRAVERSAL"};
+inline constexpr const char* const kFeatures_Set0_Binding9[] = {"VIXEN_GPU_TRACE_HOOKS"};
+inline constexpr const char* const kFeatures_Set0_Binding11[] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
+inline constexpr const char* const kFeatures_Set0_Binding17[] = {"VIXEN_POLICY_STENCIL", "VIXEN_POLICY_STENCIL_TILES"};
+inline constexpr const char* const kFeatures_Set0_Binding22[] = {"VIXEN_WAVE_RESERVOIR_PHASE"};
 
 inline constexpr MemberInfo MEMBERS[] = {
     {"BodyInstanceBuffer", false, 0, 0, 0, Access::ReadOnly, 0, nullptr},
@@ -426,22 +402,20 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"GlyphOutlineBuffer", false, 0, 6, 0, Access::ReadOnly, 0, nullptr},
     {"GlyphOutlineFlatBuffer", false, 0, 7, 0, Access::ReadOnly, 0, nullptr},
     {"HitRecordBuffer", false, 0, 8, 0, Access::ReadWrite, 0, nullptr},
-    {"InstanceBandBuffer", false, 0, 9, 0, Access::ReadOnly, 0, nullptr},
-    {"InstanceIterDebugBuffer", false, 0, 10, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding10},
-    {"InstanceSkipMaskBuffer", false, 0, 12, 0, Access::ReadOnly, 0, nullptr},
-    {"LightTreeBufferSSBO", false, 0, 13, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding13},
-    {"LightingConfigSSBO", false, 0, 14, 0, Access::ReadOnly, 0, nullptr},
-    {"MaterialBuffer", false, 0, 15, 0, Access::ReadOnly, 0, nullptr},
-    {"MipPoolBuffer", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
-    {"OccupancyGridBuffer", false, 0, 17, 0, Access::ReadOnly, 0, nullptr},
-    {"OctreeConfigsSSBO", false, 0, 18, 0, Access::ReadOnly, 0, nullptr},
-    {"PolicyStencilTileBuffer", false, 0, 19, 0, Access::ReadWrite, 2, kFeatures_Set0_Binding19},
-    {"RayTraceBuffer", false, 0, 20, 0, Access::ReadWrite, 0, nullptr},
-    {"RtQueryProxyAabbBuffer", false, 0, 21, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding21},
-    {"ShadowConfigSSBO", false, 0, 24, 0, Access::ReadOnly, 0, nullptr},
-    {"SpatialReservoirDebugBuffer", false, 0, 25, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding25},
-    {"TierRefTableBuffer", false, 0, 26, 0, Access::ReadOnly, 0, nullptr},
-    {"rtQueryTlas", false, 0, 29, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding29},
+    {"InstanceIterDebugBuffer", false, 0, 9, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding9},
+    {"InstanceSkipMaskBuffer", false, 0, 10, 0, Access::ReadOnly, 0, nullptr},
+    {"LightTreeBufferSSBO", false, 0, 11, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding11},
+    {"LightingConfigSSBO", false, 0, 12, 0, Access::ReadOnly, 0, nullptr},
+    {"MaterialBuffer", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
+    {"MipPoolBuffer", false, 0, 14, 0, Access::ReadOnly, 0, nullptr},
+    {"OccupancyGridBuffer", false, 0, 15, 0, Access::ReadOnly, 0, nullptr},
+    {"OctreeConfigsSSBO", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
+    {"PolicyStencilTileBuffer", false, 0, 17, 0, Access::ReadWrite, 2, kFeatures_Set0_Binding17},
+    {"RayTraceBuffer", false, 0, 18, 0, Access::ReadWrite, 0, nullptr},
+    {"ShadowConfigSSBO", false, 0, 21, 0, Access::ReadOnly, 0, nullptr},
+    {"SpatialReservoirDebugBuffer", false, 0, 22, 0, Access::ReadOnly, 1, kFeatures_Set0_Binding22},
+    {"TierRefTableBuffer", false, 0, 23, 0, Access::ReadOnly, 0, nullptr},
+    {"WorldPhotonTiles", false, 0, 25, 0, Access::ReadWrite, 0, nullptr},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
     {"time", true, 0, 0, 12, Access::ReadOnly, 0, nullptr},
     {"cameraDir", true, 0, 0, 16, Access::ReadOnly, 0, nullptr},
@@ -460,8 +434,8 @@ inline constexpr MemberInfo MEMBERS[] = {
 
 struct Metadata {
     static constexpr const char* PROGRAM_NAME = "ShadowVisibilityWave";
-    static constexpr uint32_t NUM_MEMBERS = 39;
-    static constexpr uint32_t NUM_FEATURES = 7;
+    static constexpr uint32_t NUM_MEMBERS = 37;
+    static constexpr uint32_t NUM_FEATURES = 6;
 };
 
 } // namespace ShadowVisibilityWave

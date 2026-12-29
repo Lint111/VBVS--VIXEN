@@ -101,13 +101,11 @@ struct RecipeSceneProbe {
     }
 
     static auto Handles(const BodyOctreeSceneNode& scene) {
-        return std::tuple{scene.occupancyGridBuffer_, scene.boundPerFrame_.GetUniformBuffer(0),
+        return std::tuple{scene.occupancyGridBuffer_, scene.distanceSerial_,
                           scene.glyphOutlineBuffer_, scene.glyphOutlineFlatBuffer_,
                           scene.rtQueryGeometryEpoch_, scene.recipeLodBandGeneration_,
                           scene.pendingRetire_.size(), scene.uploadLedger_.size(),
-                          scene.CurrentRtQueryTlas(), scene.lodBandTablePerFrame_.GetUniformBuffer(0),
-                          scene.callOrderPerFrame_.GetUniformBuffer(0),
-                          scene.recipePerFrame_.GetUniformBuffer(0), scene.bandPerFrame_.GetUniformBuffer(0)};
+                          scene.CurrentRtQueryTlas(), scene.distanceLayout_.get()};
     }
 
     template<class T>
@@ -125,21 +123,28 @@ struct RecipeSceneProbe {
     static void CheckFrame(BodyOctreeSceneNode& scene, uint32_t slot, uint32_t value) {
         using C = BodyOctreeSceneNodeConfig;
         ASSERT_NO_THROW(scene.Execute());
-        EXPECT_EQ(scene.GetOutput(C::INSTANCE_BOUND_BUFFER.index, 0)->GetHandle<VkBuffer>(),
-                  scene.boundPerFrame_.GetUniformBuffer(slot));
-        EXPECT_EQ(scene.GetOutput(C::RECIPE_LOD_BAND_BUFFER.index, 0)->GetHandle<VkBuffer>(),
-                  scene.lodBandTablePerFrame_.GetUniformBuffer(slot));
-        const auto* bound = static_cast<const Vixen::Codegen::Gpu::InstanceBound*>(
-            scene.boundPerFrame_.GetUniformBufferMapped(slot));
-        const auto* band = static_cast<const Vixen::Codegen::Gpu::RecipeLodBand*>(
-            scene.lodBandTablePerFrame_.GetUniformBufferMapped(slot));
-        ASSERT_NE(bound, nullptr);
-        ASSERT_NE(band, nullptr);
-        EXPECT_EQ(bound->radius, float(value));
-        EXPECT_EQ(bound[1].centerX, float(value));
-        EXPECT_EQ(scene.GetOutput(C::CALL_ORDER_BUFFER.index, 0)->GetHandle<VkBuffer>(),
-                  scene.callOrderPerFrame_.GetUniformBuffer(slot));
-        EXPECT_EQ(band->variantRecipeId, value);
+        EXPECT_EQ(scene.GetOutput(C::INSTANCE_TRANSFORM_BUFFER.index, 0)->GetHandle<VkBuffer>(),
+                  scene.transformPerFrame_.GetUniformBuffer(slot));
+        ASSERT_GE(scene.cameraBounds_.size(), 2u);
+        EXPECT_EQ(scene.cameraBounds_.front().radius, float(value));
+        EXPECT_EQ(scene.cameraBounds_[1].centerX, float(value));
+        EXPECT_EQ(scene.recipeLodBands_.rows.at(0).variantRecipeId, value);
+        // The published words now prefix the camera slot's actual distance buffer.
+        CameraData camera{};
+        camera.cameraPos={0,0,-10};
+        camera.cameraDir={0,0,1};
+        camera.cameraRight={1,0,0};
+        camera.cameraUp={0,1,0};
+        camera.fov=45;
+        camera.aspect=1;
+        auto view=MakeTileBinView(camera,64,64,1);
+        auto buffer=scene.DistanceFrame(slot,view);
+        ASSERT_NE(buffer,VK_NULL_HANDLE);
+        ASSERT_EQ(buffer,scene.distanceFrames_.GetUniformBuffer(slot));
+        const auto* data=static_cast<const float*>(scene.distanceFrames_.GetUniformBufferMapped(slot));
+        ASSERT_NE(data,nullptr);
+        ASSERT_GE(scene.distanceFrames_.GetFrameData(slot).uniformBufferSize,scene.occupancyGrid_.size()*sizeof(float));
+        EXPECT_EQ(std::memcmp(data,scene.occupancyGrid_.data(),scene.occupancyGrid_.size()*sizeof(float)),0);
     }
 
     static void Check(BodyOctreeSceneNode& scene, VkDevice device, uint32_t value, size_t words) {
@@ -155,8 +160,7 @@ struct RecipeSceneProbe {
         EXPECT_EQ(scene.emitterShapes_.surfaceCells.at(0), value);
         EXPECT_EQ(scene.recipeBoundSpheres_.at(7).radius, float(value));
         EXPECT_EQ(scene.recipeLodBands_.rows.at(0).variantRecipeId, value);
-        CheckBuffer(device, scene.occupancyGridMemory_, scene.GetOutput(C::OCTREE_OCCUPANCYGRID_BUFFER.index, 0),
-                    scene.occupancyGridBuffer_, expected);
+
         CheckBuffer(device, scene.glyphOutlineMemory_, scene.GetOutput(C::GLYPH_OUTLINE_BUFFER.index, 0),
                     scene.glyphOutlineBuffer_, scene.glyphOutlineInstances_);
         CheckBuffer(device, scene.glyphOutlineFlatMemory_, scene.GetOutput(C::GLYPH_OUTLINE_FLAT_BUFFER.index, 0),
@@ -851,6 +855,14 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
         programs.Stage(++request, std::move(code));
         BodyOctreeSceneNode::RecipeTables tables;
         tables.bounds[7].field = programs.Staged().fields.at(7);
+        tables.atlas.first.emplace(7,0);
+        for (const auto& call : field->calls) {
+            auto block=std::make_shared<DistanceBricks::Block>();
+            block->low=call.low;
+            block->high=call.high;
+            tables.atlas.blocks.push_back(block);
+            tables.atlas.selectors.push_back(0);
+        }
         tables.glyphs.resize(1);
         tables.glyphs.front().SegmentCount = value;
         tables.bake.push_back(value);
@@ -961,7 +973,6 @@ TEST_F(BodyOctreeLifetimeTest, BodiesAddedAfterTheRecompilePointAreDrawnInTheSam
         EXPECT_GE(bytesOf(C::INSTANCE_BUFFER_Slot::index), kAfter * sizeof(Vixen::SVO::BodyInstanceMaterialGpu));
         EXPECT_GE(bytesOf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index),
                   kAfter * sizeof(Vixen::SVO::BodyInstanceTransformGpu));
-        EXPECT_GE(bytesOf(C::INSTANCE_BOUND_BUFFER_Slot::index), kAfter * sizeof(Vixen::Codegen::Gpu::InstanceBound));
         const auto* rows = node->GetInstanceTransformRows(frame);
         ASSERT_NE(rows, nullptr);
         for (uint32_t row = 0; row < kAfter; ++row) {

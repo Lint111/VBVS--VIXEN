@@ -8,6 +8,7 @@
 #include <memory>
 
 namespace Vixen::RenderGraph {
+class BodyOctreeSceneNode;
 
 class TileBinViewNodeType : public TypedNodeType<TileBinViewNodeConfig> {
 public:
@@ -23,6 +24,7 @@ public:
     using Base = TypedNode<TileBinViewNodeConfig>;
     TileBinViewNode(const std::string& name, NodeType* type);
     ~TileBinViewNode() override = default;
+    void SetScene(BodyOctreeSceneNode& scene) { scene_ = &scene; }
 
 protected:
     void TypedSetupImpl(TypedSetupContext& ctx) override;
@@ -33,6 +35,7 @@ protected:
 private:
     static const uint32_t kRingSize;
     PerFrameResources viewRing_;
+    BodyOctreeSceneNode* scene_ = nullptr;
     VulkanDevice* device_ = nullptr;
 };
 

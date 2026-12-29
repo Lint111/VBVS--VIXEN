@@ -111,6 +111,10 @@ public:
      */
     bool ReadResults(uint32_t frameIndex);
 
+    /// A compact producer can read exactly the queries it wrote, starting
+    /// at zero. All other entries become unavailable on this frame.
+    bool ReadPrefix(uint32_t frameIndex, uint32_t count);
+
     /**
      * @brief Get elapsed time in milliseconds for a frame
      * @param frameIndex Frame-in-flight index

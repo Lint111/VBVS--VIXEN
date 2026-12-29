@@ -1,5 +1,6 @@
 #pragma once
 #include <span>
+#include "FrameBuilder.h"
 #include <utility>
 
 #include "Core/TypedNodeInstance.h"
@@ -18,11 +19,10 @@
 #include "InstanceSort.h"     // Vixen::SVO::SortInstancesFrontToBack (Inc1 M4b)
 #include "RecipeEmitterTable.h" // R502.2: Vixen::SVO::{EmitterTable, RecipeEmitterShapes}
 #include "Generated/InstanceBound.g.h"
-#include "Generated/InstanceBand.g.h"
-#include "Generated/InstanceRecipe.g.h"
 #include "Generated/RecipeLodBand.g.h"
 #include "Nodes/RecipeLodBandTable.h"
 #include "Nodes/InstanceBoundDerivation.h"
+#include "Nodes/DistanceBricks.h"
 #include "WholesaleAvailability.h"
 #include "Memory/BatchedUploader.h"  // ResourceManagement::UploadHandle/InvalidUploadHandle (Inc1 M4c)
 #include "Memory/IMemoryAllocator.h" // tracked RTAccelStructures allocations
@@ -47,6 +47,7 @@ namespace Vixen::Vulkan::Resources {
 }
 
 namespace Vixen::RenderGraph {
+namespace RecipeJit {struct Observer;}
 
 constexpr uint32_t kWholePayloadLevel = UINT32_MAX;
 
@@ -121,6 +122,19 @@ public:
      * ExecuteImpl uploads the current data into the current frame's ring buffer
      * on every frame — the per-tick recompile cascade is gone entirely.
      */
+    void SetLightSource(const LookResolver& look) { look_ = &look; }
+    DistanceBricks::Atlas PrepareDistances(const Vixen::SVO::RecipeRegistry& registry,
+                                           const RecipeBoundSpheres& bounds) const {
+        return DistanceBricks::Bake(registry, bounds, distanceAtlas_);
+    }
+    void StreamRecipe(uint32_t id,double pixels) {
+        if(pixels>0) predictions_[id]=pixels;
+        else predictions_.erase(id);
+    }
+    struct RecipeRuntime;
+    VkPipeline SelectRecipePipeline(VkPipeline pipeline, VkPipelineLayout layout, uint32_t frame);
+    size_t QueryCount() const { return distanceLayout_->parts.size(); }
+    VkBuffer DistanceFrame(uint32_t frame, const DistanceBricks::View& view);
     void SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances);
 
     /**
@@ -227,6 +241,7 @@ public:
 
     // Frame-boundary publication after all readers of the previous version finish.
     struct RecipeTables {
+        DistanceBricks::Atlas atlas;
         std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphs;
         std::vector<uint32_t> bake;
         Vixen::SVO::RecipeEmitterShapes emitters;
@@ -234,7 +249,34 @@ public:
         RecipeLodBandTable bands;
     };
 
-    // The frame thread calls after draining readers. Activation may fail, so no
+    using Bodies=std::vector<Vixen::SVO::BodyInstanceGpu>;
+    using View=DistanceBricks::View;
+    using Layout=DistanceBricks::Layout;
+    struct Product {
+        Vixen::SVO::Recipe::CompiledRecipes code;
+        std::shared_ptr<Vixen::SVO::RecipeRegistry> registry;
+        RecipeTables tables;
+        Layout layout;
+    };
+    static RecipeTables PrepareTables(const Vixen::SVO::RecipeRegistry& registry,
+        const Vixen::SVO::Recipe::CompiledRecipes& code, float tolerance,
+        const DistanceBricks::Atlas& previous);
+    static Layout Assemble(DistanceBricks::Key key,const Bodies& bodies,
+        const RecipeBoundSpheres& bounds,const RecipeLodBandTable& bands,
+        const DistanceBricks::Atlas& atlas,std::shared_ptr<const Layout> previous);
+    auto AtlasSnapshot() const { return distanceAtlas_; }
+    auto Sources() const { return distanceLayout_; }
+    auto CurrentKey() const {
+        auto key = distanceLayout_ ? distanceLayout_->key : DistanceBricks::Key{};
+        key.instances = rtQueryInstanceEpoch_;
+        key.recipe = distanceSerial_;
+        // Re-evaluate the authored direction if the next publication
+        // removes or replaces the current distant emitter.
+        key.sun=DistanceBricks::KeyDirection(look_);
+        return key;
+    }
+    void Adopt(Layout layout);
+    // Parameters live with the fenced slot. Activation may fail, so no
     // live scene state or mapped bytes change until it returns successfully.
     void PublishRecipes(Vixen::SVO::Recipe::RecipePublication& programs, uint64_t serial,
                         RecipeTables tables, const std::function<void()>& activate,
@@ -382,23 +424,10 @@ private:
     void CreateOctreeBuffers(Vixen::Vulkan::Resources::VulkanDevice* device,
                              bool publishingShellGeneration = false);  // complete pool generation
     void RefreshMaterialTableBuffer();                                 // replace the runtime material table only
-    // Build all four rings before replacing any live camera input.
-    struct PendingBounds {
-        PerFrameResources bounds, order, recipes, bands;
-        VkDeviceSize capacity = 0;
-        ~PendingBounds();
-        void Allocate(Vixen::Vulkan::Resources::VulkanDevice* device, VkDeviceSize bytes);
-        void Install(BodyOctreeSceneNode& scene) noexcept;
-    };
-    // The only place this node waits for the whole device, so that every such wait is counted.
-    void WaitForDevice(Vixen::Vulkan::Resources::VulkanDevice* device);
     static bool EnsureStorageSlot(PerFrameResources& ring, Vixen::Vulkan::Resources::VulkanDevice* device,
                                   uint32_t slot, VkDeviceSize bytes);
     void EnsureInstanceSlot(Vixen::Vulkan::Resources::VulkanDevice* device, uint32_t slot);
-    void EnsureLodBandTableAllocated(Vixen::Vulkan::Resources::VulkanDevice* device, VkDeviceSize capacity);
-    // R860 RL0 measurement (VIXEN_LOD_BAND_STATS=1): reads the bands the GPU chose for the frame
-    // that last used this ring slot and prints the band histogram and the instances that changed.
-    void ReportLodBands(uint32_t frameIndex);
+    void ReportLodBands();
     void RefreshInstanceStreams();
     void DestroyBuffers();
     void DestroyOctreeBuffers();   // P2.3: destroy ONLY the 6 octree/channel buffers (ring untouched)
@@ -689,15 +718,6 @@ private:
     PerFrameResources materialPerFrame_;
     PerFrameResources motionPerFrame_;
     std::vector<Vixen::Codegen::Gpu::InstanceBound> cameraBounds_;
-    PerFrameResources callOrderPerFrame_;
-    PerFrameResources boundPerFrame_;
-    // R860 RL0: InstanceRecipe and InstanceBand grow with the other instance streams; the band
-    // table ring re-uploads a slot only when its generation is older than the table's.
-    PerFrameResources recipePerFrame_;
-    PerFrameResources bandPerFrame_;
-    PerFrameResources lodBandTablePerFrame_;
-    std::vector<uint64_t> lodBandTableSlotGeneration_;
-    VkDeviceSize lodBandTableCapacity_ = 0;
     std::vector<uint32_t> lastReportedBands_;
     uint64_t lodBandReportFrame_ = 0;
     std::vector<bool> materialDirty_;
@@ -743,6 +763,26 @@ private:
     uint64_t                     rtQueryTlasBuiltForGeometryEpoch_ = 0;
     uint64_t                     rtQueryTlasBuiltForInstanceEpoch_ = 0;
     RtQueryBuildCounts           rtQueryBuildCounts_{};
+
+    const LookResolver* look_ = nullptr;
+    DistanceBricks::Atlas distanceAtlas_;
+    PerFrameResources distanceFrames_;
+    std::shared_ptr<Layout> distanceLayout_;
+    std::vector<DistanceBricks::Slot> distanceVersions_;
+    uint64_t distanceSerial_ = 0;
+public:
+    std::shared_ptr<RecipeRuntime> runtime_;
+    std::shared_ptr<RecipeJit::Observer> observer_;
+    std::map<uint32_t,double> predictions_;
+
+    class ShaderLibraryNode* recipeSource=nullptr;
+    RecipeJit::FrameBuilder<Product> changes;
+    RecipeJit::FrameBuilder<int> pipelines;
+    // ShaderLibrary builder callbacks already take both version arguments.
+    // Bind their source to the job on this thread for the duration of Build.
+    inline static thread_local const Vixen::SVO::Recipe::CompiledRecipes* recipeInput=nullptr;
+    bool QuiesceRecipeCompiler();
+    std::unique_ptr<Product> staged;
 };
 
 } // namespace Vixen::RenderGraph

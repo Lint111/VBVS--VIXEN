@@ -10,6 +10,18 @@ public static class PhotonGiSettingsKinds
 {
     public static readonly KindSchema PhotonGiSettings = Simple(
         F<Bool>("enabled").Default(0),
+        F<Bool>("transport_enabled").Default(0),
+        F<UInt>("frame_ray_cap").Range(1, 100000000).Default(4200000),
+        F<Float>("launch_share").Range(0.01, 1).Default(0.5),
+        F<Float>("global_share").Range(0.0625, 1).Default(0.25),
+        F<UInt>("bounce_min").Range(1, 4).Default(1),
+        F<UInt>("bounce_max").Range(1, 4).Default(4),
+        F<Float>("detail_weight").Range(0, 4).Default(0.35),
+        F<Float>("enclosure_weight").Range(0, 4).Default(2),
+        F<Float>("light_weight").Range(0, 4).Default(0.4),
+        F<Float>("tail_floor").Range(0.01, 1).Default(0.1),
+        F<Bool>("transport_history").Default(1),
+        F<UInt>("budget_view").Range(0, 3).Default(0),
         F<Float>("cell_size").Range(0.05, 8).Default(0.5),
         F<Float>("temporal_alpha").Range(0, 1).Default(0.25),
         F<Float>("radiance_clamp").Range(0, 65536).Default(256),

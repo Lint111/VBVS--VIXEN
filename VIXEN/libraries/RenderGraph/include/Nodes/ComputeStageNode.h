@@ -103,10 +103,14 @@ public:
     }
     // Capture diagnostics may snapshot a pass's output before a later pipelined
     // writer replaces it. Install before the first command-buffer recording.
+    void SetContinuationRecorder(std::function<void(VkCommandBuffer)> recorder) {
+        continuationRecorder_ = std::move(recorder);
+    }
     void SetPostDispatchRecorderForTest(std::function<void(VkCommandBuffer)> recorder) {
         postDispatchRecorderForTest_ = std::move(recorder);
     }
 private:
+    std::function<void(VkCommandBuffer)> continuationRecorder_;
     std::function<void(VkCommandBuffer)> postDispatchRecorderForTest_;
     ExternalRecorder externalRecorder_;
     std::function<void(VulkanDevice*)> externalInitialize_;

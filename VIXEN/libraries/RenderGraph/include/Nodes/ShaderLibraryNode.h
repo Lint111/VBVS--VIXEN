@@ -69,6 +69,7 @@ public:
     /// the actual selected device supports, and a #version 460 GLSL source can fail to compile
     /// ("Unable to parse built-ins") against too-low a target environment. 120/150 (this node's
     /// own pre-device-metadata defaults) until OnDeviceMetadata has actually fired once.
+    auto RecipeBundle() const {return shaderBundle_;}
     int GetDeviceVulkanVersion() const { return deviceVulkanVersion; }
     int GetDeviceSpirvVersion() const { return deviceSpirvVersion; }
 
@@ -120,6 +121,44 @@ public:
      */
     using PipelineWarmer = std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)>;
     void BeginPrecompile(std::vector<PipelineWarmer> warmers = {});
+
+    // Capture the callable, not its product. A packaged future does not
+    // join the worker when a newer transaction supersedes this one.
+    std::function<void()> DeferRecipeBuild(std::vector<PipelineWarmer> warmers) {
+        if (shaderBuilderFuncs.empty()) throw std::logic_error("recipe builder missing");
+        acceptedPrecompile_=false;
+        if (precompile_.valid()) retiredPrecompiles_.push_back(std::move(precompile_));
+        std::erase_if(retiredPrecompiles_,[](auto& job) {
+            return job.wait_for(std::chrono::seconds(0))==std::future_status::ready;
+        });
+        precompileVulkan_=deviceVulkanVersion;
+        precompileSpirv_=deviceSpirvVersion;
+        auto work=std::make_shared<std::packaged_task<PrecompileResult()>>(
+            [build=shaderBuilderFuncs.front(),vk=precompileVulkan_,spv=precompileSpirv_,
+             stop=stopWarming_,warmers=std::move(warmers)] {
+                PrecompileResult ready;
+                if (stop->load()) return ready;
+                auto builder=build(vk,spv);
+                auto result=builder.Build();
+                if (!result.success || !result.bundle) {
+                    ready.skips.push_back("recipe compile failed: "+result.errorMessage);
+                    return ready;
+                }
+                std::shared_ptr<::ShaderManagement::ShaderDataBundle> bundle=std::move(result.bundle);
+                for (auto& warm:warmers) {
+                    if (stop->load()) return ready;
+                    auto reason=warm(bundle);
+                    if (!reason.empty()) {
+                        ready.skips.push_back(std::move(reason));
+                        return ready;
+                    }
+                }
+                ready.bundle=std::move(bundle);
+                return ready;
+            });
+        precompile_=work->get_future().share();
+        return [work]{(*work)();};
+    }
 
     /// True when no precompile is running (none started, or the latest one finished).
     [[nodiscard]] bool IsPrecompileReady() const;

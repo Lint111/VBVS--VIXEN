@@ -1,3 +1,4 @@
+#include "Nodes/BootCompiler.h"
 // BuildRenderGraph -- extracted from VulkanGraphApplication.cpp (M4: per-subgraph construction TU).
 // Editing a node config now recompiles only the subgraph TU(s) wiring it, not the
 // app's lifecycle code. Node includes below are derived from this subgraph's wiring.
@@ -10,6 +11,7 @@
 // LaineKarrasOctree -> ISVOStructure), whose std::hash<> specialisations must be visible before
 // RmlUi's bundled robin_hood.h wraps them.
 #include "VulkanGraphApplication.h"
+#include "Nodes/WorldTileDispatch.h"
 #include "ConfiguredOptionalPath.h"
 #include "Settings/RenderSettings.h"
 #include "Core/ShaderSourceDir.h"
@@ -149,7 +151,7 @@ namespace ExposureReferenceSdi = ShaderInterface::ExposureTonemapReference;
 #include "LightTree.h"  // Sampled Lighting Inc3 M4: BuildLightTreeCut/BruteForceTotalEmissivePower for the ReSTIR gate demo
 #include "Nodes/BlitNode.h"  // Sampled Lighting Inc3 M1: presentation-only blit (post-DirectLighting)
 #include "Nodes/BodyOctreeSceneNode.h"  // M-wire: sparse shell octree + instance SSBO
-#include "Nodes/TileBinViewNode.h"      // GB1: generated tile-list view producer
+#include "Nodes/TileBinViewNode.h"      // shared camera and light lists
 #include "Nodes/CameraNode.h"
 #include "Nodes/CommandPoolNode.h"
 #include "Nodes/ComputeDispatchNode.h"
@@ -200,13 +202,7 @@ namespace ExposureReferenceSdi = ShaderInterface::ExposureTonemapReference;
 #include "Nodes/ShaderLibraryNode.h"
 #include "Nodes/SkyProjectionNode.h"  // Tiered ESVO Inc1 M3: address-derived sky-point composite pass
 #include "Nodes/StorageBufferNode.h"  // Sampled Lighting Inc1 M3: HitRecord SSBO (binding 17), extent-driven
-#include "Generated/InstanceBound.g.h"
-#include "Generated/TileBinView.g.h"
-#include "Generated/TileRankWord.g.h"
-#include "Generated/InstanceOrder.g.h"
 #include "Nodes/RecipeLodBandTable.h"  // R860 RL0: per-recipe LOD band rows
-#include "Generated/TileBinStats.g.h"
-#include "Nodes/TileBinViewProjection.h"  // GB1 rank-word capacity (kTileRankWordCapacity)
 #include "Nodes/SwapChainNode.h"
 #include "Nodes/TextureLoaderNode.h"
 #include "Nodes/UIRenderNode.h"  // S0: composite-HUD render node (RmlUi) — AFTER BodyOctreeSceneNode.h
@@ -422,23 +418,25 @@ void VulkanGraphApplication::SelectNativeUpscalerForModulelessGraph() {
     selectedUpscalerHasRealContext_ = selection.selected != nullptr;
 }
 
-// Shader builders run synchronously before each worker starts. An unrelated graph
+// The job-local source is immutable during stitching. An unrelated graph
 // rebuild continues to see the live snapshot during a pending structural edit.
 const Vixen::SVO::Recipe::CompiledRecipes& VulkanGraphApplication::RecipeProgramsForBuild() {
-    if (proceduralShaderPrecompileBuilding_) return recipePrograms_.Staged();
+    if (auto* job=Vixen::RenderGraph::BodyOctreeSceneNode::recipeInput) return *job;
     if (!recipePrograms_.Version()) {
-        recipePrograms_.Stage(++recipeRequest_, Vixen::SVO::Recipe::CompileRecipes(
-            proceduralRecipes_, ForceProceduralMaterialVariant()));
+        const bool material=ForceProceduralMaterialVariant();
+        auto code=Vixen::RenderGraph::BootCompiler::run([&]{
+            return Vixen::SVO::Recipe::CompileRecipes(proceduralRecipes_,material);
+        });
+        recipePrograms_.Stage(++recipeRequest_,std::move(code));
         PublishProceduralRecipeTables(proceduralRecipes_);
     }
     return recipePrograms_.Live();
 }
 
-void VulkanGraphApplication::PublishProceduralRecipeTables(
-    const Vixen::SVO::RecipeRegistry& registry, const std::function<void()>& activate) {
-    auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
-        renderGraph->GetInstance(bodyOctreeSceneNode_));
-    if (!bodyScene) throw std::runtime_error("Recipe publication requires the scene node");
+Vixen::RenderGraph::BodyOctreeSceneNode::RecipeTables
+Vixen::RenderGraph::BodyOctreeSceneNode::PrepareTables(const Vixen::SVO::RecipeRegistry& registry,
+    const Vixen::SVO::Recipe::CompiledRecipes& code,float tolerance,
+    const Vixen::RenderGraph::DistanceBricks::Atlas& previous) {
     // R892.14: the walk reads baked rows only. A row registered without an imported
     // font, or a band no bake covers, stops the shader build with the reason.
     std::vector<std::uint32_t> glyphBakeStream;
@@ -449,22 +447,37 @@ void VulkanGraphApplication::PublishProceduralRecipeTables(
             "without a baked glyph (first: row " + std::to_string(unbakedGlyphRows.front()) +
             "). Fix: give the recipe entry glyphBakedRows from a font imported by glyph-bake";
     if (!glyphBakeError.empty() || !registry.BuildGlyphBakeStream(glyphBakeStream, &glyphBakeError)) {
-        if (mainLogger && mainLogger->IsEnabled())
-            mainLogger->Error("[BuildRenderGraph] glyph rows cannot be rendered: " + glyphBakeError);
         throw std::runtime_error("glyph rows cannot be rendered: " + glyphBakeError);
     }
-    CheckRecipePublication("bake stream");
     const auto glyphs = registry.GlyphOutlineBlob();
     Vixen::RenderGraph::BodyOctreeSceneNode::RecipeTables tables;
     tables.glyphs.assign(glyphs.begin(), glyphs.end());
     tables.bake = std::move(glyphBakeStream);
-    CheckRecipePublication("outline rows");
     tables.emitters = Vixen::SVO::BuildRecipeEmitterShapes(registry);
-    CheckRecipePublication("emitters");
-    tables.bounds = Vixen::RenderGraph::CollectRecipeBoundSpheres(registry, recipePrograms_.Staged().fields);
-    CheckRecipePublication("bounds");
-    tables.bands = Vixen::RenderGraph::BuildRecipeLodBandTable(registry, renderPathConfig_.shellTolerancePx);
-    CheckRecipePublication("LOD rows");
+    tables.bounds = Vixen::RenderGraph::CollectRecipeBoundSpheres(registry, code.fields);
+    tables.atlas = Vixen::RenderGraph::DistanceBricks::Bake(registry, tables.bounds,previous);
+    // Select the canonical function, independent of this instance's
+    // operand base. Several chunks may enable the same compiled case.
+    const auto first=code.words.empty() ? 0u : std::bit_cast<uint32_t>(code.words.at(1));
+    if (first+2*tables.atlas.blocks.size()!=code.words.size())
+        throw std::logic_error("chunk directory disagrees with compiled program");
+    for (size_t i=first;i<code.words.size();i+=2)
+        tables.atlas.selectors.push_back(std::bit_cast<uint32_t>(code.words[i]));
+    tables.bands = Vixen::RenderGraph::BuildRecipeLodBandTable(registry, tolerance);
+    return tables;
+}
+
+void VulkanGraphApplication::PublishProceduralRecipeTables(
+    const Vixen::SVO::RecipeRegistry& registry, const std::function<void()>& activate) {
+    auto* bodyScene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+        renderGraph->GetInstance(bodyOctreeSceneNode_));
+    if (!bodyScene) throw std::runtime_error("Recipe publication requires the scene node");
+    auto tables=bodyScene->staged ? std::move(bodyScene->staged->tables)
+        : Vixen::RenderGraph::BootCompiler::run([&,previous=bodyScene->AtlasSnapshot()] {
+            return Vixen::RenderGraph::BodyOctreeSceneNode::PrepareTables(registry,
+                recipePrograms_.Staged(),renderPathConfig_.shellTolerancePx,previous);
+        });
+    for (auto step:{"bake stream","outline rows","emitters","bounds","LOD rows"}) CheckRecipePublication(step);
     bodyScene->PublishRecipes(recipePrograms_, recipeRequest_, std::move(tables), activate);
 }
 
@@ -570,7 +583,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
         throw std::invalid_argument("Temporal sampling requires HDR inputs and non-proxy traversal without trace capture");
     const bool hdrExposureFixed = hdrExposureEnabled &&
                                  Vixen::Core::Env::Enabled("VIXEN_HDR_EXPOSURE_FIXED");
-    const RtLightingMode rtLightingMode = ParseRtLightingMode();
+    if (ParseRtLightingMode() == RtLightingMode::Force)
+        throw std::runtime_error("rt_lighting=force is unavailable with the shared field traversal");
     const bool waveSlotSwizzleEnabled = Vixen::Core::Env::Enabled("VIXEN_WAVE_SLOT_SWIZZLE");
     if (!renderGraph) {
         VIXEN_LOG_ERROR(mainLogger, "Cannot build render graph: RenderGraph not initialized");
@@ -705,15 +719,17 @@ void VulkanGraphApplication::BuildRenderGraph() {
     static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))->SetMotionGuidesEnabled(reconstructionInputsEnabled);
     bodyOctreeSceneNode_ = bodyOctreeSceneNode;      // store so SetBodyInstances() can forward to it
     NodeHandle tileBinViewNode = renderGraph->AddNode<TileBinViewNodeType>("tile_bin_view");
-    // GB1: the hand-authored march reads the generated tile outputs through
-    // the same declared buffer-hazard path as the generated writer stages.
-    NodeHandle tileBinReadGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>("tile_bin_read_gatherer");
 
     // Sampled Lighting Inc0 M3: LightingConfig data (binding 16). Static default content
     // this increment (a single directional light matching Lighting.glsl's old hardcoded
     // default) uploaded per-frame through a PerFrameResources ring, mirroring
     // DynamicInstanceBufferNode's pattern.
     NodeHandle lightingConfigNode = renderGraph->AddNode<LightingConfigNodeType>("lighting_config");
+    auto* scene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode));
+    static_cast<ComputeDispatchNode*>(renderGraph->GetInstance(computeDispatch))->recipeScene=scene;
+    scene->recipeSource=static_cast<ShaderLibraryNode*>(renderGraph->GetInstance(computeShaderLib));
+    scene->SetLightSource(static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))->Look());
+    static_cast<TileBinViewNode*>(renderGraph->GetInstance(tileBinViewNode))->SetScene(*scene);
     if (hdrExposureEnabled) {
         if (auto* lighting = static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))) {
             ConfigureExposure(*lighting, offscreenPresentation, *mainLogger);
@@ -757,9 +773,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // (not the raw swapchain) so this buffer's extent always matches outputImage's actual
     // imgSize (imageSize(outputImage) in the shader) even under render-scale (<1.0) — the same
     // extent-follow cascade RenderTargetNode itself rides.
+    NodeHandle activeTiles = renderGraph->AddNode<StorageBufferNodeType>("active_world_tiles");
+    static_cast<StorageBufferNode*>(renderGraph->GetInstance(activeTiles))
+        ->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, WorldTileDispatch::bytes);
     NodeHandle hitRecordBufferNode = renderGraph->AddNode<StorageBufferNodeType>("hit_record_buffer");
-    NodeHandle tileBinRankWordsBuffer = renderGraph->AddNode<StorageBufferNodeType>("tile_bin_rank_words_buffer");
-    NodeHandle tileBinStatsBuffer = renderGraph->AddNode<StorageBufferNodeType>("tile_bin_stats_buffer");
 
     // Sampled Lighting Inc3 M1 (KI-018): DirectLightingNode — the shading pass split out of
     // BodyInstanceRayMarch.comp (which is now traversal-only: writes HitRecord + the pick-ID
@@ -828,10 +845,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle exposureReduceNode{};
     NodeHandle exposureMeterBuffer{};
     generatedSystems_ = {};
-    // GB1's tile-list passes are part of the primary march contract, not of HDR exposure. They
-    // must remain instantiated when capture/test graphs disable exposure (and when the hand-
-    // authored exposure reference is selected). The other manifest systems stay scoped to the
-    // normal generated exposure path.
     const std::vector<std::filesystem::path> generatedManifestPaths = {
 #ifdef VIXEN_SHADER_SOURCE_DIR
         ShaderSourceDir() + "/Generated/GpuSystems.manifest.json",
@@ -841,10 +854,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     };
     generatedSystems_.Instantiate(renderGraph, GpuSystemManifest::Load(generatedManifestPaths),
         [this, hdrExposureEnabled, exposureReference](const GpuSystemEntry& entry) {
-            const bool tileBinSystem = entry.className == "TileBinPrepareSystem" ||
-                                       entry.className == "TileBinScatterSystem";
-            return tileBinSystem || (hdrExposureEnabled && !exposureReference &&
-                                     AntiAliasingSystemEnabled(entry.className, selectedAntiAliasingProviderId_));
+            return hdrExposureEnabled && !exposureReference &&
+                                     AntiAliasingSystemEnabled(entry.className, selectedAntiAliasingProviderId_);
         });
     if (hdrExposureEnabled) {
         // The vixen: frame-targets composition's generated systems (today the tone map) come from
@@ -1189,7 +1200,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // survives ordinary graph recompiles.  Writer #2 (staged march/proxy)
     // remains an intentional v2 seam.
     const auto photonCellConfiguration = PhotonCellParamsConfigNode::ReadConfiguration();
-    const bool photonCellsEnabled = PhotonCellParamsConfigNode::FeatureEnabled();
+    const auto& transport=Vixen::RenderGraph::ActiveRenderSettings().photon_gi_settings;
+    const bool photonCellsEnabled = !transport.transport_enabled && PhotonCellParamsConfigNode::FeatureEnabled();
     const bool photonCellsClearEnabled =
         photonCellsEnabled && photonCellConfiguration.clearRequested;
     NodeHandle photonCellTableBuffer{};
@@ -1623,19 +1635,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     auto* hitRecordBuffer = static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitRecordBufferNode));
     hitRecordBuffer->SetParameter(StorageBufferNodeConfig::PARAM_BYTES_PER_PIXEL, 96u);
 
-    // Tile masks have a fixed budget. The scene owns the growable rank table.
-    constexpr uint32_t kTileSize = 8u;
-    using Vixen::RenderGraph::kTileRankWordCapacity;
-    const uint64_t tileCount = ((uint64_t(renderExtent.width) + kTileSize - 1u) / kTileSize) *
-                               ((uint64_t(renderExtent.height) + kTileSize - 1u) / kTileSize);
-    const auto setTileBufferBytes = [&](NodeHandle node, uint64_t bytes) {
-        if (bytes > UINT32_MAX) throw std::length_error("Camera tile buffer exceeds storage node range");
-        static_cast<StorageBufferNode*>(renderGraph->GetInstance(node))->SetParameter(
-            StorageBufferNodeConfig::PARAM_SIZE_BYTES, static_cast<uint32_t>(bytes));
-    };
-    setTileBufferBytes(tileBinRankWordsBuffer,
-                       tileCount * Vixen::RenderGraph::TileSlabCapacity(kTileRankWordCapacity) * sizeof(Vixen::Codegen::Gpu::TileRankWord));
-    setTileBufferBytes(tileBinStatsBuffer, sizeof(Vixen::Codegen::Gpu::TileBinStats));
 
     if (hdrExposureEnabled) {
         // ExposureHistogram.glsl: 16-byte ExposureMeterState, then 128 uint histogram bins.
@@ -1921,8 +1920,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
             std::string rawSource = compBuf.str();
 
             const auto& recipes = RecipeProgramsForBuild();
-            std::string splicedSource = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(
-                rawSource, recipes);
+            auto splice=[&]{return Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(rawSource,recipes);};
+            auto splicedSource=Vixen::RenderGraph::BodyOctreeSceneNode::recipeInput ? splice()
+                : Vixen::RenderGraph::BootCompiler::run(splice);
             if (Vixen::PrepareCompileProbe::Enabled()) {
                 std::fprintf(stderr, "[PREP_SPLICE] consumer=march recipes=%zu material=%d "
                     "source_bytes=%zu splice_delta_bytes=%lld parameter_words=%zu\n",
@@ -2140,127 +2140,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
     if (VIXEN_DIAGNOSTIC_ENABLED("VIXEN_BRICKMAP_DEBUG")) {  // W-BRICKMAP Gate-B bisection
         marchShaderFeatures.push_back(kFeatureBrickmapDebug.define);
     }
-    // W-RTQUERY Slice A: VK_KHR_ray_query per-brick-AABB TLAS backend (third search
-    // backend alongside ESVO/DDA -- see kFeatureRtQueryTraversal's header comment).
-    // Developer A/B override for the ray-query tier. Normal composed traversal
-    // selects this feature only through the CapabilityGraph below.
-    if (Vixen::Core::Env::Enabled("VIXEN_RTQUERY_TRAVERSAL")) {
-        marchShaderFeatures.push_back(kFeatureRtQueryTraversal.define);
-        if (mainLogger && mainLogger->IsEnabled()) {
-            VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RTQUERY_TRAVERSAL: VK_KHR_ray_query TLAS backend ENGAGED (FORMAT_STORED_SDF instances route through traverseRayQueryWorld)");
-        }
-    }
-    // W-COMPOSED: the role ruling made code -- RT-traversal / DDA-leaf / ESVO-data
-    // are complementary tiers of ONE traversal (docs/plans/2026-08-04-wavefront-
-    // recipe-shading.md, "USER RULING: composed traversal"), not rival backends.
-    // R505: composed traversal is the default. The near-field search phase is
-    // selected by CAPABILITY -- RT when the device has RTXCapabilities.rayQuery,
-    // DDA (the software traversal substitute) otherwise -- pushing EITHER
-    // kFeatureRtQueryTraversal OR kFeatureComposedDdaFallback, never both, so
-    // TraceWorld.glsl's existing
-    // #ifdef/#elif chain (no new GLSL branching) picks the same backend the SDI
-    // wiring below wires bindings for. The capability is only known once the
-    // device exists (DeviceNode::CompileImpl, which runs before this shader
-    // library's own CompileImpl per graph dependency order) -- deferred into the
-    // RegisterShaderBuilder lambda below instead of decided here, where the
-    // VulkanDevice doesn't exist yet. VIXEN_COMPOSED_TRAVERSAL is retained as an
-    // explicit A/B override; the unset default is ON.
-    // Scene demand still controls whether the graph contains far-field structures;
-    // it no longer gates the composed traversal backend.
-    const bool sceneRequestsFarFieldTraversal =
-        Vixen::Core::Env::Enabled("VIXEN_TIER_OBSERVABLE_STRUCTURE");
-    bool composedTraversalOverride = false;
-    const bool hasComposedTraversalOverride =
-        Vixen::Core::Env::IsSet("VIXEN_COMPOSED_TRAVERSAL", composedTraversalOverride);
-    const bool composedTraversalRequested = hasComposedTraversalOverride
-        ? composedTraversalOverride : true;
-    if (mainLogger && mainLogger->IsEnabled()) {
-        VIXEN_LOG_INFO(mainLogger, std::string("[BuildRenderGraph] composed traversal request: ") +
-                         (composedTraversalRequested ? "ON" : "OFF") +
-                         (hasComposedTraversalOverride
-                              ? (composedTraversalOverride
-                                     ? "; VIXEN_COMPOSED_TRAVERSAL=1 A/B override"
-                                     : "; VIXEN_COMPOSED_TRAVERSAL=0 A/B override")
-                              : "; default-on") +
-                         (sceneRequestsFarFieldTraversal
-                              ? "; far-field/orbital scene demand"
-                              : "; no far-field/orbital scene demand"));
-    }
-    if (hasComposedTraversalOverride && mainLogger && mainLogger->IsEnabled()) {
-        VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL A/B override resolved; "
-                         "when enabled, the near-field backend is selected by device capability");
-    }
-
     computeShaderLibNode->RegisterShaderBuilder(
-        [this, marchFamily, marchShaderFeatures, deviceNode, composedTraversalRequested, rtLightingMode]
-        (int vulkanVer, int spirvVer) {
-        // Composed-traversal capability resolution: the VulkanDevice is live by
-        // now (this lambda runs from ShaderLibraryNode::CompileImpl, which reads
-        // its own VULKAN_DEVICE_IN input -- populated by DeviceNode::CompileImpl,
-        // an upstream dependency that has already run). Mirrors the same
-        // RTXCapabilities.rayQuery check BodyOctreeSceneNode::EnsureRtQueryTlasBuilt
-        // uses at TLAS-build time, so both sites agree on device support. Local
-        // copy of marchShaderFeatures (not mutating the captured vector) since
-        // this builder can re-run on device recompilation -- a mutable lambda
-        // would accumulate the pushed define on every re-invocation.
-        std::vector<std::string> resolvedFeatures = marchShaderFeatures;
-        bool composedUsesRtQuery = false;
-        if (composedTraversalRequested) {
-            auto* deviceNodeInst = static_cast<DeviceNode*>(renderGraph->GetInstance(deviceNode));
-            Vixen::Vulkan::Resources::VulkanDevice* vulkanDevice =
-                deviceNodeInst ? deviceNodeInst->GetVulkanDevice() : nullptr;
-            const auto useRayQuery = [&] {
-                composedUsesRtQuery = true;
-                if (mainLogger && mainLogger->IsEnabled()) {
-                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL resolved: "
-                                     "RT-traversal (CapabilityGraph: RayQueryLighting available)");
-                }
-                resolvedFeatures.push_back(kFeatureRtQueryTraversal.define);
-            };
-            const auto useGridDda = [&] {
-                if (rtLightingMode == RtLightingMode::Force) {
-                    throw std::runtime_error(
-                        "render_path_settings.rt_lighting=force requested, but CapabilityGraph has no RayQueryLighting capability");
-                }
-                composedUsesRtQuery = false;
-                if (mainLogger && mainLogger->IsEnabled()) {
-                    VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_COMPOSED_TRAVERSAL resolved: "
-                                     "grid-DDA (software traversal substitute -- rayQuery unavailable)");
-                }
-                resolvedFeatures.push_back(kFeatureComposedDdaFallback.define);
-            };
-            if (vulkanDevice) {
-                Vixen::WithConfiguredOptionalPath<Vixen::BuildCapabilityId::RayQueryLighting>(
-                    vulkanDevice->GetCapabilityGraph(), rtLightingMode != RtLightingMode::Off,
-                    useRayQuery, useGridDda);
-            } else {
-                useGridDda();
-            }
-            // Also push the composed identity define itself -- gates the far-field
-            // (footprint > brick) tier in SceneBindings.glsl/RayQueryTraversal.glsl,
-            // which is additive to whichever near-field backend define was just
-            // selected above (that define alone only picks the TraceWorld.glsl
-            // dispatch branch, per the existing #ifdef/#elif chain).
-            resolvedFeatures.push_back(kFeatureComposedTraversal.define);
-            // Round-5 mandatory observability: which near-field backend the composed
-            // path actually resolved to, on std::cout (not mainLogger, which is
-            // disabled by default for this node) -- matches the [FarFieldCount]
-            // precedent (VoxelGridNode.cpp) so a boot log always answers "which
-            // #ifdef branch is live" without re-deriving it from device caps.
-            std::cout << "[ComposedBackend] " << (composedUsesRtQuery ? "RTQUERY" : "DDA") << std::endl;
-        }
-        auto builder = marchFamily->MakeBuilder(resolvedFeatures);
-        // W-RTQUERY Slice A: GL_EXT_ray_query needs SPIR-V 1.4+ (rayQueryEXT opaque type +
-        // the rayQuery* built-ins). The device-reported spirvVer is already >=140 whenever
-        // VIXEN_RTQUERY_TRAVERSAL can actually be engaged (RTXCapabilities.rayQuery requires
-        // the same VK_KHR_spirv_1_4 extension GetRTXExtensions() already requires for RT
-        // generally -- see VulkanDevice.cpp), so this is a defensive floor, not a real bump
-        // on any device this feature runs on; a flag-off compile never touches spirvVer.
-        const int effectiveSpirvVer =
-            (Vixen::Core::Env::Enabled("VIXEN_RTQUERY_TRAVERSAL") || composedUsesRtQuery)
-                ? std::max(spirvVer, 140) : spirvVer;
+        [marchFamily, marchShaderFeatures](int vulkanVer, int spirvVer) {
+        auto builder = marchFamily->MakeBuilder(marchShaderFeatures);
         builder.SetTargetVulkanVersion(vulkanVer)
-               .SetTargetSpirvVersion(effectiveSpirvVer)
+               .SetTargetSpirvVersion(spirvVer)
                .AddIncludePath("shaders")
                .AddIncludePath("../shaders")
 #ifdef VIXEN_SHADER_SOURCE_DIR
@@ -2375,7 +2259,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
                 if (source.find("// VIXEN_UBER_RECIPE_SPLICE_MARKER") != std::string::npos) {
                     const auto& recipes = RecipeProgramsForBuild();
                     const auto before = source.size();
-                    source = Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(std::move(source), recipes);
+                    auto splice=[&]{return Vixen::SVO::Recipe::SpliceProceduralRecipesIntoSource(std::move(source),recipes);};
+                    source=Vixen::RenderGraph::BodyOctreeSceneNode::recipeInput ? splice()
+                        : Vixen::RenderGraph::BootCompiler::run(splice);
                     if (Vixen::PrepareCompileProbe::Enabled()) {
                         std::fprintf(stderr, "[PREP_SPLICE] consumer=%s program=%s recipes=%zu material=%d "
                             "source_bytes=%zu splice_delta_bytes=%lld\n", shaderName.c_str(), programName.c_str(),
@@ -2449,49 +2335,19 @@ void VulkanGraphApplication::BuildRenderGraph() {
                                             std::shared_ptr<ShaderManagement::ShaderFamily> family) {
         registerLightingFamilyWithFeatures(libHandle, std::move(family), lightingShaderFeatures);
     };
-    // rtperf S1: the shadow wave is the first lighting consumer selected by
-    // the RayQueryLighting capability. Its interface plan is kept in lock-step
-    // with the feature vector used by SynthesizeComputeStage below. The graph is
-    // constructed before DeviceNode compiles, so the shader builder resolves the
-    // capability from the live device at the deferred shader-library compile point.
     auto waveShaderFeatures = lightingShaderFeatures;
     if (waveSlotSwizzleEnabled) {
         waveShaderFeatures.push_back(kFeatureWaveSlotSwizzle.define);
     }
-    const auto resolveWaveFeatures = [this, deviceNode, rtLightingMode](
-                                         std::vector<std::string> features) {
-        auto* deviceNodeInst = static_cast<DeviceNode*>(renderGraph->GetInstance(deviceNode));
-        auto* vulkanDevice = deviceNodeInst ? deviceNodeInst->GetVulkanDevice() : nullptr;
-        bool useRayQuery = false;
-        const auto useRayQueryPath = [&] {
-            useRayQuery = true;
-            features.push_back(kFeatureRayQueryLighting.define);
-        };
-        const auto useIndependentPath = [&] {
-            if (rtLightingMode == RtLightingMode::Force) {
-                throw std::runtime_error(
-                    "render_path_settings.rt_lighting=force requested, but CapabilityGraph has no RayQueryLighting capability");
-            }
-        };
-        if (vulkanDevice) {
-            Vixen::WithConfiguredOptionalPath<Vixen::BuildCapabilityId::RayQueryLighting>(
-                vulkanDevice->GetCapabilityGraph(), rtLightingMode != RtLightingMode::Off,
-                useRayQueryPath, useIndependentPath);
-        } else {
-            useIndependentPath();
-        }
-        return std::pair<std::vector<std::string>, bool>{std::move(features), useRayQuery};
-    };
-    const auto registerWaveLightingFamily = [this, waveShaderFeatures, resolveWaveFeatures, noteRecipeRegistryConsumer](
+    const auto registerWaveLightingFamily = [this, waveShaderFeatures, noteRecipeRegistryConsumer](
                                                 NodeHandle libHandle,
                                                 std::shared_ptr<ShaderManagement::ShaderFamily> family) {
         noteRecipeRegistryConsumer(libHandle, family);
         auto* libNode = static_cast<ShaderLibraryNode*>(renderGraph->GetInstance(libHandle));
-        libNode->RegisterShaderBuilder([this, family, waveShaderFeatures, resolveWaveFeatures](int vulkanVer, int spirvVer) {
-            auto [resolvedFeatures, useRayQuery] = resolveWaveFeatures(waveShaderFeatures);
-            auto builder = family->MakeBuilder(resolvedFeatures);
+        libNode->RegisterShaderBuilder([this, family, waveShaderFeatures](int vulkanVer, int spirvVer) {
+            auto builder = family->MakeBuilder(waveShaderFeatures);
             builder.SetTargetVulkanVersion(vulkanVer)
-                   .SetTargetSpirvVersion(useRayQuery ? std::max(spirvVer, 140) : spirvVer)
+                   .SetTargetSpirvVersion(spirvVer)
                    .AddIncludePath("shaders")
                    .AddIncludePath("../shaders")
 #ifdef VIXEN_SHADER_SOURCE_DIR
@@ -2665,11 +2521,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
         }
         noteRecipeRegistryConsumer(waveReservoirShaderLib, waveReservoirFamily);
         auto* waveResLibNode = static_cast<ShaderLibraryNode*>(renderGraph->GetInstance(waveReservoirShaderLib));
-        waveResLibNode->RegisterShaderBuilder([this, waveReservoirFamily, waveReservoirFeatures, resolveWaveFeatures](int vulkanVer, int spirvVer) {
-            auto [resolvedFeatures, useRayQuery] = resolveWaveFeatures(waveReservoirFeatures);
-            auto builder = waveReservoirFamily->MakeBuilder(resolvedFeatures);
+        waveResLibNode->RegisterShaderBuilder([this, waveReservoirFamily, waveReservoirFeatures](int vulkanVer, int spirvVer) {
+            auto builder = waveReservoirFamily->MakeBuilder(waveReservoirFeatures);
             builder.SetTargetVulkanVersion(vulkanVer)
-                   .SetTargetSpirvVersion(useRayQuery ? std::max(spirvVer, 140) : spirvVer)
+                   .SetTargetSpirvVersion(spirvVer)
                    .AddIncludePath("shaders")
                    .AddIncludePath("../shaders")
 #ifdef VIXEN_SHADER_SOURCE_DIR
@@ -2878,6 +2733,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, waveDispatchX);
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, waveDispatchY);
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
+        shadowVisibilityWave->SetContinuationRecorder([scene,previous=0u](VkCommandBuffer cmd) mutable {
+            auto current=uint32_t(scene->QueryCount());
+            WorldTileDispatch::Record(cmd,current,previous);
+            previous=current;
+        });
 
         // B2 (batch-26, gated OFF by default batch-27): the table-wide clear —
         // 1D over kHitAccumTableCapacity (65536/64 = 1024 workgroups; the
@@ -3004,15 +2864,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // (reservoirBufferA + reservoirBufferB — both physical buffers, see this block's own
     // declaration comment for why BOTH are declared regardless of which is "current").
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(directLightingReadGatherer))->PreRegisterBufferSlots(1);
-    // GB1: BodyInstanceRayMarch reads {rank words, order} (and the host-written view record);
-    // the generated tile systems register the matching writes in GeneratedSystemStage.
-    // R860 RL0: plus the per-instance LOD band the tile prepare pass writes.
-    static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(tileBinReadGatherer))->PreRegisterBufferSlots(3);
     // SpatialReuseShade reads HitRecordBuffer plus, in the optional cell-resolve path,
     // {cellRadiance, hitAccumTable}. One gatherer feeds the stage's single BUFFER_READ_ARRAY.
     // R860 RL0 (R860.2): plus the per-instance LOD band its shadow rays march, last.
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(spatialReuseReadGatherer))
-        ->PreRegisterBufferSlots(hitAccumResolveEnabled ? 4u : 2u);
+        ->PreRegisterBufferSlots(hitAccumResolveEnabled ? 5u : 3u);
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(directLightingReservoirWriteGatherer))->PreRegisterBufferSlots(2);
     // W1a: gather writes {requests, payloads}; wave reads {requests} writes {results};
     // apply reads {results, payloads}.
@@ -3028,7 +2884,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // exercised-under-VIXEN_POLICY_STENCIL_TILES no-op-when-idle shape (E11-T1 §7) — a
     // baked barrier on a buffer neither side touches this frame costs nothing observable.
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(shadowVisibilityWaveReadGatherer))->PreRegisterBufferSlots(3);
-    static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(shadowVisibilityWaveWriteGatherer))->PreRegisterBufferSlots(1);
+    static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(shadowVisibilityWaveWriteGatherer))->PreRegisterBufferSlots(2);
     // KI-052 fix (E12-T1): march-side write gatherer, 1 entry (policyStencilTileBuffer only
     // — HitRecordBuffer keeps using computeDispatch's original singular BUFFER_WRITE slot,
     // unmigrated, exactly as the DirectLighting hazard comment below already documents).
@@ -3714,8 +3570,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
          .Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
                   bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::CURRENT_FRAME_INDEX);
 
-    // GB1 tile-view producer: the generated scatter pass consumes the camera
-    // basis and the live body count through this per-frame typed buffer.
+    // Build both projections from one camera, scene and lighting snapshot.
     batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
                   tileBinViewNode, TileBinViewNodeConfig::VULKAN_DEVICE_IN)
          .Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
@@ -3731,13 +3586,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
          .Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::CALL_COUNT,
                   tileBinViewNode, TileBinViewNodeConfig::CALL_COUNT);
 
-    const NodeHandle tileBinStorageNodes[] = {
-        tileBinRankWordsBuffer, tileBinStatsBuffer,
-    };
-    for (NodeHandle storage : tileBinStorageNodes) {
-        batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      storage, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
-    }
 
     // Sampled Lighting Inc0 M3: lighting config node connections (same ring pattern as
     // bodyOctreeSceneNode above — device + per-frame index so ExecuteImpl picks which
@@ -4115,19 +3963,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::INSTANCE_BUFFER, kSceneRoles);
     sceneProviders.Provide("BodyInstanceTransformBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::INSTANCE_TRANSFORM_BUFFER, kSceneRoles);
-    // GB1 primary camera-ray candidate lists. The two bindings are declared only
-    // in the primary march variant, so these providers are inert for other shader
-    // families and keep the generated lists on the same frame-resource path.
     sceneProviders.Provide("TileBinViewBuffer", tileBinViewNode,
                            TileBinViewNodeConfig::VIEW_BUFFER, kSceneRoles);
-    sceneProviders.Provide("TileRankWordBuffer", tileBinRankWordsBuffer,
-                           StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
-    sceneProviders.Provide("InstanceOrderBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, kSceneRoles);
-    // R860 RL0: the band (variant recipe) each instance marches this frame; declared by the march
-    // and the shadow wave (VIXEN_INSTANCE_LOD_BANDS), written by the generated tile prepare pass.
-    sceneProviders.Provide("InstanceBandBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER, kSceneRoles);
     sceneProviders.Provide("ChannelPoolBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::SHELL_DATA_BUFFER, kSceneRoles);
     sceneProviders.Provide("BrickLookupBuffer", bodyOctreeSceneNode,
@@ -4136,28 +3973,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            BodyOctreeSceneNodeConfig::OCTREE_MIPPOOL_BUFFER, kSceneRoles);
     sceneProviders.Provide("TierRefTableBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::OCTREE_TIERREFTABLE_BUFFER, kSceneRoles);
-    // W-RTQUERY Slice A: TLAS for the ray_query traversal backend (generated binding,
-    // RayQueryTraversal.glsl). Provider name MUST match the GLSL identifier exactly
-    // (same convention as "depthDistanceImage" below matching its own GLSL name) --
-    // the SDI reflector keys members by the shader-side identifier, not an arbitrary
-    // label. VK_NULL_HANDLE placeholder when VIXEN_RTQUERY_TRAVERSAL is unset or the
-    // device lacks RTXCapabilities.rayQuery (BodyOctreeSceneNode::EnsureRtQueryTlasBuilt's
-    // guard); the member itself is feature-filtered out of the plan entirely unless
-    // marchFeatures.Enable(kFeatureRtQueryTraversal) below is also set, so this
-    // registration is inert (never consulted) on a flag-off build.
-    sceneProviders.Provide("rtQueryTlas", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::RTQUERY_TLAS, kSceneRoles);
-    // Binding 43 is an ANONYMOUS buffer block: its members live at global scope, so
-    // the block name cannot equal a member name (glslang rejects it), and the SDI
-    // reflector keys an anonymous block by its BLOCK name -- the only identifier it
-    // has. The provider therefore carries the block name, not the member array name.
-    sceneProviders.Provide("RtQueryProxyAabbBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::PROXY_AABB_BUFFER, kSceneRoles);
     sceneProviders.Provide("historyImage", accumulationHistoryNode,
                            AccumulationHistoryNodeConfig::HISTORY_IMAGE_VIEW,
                            SlotRole::Execute);
-    sceneProviders.Provide("OccupancyGridBuffer", bodyOctreeSceneNode,
-                           BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER, kSceneRoles);
+    sceneProviders.Provide("OccupancyGridBuffer", tileBinViewNode,
+                           TileBinViewNodeConfig::DISTANCE_BUFFER, kSceneRoles);
     sceneProviders.Provide("GlyphOutlineBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, kSceneRoles);
     sceneProviders.Provide("GlyphOutlineFlatBuffer", bodyOctreeSceneNode,
@@ -4235,6 +4055,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
     sceneProviders.Provide("LightingConfigSSBO", lightingConfigNode,
                            LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER, kSceneRoles);
+    sceneProviders.Provide("WorldPhotonTiles", activeTiles,
+                           StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
     sceneProviders.Provide("HitRecordBuffer", hitRecordBufferNode,
                            StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
     sceneProviders.Provide("ShadowConfigSSBO", shadowConfigNode,
@@ -4294,21 +4116,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     }
     if (Vixen::Core::Env::Enabled("VIXEN_SHELL_NORMALS")) {
         marchFeatures.Enable(kFeatureShellNormals);
-    }
-    // W-RTQUERY Slice A: gate the rtQueryTlas member (generated binding) the SAME way
-    // B1's depthDistanceImage gates binding 36 above -- the merged-SDI MEMBERS table
-    // is feature-filtered, so marchFeatures must carry this flag or the plan silently
-    // omits the member (RtQueryTLAS's provider registration above then goes unused,
-    // not an error) even though marchShaderFeatures already compiled the variant in.
-    // W-COMPOSED: whether the composed builder (RegisterShaderBuilder lambda
-    // above) actually picks RT or DDA isn't known until Compile (device
-    // capability); wiring the binding here (graph-construction time, before
-    // Compile) can't wait for that answer. Wire rtQueryTlas whenever composed
-    // traversal is REQUESTED, same as the plain VIXEN_RTQUERY_TRAVERSAL gate --
-    // an unused binding when composed resolves to DDA is inert (same precedent
-    // as the comment above: provider registered-but-unused is not an error).
-    if (Vixen::Core::Env::Enabled("VIXEN_RTQUERY_TRAVERSAL") || composedTraversalRequested) {
-        marchFeatures.Enable(kFeatureRtQueryTraversal);
     }
     // E11-T1: gates the PolicyStencilTileBuffer member (generated binding) the same
     // way B1's depthDistanceImage gates binding 36 above -- marchShaderFeatures
@@ -4742,32 +4549,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     const auto registerPassMetric = [this](std::string name, NodeHandle node) {
         upscalerPerfPasses_.push_back({std::move(name), node});
     };
-    const auto provideTileBinResources = [&](SchemaResourceRegistry& resources) {
-        // GB1: generated tile-list resources. The frame-target history image is allocated from
-        // the manifest; all SSBOs are owned by the typed graph nodes above and registered under
-        // their schema identities here. This registration is intentionally independent of HDR
-        // exposure so the primary march never reads an unwritten tile list.
-        resources.Provide({"Vixen.Codegen.Gpu.InstanceBound", "*"}, bodyOctreeSceneNode,
-                          BodyOctreeSceneNodeConfig::INSTANCE_BOUND_BUFFER, kSceneRoles);
-        resources.Provide({"Vixen.Codegen.Gpu.TileBinView", "*"}, tileBinViewNode,
-                          TileBinViewNodeConfig::VIEW_BUFFER, kSceneRoles);
-        resources.Provide({"Vixen.Codegen.Gpu.TileRankWord", "*"}, tileBinRankWordsBuffer,
-                          StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
-        resources.Provide({"Vixen.Codegen.Gpu.InstanceOrder", "*"}, bodyOctreeSceneNode,
-                          BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, kSceneRoles);
-        resources.Provide({"Vixen.Codegen.Gpu.TileBinStats", "*"}, tileBinStatsBuffer,
-                          StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
-        // R860 RL0: the scene owns the instance recipe ids, the band table and the chosen bands.
-        resources.Provide({"instance_recipe", "*"}, bodyOctreeSceneNode,
-                          BodyOctreeSceneNodeConfig::INSTANCE_RECIPE_BUFFER, kSceneRoles);
-        resources.Provide({"recipe_lod_band", "*"}, bodyOctreeSceneNode,
-                          BodyOctreeSceneNodeConfig::RECIPE_LOD_BAND_BUFFER, kSceneRoles);
-        resources.Provide({"instance_band", "*"}, bodyOctreeSceneNode,
-                          BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER, kSceneRoles);
-        resources.ProvideProducer({"instance_recipe", "*"}, bodyOctreeSceneNode);
-        resources.ProvideProducer({"recipe_lod_band", "*"}, bodyOctreeSceneNode);
-        resources.ProvideProducer({"Vixen.Codegen.Gpu.InstanceBound", "*"}, bodyOctreeSceneNode);
-        resources.ProvideProducer({"Vixen.Codegen.Gpu.TileBinView", "*"}, tileBinViewNode);
+    const auto providePresentationExtent = [&](SchemaResourceRegistry& resources) {
         resources.ProvideExtent("presentation", 0, renderTargetNode, RenderTargetNodeConfig::WIDTH_OUT,
                                 renderExtent.width);
         resources.ProvideExtent("presentation", 1, renderTargetNode, RenderTargetNodeConfig::HEIGHT_OUT,
@@ -4789,7 +4571,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // The exposure meter reads the resolved radiance: the scene radiance itself with `none`, the
     // TAA's current resolve with `taa` (R676.1: the TAA resolves before the exposure meter).
     SdiProviderRegistry meterProviders = sceneProviders;
-    provideTileBinResources(frameResources);
+    providePresentationExtent(frameResources);
     if (!exposureReference) {
         frameResources.Provide(sceneRadiance, sceneRadianceNode,
                                SceneRadianceNodeConfig::CURRENT_HISTORY_IMAGE_VIEW, SlotRole::Execute);
@@ -4881,16 +4663,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
         if (taaSelected) exposureInputProducer = *generatedSystems_.LastWriter(resolvedRadiance);
     }
     }
-
-    if (!hdrExposureEnabled) {
-        // The HDR block above is skipped in this mode, but the tile systems still need their
-        // descriptor/pipeline wiring and declared prepare-scatter-header ordering.
-        SchemaResourceRegistry tileResources;
-        provideTileBinResources(tileResources);
-        generatedSystems_.Allocate(renderGraph, batch, lightingCommon, tileResources);
-        generatedSystems_.Wire(renderGraph, batch, lightingCommon, tileResources);
-    }
-
 
     if (reconstructionInputsEnabled) {
         ReconstructionHistoryParams historyParams;
@@ -5296,25 +5068,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(hitRecordBufferNode, StorageBufferNodeConfig::STORAGE_BUFFER,
                   computeDispatch, ComputeDispatchNodeConfig::BUFFER_WRITE, SlotRoleModifier(SlotRole::Execute));
 
-    // GB1: the generated tile systems write the two buffers consumed by
-    // the march. Descriptor providers bind the handles, but only this gatherer
-    // connection declares the cross-submit read hazard to FrameSyncScheduler.
-    batch.Connect(tileBinRankWordsBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                  tileBinReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER,
-                  tileBinReadGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER,
-                  tileBinReadGatherer, 2, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-    batch.Connect(tileBinReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                  computeDispatch, ComputeDispatchNodeConfig::BUFFER_READ_ARRAY,
-                  SlotRoleModifier(SlotRole::Execute));
-    if (const auto tileSortWriter = generatedSystems_.LastWriter({"Vixen.Codegen.Gpu.TileRankWord", "*"})) {
-        // BUFFER_OUT is the first generated write buffer's handle and is used
-        // only to force the scatter (the last rank-word writer) before the hand-authored march. The
-        // declared read/write resources above carry the actual memory barrier.
-        batch.Connect(*tileSortWriter, ComputeStageNodeConfig::BUFFER_OUT,
-                      computeDispatch, ComputeDispatchNodeConfig::ORDERING_WAIT_BUFFER);
-    }
     // execDep (Dependency|Execute), not Execute-only: VariadicConnectionRule only
     // populates a variadic slot's actual Resource* via a PostCompile hook when the
     // connection carries SlotRole::Dependency — see BuildFanInDemoGraph.cpp's own
@@ -5330,8 +5083,15 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(hitRecordBufferNode, StorageBufferNodeConfig::STORAGE_BUFFER,
                   spatialReuseReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     // R860 RL0 (R860.2): the shade's direct-light shadow rays march the instance's band.
-    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER,
+    batch.Connect(tileBinViewNode, TileBinViewNodeConfig::DISTANCE_BUFFER,
                   spatialReuseReadGatherer, hitAccumResolveEnabled ? 3u : 1u,
+                  SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
+    batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
+                  activeTiles, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
+    batch.Connect(activeTiles, StorageBufferNodeConfig::STORAGE_BUFFER,
+                  shadowVisibilityWaveWriteGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
+    batch.Connect(activeTiles, StorageBufferNodeConfig::STORAGE_BUFFER,
+                  spatialReuseReadGatherer, hitAccumResolveEnabled ? 4u : 2u,
                   SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(spatialReuseReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
                   spatialReuseNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
@@ -5579,9 +5339,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // plan disagree.
     SdiFeatureSet waveSdiFeatures;
     if (lightingRecipeMaterial) waveSdiFeatures.Enable(kFeatureRecipeMaterial);
-    if (rtLightingMode != RtLightingMode::Off) {
-        waveSdiFeatures.Enable(kFeatureRayQueryLighting);
-    }
     if (waveSlotSwizzleEnabled) {
         waveSdiFeatures.Enable(kFeatureWaveSlotSwizzle);
     }
@@ -5645,6 +5402,20 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(cameraNode, CameraNodeConfig::CAMERA_DATA,
                           shadowVisibilityWavePushConstantGatherer, WaveSdi::Push::aspect::INDEX,
                           ExtractField(&CameraData::aspect, SlotRole::Execute));
+    // The emission lanes project a bounce into the exact camera hit
+    // buffer. Each reflected stage has its own push constant gatherer.
+    batch.Connect(cameraNode, CameraNodeConfig::CAMERA_DATA,
+                          shadowVisibilityWavePushConstantGatherer, WaveSdi::Push::cameraPos::INDEX,
+                          ExtractField(&CameraData::cameraPos, SlotRole::Execute));
+    batch.Connect(cameraNode, CameraNodeConfig::CAMERA_DATA,
+                          shadowVisibilityWavePushConstantGatherer, WaveSdi::Push::cameraDir::INDEX,
+                          ExtractField(&CameraData::cameraDir, SlotRole::Execute));
+    batch.Connect(cameraNode, CameraNodeConfig::CAMERA_DATA,
+                          shadowVisibilityWavePushConstantGatherer, WaveSdi::Push::cameraUp::INDEX,
+                          ExtractField(&CameraData::cameraUp, SlotRole::Execute));
+    batch.Connect(cameraNode, CameraNodeConfig::CAMERA_DATA,
+                          shadowVisibilityWavePushConstantGatherer, WaveSdi::Push::cameraRight::INDEX,
+                          ExtractField(&CameraData::cameraRight, SlotRole::Execute));
 
     // ------------------------------------------------------------------
     // W2a (reservoir path opt-in): SpatialReuseGather + the wave's
@@ -5669,9 +5440,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
         SdiFeatureSet waveReservoirSdiFeatures;
         waveReservoirSdiFeatures.Enable(kFeatureWaveReservoirPhase);
         if (lightingRecipeMaterial) waveReservoirSdiFeatures.Enable(kFeatureRecipeMaterial);
-        if (rtLightingMode != RtLightingMode::Off) {
-            waveReservoirSdiFeatures.Enable(kFeatureRayQueryLighting);
-        }
         if (waveSlotSwizzleEnabled) {
             waveReservoirSdiFeatures.Enable(kFeatureWaveSlotSwizzle);
         }
@@ -5763,7 +5531,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
         // ahead on the shared Resource*; writes {cellRadiance}.
         batch.Connect(hitAccumTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
                       hitAccumCellShadeReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER,
+        batch.Connect(tileBinViewNode, TileBinViewNodeConfig::DISTANCE_BUFFER,
                       hitAccumCellShadeReadGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
         batch.Connect(hitAccumCellShadeReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
                       hitAccumCellShadeNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
@@ -5810,7 +5578,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                   probeGatherNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY, SlotRoleModifier(SlotRole::Execute));
     batch.Connect(shadowRayRequestBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
                   shadowRayTraceReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER,
+    batch.Connect(tileBinViewNode, TileBinViewNodeConfig::DISTANCE_BUFFER,
                   shadowRayTraceReadGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(shadowRayTraceReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
                   shadowRayTraceNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
@@ -5940,7 +5708,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(policyStencilTileBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
                   shadowVisibilityWaveReadGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     // R860 RL0 (R860.2): the wave's shadow rays march the same band as the camera ray.
-    batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER,
+    batch.Connect(tileBinViewNode, TileBinViewNodeConfig::DISTANCE_BUFFER,
                   shadowVisibilityWaveReadGatherer, 2, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(shadowVisibilityWaveReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
                   shadowVisibilityWaveNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
@@ -6126,7 +5894,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                        ResolveAccumulationEnabled());
     static_cast<WorldPosHistoryNode*>(renderGraph->GetInstance(worldPosHistoryNode))
         ->SetParameter(WorldPosHistoryNodeConfig::PARAM_EXTENT_ENABLED,
-                       ResolveAccumulationReprojectionEnabled());
+                       ResolveAccumulationReprojectionEnabled() ||
+                       (transport.transport_enabled && transport.transport_history));
 
     FinalizeLightingShadowDispatches(directLightingNode, probeGatherNode,
                                      shadowRayTraceNode, probeApplyNode);

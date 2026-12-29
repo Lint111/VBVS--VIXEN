@@ -76,9 +76,8 @@ public static class ExposureTonemapSystem
         pixelSeed ^= pixelSeed >> 13;
         pixelSeed *= 0xc2b2ae35u;
         pixelSeed ^= pixelSeed >> 16;
-        // Eight half-LSB spans give the low-gradient sky enough code values to avoid
-        // visible plateaus while the zero-mean hash keeps the average luma unchanged.
-        float ditherStep = math.select(0.0f, 8.0f / 255.0f, frameTargets.presentationMode == 1u);
+        // One encoded quantization interval gives unbiased stochastic rounding.
+        float ditherStep = math.select(0.0f, 1.0f / 255.0f, frameTargets.presentationMode == 1u);
         red += ((float)(pixelSeed & 0xffu) / 255.0f - 0.5f) * ditherStep;
         green += ((float)((pixelSeed >> 8) & 0xffu) / 255.0f - 0.5f) * ditherStep;
         blue += ((float)((pixelSeed >> 16) & 0xffu) / 255.0f - 0.5f) * ditherStep;

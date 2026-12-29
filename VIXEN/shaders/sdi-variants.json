@@ -1,5 +1,5 @@
 {
-  "_comment": "Semantic Shader Wiring S0 \u2014 enumerated feature-variant sets per program. Axes listed here are boolean, interface-affecting defines. VIXEN_PRIMARY_JITTER uses the reconstruction-input bindings without changing their interface and is deliberately excluded. Value-defines (VIXEN_SHADOW_DBG_PX/_PY) and interface-invariant toggles (VIXEN_SHADOW_NO_MIP_ANYHIT) are deliberately excluded. VIXEN_COMPOSED_TRAVERSAL and the capability-selected VIXEN_COMPOSED_DDA_FALLBACK are internal branches inside SceneBindings.glsl/RayQueryTraversal.glsl (the W-COMPOSED far-field tier and DDA fallback) and add no bindings/interface to any .comp entrypoint -- confirmed no 'layout(set' inside either branch -- so they are not variant axes here. Regenerate: sdi_tool merge-variants shaders/sdi-variants.json ; verify: ... --check",
+  "_comment": "Semantic Shader Wiring S0 \u2014 enumerated feature-variant sets per program. Axes listed here are boolean, interface-affecting defines. VIXEN_PRIMARY_JITTER uses the reconstruction-input bindings without changing their interface and is deliberately excluded. Value-defines (VIXEN_SHADOW_DBG_PX/_PY) and interface-invariant toggles (VIXEN_SHADOW_NO_MIP_ANYHIT) are deliberately excluded. Regenerate: sdi_tool merge-variants shaders/sdi-variants.json ; verify: ... --check",
   "_comment_bindings": "R896: descriptor bindings are generated. A program that #includes Generated/<Program>.bindings.g.glsl declares each resource as binding = VXB_<Name>; merge-variants allocates the names densely in ordinal order and writes Generated/<Program>.bindings.g.glsl and <sdiDir>/<Program>-Bindings.g.h. bindingLiteralRatchet counts hand-picked `binding = <digit>` sites reachable from these programs and may only go down.",
   "sdiDir": "../generated/sdi/merged",
   "includePaths": [
@@ -54,9 +54,6 @@
           "VIXEN_B2_PROXY_PREPASS"
         ],
         [
-          "VIXEN_RTQUERY_TRAVERSAL"
-        ],
-        [
           "VIXEN_POLICY_STENCIL",
           "VIXEN_POLICY_STENCIL_TILES"
         ],
@@ -94,10 +91,6 @@
           "VIXEN_GPU_TRACE_HOOKS",
           "VIXEN_B1_OCCLUSION_CULL",
           "VIXEN_B2_PROXY_PREPASS",
-          "VIXEN_RECONSTRUCTION_INPUTS"
-        ],
-        [
-          "VIXEN_RTQUERY_TRAVERSAL",
           "VIXEN_RECONSTRUCTION_INPUTS"
         ],
         [
@@ -253,66 +246,6 @@
           "VIXEN_POLICY_STENCIL",
           "VIXEN_POLICY_STENCIL_TILES",
           "VIXEN_WAVE_RESERVOIR_PHASE",
-          "VIXEN_WAVE_SLOT_SWIZZLE"
-        ],
-        [
-          "VIXEN_RTQUERY_TRAVERSAL"
-        ],
-        [
-          "VIXEN_GPU_TRACE_HOOKS",
-          "VIXEN_RTQUERY_TRAVERSAL"
-        ],
-        [
-          "VIXEN_WAVE_RESERVOIR_PHASE",
-          "VIXEN_RTQUERY_TRAVERSAL"
-        ],
-        [
-          "VIXEN_GPU_TRACE_HOOKS",
-          "VIXEN_WAVE_RESERVOIR_PHASE",
-          "VIXEN_RTQUERY_TRAVERSAL"
-        ],
-        [
-          "VIXEN_POLICY_STENCIL",
-          "VIXEN_POLICY_STENCIL_TILES",
-          "VIXEN_RTQUERY_TRAVERSAL"
-        ],
-        [
-          "VIXEN_POLICY_STENCIL",
-          "VIXEN_POLICY_STENCIL_TILES",
-          "VIXEN_WAVE_RESERVOIR_PHASE",
-          "VIXEN_RTQUERY_TRAVERSAL"
-        ],
-        [
-          "VIXEN_RTQUERY_TRAVERSAL",
-          "VIXEN_WAVE_SLOT_SWIZZLE"
-        ],
-        [
-          "VIXEN_GPU_TRACE_HOOKS",
-          "VIXEN_RTQUERY_TRAVERSAL",
-          "VIXEN_WAVE_SLOT_SWIZZLE"
-        ],
-        [
-          "VIXEN_WAVE_RESERVOIR_PHASE",
-          "VIXEN_RTQUERY_TRAVERSAL",
-          "VIXEN_WAVE_SLOT_SWIZZLE"
-        ],
-        [
-          "VIXEN_GPU_TRACE_HOOKS",
-          "VIXEN_WAVE_RESERVOIR_PHASE",
-          "VIXEN_RTQUERY_TRAVERSAL",
-          "VIXEN_WAVE_SLOT_SWIZZLE"
-        ],
-        [
-          "VIXEN_POLICY_STENCIL",
-          "VIXEN_POLICY_STENCIL_TILES",
-          "VIXEN_RTQUERY_TRAVERSAL",
-          "VIXEN_WAVE_SLOT_SWIZZLE"
-        ],
-        [
-          "VIXEN_POLICY_STENCIL",
-          "VIXEN_POLICY_STENCIL_TILES",
-          "VIXEN_WAVE_RESERVOIR_PHASE",
-          "VIXEN_RTQUERY_TRAVERSAL",
           "VIXEN_WAVE_SLOT_SWIZZLE"
         ],
         [

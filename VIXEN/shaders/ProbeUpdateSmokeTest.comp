@@ -18,6 +18,7 @@
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
 layout(binding = VXB_outputImage) uniform writeonly image2D outputImage;
+layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridBuffer { float occupancyGrid[]; };
 
 #define YK_RECIPE_SPECIALIZED 1
 #include "recipe/SdfCoreKernels.g.glsl"

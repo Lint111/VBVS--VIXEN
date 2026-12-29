@@ -18,9 +18,8 @@ namespace BodyOctreeSceneNodeCounts {
     // + RTQUERY_TLAS handle (W-RTQUERY Slice A: per-brick-AABB TLAS for the ray_query backend).
     // + raster-proxy AABB buffer and its exact live element count (Slice B2 binder seam).
     // + flattened runtime glyph-outline buffer (R631) + packed glyph words (R768).
-    // + camera calls, GB1 instance bounds, base recipe ids, per-recipe LOD bands and per-instance
-    //   LOD selection (slots 20-25, as in production).
-    static constexpr size_t OUTPUTS = 26;
+    // + number of closed field calls used by the shared projections.
+    static constexpr size_t OUTPUTS = 21;
     static constexpr SlotArrayMode ARRAY_MODE = SlotArrayMode::Single;
 }
 
@@ -38,8 +37,8 @@ namespace BodyOctreeSceneNodeCounts {
  * INSTANCE_BUFFER (VkBuffer) + INSTANCE_COUNT (int32_t) feed the instanced draw.
  *
  * Inputs: 3 (VULKAN_DEVICE_IN, COMMAND_POOL, CURRENT_FRAME_INDEX)
- * Outputs: 26 (the octree, instance, SDF, shell, tier-ref, occupancy, RT-query,
- *              proxy-AABB, transform, motion, glyph-outline, recipe LOD, and metadata outputs above).
+ * Outputs: 21 (the octree, instance, SDF, shell, tier-ref, occupancy, RT-query,
+ *              proxy-AABB, transform, motion, glyph-outline, and metadata outputs above).
  */
 CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
                       BodyOctreeSceneNodeCounts::INPUTS,
@@ -66,7 +65,7 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         SlotMutability::ReadOnly,
         SlotScope::NodeLevel);
 
-    // ===== OUTPUTS (26) =====
+    // ===== OUTPUTS (21) =====
     // Same names/types as VoxelGridNode's octree slots (so Task 8 can swap nodes).
     OUTPUT_SLOT(OCTREE_NODES_BUFFER, VkBuffer, 0,
         SlotNullability::Required,
@@ -176,26 +175,7 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         SlotNullability::Required,
         SlotMutability::WriteOnly);
 
-    // GB1 (R857): lean world-space sphere stream consumed by generated tile scatter.
-    OUTPUT_SLOT(INSTANCE_BOUND_BUFFER, VkBuffer, 21,
-        SlotNullability::Required,
-        SlotMutability::WriteOnly);
-
-    // R860 RL0: the instance's base recipe id beside its bound, the per-recipe LOD band table
-    // (RecipeLodBand, four rows per recipe id) and the band the generated binning pass chooses
-    // per instance this frame (InstanceBand), which the march, shadows and GI read.
-    OUTPUT_SLOT(INSTANCE_RECIPE_BUFFER, VkBuffer, 22,
-        SlotNullability::Required,
-        SlotMutability::WriteOnly);
-    OUTPUT_SLOT(RECIPE_LOD_BAND_BUFFER, VkBuffer, 23,
-        SlotNullability::Required,
-        SlotMutability::WriteOnly);
-    OUTPUT_SLOT(INSTANCE_BAND_BUFFER, VkBuffer, 24,
-        SlotNullability::Required,
-        SlotMutability::WriteOnly);
-
     OUTPUT_SLOT(CALL_COUNT, int32_t, 20, SlotNullability::Required, SlotMutability::WriteOnly);
-    OUTPUT_SLOT(CALL_ORDER_BUFFER, VkBuffer, 25, SlotNullability::Required, SlotMutability::WriteOnly);
 
     // Constructor: runtime descriptor initialization
     OUTPUT_SLOT(INSTANCE_MOTION_BUFFER, VkBuffer, 17,
@@ -251,15 +231,10 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
         instanceTransformDesc.usage = ResourceUsage::StorageBuffer | ResourceUsage::TransferDst;
         INIT_OUTPUT_DESC(INSTANCE_TRANSFORM_BUFFER, "body_instance_transform_buffer", ResourceLifetime::Persistent, instanceTransformDesc);
         INIT_OUTPUT_DESC(INSTANCE_MOTION_BUFFER, "body_instance_motion_buffer", ResourceLifetime::Persistent, instanceTransformDesc);
-        INIT_OUTPUT_DESC(INSTANCE_BOUND_BUFFER, "body_instance_bound_buffer", ResourceLifetime::Persistent, instanceTransformDesc);
-        INIT_OUTPUT_DESC(INSTANCE_RECIPE_BUFFER, "body_instance_recipe_buffer", ResourceLifetime::Persistent, instanceTransformDesc);
-        INIT_OUTPUT_DESC(RECIPE_LOD_BAND_BUFFER, "recipe_lod_band_buffer", ResourceLifetime::Persistent, instanceTransformDesc);
-        INIT_OUTPUT_DESC(INSTANCE_BAND_BUFFER, "body_instance_band_buffer", ResourceLifetime::Persistent, instanceTransformDesc);
 
         // Instance count — transient scalar value.
         BufferDescriptor instanceCountDesc{};
         INIT_OUTPUT_DESC(CALL_COUNT, "camera_call_count", ResourceLifetime::Transient, instanceCountDesc);
-        INIT_OUTPUT_DESC(CALL_ORDER_BUFFER, "camera_call_order", ResourceLifetime::Persistent, instanceTransformDesc);
         INIT_OUTPUT_DESC(INSTANCE_COUNT, "body_instance_count", ResourceLifetime::Transient, instanceCountDesc);
 
         // Inc2 M3: SoA-SDF buffer — persistent (created once, survives recompile).
@@ -350,10 +325,6 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
     static_assert(GLYPH_OUTLINE_BUFFER_Slot::index == 18, "GLYPH_OUTLINE_BUFFER must be at index 18");
     static_assert(GLYPH_OUTLINE_FLAT_BUFFER_Slot::index == 19, "GLYPH_OUTLINE_FLAT_BUFFER must be at index 19");
     static_assert(CALL_COUNT_Slot::index == 20, "CALL_COUNT must be at index 20");
-    static_assert(INSTANCE_BOUND_BUFFER_Slot::index == 21, "INSTANCE_BOUND_BUFFER must be at index 21");
-    static_assert(INSTANCE_RECIPE_BUFFER_Slot::index == 22, "INSTANCE_RECIPE_BUFFER must be at index 22");
-    static_assert(RECIPE_LOD_BAND_BUFFER_Slot::index == 23, "RECIPE_LOD_BAND_BUFFER must be at index 23");
-    static_assert(INSTANCE_BAND_BUFFER_Slot::index == 24, "INSTANCE_BAND_BUFFER must be at index 24");
     // Output slot indices are positions in one storage array: two outputs on one index alias
     //.
     static_assert([] {
@@ -367,9 +338,7 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
             RTQUERY_TLAS_Slot::index, PROXY_AABB_BUFFER_Slot::index, PROXY_AABB_COUNT_Slot::index,
             INSTANCE_TRANSFORM_BUFFER_Slot::index, INSTANCE_MOTION_BUFFER_Slot::index,
             GLYPH_OUTLINE_BUFFER_Slot::index, GLYPH_OUTLINE_FLAT_BUFFER_Slot::index,
-            INSTANCE_BOUND_BUFFER_Slot::index,
-            INSTANCE_RECIPE_BUFFER_Slot::index, RECIPE_LOD_BAND_BUFFER_Slot::index,
-            INSTANCE_BAND_BUFFER_Slot::index, CALL_COUNT_Slot::index, CALL_ORDER_BUFFER_Slot::index};
+            CALL_COUNT_Slot::index};
         static_assert(std::size(indices) == BodyOctreeSceneNodeCounts::OUTPUTS,
                       "list every output slot here");
         bool seen[BodyOctreeSceneNodeCounts::OUTPUTS] = {};
@@ -402,10 +371,6 @@ CONSTEXPR_NODE_CONFIG(BodyOctreeSceneNodeConfig,
     static_assert(std::is_same_v<RTQUERY_TLAS_Slot::Type, VkAccelerationStructureKHR>);
     static_assert(std::is_same_v<PROXY_AABB_BUFFER_Slot::Type, VkBuffer>);
     static_assert(std::is_same_v<PROXY_AABB_COUNT_Slot::Type, uint32_t>);
-    static_assert(std::is_same_v<CALL_ORDER_BUFFER_Slot::Type, VkBuffer>);
-    static_assert(std::is_same_v<INSTANCE_RECIPE_BUFFER_Slot::Type, VkBuffer>);
-    static_assert(std::is_same_v<RECIPE_LOD_BAND_BUFFER_Slot::Type, VkBuffer>);
-    static_assert(std::is_same_v<INSTANCE_BAND_BUFFER_Slot::Type, VkBuffer>);
 };
 
 } // namespace Vixen::RenderGraph

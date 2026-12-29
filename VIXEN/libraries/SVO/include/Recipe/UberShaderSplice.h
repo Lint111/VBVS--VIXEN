@@ -114,16 +114,31 @@ inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool force
         throw std::length_error("recipe directory exceeds address space");
     result.material = forceMaterial || RegistryRequiresMaterialVariant(registry);
     result.slots = ids.size();
-    result.words.resize(ids.size() * RecipeDirectoryStride);
+    result.words.resize(2 + ids.size() * (RecipeDirectoryStride+2));
     auto offset = [&] {
         if (result.words.size() > UINT32_MAX) throw std::length_error("recipe data exceeds address space");
         return static_cast<uint32_t>(result.words.size());
     };
     std::set<std::string> requirements;
     std::map<std::string_view, uint32_t> interned;
-    std::ostringstream fields, calls, distances, directory;
+    std::ostringstream fields, calls, distances, chunks;
+    std::vector<float> selectors;
+    std::map<uint32_t,uint32_t> firstSelector;
+    uint32_t chunk = 0;
     fields << R"(
 float recipeWord(uint address) { return occupancyGrid[address]; }
+uint selector(uint address) { return floatBitsToUint(recipeWord(address)); }
+uint recipeDirectory(uint id) {
+    uint lo=0u, hi=selector(0u);
+    while(lo<hi) {
+        uint mid=(lo+hi)/2u;
+        uint found=selector(2u+14u*mid);
+        if (id==found) return 4u+14u*mid;
+        if (id<found) hi=mid;
+        else lo=mid+1u;
+    }
+    return 0xffffffffu;
+}
 bool recipeExcluded(uint i, vec3 p, float best) {
     vec3 lo = vec3(recipeWord(i), recipeWord(i+1u), recipeWord(i+2u));
     vec3 hi = vec3(recipeWord(i+3u), recipeWord(i+4u), recipeWord(i+5u));
@@ -136,7 +151,16 @@ bool recipeExcluded(uint i, vec3 p, float best) {
     for (size_t slot = 0; slot < ids.size(); ++slot) {
         const auto id = ids[slot];
         const auto& entry = *registry.Get(id);
-        const auto program = DrawnProgram(entry);
+        auto program = DrawnProgram(entry);
+        // Certified geometry is the closed SDF prefix. The brick publisher
+        // consumes the ordinary emission output from the complete program.
+        auto first=std::ranges::find_if(program,[](auto& i){ return i.opCode==uint8_t(SdfOpCode::Output); });
+        if (first!=program.end() && first->data[0]==float(RecipeOutputInstructionChannelFor(SEM_SDF)) &&
+            std::count_if(first,program.end(),[](auto& i){return i.opCode==uint8_t(SdfOpCode::Output);})==2 &&
+            program.back().opCode==uint8_t(SdfOpCode::Output) &&
+            program.back().data[0]==float(RecipeOutputInstructionChannelFor(SEM_EMISSION)) &&
+            !RecipeCalls({program.data(),size_t(first-program.begin())}).empty())
+            program.erase(first,program.end());
         const bool declared = RecipeUsesDeclaredPosition(program);
         const bool material = forceMaterial || RecipeRequiresMaterialVariant(&entry);
         const bool emission = RecipeRequiresEmissionVariant(&entry);
@@ -228,22 +252,53 @@ bool recipeExcluded(uint i, vec3 p, float best) {
             row.gridDim = entry.occupancyGridDim;
             result.words.insert(result.words.end(), entry.occupancyGridValues.begin(), entry.occupancyGridValues.end());
         }
-        const auto address = slot * RecipeDirectoryStride;
-        std::memcpy(result.words.data() + address, &row, sizeof row);
-        directory << "    case " << id << "u: return " << address << "u;\n";
-        const auto emitCall = [&](std::ostream& out, bool channels) {
-            const bool distance = !channels && (material || emission);
-            out << "    case " << id << "u: return " << (distance ? "sdfDistance_" : "sdfRecipe_")
-                << family->second << "(p, params, floatBitsToUint(recipeWord("
-                << address + offsetof(RecipeMetaRowGpu, operandBase) / sizeof(float) << "u))";
-            if (declared) out << ", unusedDeclaredPos";
-            if (channels && material) out << ", materialId";
-            if (channels && emission) out << ", emission";
-            out << ");\n";
+        // Encode references, never opcodes. Appending a row of an existing
+        // family changes no shader source, even when its parameters relocate.
+        static_assert(RecipeDirectoryStride==12);
+        const auto address=4+slot*(RecipeDirectoryStride+2);
+        result.words[address-2]=std::bit_cast<float>(id);
+        result.words[address-1]=std::bit_cast<float>(family->second);
+        std::memcpy(result.words.data()+address,&row,sizeof row);
+        if (fresh) firstSelector.emplace(id,chunk);
+        uint32_t target=firstSelector.at(family->second);
+        auto bind=[&](uint32_t displacement) {
+            selectors.push_back(std::bit_cast<float>(target++));
+            selectors.push_back(std::bit_cast<float>(row.operandBase+displacement));
         };
-        emitCall(calls, result.material);
-        if (result.material) emitCall(distances, false);
+        auto emitCase=[&] {
+            chunks<<"    case "<<chunk<<"u: ";
+            if (chunk<32) chunks<<"if ((activeChunks & "<<(1u<<chunk)<<"u)==0u) return 3.402823e38; ";
+            ++chunk;
+        };
+        if (field->calls.size()>1) {
+            for (auto& part:field->calls) {
+                bind(uint32_t(part.begin*std::size(program.front().data)));
+                if (fresh) emitCase();
+                if (fresh) chunks<<"return sdfCall_"<<id<<"_"<<part.begin<<"(p, params, base);\n";
+            }
+        } else {
+            bind(0);
+            if (fresh) emitCase();
+            if (fresh) chunks<<"return "
+                <<((material || emission) ? "sdfDistance_" : "sdfRecipe_")<<id
+                <<"(p, params, base"<<(declared ? ", unusedDeclaredPos" : "")<<");\n";
+        }
+        if (!fresh) continue;
+        auto emitCall=[&](std::ostream& out,bool channels) {
+            bool distance=!channels && (material || emission);
+            out<<"    case "<<id<<"u: return "<<(distance ? "sdfDistance_" : "sdfRecipe_")<<id
+               <<"(p, params, selector(row+8u)";
+            if (declared) out<<", unusedDeclaredPos";
+            if (channels && material) out<<", materialId";
+            if (channels && emission) out<<", emission";
+            out<<");\n";
+        };
+        emitCall(calls,result.material);
+        if (result.material) emitCall(distances,false);
     }
+    result.words[0]=std::bit_cast<float>(uint32_t(ids.size()));
+    result.words[1]=std::bit_cast<float>(offset());
+    result.words.insert(result.words.end(),selectors.begin(),selectors.end());
     (void)offset();
 
     result.requirements = "#define YK_RECIPE_SPECIALIZED 1\n";
@@ -252,17 +307,17 @@ bool recipeExcluded(uint i, vec3 p, float best) {
     fields << "float evalRecipeField(uint recipeId, vec3 p, float params[6]"
            << (result.material ? ", out uint materialId, out float emission" : "") << ") {\n";
     if (result.material) fields << "  materialId = 0u; emission = 0.0;\n";
-    fields << "  vec3 unusedDeclaredPos;\n  switch (recipeId) {\n" << calls.str()
+    fields << "  vec3 unusedDeclaredPos;\n  uint row=recipeDirectory(recipeId); if(row==0xffffffffu) return 3.402823e38; switch(selector(row-1u)) {\n" << calls.str()
            << "    default: return 0.0;\n  }\n}\n";
     if (result.material) {
         fields << "float evalRecipeField(uint recipeId, vec3 p, float params[6]) {\n"
-               << "  vec3 unusedDeclaredPos;\n  switch (recipeId) {\n" << distances.str()
+               << "  vec3 unusedDeclaredPos;\n  uint row=recipeDirectory(recipeId); if(row==0xffffffffu) return 3.402823e38; switch(selector(row-1u)) {\n" << distances.str()
                << "    default: return 0.0;\n  }\n}\n";
     }
-    fields << "uint recipeDirectory(uint id) {\n  switch (id) {\n" << directory.str() << R"(
-    default: return 0xffffffffu;
-  }
-}
+    fields << "float evalTileChunk(uint slot, vec3 p, float params[6], uint activeChunks) {\n"
+           << "  vec3 unusedDeclaredPos;\n  uint at=selector(1u)+slot*2u,base=selector(at+1u); switch(selector(at)) {\n" << chunks.str()
+           << "    default: return 3.402823e38;\n  }\n}\n";
+    fields << R"(
 void getRecipeBoundSphere(uint recipeId, out vec3 center, out float radius, out float relaxation) {
     uint i = recipeDirectory(recipeId);
     center = vec3(0.0); radius = 0.0; relaxation = 1.0;

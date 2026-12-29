@@ -109,18 +109,36 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding11 {
+    struct Binding10 {
         static constexpr const char* NAME = "InstanceIterDebugBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 11;
+        static constexpr uint32_t BINDING = 10;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::WriteOnly;
         static constexpr uint32_t FEATURE_COUNT = 1;
         static constexpr const char* FEATURES[1] = {"VIXEN_GPU_TRACE_HOOKS"};
     };
 
-    struct Binding13 {
+    struct Binding11 {
         static constexpr const char* NAME = "InstanceSkipMaskBuffer";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 11;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr uint32_t FEATURE_COUNT = 0;
+    };
+
+    struct Binding12 {
+        static constexpr const char* NAME = "LightTreeBufferSSBO";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 12;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr uint32_t FEATURE_COUNT = 0;
+    };
+
+    struct Binding13 {
+        static constexpr const char* NAME = "MaterialBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 13;
         static constexpr uint32_t COUNT = 1;
@@ -129,7 +147,7 @@ namespace Set0 {
     };
 
     struct Binding14 {
-        static constexpr const char* NAME = "LightTreeBufferSSBO";
+        static constexpr const char* NAME = "MipPoolBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 14;
         static constexpr uint32_t COUNT = 1;
@@ -138,7 +156,7 @@ namespace Set0 {
     };
 
     struct Binding15 {
-        static constexpr const char* NAME = "MaterialBuffer";
+        static constexpr const char* NAME = "OccupancyGridBuffer";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 15;
         static constexpr uint32_t COUNT = 1;
@@ -147,7 +165,7 @@ namespace Set0 {
     };
 
     struct Binding16 {
-        static constexpr const char* NAME = "MipPoolBuffer";
+        static constexpr const char* NAME = "OctreeConfigsSSBO";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 16;
         static constexpr uint32_t COUNT = 1;
@@ -155,17 +173,8 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding17 {
-        static constexpr const char* NAME = "OccupancyGridBuffer";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 17;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
     struct Binding18 {
-        static constexpr const char* NAME = "OctreeConfigsSSBO";
+        static constexpr const char* NAME = "PrevCameraConfigSSBO";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 18;
         static constexpr uint32_t COUNT = 1;
@@ -173,17 +182,26 @@ namespace Set0 {
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
+    struct Binding19 {
+        static constexpr const char* NAME = "RayTraceBuffer";
+        static constexpr uint32_t SET = 0;
+        static constexpr uint32_t BINDING = 19;
+        static constexpr uint32_t COUNT = 1;
+        static constexpr Access ACCESS = Access::ReadWrite;
+        static constexpr uint32_t FEATURE_COUNT = 0;
+    };
+
     struct Binding20 {
-        static constexpr const char* NAME = "PrevCameraConfigSSBO";
+        static constexpr const char* NAME = "ReservoirBufferA";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 20;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr Access ACCESS = Access::ReadWrite;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding21 {
-        static constexpr const char* NAME = "RayTraceBuffer";
+        static constexpr const char* NAME = "ReservoirBufferB";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 21;
         static constexpr uint32_t COUNT = 1;
@@ -192,34 +210,34 @@ namespace Set0 {
     };
 
     struct Binding22 {
-        static constexpr const char* NAME = "ReservoirBufferA";
+        static constexpr const char* NAME = "ReservoirConfigSSBO";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 22;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadWrite;
+        static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding23 {
-        static constexpr const char* NAME = "ReservoirBufferB";
+    struct Binding25 {
+        static constexpr const char* NAME = "ShadowConfigSSBO";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 23;
+        static constexpr uint32_t BINDING = 25;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadWrite;
+        static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
-    struct Binding24 {
-        static constexpr const char* NAME = "ReservoirConfigSSBO";
+    struct Binding26 {
+        static constexpr const char* NAME = "TierRefTableBuffer";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 24;
+        static constexpr uint32_t BINDING = 26;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
     struct Binding28 {
-        static constexpr const char* NAME = "ShadowConfigSSBO";
+        static constexpr const char* NAME = "outputImage";
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 28;
         static constexpr uint32_t COUNT = 1;
@@ -228,27 +246,9 @@ namespace Set0 {
     };
 
     struct Binding29 {
-        static constexpr const char* NAME = "TierRefTableBuffer";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 29;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
-    struct Binding32 {
-        static constexpr const char* NAME = "outputImage";
-        static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 32;
-        static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
-        static constexpr uint32_t FEATURE_COUNT = 0;
-    };
-
-    struct Binding34 {
         static constexpr const char* NAME = "worldPosHistoryImage";
         static constexpr uint32_t SET = 0;
-        static constexpr uint32_t BINDING = 34;
+        static constexpr uint32_t BINDING = 29;
         static constexpr uint32_t COUNT = 1;
         static constexpr Access ACCESS = Access::ReadOnly;
         static constexpr uint32_t FEATURE_COUNT = 0;
@@ -267,22 +267,22 @@ using ESVOBuffer = Set0::Binding6;
 using GlyphOutlineBuffer = Set0::Binding7;
 using GlyphOutlineFlatBuffer = Set0::Binding8;
 using HitRecordBuffer = Set0::Binding9;
-using InstanceIterDebugBuffer = Set0::Binding11;
-using InstanceSkipMaskBuffer = Set0::Binding13;
-using LightTreeBufferSSBO = Set0::Binding14;
-using MaterialBuffer = Set0::Binding15;
-using MipPoolBuffer = Set0::Binding16;
-using OccupancyGridBuffer = Set0::Binding17;
-using OctreeConfigsSSBO = Set0::Binding18;
-using PrevCameraConfigSSBO = Set0::Binding20;
-using RayTraceBuffer = Set0::Binding21;
-using ReservoirBufferA = Set0::Binding22;
-using ReservoirBufferB = Set0::Binding23;
-using ReservoirConfigSSBO = Set0::Binding24;
-using ShadowConfigSSBO = Set0::Binding28;
-using TierRefTableBuffer = Set0::Binding29;
-using outputImage = Set0::Binding32;
-using worldPosHistoryImage = Set0::Binding34;
+using InstanceIterDebugBuffer = Set0::Binding10;
+using InstanceSkipMaskBuffer = Set0::Binding11;
+using LightTreeBufferSSBO = Set0::Binding12;
+using MaterialBuffer = Set0::Binding13;
+using MipPoolBuffer = Set0::Binding14;
+using OccupancyGridBuffer = Set0::Binding15;
+using OctreeConfigsSSBO = Set0::Binding16;
+using PrevCameraConfigSSBO = Set0::Binding18;
+using RayTraceBuffer = Set0::Binding19;
+using ReservoirBufferA = Set0::Binding20;
+using ReservoirBufferB = Set0::Binding21;
+using ReservoirConfigSSBO = Set0::Binding22;
+using ShadowConfigSSBO = Set0::Binding25;
+using TierRefTableBuffer = Set0::Binding26;
+using outputImage = Set0::Binding28;
+using worldPosHistoryImage = Set0::Binding29;
 } // namespace Bind
 
 namespace Push {
@@ -414,7 +414,7 @@ struct MemberInfo {
     const char* const* features;
 };
 
-inline constexpr const char* const kFeatures_Set0_Binding11[] = {"VIXEN_GPU_TRACE_HOOKS"};
+inline constexpr const char* const kFeatures_Set0_Binding10[] = {"VIXEN_GPU_TRACE_HOOKS"};
 
 inline constexpr MemberInfo MEMBERS[] = {
     {"AccumulationConfigSSBO", false, 0, 0, 0, Access::ReadOnly, 0, nullptr},
@@ -427,22 +427,22 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"GlyphOutlineBuffer", false, 0, 7, 0, Access::ReadOnly, 0, nullptr},
     {"GlyphOutlineFlatBuffer", false, 0, 8, 0, Access::ReadOnly, 0, nullptr},
     {"HitRecordBuffer", false, 0, 9, 0, Access::ReadOnly, 0, nullptr},
-    {"InstanceIterDebugBuffer", false, 0, 11, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding11},
-    {"InstanceSkipMaskBuffer", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
-    {"LightTreeBufferSSBO", false, 0, 14, 0, Access::ReadOnly, 0, nullptr},
-    {"MaterialBuffer", false, 0, 15, 0, Access::ReadOnly, 0, nullptr},
-    {"MipPoolBuffer", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
-    {"OccupancyGridBuffer", false, 0, 17, 0, Access::ReadOnly, 0, nullptr},
-    {"OctreeConfigsSSBO", false, 0, 18, 0, Access::ReadOnly, 0, nullptr},
-    {"PrevCameraConfigSSBO", false, 0, 20, 0, Access::ReadOnly, 0, nullptr},
-    {"RayTraceBuffer", false, 0, 21, 0, Access::ReadWrite, 0, nullptr},
-    {"ReservoirBufferA", false, 0, 22, 0, Access::ReadWrite, 0, nullptr},
-    {"ReservoirBufferB", false, 0, 23, 0, Access::ReadWrite, 0, nullptr},
-    {"ReservoirConfigSSBO", false, 0, 24, 0, Access::ReadOnly, 0, nullptr},
-    {"ShadowConfigSSBO", false, 0, 28, 0, Access::ReadOnly, 0, nullptr},
-    {"TierRefTableBuffer", false, 0, 29, 0, Access::ReadOnly, 0, nullptr},
-    {"outputImage", false, 0, 32, 0, Access::ReadOnly, 0, nullptr},
-    {"worldPosHistoryImage", false, 0, 34, 0, Access::ReadOnly, 0, nullptr},
+    {"InstanceIterDebugBuffer", false, 0, 10, 0, Access::WriteOnly, 1, kFeatures_Set0_Binding10},
+    {"InstanceSkipMaskBuffer", false, 0, 11, 0, Access::ReadOnly, 0, nullptr},
+    {"LightTreeBufferSSBO", false, 0, 12, 0, Access::ReadOnly, 0, nullptr},
+    {"MaterialBuffer", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
+    {"MipPoolBuffer", false, 0, 14, 0, Access::ReadOnly, 0, nullptr},
+    {"OccupancyGridBuffer", false, 0, 15, 0, Access::ReadOnly, 0, nullptr},
+    {"OctreeConfigsSSBO", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
+    {"PrevCameraConfigSSBO", false, 0, 18, 0, Access::ReadOnly, 0, nullptr},
+    {"RayTraceBuffer", false, 0, 19, 0, Access::ReadWrite, 0, nullptr},
+    {"ReservoirBufferA", false, 0, 20, 0, Access::ReadWrite, 0, nullptr},
+    {"ReservoirBufferB", false, 0, 21, 0, Access::ReadWrite, 0, nullptr},
+    {"ReservoirConfigSSBO", false, 0, 22, 0, Access::ReadOnly, 0, nullptr},
+    {"ShadowConfigSSBO", false, 0, 25, 0, Access::ReadOnly, 0, nullptr},
+    {"TierRefTableBuffer", false, 0, 26, 0, Access::ReadOnly, 0, nullptr},
+    {"outputImage", false, 0, 28, 0, Access::ReadOnly, 0, nullptr},
+    {"worldPosHistoryImage", false, 0, 29, 0, Access::ReadOnly, 0, nullptr},
     {"cameraPos", true, 0, 0, 0, Access::ReadOnly, 0, nullptr},
     {"time", true, 0, 0, 12, Access::ReadOnly, 0, nullptr},
     {"cameraDir", true, 0, 0, 16, Access::ReadOnly, 0, nullptr},

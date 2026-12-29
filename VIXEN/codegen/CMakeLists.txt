@@ -218,6 +218,7 @@ set(_schema_lod_callables "${_cg}/lod-callables")
 set(_schema_recipe_callables "${_cg}/recipe-callables")
 # How a light weakens with distance (R619.1): inlined into the shade systems, GLSL face for LightEvaluation.glsl.
 set(_schema_light_callables "${_cg}/light-callables")
+set(_schema_transport "${_cg}/transport")
 set(_schema_gpu_generated "${_cg}/generated/gpu")
 set(_schema_gpu_staged "${CMAKE_CURRENT_BINARY_DIR}/gpu-schema-source")
 set(_schema_kernel_runtime "${_yk_root}/Packages/com.yeroket.utility.kernel-framework/Runtime")
@@ -431,6 +432,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         _codegen_to_wsl_path("${_schema_recipe_callables}" _schema_recipe_callables_run)
         _codegen_to_wsl_path("${_schema_light_callables}" _schema_light_callables_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/LightFalloff.glsl" _out_light_falloff_glsl_run)
+        _codegen_to_wsl_path("${_schema_transport}" _schema_transport_run)
+        _codegen_to_wsl_path("${VIXEN_ROOT}/shaders/Generated/MaterialRays.glsl" _out_material_rays_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/LodBand.g.hpp" _out_lod_band_hdr_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/libraries/SVO/include/Generated/RecipeFrame.g.hpp" _out_recipe_frame_hdr_run)
         _codegen_to_wsl_path("${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp" _out_temporal_resolve_hdr_run)
@@ -582,6 +585,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
         set(_schema_recipe_callables_run "${_schema_recipe_callables}")
         set(_schema_light_callables_run "${_schema_light_callables}")
         set(_out_light_falloff_glsl_run "${VIXEN_ROOT}/shaders/Generated/LightFalloff.glsl")
+        set(_schema_transport_run "${_schema_transport}")
+        set(_out_material_rays_run "${VIXEN_ROOT}/shaders/Generated/MaterialRays.glsl")
         set(_out_lod_band_hdr_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/LodBand.g.hpp")
         set(_out_recipe_frame_hdr_run "${VIXEN_ROOT}/libraries/SVO/include/Generated/RecipeFrame.g.hpp")
         set(_out_temporal_resolve_hdr_run "${VIXEN_ROOT}/application/main/include/Generated/TemporalResolve.g.hpp")
@@ -1494,34 +1499,6 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             JOB_POOL msbuild
             VERBATIM)
         add_dependencies(gpu_systems_regen frame_targets_ref_regen gpu_kind_manifest_regen)
-        # Emit the device test's independent, unscheduled reference from the same schema.
-        # Old whole-extent binaries predate the camera-call rows and cannot read these buffers.
-        if(TARGET test_tile_binning_device)
-            get_target_property(_tile_dir test_tile_binning_device BINARY_DIR)
-            set(_whole_dir "${CMAKE_CURRENT_BINARY_DIR}/whole-extent")
-            set(_whole_run "${_whole_dir}")
-            if(_codegen_need_wsl_bridge)
-                _codegen_to_wsl_path("${_whole_dir}" _whole_run)
-            endif()
-            set(_whole_shaders)
-            foreach(_pass IN ITEMS TileBinPrepareSystem TileBinScatterSystem)
-                set(_spv "${_tile_dir}/${_pass}WholeExtent.spv")
-                add_custom_command(OUTPUT "${_spv}"
-                    BYPRODUCTS "${_whole_dir}/${_pass}.comp" "${_whole_dir}/${_pass}.h"
-                    COMMAND "${CMAKE_COMMAND}" -E make_directory "${_whole_dir}"
-                    COMMAND ${_CODEGEN_RUNNER} ${_gpu_systems_inputs} --gaia-gpu-system "${_pass}"
-                        --out-glsl "${_whole_run}/${_pass}.comp" --out-header "${_whole_run}/${_pass}.h"
-                    COMMAND "${VIXEN_GLSLC}" -fshader-stage=compute --target-env=vulkan1.2
-                        "${_whole_dir}/${_pass}.comp" -o "${_spv}"
-                    DEPENDS "${_yk_dll}" "${_tool_stamp}" "${_out_gpu_schema_json}"
-                        "${_schema_gpu_systems}/TileBinningSystem.cs" "${_out_gpu_systems_glsl_dir}/${_pass}.comp"
-                    JOB_POOL msbuild
-                    VERBATIM)
-                list(APPEND _whole_shaders "${_spv}")
-            endforeach()
-            add_custom_target(tile_bin_whole_extent DEPENDS ${_whole_shaders})
-            add_dependencies(test_tile_binning_device tile_bin_whole_extent)
-        endif()
 
         set(_render_system_support_kind_args)
         if(_schema_content_declarations_run)
@@ -2147,6 +2124,35 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         COMMENT "[codegen] regenerate RecipeFrame.g.hpp"
         JOB_POOL msbuild
         VERBATIM)
+
+    # The shared tile record and continuation requests are part of the shader contract.
+    set(_material_rays_args "${_yk_dll_run}" --callable-glsl --schema "${_schema_transport_run}"
+        --out-glsl "${_out_material_rays_run}")
+    vixen_add_codegen_check(material_rays_check ALL
+        COMMAND ${_CODEGEN_RUNNER} ${_material_rays_args} --check
+        COMMENT "[codegen] check material ray callables" VERBATIM)
+    add_custom_target(material_rays_regen
+        COMMAND ${_CODEGEN_RUNNER} ${_material_rays_args} JOB_POOL msbuild VERBATIM)
+    vixen_add_checked_target(tile_programs_check ALL
+        DEPENDS "${_cg}/TilePrograms.cmake" "${_cg}/TilePolicy.glsl.in"
+            "${VIXEN_ROOT}/shaders/Generated/RenderSystems.g.json"
+            "${VIXEN_ROOT}/shaders/Generated/TilePolicy.glsl"
+            "${VIXEN_ROOT}/shaders/Generated/TilePrograms.glsl"
+            "${VIXEN_ROOT}/libraries/RenderGraph/include/Nodes/WorldTileDispatch.h"
+        COMMAND "${CMAKE_COMMAND}" -DCHECK=ON -P "${_cg}/TilePrograms.cmake"
+        COMMENT "[codegen] check world tile shaders against material channels" VERBATIM)
+    add_custom_target(tile_programs_regen
+        COMMAND "${CMAKE_COMMAND}" -P "${_cg}/TilePrograms.cmake" VERBATIM)
+    add_dependencies(material_rays_regen engine_codegen_tool)
+    if(TARGET render_systems_check)
+        add_dependencies(tile_programs_check render_systems_check)
+        add_dependencies(tile_programs_regen render_systems_regen)
+    endif()
+    foreach(_refresh frame_targets_sdi_regen frame_targets_refresh)
+        if(TARGET ${_refresh})
+            add_dependencies(${_refresh} material_rays_regen tile_programs_regen)
+        endif()
+    endforeach()
 
     # --- Light falloff (R619.1): the [KernelCallable]s in codegen/light-callables/ are inlined into the shade systems by the
     # emitters above, and RenderSystems.g.h carries their C++ face; this is the GLSL face that LightEvaluation.glsl includes.

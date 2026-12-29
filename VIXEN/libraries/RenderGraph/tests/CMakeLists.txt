@@ -52,7 +52,7 @@ add_executable(test_rendergraph_core
     Nodes/test_reconstruction_history.cpp
     Nodes/test_texture_loader_node.cpp
     Nodes/test_generated_system_stage.cpp
-    Nodes/test_tile_binning_mirror.cpp
+    Nodes/test_distance_bins.cpp
     Nodes/test_lod_band_mirror.cpp
     Nodes/test_instance_bound_derivation.cpp
     Nodes/test_render_system_provider_table.cpp

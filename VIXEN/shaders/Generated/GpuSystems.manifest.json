@@ -1,7 +1,7 @@
 {
   "schema": "yeroket-gpu-system-manifest/v1",
   "stackHash": "28accb45516c468d",
-  "planHash": "c1a813cfed79c6886e42a68b56ceb428f9507a1ef55c75420379619ba39fbd18",
+  "planHash": "c27fd24bcd15deba5ab612822cbd2a1e8b12edfe31779f912f042ef92d9f8103",
   "systems": [
     {
       "id": "core:TemporalAntiAliasingSystem",
@@ -142,7 +142,7 @@
           "format": "VK_FORMAT_R32_SFLOAT",
           "read": true,
           "write": false,
-          "slot": "current",
+          "slot": "single",
           "layout": "VK_IMAGE_LAYOUT_GENERAL",
           "accessKind": "ComputeStorageRead"
         },
@@ -158,7 +158,7 @@
           "format": "VK_FORMAT_R32_SFLOAT",
           "read": true,
           "write": false,
-          "slot": "current",
+          "slot": "single",
           "layout": "VK_IMAGE_LAYOUT_GENERAL",
           "accessKind": "ComputeSampledReadGeneral"
         },
@@ -310,334 +310,6 @@
           "accessKind": "ComputeStorageWrite"
         }
       ]
-    },
-    {
-      "id": "core:TileBinPrepareSystem",
-      "class": "TileBinPrepareSystem",
-      "glsl": "TileBinPrepareSystem.comp",
-      "relaxed": false,
-      "axes": 2,
-      "localSize": [
-        64,
-        1,
-        1
-      ],
-      "cost": {
-        "per": "invocation",
-        "source": "body",
-        "lopsFixed": 48,
-        "lopsUnit": 824,
-        "depth": 2,
-        "unboundedLoops": 5,
-        "terms": [
-          {
-            "domains": "",
-            "lops": 48
-          },
-          {
-            "domains": "?",
-            "lops": 616
-          },
-          {
-            "domains": "?*?",
-            "lops": 160
-          }
-        ]
-      },
-      "extent": {
-        "source": "presentation",
-        "kind": "frame_targets",
-        "member": "ViewDepth"
-      },
-      "work": {
-        "transform": "T20",
-        "verdict": "applied",
-        "binding": 8,
-        "parts": [
-          {
-            "line": 181,
-            "waits": false
-          },
-          {
-            "line": 188,
-            "waits": false
-          }
-        ]
-      },
-      "push": {
-        "size": 12,
-        "fields": [
-          {
-            "name": "_ExtentX",
-            "offset": 0,
-            "size": 4,
-            "source": "extent"
-          },
-          {
-            "name": "_ExtentY",
-            "offset": 4,
-            "size": 4,
-            "source": "extent"
-          },
-          {
-            "name": "_Part",
-            "offset": 8,
-            "size": 4,
-            "source": "part"
-          }
-        ]
-      },
-      "arguments": [
-        {
-          "name": "bounds",
-          "kind": "Vixen.Codegen.Gpu.InstanceBound",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 0,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 32,
-          "singleton": false,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
-          "name": "view",
-          "kind": "Vixen.Codegen.Gpu.TileBinView",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 1,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 128,
-          "singleton": false,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
-          "name": "recipes",
-          "kind": "instance_recipe",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 3,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 12,
-          "singleton": false,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
-          "name": "lodBands",
-          "kind": "recipe_lod_band",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 4,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 8,
-          "singleton": false,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
-          "name": "order",
-          "kind": "Vixen.Codegen.Gpu.InstanceOrder",
-          "member": "*",
-          "form": "storage",
-          "access": "ref",
-          "binding": 5,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 56,
-          "singleton": false,
-          "accessKind": "ComputeStorageReadWrite"
-        },
-        {
-          "name": "words",
-          "kind": "Vixen.Codegen.Gpu.TileRankWord",
-          "member": "*",
-          "form": "storage",
-          "access": "ref",
-          "binding": 6,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 4,
-          "singleton": false,
-          "accessKind": "ComputeStorageReadWrite"
-        },
-        {
-          "name": "bands",
-          "kind": "instance_band",
-          "member": "*",
-          "form": "storage",
-          "access": "ref",
-          "binding": 7,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 48,
-          "singleton": false,
-          "accessKind": "ComputeStorageReadWrite"
-        },
-        {
-          "name": "viewDepth_previous",
-          "kind": "frame_targets",
-          "member": "ViewDepth",
-          "form": "texture",
-          "access": "in",
-          "binding": 2,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_IMAGE",
-          "format": "VK_FORMAT_R32_SFLOAT",
-          "read": true,
-          "write": false,
-          "slot": "previous",
-          "layout": "VK_IMAGE_LAYOUT_GENERAL",
-          "accessKind": "ComputeStorageRead"
-        }
-      ]
-    },
-    {
-      "id": "core:TileBinScatterSystem",
-      "class": "TileBinScatterSystem",
-      "glsl": "TileBinScatterSystem.comp",
-      "relaxed": false,
-      "axes": 2,
-      "localSize": [
-        64,
-        1,
-        1
-      ],
-      "cost": {
-        "per": "invocation",
-        "source": "body",
-        "lopsFixed": 70,
-        "lopsUnit": 151,
-        "depth": 2,
-        "unboundedLoops": 2,
-        "terms": [
-          {
-            "domains": "",
-            "lops": 70
-          },
-          {
-            "domains": "?",
-            "lops": 44
-          },
-          {
-            "domains": "?*?",
-            "lops": 37
-          }
-        ]
-      },
-      "extent": {
-        "source": "presentation",
-        "kind": "frame_targets",
-        "member": "ViewDepth"
-      },
-      "work": {
-        "transform": "T20",
-        "verdict": "applied",
-        "binding": 6,
-        "parts": [
-          {
-            "line": 312,
-            "waits": false
-          }
-        ]
-      },
-      "push": {
-        "size": 12,
-        "fields": [
-          {
-            "name": "_ExtentX",
-            "offset": 0,
-            "size": 4,
-            "source": "extent"
-          },
-          {
-            "name": "_ExtentY",
-            "offset": 4,
-            "size": 4,
-            "source": "extent"
-          },
-          {
-            "name": "_Part",
-            "offset": 8,
-            "size": 4,
-            "source": "part"
-          }
-        ]
-      },
-      "arguments": [
-        {
-          "name": "bounds",
-          "kind": "Vixen.Codegen.Gpu.InstanceBound",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 0,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 32,
-          "singleton": false,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
-          "name": "view",
-          "kind": "Vixen.Codegen.Gpu.TileBinView",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 1,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 128,
-          "singleton": false,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
-          "name": "order",
-          "kind": "Vixen.Codegen.Gpu.InstanceOrder",
-          "member": "*",
-          "form": "storage",
-          "access": "in",
-          "binding": 3,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 56,
-          "singleton": false,
-          "accessKind": "ComputeStorageRead"
-        },
-        {
-          "name": "words",
-          "kind": "Vixen.Codegen.Gpu.TileRankWord",
-          "member": "*",
-          "form": "storage",
-          "access": "ref",
-          "binding": 4,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 4,
-          "singleton": false,
-          "accessKind": "ComputeStorageReadWrite"
-        },
-        {
-          "name": "stats",
-          "kind": "Vixen.Codegen.Gpu.TileBinStats",
-          "member": "*",
-          "form": "storage",
-          "access": "ref",
-          "binding": 5,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 16,
-          "singleton": false,
-          "accessKind": "ComputeStorageReadWrite"
-        },
-        {
-          "name": "viewDepth_previous",
-          "kind": "frame_targets",
-          "member": "ViewDepth",
-          "form": "texture",
-          "access": "in",
-          "binding": 2,
-          "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_IMAGE",
-          "format": "VK_FORMAT_R32_SFLOAT",
-          "read": true,
-          "write": false,
-          "slot": "previous",
-          "layout": "VK_IMAGE_LAYOUT_GENERAL",
-          "accessKind": "ComputeStorageRead"
-        }
-      ]
     }
   ],
   "barriers": [
@@ -650,26 +322,6 @@
       "newLayout": "VK_IMAGE_LAYOUT_GENERAL",
       "srcAccess": "VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT",
       "dstAccess": "VK_ACCESS_2_SHADER_STORAGE_READ_BIT"
-    },
-    {
-      "before": "core:TileBinPrepareSystem",
-      "after": "core:TileBinScatterSystem",
-      "resource": "InstanceOrder.*",
-      "image": false,
-      "oldLayout": "VK_IMAGE_LAYOUT_UNDEFINED",
-      "newLayout": "VK_IMAGE_LAYOUT_UNDEFINED",
-      "srcAccess": "VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT",
-      "dstAccess": "VK_ACCESS_2_SHADER_STORAGE_READ_BIT"
-    },
-    {
-      "before": "core:TileBinPrepareSystem",
-      "after": "core:TileBinScatterSystem",
-      "resource": "TileRankWord.*",
-      "image": false,
-      "oldLayout": "VK_IMAGE_LAYOUT_UNDEFINED",
-      "newLayout": "VK_IMAGE_LAYOUT_UNDEFINED",
-      "srcAccess": "VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT",
-      "dstAccess": "VK_ACCESS_2_SHADER_STORAGE_READ_BIT | VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT"
     }
   ],
   "transfers": [],
@@ -724,7 +376,7 @@
       "dimensions": 2,
       "format": "VK_FORMAT_R32_SFLOAT",
       "texelStride": 0,
-      "slots": 2,
+      "slots": 1,
       "usage": "VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT",
       "extentSource": "presentation",
       "follows": ""

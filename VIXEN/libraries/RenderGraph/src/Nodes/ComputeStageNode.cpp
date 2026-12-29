@@ -591,6 +591,12 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
         }, tileFailure, launch)) {
         return reportFault(tileFailure);
     }
+    if (continuationRecorder_) {
+        // Split dispatch can return a fresh command buffer for the exit barriers.
+        BindComputePipeline(cmd, pipeline, layout, descriptorSet);
+        SetPushConstants(ctx, cmd, layout);
+        continuationRecorder_(cmd);
+    }
     if (gpuPerfLogger_) {
         gpuPerfLogger_->RecordDispatchEnd(cmd, frameIndex, dispatchX * 8, dispatchY * 8);
     }

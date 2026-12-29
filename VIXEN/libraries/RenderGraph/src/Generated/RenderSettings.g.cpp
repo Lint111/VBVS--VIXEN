@@ -22,11 +22,23 @@ static const FieldDesc k_hit_accumulation_settings_fields[] = {
     {"temporal_alpha", FieldType::F32, static_cast<std::uint16_t>(offsetof(HitAccumulationSettingsRow, temporal_alpha)), 1, 0.001, 1, 0.25, nullptr, 0, -1},
 };
 static const FieldDesc k_photon_gi_settings_fields[] = {
+    {"bounce_max", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, bounce_max)), 1, 1, 4, 4, nullptr, 0, -1},
+    {"bounce_min", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, bounce_min)), 1, 1, 4, 1, nullptr, 0, -1},
+    {"budget_view", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, budget_view)), 1, 0, 3, 0, nullptr, 0, -1},
     {"cell_size", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, cell_size)), 1, 0.05, 8, 0.5, nullptr, 0, -1},
+    {"detail_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, detail_weight)), 1, 0, 4, 0.35, nullptr, 0, -1},
     {"enabled", FieldType::Bool, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, enabled)), 1, 0, 1, 0, nullptr, 0, -1},
+    {"enclosure_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, enclosure_weight)), 1, 0, 4, 2, nullptr, 0, -1},
+    {"frame_ray_cap", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, frame_ray_cap)), 1, 1, 100000000, 4200000, nullptr, 0, -1},
+    {"global_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, global_share)), 1, 0.0625, 1, 0.25, nullptr, 0, -1},
+    {"launch_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, launch_share)), 1, 0.01, 1, 0.5, nullptr, 0, -1},
+    {"light_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, light_weight)), 1, 0, 4, 0.4, nullptr, 0, -1},
     {"max_age", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, max_age)), 1, 1, 524288, 1024, nullptr, 0, -1},
     {"radiance_clamp", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, radiance_clamp)), 1, 0, 65536, 256, nullptr, 0, -1},
+    {"tail_floor", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, tail_floor)), 1, 0.01, 1, 0.1, nullptr, 0, -1},
     {"temporal_alpha", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, temporal_alpha)), 1, 0, 1, 0.25, nullptr, 0, -1},
+    {"transport_enabled", FieldType::Bool, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, transport_enabled)), 1, 0, 1, 0, nullptr, 0, -1},
+    {"transport_history", FieldType::Bool, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, transport_history)), 1, 0, 1, 1, nullptr, 0, -1},
 };
 static const FieldDesc k_probe_gi_settings_fields[] = {
     {"amortization_factor", FieldType::U32, static_cast<std::uint16_t>(offsetof(ProbeGiSettingsRow, amortization_factor)), 1, 1, 64, 8, nullptr, 0, -1},
@@ -62,7 +74,7 @@ static const FieldDesc k_traversal_settings_fields[] = {
 const KindDesc kSettingsKinds[kSettingsKindCount] = {
     {"accumulation_settings", k_accumulation_settings_fields, 5, static_cast<std::uint32_t>(offsetof(SettingsStore, accumulation_settings)), false, false, 5, 0},
     {"hit_accumulation_settings", k_hit_accumulation_settings_fields, 6, static_cast<std::uint32_t>(offsetof(SettingsStore, hit_accumulation_settings)), false, false, 5, 1},
-    {"photon_gi_settings", k_photon_gi_settings_fields, 5, static_cast<std::uint32_t>(offsetof(SettingsStore, photon_gi_settings)), false, false, 5, 2},
+    {"photon_gi_settings", k_photon_gi_settings_fields, 17, static_cast<std::uint32_t>(offsetof(SettingsStore, photon_gi_settings)), false, false, 5, 2},
     {"probe_gi_settings", k_probe_gi_settings_fields, 7, static_cast<std::uint32_t>(offsetof(SettingsStore, probe_gi_settings)), false, false, 5, 3},
     {"render_path_settings", k_render_path_settings_fields, 3, static_cast<std::uint32_t>(offsetof(SettingsStore, render_path_settings)), true, false, -1, 4},
     {"render_quality", nullptr, 0, 0, false, true, -1, 5},

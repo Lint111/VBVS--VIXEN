@@ -30,16 +30,10 @@
 
 layout(local_size_x = 8, local_size_y = 8, local_size_z = 1) in;
 
-// GB1 (R857): SceneBindings exposes the generated per-tile candidate records
-// only for this camera-ray translation unit. Shadow/probe consumers retain the
-// shared full-stream traversal contract. The standalone legacy GPU fixtures
-// compile this source with VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES because
-// they own their descriptor sets and intentionally exercise the pre-GB1 stream
-// contract; the production shader never defines that test-only switch.
+// Production primary rays walk the conservative camera bins. Standalone
+// fixtures without a projection binding use the same resident part list.
 #ifndef VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES
 #define VIXEN_PRIMARY_TILE_CANDIDATES
-// R860 RL0: the camera ray marches each instance's LOD band (written by the tile prepare pass).
-#define VIXEN_INSTANCE_LOD_BANDS
 #endif
 #if defined(VIXEN_PRIMARY_JITTER) && !defined(VIXEN_RECONSTRUCTION_INPUTS)
 #error Primary jitter requires the declared reconstruction inputs
@@ -161,6 +155,7 @@ layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigS
 // subsequent waves are stored. Reserved padding has no defined contents.
 #include "Generated/RenderSystemTypes.glsl"
 #include "FrameHitPayloadAccess.glsl"
+#include "ReceiverSky.glsl"
 
 layout(std430, binding = VXB_HitRecordBuffer) writeonly buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
@@ -325,112 +320,19 @@ void main() {
     recordRayStart();
 
     // -----------------------------------------------------------------------
-    // Single traversal seam (Sampled Lighting Inc1 M1): procedural + ESVO
-    // instance loop, nearest-hit across all body instances.
+    // Nearest field hit from the shared part directory.
     // -----------------------------------------------------------------------
     WorldHit worldHit;
     g_recipeTraceExhaustedRays = 0u;
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
     g_primaryTilePixel = pixelCoords;
 #endif
+    if (!hasPartDirectory()) return;
     bool anyHit = TraceWorld(rayOrigin, rayDir, traceMin, traceMax, worldHit);
     if (anyHit) {
         recordCompositionPixel(worldHit.footprintRegime, worldHit.sourceMask);
     }
 
-#ifdef VIXEN_REGIME3_COMPOSITE
-    // Compositing slice part 2: fill the winner's residual T with what's BEHIND
-    // it (the same-pass second-nearest candidate TraceWorld already found)
-    // instead of discarding it as black (slice-1 behavior, VIXEN_REGIME3_COMPOSITE
-    // unset). Energy-sane: final = accumColor + T_residual*behindColor, no
-    // double-counting -- accumColor already carries (1-T_residual) worth of
-    // coverage from the walk's own accumulation, so this adds exactly the
-    // missing (1-coverage) fraction, never re-adds the covered part.
-    // residualT == 1.0 is the consume-DEFAULT (ordinary winner, no regime-3
-    // walk) -- it means "not a partial-coverage hit", NOT "fully transparent".
-    // Blending at 1.0 would add the full second-nearest color on top of every
-    // opaque winner (double-lighting; batch-42 controller fix). A genuine
-    // regime-3 winner always has residualT strictly < 1 (anySampled requires
-    // cov > 0), so excluding the sentinel loses nothing.
-    if (anyHit && worldHit.residualT > 1e-6 && worldHit.residualT < 0.999999) {
-        // B50-T1 follow-up C3 probe: measure the blend rather than infer it --
-        // count is "blends that executed", max is over exactly those blends'
-        // behindColor (see recordCompositeBlend, SceneBindings.glsl).
-        recordCompositeBlend(worldHit.behindColor);
-        worldHit.color += worldHit.residualT * worldHit.behindColor;
-    }
-#endif
-
-    // -----------------------------------------------------------------------
-    // Baked-Perf M5 Task 5.4 / M5b Task 5b.2 (far-hit rejection) -- ENABLED.
-    // Using the winning instance's TIGHT trace bounds (Task 5.1), discard hits
-    // whose reconstructed worldPos falls outside the body's own allocated-brick
-    // AABB (+eps), so a corrupted far-hit never poisons the DDGI gather.
-    //
-    // M5b (2026-07-17): the reason this stayed DISABLED under M5 -- that enabling
-    // it blanked backWall entirely -- was itself a SYMPTOM of the real bug, now
-    // FIXED at the source: the ESVO ray setup received a NON-unit instDir at
-    // renderScale!=1, inflating state.t_min by renderScale and placing backWall's
-    // whole visible region at a spurious z~=-27 (outside its bounds), so the
-    // rejection correctly rejected the entire -- corrupted -- body. With the unit-
-    // direction fix (TraceWorld.glsl), backWall now hits its true interior face at
-    // z~=6 (in bounds), the scene-wide OOB fraction already collapsed 28% -> 0,
-    // and this rejection is now a cheap belt-and-braces guard: it rejects nothing
-    // in the healthy Cornell scene (verified: 8 bodies incl. backWall all present
-    // with OOB=0 both before and after this flip) while still catching any future
-    // stray far-hit before the FrameHitPayload write.
-    if (anyHit && worldHit.instIdx != 0xFFFFFFFFu) {
-        BodyInstance winner = bodyInstances[worldHit.instIdx];
-        if (winner.providerKind == PROVIDER_STORED) {
-            uint winnerOi = winner.octreeIndex;
-            vec3 tbMin, tbMax;
-            bool tight = getOctreeTraceBounds(winnerOi, tbMin, tbMax);
-            if (tight) {
-                // World-space AABB of the winning instance's tight bounds: transform
-                // all eight corners through config localToWorld and the instance affine.
-                mat3 l2wLinear = mat3(configs[winnerOi].localToWorld);
-                vec3 worldBoundsMin = vec3(3.4e38);
-                vec3 worldBoundsMax = vec3(-3.4e38);
-                for (uint cornerIndex = 0u; cornerIndex < 8u; ++cornerIndex) {
-                    vec3 localCorner = vec3(
-                        (cornerIndex & 1u) != 0u ? tbMax.x : tbMin.x,
-                        (cornerIndex & 2u) != 0u ? tbMax.y : tbMin.y,
-                        (cornerIndex & 4u) != 0u ? tbMax.z : tbMin.z);
-                    vec3 base = (configs[winnerOi].localToWorld * vec4(localCorner, 1.0)).xyz;
-                    vec3 world = instanceLocalToWorldPoint(worldHit.instIdx, base);
-                    worldBoundsMin = min(worldBoundsMin, world);
-                    worldBoundsMax = max(worldBoundsMax, world);
-                }
-
-                // A fixed 1e-3-world epsilon is many orders of magnitude smaller than ONE
-                // BRICK's own world footprint -- traceBoundsMin/Max (Task 5.1) is quantized
-                // to whole allocated BRICK cells (brickCellMin/bpa), not the true sub-brick
-                // surface position, so a real surface can legitimately sit up to one brick's
-                // world-size inside the tight-bounds boundary. The dimensionally-principled
-                // margin is exactly one brick's own world footprint: (1/bricksPerAxis) of the
-                // local [0,1]^3 cube, scaled to world units the SAME way tbMin/tbMax
-                // themselves are -- undoes exactly the one
-                // brick of quantization traceBoundsMin/Max's own derivation introduces, no
-                // more. Verified live: this margin correctly stops rejecting leftWall/
-                // rightWall/floor/ceiling's genuine near-boundary hits while still catching
-                // ~99% of the pre-existing far-hit OOB corruption on those bodies.
-                float bpa = float(configs[winnerOi].bricksPerAxis);
-                float worldGridSize = l2wLinear[0][0];  // uniform scale factor (kWorldGridSize)
-                float brickWorldEps = (bpa > 0.0)
-                    ? (worldGridSize * instanceMinimumAxisScale(worldHit.instIdx) / bpa) : 0.0;
-                vec3 hitWorldPos = rayOrigin + rayDir * worldHit.t;
-                bool inBounds =
-                    all(greaterThanEqual(hitWorldPos, worldBoundsMin - vec3(brickWorldEps))) &&
-                    all(lessThanEqual(hitWorldPos, worldBoundsMax + vec3(brickWorldEps)));
-                if (!inBounds) {
-                    incrFarFieldRejectedByBounds();  // round-7 blocker-1 probe #2
-                    anyHit = false;  // reject: treat as a miss, not a clamped/corrupted hit
-                }
-            }
-        }
-    }
-
-    // -----------------------------------------------------------------------
 #if defined(VIXEN_LEAF_VARIANT_SEARCH) || defined(VIXEN_LEAF_VARIANT_MARCH)
     // fl-leafinstr1 time-split variants (env VIXEN_LEAF_INSTR=search|march, default off,
     // NOT pixel-valid): stop before the FrameHitPayload pack/write and the shadow/shade
@@ -468,6 +370,36 @@ void main() {
         ? max(worldHit.t * pc.raySizeCoef + pc.raySizeBias, 0.0) : 0.0);
     PAYLOAD_INSTANCE_INDEX(hitRecords[slot]) = worldHit.instIdx;
     PAYLOAD_EMISSION(hitRecords[slot]) = worldHit.emission;
+    // Cleared with the primary, before the graph's hit-buffer barrier.
+    hitRecords[slot]._pad1[0] = anyHit ? targetPart : 0xffffffffu;
+    hitRecords[slot]._pad1[1] = 0u;
+    hitRecords[slot]._pad1[2] = 0u;
+    uint h=brickHeader();
+    hitRecords[slot].color._pad0[0]=brickWord(h-1u)&tickMask;
+    hitRecords[slot].position._pad0[0]=((brickWord(h-3u) ^ (brickWord(h-2u)*0x85ebca6bu))<<4u)
+                                     | brickWord(h-9u);
+    vec3 previous=position;
+#ifdef VIXEN_RECONSTRUCTION_INPUTS
+    if (anyHit && worldHit.instIdx<instanceMotions.length()) {
+        BodyInstanceMotion motionRow=instanceMotions[worldHit.instIdx];
+        if (motionRow.valid!=0u) {
+            vec3 local=instanceWorldToLocalPoint(worldHit.instIdx,position);
+            previous=(motionRow.previousLocalToWorld*vec4(local,1.)).xyz;
+        }
+    }
+#endif
+    hitRecords[slot]._pad2[0]=floatBitsToUint(previous.x);
+    hitRecords[slot]._pad2[1]=floatBitsToUint(previous.y);
+    hitRecords[slot]._pad2[2]=floatBitsToUint(previous.z);
+    if ((brickWord(h-9u)>>2u)!=0u) {
+        uint count=brickWord(h-18u);
+        if (count == 0u) return;
+        uint side=uint(ceil(sqrt(float(hitRecords.length())/float(count))));
+        uvec2 size=uvec2(imgSize);
+        while (((size.x+side-1u)/side)*((size.y+side-1u)/side)>count) side++;
+        hitRecords[slot]._pad2[0]=side;
+        hitRecords[slot].color._pad0[0]=0u;
+    }
     PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = policyStencilWord;
 
 #ifdef VIXEN_POLICY_STENCIL

@@ -186,7 +186,7 @@ void TiledDispatch::Collect(uint32_t flight, Vixen::Log::Logger* reporter) {
 bool TiledDispatch::CollectFlight(uint32_t flight, Vixen::Log::Logger* reporter, bool retiredOnly) {
     Flight& state = flights_[flight];
     if (state.collected) return true;
-    if (!state.tiles || !state.query || !state.query->ReadResults(0)) return false;
+    if (!state.tiles || !state.query || !state.query->ReadPrefix(0, state.tiles * 4)) return false;
     auto& query = *state.query;
     if (retiredOnly && !query.AllAvailable(0, 0, state.tiles * 4)) return false;
     state.collected = true;

@@ -864,6 +864,8 @@ public:
     [[nodiscard]] bool IsProceduralShaderBuildRunning() const;
     // True while the frame still shows a recipe as it was before the latest edit: its new shader or its new tables are
     // not live yet, or the graph could not take them.
+    // Zero withdraws a lease. No publication or visible state changes.
+    bool PredictRecipe(uint32_t id,double pixels);
     [[nodiscard]] bool IsRecipePicturePending() const {
         return graphCompiled && (proceduralSwapPending_ || recipePublicationFailed_ || !renderGraph->IsCompiled());
     }

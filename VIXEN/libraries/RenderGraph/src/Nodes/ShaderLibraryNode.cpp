@@ -1,3 +1,4 @@
+#include "Nodes/BootCompiler.h"
 #include "Nodes/ShaderLibraryNode.h"
 #include "Core/NodeRegistration.h"
 #include "Core/RenderGraph.h"
@@ -276,7 +277,7 @@ void ShaderLibraryNode::CompileShaderBundle(int targetVulkan, int targetSpirv) {
     }
 
     ShaderManagement::ShaderBundleBuilder builder = shaderBuilderFuncs[0](targetVulkan, targetSpirv);
-    auto result = builder.Build();
+    auto result = BootCompiler::run([&]{return builder.Build();});
 
     if (!result.success) {
         throw std::runtime_error("ShaderLibraryNode: Shader compilation failed: " + result.errorMessage);

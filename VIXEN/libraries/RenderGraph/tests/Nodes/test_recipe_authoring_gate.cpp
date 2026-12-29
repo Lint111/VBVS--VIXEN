@@ -421,7 +421,10 @@ protected:
             w.dstSet=ds; w.dstBinding=b; w.descriptorCount=1;
             w.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w.pBufferInfo=info; return w;
         };
-        const std::array<VkWriteDescriptorSet,17> writes = {
+        const std::array<VkWriteDescriptorSet,18> writes = {
+            // This baked-only fixture has no procedural directory. Bind the zeroed
+            // placeholder so an unsupported draw is a miss, not an unbound read.
+            wB2(MarchBinding::OccupancyGridBuffer,&tierRefI),
             wI2(MarchBinding::outputImage,&colI), wB2(MarchBinding::ESVOBuffer,&nI), wB2(MarchBinding::BrickBuffer,&brI), wB2(MarchBinding::MaterialBuffer,&mI), wB2(MarchBinding::RayTraceBuffer,&trI),
             wB2(MarchBinding::OctreeConfigsSSBO,&cI), wB2(MarchBinding::ShaderCountersBuffer,&ctI), wI2(MarchBinding::idOutputImage,&idI), wB2(MarchBinding::BodyInstanceBuffer,&inI), wB2(MarchBinding::ChannelPoolBuffer,&sdI), wB2(MarchBinding::BrickLookupBuffer,&lkI), wB2(MarchBinding::MipPoolBuffer,&mpI),
             wB2(MarchBinding::InstanceIterDebugBuffer,&itI),  // Inc1 M4b: per-instance iteration debug

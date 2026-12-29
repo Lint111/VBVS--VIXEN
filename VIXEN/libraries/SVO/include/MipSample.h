@@ -20,6 +20,7 @@
 //     lesson recurring one level up: don't blend a field whose ZERO is
 //     load-bearing).
 
+#include <algorithm>
 #include <array>
 #include <bit>
 #include <cmath>
@@ -136,6 +137,19 @@ inline MipSample FilterMipMinMagnitude(const std::array<MipChildSample, 8>& chil
         out.value = best;
         // KI-047: see FilterMipMean — fractional sum, not nonempty-child count.
         out.coverage = weightSum / 8.0f;
+    }
+    return out;
+}
+
+// A step certificate is not a representative surface value. A signed
+// minimum bounds every convex interpolation inside the child cells, even
+// when a tiny negative corner is surrounded by positive distances.
+inline MipSample FilterMipLowerBound(const MipSample* children) {
+    MipSample out{children[0].value,0.f};
+    for(unsigned i=0;i<8;++i) {
+        const auto& child=children[i];
+        out.value=std::min(out.value,child.value);
+        out.coverage+=child.coverage*.125f;
     }
     return out;
 }

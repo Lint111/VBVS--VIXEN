@@ -459,6 +459,56 @@ inline MipPool BakeMipPool(const Octree& oct, const SerializedOctree& serialized
     return pool;
 }
 
+// An eight-cell ESVO brick has one root, eight 4-cell nodes and
+// sixty-four 2-cell nodes. Ordinals are identical in both arrays. Store
+// the signed minimum of each cell's actual quantized corners. All finer
+// trilinear values are bounded by this number. Coverage never gates it.
+constexpr unsigned kDistancePageNodes=1+8+64;
+template<class Corner>
+inline void BakeDistancePage(std::vector<ChildDescriptor>& tree, MipPool& pool,
+                             unsigned root, Corner corner, bool resident) {
+    pool.channelCount=1;
+    auto& samples=pool.samples;
+    const unsigned first=unsigned(tree.size());
+    if(resident) {
+        tree.resize(first+kDistancePageNodes-1);
+        samples.resize(tree.size());
+    }
+    auto child=[](unsigned i){return glm::uvec3(i&1,i>>1&1,i>>2);};
+    auto connect=[&](unsigned ordinal,unsigned next) {
+        auto& row=tree[ordinal];
+        row.clearBrick();
+        row.validMask=255;
+        row.childPointer=next-ordinal;
+    };
+    if(resident) connect(root,first);
+    MipSample quarters[8];
+    for(unsigned j=0;j<8;++j) {
+        const unsigned start=first+8+j*8;
+        if(resident) connect(first+j,start);
+        MipSample pairs[8];
+        for(unsigned i=0;i<8;++i) {
+            auto low=child(j)*4u+child(i)*2u;
+            float val=corner(low);
+            for(unsigned z=0;z<=2;++z)
+            for(unsigned y=0;y<=2;++y)
+            for(unsigned x=0;x<=2;++x)
+                val=std::min(val,corner(low+glm::uvec3(x,y,z)));
+            pairs[i]={val,float(val<=0.f)};
+            if(resident) {
+                samples[start+i]=pairs[i];
+                auto& leaf=tree[start+i];
+                leaf.clearBrick();
+                leaf.validMask=leaf.leafMask=255;
+            }
+        }
+        quarters[j]=FilterMipLowerBound(pairs);
+        if(resident) samples[first+j]=quarters[j];
+    }
+    samples[root]=FilterMipLowerBound(quarters);
+    pool.nodeCount=unsigned(tree.size());
+}
+
 // Serialize a MipPool's samples into raw bytes for SerializedOctree::mipPool
 // (Task 3) — stride sizeof(MipSample), SoA order [nodeIdx * channelCount + ch],
 // matching MipPool::Get's own addressing exactly (a straight memcpy of the

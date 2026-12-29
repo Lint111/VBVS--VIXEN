@@ -132,6 +132,7 @@ private:
     ITaskProfile* gpuProfile_ = nullptr;
 
 public:
+    class BodyOctreeSceneNode* recipeScene = nullptr;
     /// Get GPU performance logger for external metrics extraction
     /// @return Pointer to GPUPerformanceLogger, or nullptr if not initialized
     GPUPerformanceLogger* GetGPUPerformanceLogger() const {

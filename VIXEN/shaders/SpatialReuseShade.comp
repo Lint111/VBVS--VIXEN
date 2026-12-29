@@ -49,8 +49,8 @@ layout(binding = VXB_sceneRadianceImage) uniform writeonly image2D sceneRadiance
 // default variant therefore takes only the non-traversal core (pc push block +
 // getRayDir via SceneCommon.glsl); the VIXEN_SHADOW_DBG variant keeps the full
 // traversal seam for its own dedicated diagnostic ray (:431 arm).
-#ifdef VIXEN_SHADOW_DBG
 layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridBuffer { float occupancyGrid[]; };
+#ifdef VIXEN_SHADOW_DBG
 // VIXEN_UBER_RECIPE_SPLICE_MARKER
 // R860 RL0 (R860.2): this pass's rays march the same LOD band as the camera ray. Fixtures that bind
 // their own descriptors and run no tile pass opt out with the GB1 test switch.
@@ -608,6 +608,7 @@ float celNdotLFootprint(ivec2 pixelCoords, ivec2 imageExtent, vec3 normal,
     return footprint;
 }
 
+bool useTransport;
 float celBandValue(float NdotL, float pixelFootprint, uint bandCount, CelProfile profile) {
     float thresholdSpan = max(profile.lit_threshold - profile.shadow_threshold, 1e-4);
     float ramp = clamp((NdotL - profile.shadow_threshold) / thresholdSpan, 0.0, 1.0);
@@ -617,6 +618,12 @@ float celBandValue(float NdotL, float pixelFootprint, uint bandCount, CelProfile
     float softness = clamp(profile.ramp_softness, 0.0, 0.5);
     float footprintWidth = pixelFootprint * float(bandCount - 1u) / thresholdSpan;
     float transitionWidth = clamp(max(softness, footprintWidth), 0.0, 0.5);
+    // A narrow footprint on a large curved surface otherwise becomes
+    // a hard contour. Keep the profile endpoints and a gentle band rhythm.
+    if (useTransport) {
+        float soft=(lowerBand+smoothstep(0.,1.,withinBand))/float(bandCount-1u);
+        return mix(ramp,soft,.25);
+    }
     float transition = transitionWidth <= 0.0
         ? step(0.5, withinBand)
         : smoothstep(0.5 - transitionWidth * 0.5,
@@ -624,17 +631,60 @@ float celBandValue(float NdotL, float pixelFootprint, uint bandCount, CelProfile
     return clamp((lowerBand + transition) / float(bandCount - 1u), 0.0, 1.0);
 }
 
+#include "BodySun.glsl"
+#include "TileStorage.glsl"
+layout(std430, binding = VXB_WorldPhotonTiles) readonly buffer WorldPhotonTiles {
+    uint tileStats[32];
+    uint quota[512];
+    ActiveTile tiles[tileLimit];
+    Path paths[pathLimit];
+    Irradiance irradiance[];
+};
+#include "Incident.glsl"
+#include "TransportHistory.glsl"
+// Approximate the solar penumbra with a small percentage-closer filter
+// over the completed visibility wave. Only opposing answers need a sheet
+// check. Never borrow visibility from another part or behind a crease.
+float directVisibility(uint bit,uint center,ivec2 pixel,ivec2 size,vec3 p,vec3 n) {
+    if (shadowConfig.enabled==0u) return 1.;
+    float lit=float((center>>bit)&1u);
+#ifndef VIXEN_SHADOW_DBG
+    if (useTransport) {
+        const ivec2 offsets[8]=ivec2[8](ivec2(-2,0),ivec2(2,0),ivec2(0,-2),ivec2(0,2),
+            ivec2(-1,-1),ivec2(1,1),ivec2(-1,1),ivec2(1,-1));
+        uint part=hitRecords[pixel.y*size.x+pixel.x]._pad1[0];
+        float width=2.*dot(p-pc.cameraPos,pc.cameraDir)*tan(radians(pc.fov*.5))/float(size.y);
+        float sum=lit;
+        for (int i=0;i<8;++i) {
+            ivec2 q=clamp(pixel+offsets[i],ivec2(0),size-1);
+            int j=q.y*size.x+q.x;
+            float v=float((PAYLOAD_SHADOW_VISIBILITY(hitRecords[j])>>bit)&1u);
+            if (v!=lit && (hitRecords[j]._pad1[0]!=part ||
+                dot(PAYLOAD_NORMAL(hitRecords[j]),n)<.96 ||
+                abs(dot(PAYLOAD_POSITION(hitRecords[j])-p,n))>width)) v=lit;
+            sum+=v;
+        }
+        return sum/9.;
+    }
+#endif
+    return lit;
+}
+
+vec3 indirectLight;
 vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
                                    uint visBits, ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 shadowColor = celHueShiftRgb(color, celProfile.shadow_hue_shift);
     float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
     vec3 Lo = ambientIntensity * shadowColor;
+    if (useTransport) Lo = indirectLight;
     uint bandCount = celBandCountAtDistance(celProfile, length(worldPos - pc.cameraPos));
     float litSideThreshold = mix(celProfile.shadow_threshold, celProfile.lit_threshold, 0.3);
 
-    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
-        Light light = lights[i];
+
+    for (uint i=1u; i<directEnd(); ++i) {
+        Light light = directLight(i);
         if (light.kind == 2u) continue;
+        if (all(equal(light.radiance,vec3(0.)))) continue;
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
         float attenuation;
@@ -642,22 +692,18 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
         float NdotL = max(dot(normal, lightDir), 0.0);
         if (NdotL <= 0.0 || attenuation <= 0.0) continue;
 
-        float shadowFactor = 1.0;
-        if (shadowConfig.enabled != 0u) {
-            // Ambient is row 0; authored rows 1..4 map to analytic bits 0..3.
-            shadowFactor = ((visBits >> (i - 1u)) & 1u) != 0u ? 1.0 : 0.0;
-        }
+        float shadowFactor=directVisibility(i-1u,visBits,pixelCoords,imageExtent,worldPos,normal);
         if (shadowFactor <= 0.0) continue;
 
         float luminosity = max(dot(max(arriving, vec3(0.0)), vec3(0.2126, 0.7152, 0.0722)), 0.0);
         vec3 lightSpectrum = max(arriving, vec3(0.0));
         float peakRadiance = max(max(lightSpectrum.r, lightSpectrum.g), lightSpectrum.b);
         vec3 celLightColor = lightSpectrum / max(peakRadiance, 1.0);
-        float purposeScale = clamp(lightSpillPurpose[i], 0.0, 4.0);
-        float spill = clamp(luminosity * purposeScale * celProfile.light_spill_scale * attenuation,
+        float purpose = promotedSun() ? 1.0 : clamp(lightSpillPurpose[i], 0.0, 4.0);
+        float spill = clamp(luminosity * purpose * celProfile.light_spill_scale * attenuation,
                             0.0, 1.0);
         float spilledNdotL = clamp(NdotL + spill * (1.0 - NdotL), 0.0, 1.0);
-        float pixelFootprint = celNdotLFootprint(pixelCoords, imageExtent, normal, light, NdotL);
+        float pixelFootprint = useTransport ? .25 : celNdotLFootprint(pixelCoords, imageExtent, normal, light, NdotL);
         float band = celBandValue(spilledNdotL, pixelFootprint, bandCount, celProfile);
         float hueTransition = pixelFootprint <= 0.0
             ? step(litSideThreshold, spilledNdotL)
@@ -669,30 +715,33 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
         vec3 sideColor = mix(shadowSideColor, litSideColor, hueTransition);
         float celValue = celProfile.dim_band_floor > 0.0
             ? pow(celProfile.dim_band_floor, 1.0 - band) : band;
+        // Fade the cel floor and spill continuously into the grazing limit.
+        if (useTransport) celValue*=smoothstep(0.,max(.12,celProfile.shadow_threshold),NdotL);
         Lo += sideColor * celLightColor * celValue * shadowFactor * attenuation;
     }
     return Lo;
 }
 
 vec3 computeLambertGgxLightingWithShadows(vec3 color, float roughness, vec3 normal,
-                                          vec3 worldPos, vec3 rayDir, uint visBits) {
+                                          vec3 worldPos, vec3 rayDir, uint visBits,
+                                          ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 viewDir = normalize(-rayDir);
     float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
     vec3 Lo = ambientIntensity * color;
-    for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
-        Light light = lights[i];
+    if (useTransport) Lo = indirectLight;
+
+    for (uint i=1u; i<directEnd(); ++i) {
+        Light light = directLight(i);
         if (light.kind == 2u) continue;
+        if (all(equal(light.radiance,vec3(0.)))) continue;
         float distanceToLight;
         vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
         float attenuation;
         vec3 arriving = lightArriving(light, distanceToLight, attenuation);
         float NdotL = max(dot(normal, lightDir), 0.0);
         if (NdotL <= 0.0 || attenuation <= 0.0) continue;
-        float shadowFactor = 1.0;
-        if (shadowConfig.enabled != 0u) {
-            // Ambient is row 0; authored rows 1..4 map to analytic bits 0..3.
-            shadowFactor = ((visBits >> (i - 1u)) & 1u) != 0u ? 1.0 : 0.0;
-        }
+        float shadowFactor=directVisibility(i-1u,visBits,pixelCoords,imageExtent,worldPos,normal);
+        if (useTransport) shadowFactor*=smoothstep(0.,.12,NdotL);
         Lo += evalBRDF(color, roughness, normal, viewDir, lightDir) * arriving *
               shadowFactor * attenuation;
     }
@@ -703,7 +752,7 @@ vec3 computeLegacyShade(vec3 color, vec3 normal, vec3 worldPos, vec3 rayDir,
                         float roughness, uint visBits, ivec2 pixelCoords, ivec2 imageExtent) {
     if (lightingConfig.defaultRenderSystem == 1u) {
         return computeLambertGgxLightingWithShadows(color, roughness, normal, worldPos,
-                                                    rayDir, visBits);
+                                                    rayDir, visBits, pixelCoords, imageExtent);
     }
     return computeCelLightingWithShadows(color, normal, worldPos, visBits,
                                          pixelCoords, imageExtent);
@@ -723,6 +772,7 @@ vec2 encodeSkyDirection(vec3 direction) {
 }
 
 void main() {
+    if (!hasPartDirectory()) return;
     ivec2 pixelCoords = ivec2(gl_GlobalInvocationID.xy);
     ivec2 imgSize     = imageSize(sceneRadianceImage);
 
@@ -757,6 +807,14 @@ void main() {
 
     vec3 outColor;
     if (anyHitRT) {
+        uint policy=recReadback.position._pad0[0]&15u;
+        useTransport=(policy&1u)!=0u;
+        if (useTransport) {
+            float skyMass;
+            vec4 incoming=incidentPower(recReadback,pixelCoords,imgSize,skyMass);
+            bool history=(policy&14u)==2u && accumulationConfig.reprojectionEnabled==0u;
+            indirectLight=accumulateTransport(recReadback,pixelCoords,imgSize,incoming,skyMass,history);
+        }
         outColor = computeLegacyShade(bestColor, bestNormal, bestWorldPos, rayDir,
                                       bestRoughness, PAYLOAD_SHADOW_VISIBILITY(recReadback),
                                       pixelCoords, imgSize);
@@ -776,6 +834,8 @@ void main() {
         float emission = PAYLOAD_EMISSION(recReadback);
         outColor += bestColor * emission;
     } else {
+        if ((recReadback.position._pad0[0]&14u)==2u && accumulationConfig.reprojectionEnabled==0u)
+            imageStore(worldPosHistoryOutput,pixelCoords,vec4(0.));
         // Keep the existing assignment as the exact disabled path. An opt-in image marks valid
         // texels with alpha=1 and contributes only to ray misses, behind every scene body.
         outColor = skyColor;
@@ -794,8 +854,8 @@ void main() {
     // captured occlusion decision is byte-identical to the one that actually shaded.
     // Does NOT alter outColor. Costs one extra shadow ray for one pixel per frame.
     if (anyHitRT && pixelCoords.x == VIXEN_SHADOW_DBG_PX && pixelCoords.y == VIXEN_SHADOW_DBG_PY
-        && any(greaterThan(lights[1].radiance, vec3(0.0)))) {
-        Light dlight = lights[1];
+        && any(greaterThan(directLight(1u).radiance, vec3(0.0)))) {
+        Light dlight = directLight(1u);
         float dLightDistance;
         vec3 dLightDir = lightDirectionAt(dlight, bestWorldPos, dLightDistance);
         float dNdotL = max(dot(bestNormal, dLightDir), 0.0);
@@ -888,7 +948,7 @@ void main() {
 #ifdef VIXEN_MODULE_INDIRECT_LIGHTING
     // The selected module provides incoming diffuse irradiance through the optional
     // slot. The shader applies this surface's Lambert diffuse response exactly once.
-    if (anyHitRT) {
+    if (anyHitRT && (recReadback.position._pad0[0]&1u)==0u) {
         outColor += (bestColor / 3.14159265358979323846) *
                     pc.moduleIndirectIrradiance;
     }
@@ -902,7 +962,7 @@ void main() {
     // outColor stays EXACTLY the pre-DDGI result, the same byte-identity escape hatch
     // every milestone in this program has preserved since Inc0.
     // -----------------------------------------------------------------------
-    if (probeGridConfig.probeGridEnabled != 0u && anyHitRT) {
+    if (probeGridConfig.probeGridEnabled != 0u && anyHitRT && (recReadback.position._pad0[0]&1u)==0u) {
         // Lambert diffuse: probe irradiance (incoming radiance) modulated by this
         // pixel's OWN albedo/pi (energy-normalized BRDF) -- mirrors ProbeUpdate.comp's
         // identical brdf = hitColor/pi treatment at the ray-cast source; the probe
@@ -931,6 +991,15 @@ void main() {
         }
     }
 
+    uint budgetView=(recReadback.position._pad0[0]>>2u)&3u;
+    if (budgetView!=0u) {
+        uint side=recReadback._pad2[0];
+        uvec2 start=uvec2(pixelCoords)/side*side;
+        vec4 stats=unpackUnorm4x8(hitRecords[start.y*uint(imgSize.x)+start.x].color._pad0[0]);
+        float heat=stats[budgetView-1u];
+        outColor=stats.w==0. ? vec3(0.) : mix(vec3(.01,.05,.55),
+            mix(vec3(.02,1.,.9),vec3(1.,.07,.005),smoothstep(.4,1.,heat)),smoothstep(0.,.5,heat));
+    }
     // Debug visualisation modes.
     if (pc.debugMode > 0 && anyHitRT) {
         switch (pc.debugMode) {

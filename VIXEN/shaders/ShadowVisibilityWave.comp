@@ -15,7 +15,7 @@
 // traces. No request buffer exists — the analytic-light rays are FULLY
 // DERIVABLE from data this wave reads itself (the user bandwidth ruling:
 // derivable rays ship ANSWERS, not questions): origin/normal from the pixel's
-// FrameHitPayload, direction from LightingConfig's lights[], tmax from ShadowConfig.
+// FrameHitPayload, direction from the emitting body, tmax from ShadowConfig.
 // The answer is a per-pixel VISIBILITY BITMASK written into the FrameHitPayload's
 // own spare word, riding the 64-B record the shade pass already fetches —
 // zero new buffers, zero extra read streams.
@@ -86,6 +86,14 @@ layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 
+#include "TileStorage.glsl"
+layout(std430, binding = VXB_WorldPhotonTiles) buffer WorldPhotonTiles {
+    uint tileStats[32];
+    uint quota[512];
+    ActiveTile tiles[tileLimit];
+    Path paths[pathLimit];
+    Irradiance irradiance[];
+};
 #include "Generated/ShadowConfig.glsl"
 
 layout(std430, binding = VXB_ShadowConfigSSBO) readonly buffer ShadowConfigSSBO {
@@ -203,10 +211,29 @@ void main() {
 #else  // the ANALYTIC phase (default variant) — authored rows 1..4 use bits 0..3
 
 
-void main() {
-    uint slot = waveSlot();
+
+#include "LightTransport.glsl"
+// Keep adjacent sun rays together in 8 x 8 receiver tiles. The flat
+// dispatch still owns exactly one slot per pixel on partial grids.
+uint receiverSlot(uint index) {
+    uvec2 size=transportExtent();
+    if (index>=hitRecords.length() || ((size.x|size.y)&7u)!=0u || size.x==0u)
+        return index;
+    uint tile=index/64u, lane=index%64u, columns=size.x/8u;
+    return (8u*(tile/columns)+lane/8u)*size.x + 8u*(tile%columns)+lane%8u;
+}
+
+void analyticVisibility() {
+    uint slot = receiverSlot(waveSlot());
     if (slot == 0xFFFFFFFFu) return;
     if (slot >= hitRecords.length()) return;
+    // Exactly one request per contiguous row run, including thin details.
+    uint part=hitRecords[slot]._pad1[0];
+    if (part!=0xffffffffu && (slot==0u || hitRecords[slot-1u]._pad1[0]!=part))
+    {
+        requestTile(part,CAMERA);
+        atomicMax(tiles[part].cameraSlot,slot+1u);
+    }
 
 #ifdef VIXEN_POLICY_STENCIL_TILES
     // E11-T1 evaluator-skip. KNOWN GAP (see perf/e11-t1-stencil-perf-report.md
@@ -282,44 +309,26 @@ void main() {
         g_recipeTraceExhaustedRays = 0u;
         vec3 worldPos    = PAYLOAD_POSITION(hitRecords[slot]);
         vec3 worldNormal = PAYLOAD_NORMAL(hitRecords[slot]);
-        // R716: a shadow ray resolves its occluders at the camera pixel's own footprint.
-        // One FrameHitPayload per camera pixel, so rows = sqrt(records / aspect); the cone is
-        // RaySizeCoefNode's 2*tan(fov/rows/2), not this pass's secondary LOD coefficient.
-        // fov/aspect are the camera's (BuildRenderGraph wires them into this push block).
-        float cameraRows = sqrt(float(hitRecords.length()) / max(pc.aspect, 1e-6));
-        float cameraPixelCone = 2.0 * tan(radians(pc.fov) * 0.5 / max(cameraRows, 1.0));
-        float shadowFootprintBase = max(PayloadHitDistance(hitRecords[slot]), 0.0) * cameraPixelCone;
-        for (uint i = 0u; i < RENDER_LIGHTS_CAPACITY; ++i) {
-            Light light = lights[i];
-            if (light.kind == 2u) continue;
-            float distanceToLight;
+        for (uint i=1u; i<directEnd(); ++i) {
+            Light light = directLight(i);
+            if (light.kind == 2u || all(equal(light.radiance,vec3(0.)))) continue;
+            float distanceToLight, attenuation;
             vec3 lightDir = lightDirectionAt(light, worldPos, distanceToLight);
-            float attenuation;
             lightArriving(light, distanceToLight, attenuation);
-
-            // Same NdotL-before-trace gate as the merged shader (audit C3):
-            // a light the surface faces away from contributes provably zero,
-            // so its trace is skipped and its bit stays 1 (never consumed).
-            float NdotL = max(dot(worldNormal, lightDir), 0.0);
-            if (NdotL <= 0.0 || attenuation <= 0.0) continue;
-
-            float originBias = storedSdfShadowOriginBias(
-                PAYLOAD_INSTANCE_INDEX(hitRecords[slot]), shadowConfig.biasEpsilon, worldNormal, lightDir,
-                PayloadPrimaryFootprint(hitRecords[slot]));
-            vec3 shadowOrigin = worldPos + worldNormal * originBias;
-            float maxShadowDistance = shadowConfig.maxShadowDistance;
-            if (light.kind == 1u) maxShadowDistance = min(maxShadowDistance, distanceToLight);
-            bool occluded = light.kind == 1u
-                ? TraceWorldShadowToPoint(shadowOrigin, lightDir, 0.0, maxShadowDistance,
-                                          light.direction_or_position,
-                                          shadowFootprintBase, cameraPixelCone)
-                : TraceWorldShadow(shadowOrigin, lightDir, 0.0, maxShadowDistance,
-                                   shadowFootprintBase, cameraPixelCone);
-            recordCompositionShadowWave(
-                1u, g_lastShadowCompositionRegime, g_lastShadowCompositionSourceMask);
-            // Row 0 is the ambient record and never enters this path. Compact
-            // authored rows 1..4 into bits 0..3, leaving bit 4 for ReSTIR.
-            if (occluded) visBits &= ~(1u << (i - 1u));
+            if (dot(worldNormal,lightDir)<=0. || attenuation<=0.) continue;
+            float footprint = PayloadPrimaryFootprint(hitRecords[slot]);
+            float bias = storedSdfShadowOriginBias(PAYLOAD_INSTANCE_INDEX(hitRecords[slot]),
+                shadowConfig.biasEpsilon, worldNormal, lightDir, footprint);
+            bool point = light.kind == 1u;
+            float limit = point ? min(distanceToLight,shadowConfig.maxShadowDistance)
+                                : shadowConfig.maxShadowDistance;
+            bool occluded=brickShadow(worldPos + worldNormal*bias, lightDir, 0., limit,
+                point, light.direction_or_position, PAYLOAD_INSTANCE_INDEX(hitRecords[slot]), footprint);
+            recordCompositionShadowWave(1u,1u,uint(occluded));
+            if (occluded) {
+                requestTile(targetPart,OCCLUDER);
+                visBits &= ~(1u << (i-1u));
+            }
         }
         if (g_recipeTraceExhaustedRays != 0u)
             PAYLOAD_FLAGS(hitRecords[slot]) = flags | HITRECORD_FLAG_SHADOW_TRACE_EXHAUSTED;
@@ -338,6 +347,30 @@ void main() {
 #ifdef VIXEN_POLICY_STENCIL
     recordPolicyStencilAnalytic(beforeWord, afterWord);
 #endif
+}
+
+void main() {
+    if (!hasPartDirectory()) return;
+    uint count=brickWord(brickHeader()-18u);
+    uint index=waveSlot();
+    uint passId=gl_WorkGroupID.z;
+    if (passId==17u) { publishTile(gl_WorkGroupID.x); return; }
+    if (passId!=0u) {
+        uint depth=(passId-1u)/3u;
+        uint stage=(passId-1u)%3u;
+        uint last=brickWord(brickHeader()-15u);
+        if (count==0u) return;
+        if (stage==0u && index<count && depth<=last+1u) transportPath(index,count,depth);
+        if (stage==1u && index<count && depth<=last) binPath(index);
+        if (stage==2u && index<brickWord(brickHeader()+15u) && depth<=last) compileTile(index,depth);
+        return;
+    }
+    analyticVisibility();
+    if (count>0u && (brickWord(brickHeader()-9u)>>2u)==0u) {
+        uvec2 rays=receiverBudget(count);
+        if (index<rays.x) sampleReceiver(index,rays.x,true);
+        if (index<rays.y) sampleReceiver(index,rays.y,false);
+    }
 }
 
 #endif  // VIXEN_WAVE_RESERVOIR_PHASE

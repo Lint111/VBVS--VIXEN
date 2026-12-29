@@ -88,7 +88,7 @@ void ExposureTonemapSystem_Body(FrameTargets frameTargets, in ExposureMeterState
     pixelSeed ^= pixelSeed >> 13;
     pixelSeed *= 0xc2b2ae35u;
     pixelSeed ^= pixelSeed >> 16;
-    float ditherStep = (frameTargets.presentationMode == 1u ? 8.0 / 255.0 : 0.0);
+    float ditherStep = (frameTargets.presentationMode == 1u ? 1.0 / 255.0 : 0.0);
     red += (float((pixelSeed & 0xffu)) / 255.0 - 0.5) * ditherStep;
     green += (float(((pixelSeed >> 8) & 0xffu)) / 255.0 - 0.5) * ditherStep;
     blue += (float(((pixelSeed >> 16) & 0xffu)) / 255.0 - 0.5) * ditherStep;

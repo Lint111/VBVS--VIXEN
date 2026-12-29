@@ -1,13 +1,12 @@
-// R860 RL0 witness 4: the band the generated tile prepare pass writes per instance (mirrored by
-// MirrorInstanceBand over the RecipeLodBand rows, through the same generated callable) equals
-// SVO's SelectLodBand on the recipe's ladder, for random ladders and q, and SelectLodBand still
-// answers what the hand-written ladder walk answered before it delegated to the callable.
-
 #include <gtest/gtest.h>
 
 #include "Nodes/RecipeLodBandTable.h"
 #include "Recipe/LodSelection.h"
-#include "TileBinningMirror.h"
+#include "Generated/InstanceBand.g.h"
+#include "Generated/InstanceBound.g.h"
+#include "Generated/TileBinView.g.h"
+#include "Generated/LodBand.g.hpp"
+#include <stdexcept>
 
 #include <cmath>
 #include <cstdint>
@@ -21,10 +20,37 @@ using Vixen::Codegen::Gpu::InstanceBound;
 using Vixen::Codegen::Gpu::RecipeLodBand;
 using Vixen::Codegen::Gpu::TileBinView;
 using Vixen::RenderGraph::AppendRecipeLodBandRows;
-using Vixen::RenderGraph::Mirror::MirrorInstanceBand;
-using Vixen::RenderGraph::Mirror::MirrorLodQ;
 using Vixen::SVO::LodBand;
 using Vixen::SVO::LodStrategy;
+
+inline float MirrorLodQ(const InstanceBound& bound, const TileBinView& view) {
+    if (bound.radius <= 0.0f) return 0.0f;
+    const float vx = view.viewXx * bound.centerX + view.viewXy * bound.centerY +
+                     view.viewXz * bound.centerZ + view.viewXw;
+    const float vy = view.viewYx * bound.centerX + view.viewYy * bound.centerY +
+                     view.viewYz * bound.centerZ + view.viewYw;
+    const float vz = view.viewZx * bound.centerX + view.viewZy * bound.centerY +
+                     view.viewZz * bound.centerZ + view.viewZw;
+    const float distance = std::sqrt(vx * vx + vy * vy + vz * vz) - bound.radius;
+    if (distance <= 0.0f) return 0.0f;
+    return distance / (2.0f * bound.radius * view.focalY);
+}
+
+inline Vixen::Codegen::Gpu::InstanceBand MirrorInstanceBand(
+    float q, uint32_t recipeId, uint32_t lodSlot, const std::vector<Vixen::Codegen::Gpu::RecipeLodBand>& table) {
+    constexpr uint32_t kRows = 4u;
+    constexpr uint32_t kSelfRecipe = 0xFFFFFFFFu;
+    const std::size_t row = static_cast<std::size_t>(lodSlot) * kRows;
+    if (!(row + kRows <= table.size())) throw std::out_of_range("band table does not hold the instance's ladder slot");
+    const uint32_t band = Vixen::Lod::SelectLodBand(q, table[row].maxQ, table[row + 1].maxQ,
+                                                    table[row + 2].maxQ, kRows);
+    if (!(band < kRows)) throw std::out_of_range("band outside the ladder's rows");
+    const uint32_t variant = table[row + band].variantRecipeId;
+    Vixen::Codegen::Gpu::InstanceBand selected{};
+    selected.variantRecipeId = variant == kSelfRecipe ? recipeId : variant;
+    selected.band = band;
+    return selected;
+}
 
 constexpr float kInf = std::numeric_limits<float>::infinity();
 

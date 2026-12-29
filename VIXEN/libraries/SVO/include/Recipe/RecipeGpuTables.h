@@ -63,7 +63,7 @@ struct CompiledRecipes {
     [[nodiscard]] RecipeMetaRowGpu Metadata(size_t slot) const {
         if (slot >= slots) throw std::out_of_range("recipe directory slot");
         RecipeMetaRowGpu row;
-        std::memcpy(static_cast<void*>(&row), words.data() + slot * RecipeDirectoryStride, sizeof row);
+        std::memcpy(static_cast<void*>(&row), words.data() + 4 + slot * (RecipeDirectoryStride+2), sizeof row);
         return row;
     }
 };

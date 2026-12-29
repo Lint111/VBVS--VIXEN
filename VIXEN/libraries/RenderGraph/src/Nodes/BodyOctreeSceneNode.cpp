@@ -1,7 +1,12 @@
-#include "Generated/InstanceOrder.g.h"
 #include "error/VulkanError.h"
 
 #include "Nodes/BodyOctreeSceneNode.h"
+#include "Nodes/RecipePipelines.h"
+#include "Nodes/WorldTileDispatch.h"
+#include "Nodes/PartDirectory.h"
+#include "Nodes/Delta.h"
+#include "Nodes/SignedPalette.h"
+#include "Nodes/PredictObserver.h"
 #include "Settings/RenderSettings.h"
 #include "Core/NodeRegistration.h"  // M3: VIXEN_REGISTER_NODE self-registration
 #include "Core/RenderGraph.h"
@@ -336,7 +341,7 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
     AddDirtyRows(materialDirtyRows_, kRingSize, materialRows);
     AddDirtyRows(transformDirtyRows_, kRingSize, transformRows);
     if (materialChanged || geometryChanged) emitterTableDirty_ = true;
-    if (geometryChanged) ++rtQueryInstanceEpoch_;
+    if (geometryChanged || materialChanged) ++rtQueryInstanceEpoch_;
     return true;
 }
 
@@ -552,65 +557,34 @@ void BodyOctreeSceneNode::PublishRecipes(
     };
     auto* device = GetDevice();
     auto words = programs.Staged().words;
-    const auto changed = Vixen::SVO::Recipe::ChangedRecipeWords(occupancyGrid_, words);
     if (tables.bake.empty()) tables.bake.push_back(0u);
     const bool newGlyphs = !same(tables.glyphs, glyphOutlineInstances_) || tables.bake != glyphOutlineFlatWords_;
     const bool newBands = tables.bands.slotByRecipe != recipeLodBands_.slotByRecipe ||
                           !same(tables.bands.rows, recipeLodBands_.rows);
-    const auto bandBytes = std::span(tables.bands.rows).size_bytes();
-
-    RecipeBuffer parameters{device}, glyphs{device}, bake{device};
-    PendingBounds camera;
+    RecipeBuffer glyphs{device}, bake{device};
     std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
-    PerFrameResources bands;
-    std::vector<uint64_t> bandGenerations;
-    void* mapped = nullptr;
     RetiredBufferGeneration retired;
     retired.retiredAtFrame = executeFrameCounter_;
-    try {
-        // Map now, write only after every consumer is ready. Keep the small
-        // changed-range upload for edits that fit the current allocation.
-        if (device && !changed.empty()) {
-            if (occupancyGridMemory_ && std::span(words).size_bytes() <= occupancyGridCapacity_) {
-                if (vkMapMemory(device->device, occupancyGridMemory_, 0, occupancyGridCapacity_, 0, &mapped) != VK_SUCCESS)
-                    throw std::runtime_error("Cannot map recipe parameters");
-            } else {
-                parameters.Prepare(GetOutput(C::OCTREE_OCCUPANCYGRID_BUFFER.index), words, "recipe parameters");
-            }
-        }
+    {
+        // Parameters are part of the current fenced distance frame. The
+        // old non-ring descriptor remains immutable during streaming.
         check("parameters");
         if (newGlyphs) glyphs.Prepare(GetOutput(C::GLYPH_OUTLINE_BUFFER.index), tables.glyphs, "glyph outlines");
         check("glyphs");
         if (newGlyphs) bake.Prepare(GetOutput(C::GLYPH_OUTLINE_FLAT_BUFFER.index), tables.bake, "glyph bake");
         check("bake");
-        if (device && bandBytes > lodBandTableCapacity_) {
-            bands.Initialize(device, kRingSize);
-            for (uint32_t i = 0; i < kRingSize; ++i) bands.CreateStorageBuffer(i, bandBytes);
-            bandGenerations.assign(kRingSize, 0);
-        }
+        // Grow only the current band slot during Execute, after its fence.
         check("bands");
         // The world shadow queries use the parent prefix. Camera calls
         // share the same directory and append their certified child bounds.
         BuildCameraBounds(instances_, tables.bounds, tables.bands, rows);
         check("world bounds");
-        const auto bytes = std::span(rows).size_bytes();
-        // Execute grows individual fenced slots, so their capacities can differ.
-        // Prepare all four rings together before activating a larger program.
-        if (device && bytes) {
-            for (uint32_t slot = 0; slot < kRingSize; ++slot) {
-                if (!boundPerFrame_.IsInitialized() ||
-                    bytes > boundPerFrame_.GetFrameData(slot).uniformBufferSize) {
-                    camera.Allocate(device, bytes);
-                    break;
-                }
-            }
-        }
+        // EnsureInstanceSlot grows this frame after the fence wait.
         check("camera rings");
 
         const auto retire = [&](const RecipeBuffer& next, VkBuffer old, VkDeviceMemory memory) {
             if (next.buffer && old) retired.buffers.emplace_back(old, memory);
         };
-        retire(parameters, occupancyGridBuffer_, occupancyGridMemory_);
         retire(glyphs, glyphOutlineBuffer_, glyphOutlineMemory_);
         retire(bake, glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
         if (!retired.buffers.empty()) pendingRetire_.reserve(pendingRetire_.size() + 1);
@@ -619,57 +593,24 @@ void BodyOctreeSceneNode::PublishRecipes(
         if (!programs.CanPublish(serial)) throw std::logic_error("Superseded recipe version");
         if (activate) activate();
         if (!programs.Publish(serial)) throw std::logic_error("Superseded recipe version during activation");
-    } catch (...) {
-        if (mapped) vkUnmapMemory(device->device, occupancyGridMemory_);
-        bands.Cleanup();
-        throw;
-    }
-
-    // Frame-thread commit. Only pointer/handle swaps, reserved ledger entries
-    // and the already mapped byte range remain. No shader callback can run here.
-    if (mapped) {
-        std::memcpy(static_cast<float*>(mapped) + (changed.data() - words.data()),
-                    changed.data(), changed.size_bytes());
-        vkUnmapMemory(device->device, occupancyGridMemory_);
     }
     if (!retired.buffers.empty()) pendingRetire_.push_back(std::move(retired));
-    if (parameters.buffer) occupancyGridCapacity_ = parameters.size;
-    parameters.Commit(occupancyGridBuffer_, occupancyGridMemory_);
     glyphs.Commit(glyphOutlineBuffer_, glyphOutlineMemory_);
     bake.Commit(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
     occupancyGrid_.swap(words);
+    distanceAtlas_ = std::move(tables.atlas);
+    distanceSerial_ = serial;
     glyphOutlineInstances_.swap(tables.glyphs);
     glyphOutlineFlatWords_.swap(tables.bake);
     emitterShapes_ = std::move(tables.emitters);
     emitterTableDirty_ = true;
     recipeBoundSpheres_.swap(tables.bounds);
     cameraBounds_.swap(rows);
-    if (camera.capacity) {
-        camera.Install(*this);
-        // Retiring the old rings must leave no graph output pointing at them.
-        const auto bind = [&](const auto& slot, const PerFrameResources& ring) {
-            if (Resource* output = GetOutput(slot.index))
-                output->SetHandle<VkBuffer>(ring.GetUniformBuffer(0));
-        };
-        bind(C::INSTANCE_BOUND_BUFFER, boundPerFrame_);
-        bind(C::CALL_ORDER_BUFFER, callOrderPerFrame_);
-        bind(C::INSTANCE_RECIPE_BUFFER, recipePerFrame_);
-        bind(C::INSTANCE_BAND_BUFFER, bandPerFrame_);
-    }
     if (newBands) {
         recipeLodBands_ = std::move(tables.bands);
         ++recipeLodBandGeneration_;
     }
-    if (bands.IsInitialized()) {
-        lodBandTablePerFrame_.Swap(bands);
-        lodBandTableCapacity_ = bandBytes;
-        lodBandTableSlotGeneration_.swap(bandGenerations);
-        if (auto* output = GetOutput(C::RECIPE_LOD_BAND_BUFFER.index))
-            output->SetHandle<VkBuffer>(lodBandTablePerFrame_.GetUniformBuffer(0));
-        bands.Cleanup();
-    }
-    if (mapped) RecordWholeBufferUpload(changed.size_bytes());
-    for (const auto* buffer : {&parameters, &glyphs, &bake})
+    for (const auto* buffer : {&glyphs, &bake})
         if (buffer->size) RecordWholeBufferUpload(buffer->size);
 }
 
@@ -714,6 +655,8 @@ void BodyOctreeSceneNode::SetRecipeLodBands(RecipeLodBandTable table) {
         return;
     recipeLodBands_ = std::move(table);
     ++recipeLodBandGeneration_;
+    distanceLayout_.reset();
+    distanceVersions_.clear();
 }
 
 const Vixen::SVO::EmitterTable& BodyOctreeSceneNode::GetEmitterTable() {
@@ -859,9 +802,6 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
             for (uint32_t slot = 0; slot < kRingSize; ++slot)
                 EnsureStorageSlot(motionPerFrame_, devicePtr, slot,
                                   std::max<size_t>(instances_.size(), 1u) * sizeof(Vixen::Gpu::BodyInstanceMotion));
-        EnsureLodBandTableAllocated(devicePtr, std::max<VkDeviceSize>(
-            recipeLodBands_.rows.size() * sizeof(Vixen::Codegen::Gpu::RecipeLodBand),
-            kLodBandsPerRecipe * sizeof(Vixen::Codegen::Gpu::RecipeLodBand)));
     }
 
     // 4) Publish outputs. Both stream handles start at ring slot 0;
@@ -873,11 +813,6 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BUFFER,    materialPerFrame_.GetUniformBuffer(0));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_TRANSFORM_BUFFER,   transformPerFrame_.GetUniformBuffer(0));
     ctx.Out(BodyOctreeSceneNodeConfig::CALL_COUNT, static_cast<int32_t>(cameraBounds_.size() - instances_.size()));
-    ctx.Out(BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, callOrderPerFrame_.GetUniformBuffer(0));
-    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BOUND_BUFFER, boundPerFrame_.GetUniformBuffer(0));
-    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_RECIPE_BUFFER, recipePerFrame_.GetUniformBuffer(0));
-    ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_LOD_BAND_BUFFER, lodBandTablePerFrame_.GetUniformBuffer(0));
-    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER, bandPerFrame_.GetUniformBuffer(0));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_MOTION_BUFFER,
             motionGuidesEnabled_ ? motionPerFrame_.GetUniformBuffer(0) : VkBuffer(VK_NULL_HANDLE));
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_COUNT,              instanceCount_);
@@ -1080,52 +1015,7 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_TRANSFORM_BUFFER,
             transformPerFrame_.GetUniformBuffer(frameIndex));
 
-    const auto bytes = std::span(cameraBounds_).size_bytes();
-    if (bytes) {
-        void* mapped = boundPerFrame_.GetUniformBufferMapped(frameIndex);
-        if (!mapped) throw std::runtime_error("Camera bounds unavailable");
-        std::memcpy(mapped, cameraBounds_.data(), bytes);
-        VIXEN_LEDGER_WRITTEN(mapped, bytes);
-    }
     ctx.Out(BodyOctreeSceneNodeConfig::CALL_COUNT, calls);
-    ctx.Out(BodyOctreeSceneNodeConfig::CALL_ORDER_BUFFER, callOrderPerFrame_.GetUniformBuffer(frameIndex));
-    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BOUND_BUFFER,
-            boundPerFrame_.GetUniformBuffer(frameIndex));
-
-    // R860 RL0: the base recipe id and its ladder slot beside each bound, and the band table the
-    // binning pass indexes by the slot (slot 0, the one-band ladder, for every recipe without one).
-    static const bool reportLodBands = Vixen::Core::Env::Enabled("VIXEN_LOD_BAND_STATS");
-    if (reportLodBands) ReportLodBands(frameIndex);
-    if (recipeLodBands_.rows.empty()) AppendRecipeLodBandRows(recipeLodBands_.rows, {});
-    if (auto* recipeMapped = static_cast<Vixen::Codegen::Gpu::InstanceRecipe*>(
-            recipePerFrame_.GetUniformBufferMapped(frameIndex))) {
-        const size_t rows = instances_.size();
-        const bool anyLadder = !recipeLodBands_.slotByRecipe.empty();
-        for (size_t i = 0; i < rows; ++i) {
-            const uint32_t recipeId = instances_[i].material.recipeId;
-            recipeMapped[i].recipeId = recipeId;
-            recipeMapped[i].lodSlot = anyLadder ? recipeLodBands_.SlotOf(recipeId) : 0u;
-            recipeMapped[i].shadowRadius = ShadowRangeRadius(
-                instances_[i], cameraBounds_[i], recipeBoundSpheres_, recipeLodBands_);
-        }
-        VIXEN_LEDGER_WRITTEN(recipeMapped, rows * sizeof(*recipeMapped));
-    }
-    const VkDeviceSize tableBytes = recipeLodBands_.rows.size() * sizeof(Vixen::Codegen::Gpu::RecipeLodBand);
-    if (tableBytes > lodBandTableCapacity_)
-        EnsureLodBandTableAllocated(GetDevice(), tableBytes);
-    if (frameIndex < lodBandTableSlotGeneration_.size() &&
-        lodBandTableSlotGeneration_[frameIndex] != recipeLodBandGeneration_) {
-        if (void* tableMapped = lodBandTablePerFrame_.GetUniformBufferMapped(frameIndex)) {
-            std::memcpy(tableMapped, recipeLodBands_.rows.data(), static_cast<size_t>(tableBytes));
-            VIXEN_LEDGER_WRITTEN(tableMapped, static_cast<size_t>(tableBytes));
-            lodBandTableSlotGeneration_[frameIndex] = recipeLodBandGeneration_;
-        }
-    }
-    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_RECIPE_BUFFER, recipePerFrame_.GetUniformBuffer(frameIndex));
-    ctx.Out(BodyOctreeSceneNodeConfig::RECIPE_LOD_BAND_BUFFER,
-            lodBandTablePerFrame_.GetUniformBuffer(frameIndex));
-    ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_BAND_BUFFER, bandPerFrame_.GetUniformBuffer(frameIndex));
-
     // The slot was grown to the staged list above, so every submitted body is in this frame.
     ctx.Out(BodyOctreeSceneNodeConfig::INSTANCE_COUNT, instanceCount_);
 
@@ -1144,7 +1034,6 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_BRICKLOOKUP_BUFFER, brickLookupBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_MIPPOOL_BUFFER,     mipPoolBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_TIERREFTABLE_BUFFER, tierRefTableBuffer_);
-        ctx.Out(BodyOctreeSceneNodeConfig::OCTREE_OCCUPANCYGRID_BUFFER, occupancyGridBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER, glyphOutlineBuffer_);
         ctx.Out(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER, glyphOutlineFlatBuffer_);
         // Publish shell handles with the config created from the same complete pool.
@@ -1167,11 +1056,303 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     }
 }
 
+
+// Extend the recipe binding without changing offsets used by the generated
+// materials. The slot fence has retired. Rewrite the immutable prefix only
+// on publication or growth, the spatial lists on motion or light changes.
+// A footer in the final 21 words locates the live sections despite capacity
+// rounding. All addresses in the footer are word offsets.
+BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key key,const Bodies& bodies,
+    const RecipeBoundSpheres& bounds,const RecipeLodBandTable& bands,const DistanceBricks::Atlas& atlas,
+    std::shared_ptr<const Layout> previous) {
+    using namespace DistanceBricks;
+    const auto start=RecipeJit::Clock::now();
+    std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
+    BuildCameraBounds(bodies,bounds,bands,rows);
+    Layout next;
+    next.key=key;
+    next.parts=Place(bodies,bounds,bands,atlas,key.view,rows,next.selection,next.bands);
+    const auto& placed=next.parts;
+    // Camera motion can change LOD, and the grove expands with depth.
+    // Validate the full placed directory before sharing any spatial index.
+    bool reuseWorld=previous && previous->selection==next.selection &&
+        previous->parts.size()==placed.size() && (placed.empty() ||
+            !std::memcmp(previous->parts.data(),placed.data(),placed.size()*sizeof(Part)));
+    const auto* old=previous ? previous->sources.get() : nullptr;
+    if (reuseWorld && old->recipe==key.recipe && old->instances==key.instances)
+        next.sources=previous->sources;
+    else next.sources=std::make_shared<Publication>(key,placed,atlas.blocks,bodies,next.selection,old);
+    // Publication compacts emission addresses by the one promoted part.
+    // Remove that exact part before assigning world, camera and light IDs.
+    if(next.sources->solarPart!=UINT32_MAX) {
+        next.key.sun=key.sun=next.sources->sun;
+        next.parts.erase(next.parts.begin()+next.sources->solarPart);
+        reuseWorld=false;
+    }
+    next.pages=RecipeJit::compactPages(next.parts);
+    if (placed.size()>WorldTileDispatch::tileCount) throw std::length_error("world tile budget");
+    for (auto& p:placed) {
+        next.fields.include(p.kind,p.kind==3 ? 0 : atlas.selectors.at(p.chunk),p.cut!=0);
+        if (p.cut) {
+            ++next.altered;
+        }
+    }
+    for(int sign:next.pages) (void)Delta::Get(sign>0);
+    if (reuseWorld && previous->key.sun==key.sun) {
+        next.projection=previous->projection;
+        next.cuts=previous->cuts;
+        next.light=previous->light;
+        next.world=previous->world;
+    } else {
+        next.projection=Sun(placed,key.sun);
+        next.cuts=std::make_shared<SunCuts>(placed,next.projection);
+        next.light=std::make_shared<List>(Bin(placed,next.projection,next.cuts.get()));
+        next.world=std::make_shared<std::vector<Branch>>(WorldTree(placed));
+    }
+    next.camera=Bin(placed,Camera(key.view));
+    std::printf("[ASSEMBLE] reused=%d ms=%.4f\n",int(reuseWorld),std::chrono::duration<double,std::milli>(RecipeJit::Clock::now()-start).count());
+    return next;
+}
+
+void BodyOctreeSceneNode::Adopt(Layout layout) {
+    // A completed edit may have been overtaken by a sort or an instance update.
+    // Keep the original epoch so the live camera can reject a stale directory.
+    distanceLayout_=std::make_shared<Layout>(std::move(layout));
+}
+
+VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks::View& view) {
+    using namespace DistanceBricks;
+
+    distanceVersions_.resize(kRingSize);
+    auto& version = distanceVersions_[frame];
+    // The graph owns the actual camera, including resize and interactive edits.
+    // Only reuse an edit worker's snapshot when it describes this exact draw.
+    auto requested=CurrentKey();
+    requested.view=view;
+    if (distanceLayout_ && distanceLayout_->sources->solarPart!=UINT32_MAX)
+        requested.sun=distanceLayout_->sources->sun;
+    if (!distanceLayout_ || !(requested==distanceLayout_->key)) {
+        requested.sun=KeyDirection(look_);
+        Adopt(Assemble(requested,instances_,recipeBoundSpheres_,recipeLodBands_,distanceAtlas_,distanceLayout_));
+    }
+    static const bool ahead=!std::getenv("RECIPE_DEMAND_ONLY");
+    if(ahead) {
+        if(!observer_) observer_=std::make_shared<RecipeJit::Observer>();
+        observer_->observe(distanceLayout_,distanceAtlas_,distanceVersions_,frame,predictions_);
+    }
+    auto report=[&](size_t writes,unsigned forwarded) {
+        auto count=distanceLayout_->pages.size();
+        std::printf("[DELTA] slot=%u pages=%zu written=%zu bytes=%zu altered=%u forwarded=%u\n",
+            frame,count,writes,count*Delta::Words*4,distanceLayout_->altered,forwarded);
+    };
+    auto bits = [](size_t n) { return std::bit_cast<float>(uint32_t(n)); };
+    static const bool reportBands = Vixen::Core::Env::Enabled("VIXEN_LOD_BAND_STATS");
+    if (reportBands) ReportLodBands();
+    const auto& emission=*distanceLayout_->sources;
+    const bool distant=emission.solarPart!=UINT32_MAX;
+    const auto sun=distant ? emission.sun : KeyDirection(look_);
+    const DistanceBricks::Key key{distanceSerial_,rtQueryInstanceEpoch_,sun,view};
+    const auto& settings=ActiveRenderSettings();
+    const auto& gi=settings.photon_gi_settings;
+    glm::vec3 spectrum=distant ? emission.radiance : glm::vec3(0);
+    uint32_t launches=0, spare=0;
+    uint32_t direct=0;
+    if (look_) {
+        const auto lights=look_->Resolve().lights;
+        if (lights) for (unsigned i=0;i<lights->lightCount;++i) {
+            const auto row=yeroket::render::ProjectLightGpuFacet(lights->lights[i]);
+            if (!distant && row.kind==0u && spectrum==glm::vec3(0))
+                spectrum={row.radiance[0],row.radiance[1],row.radiance[2]};
+            if (row.kind!=2u && (row.radiance[0] || row.radiance[1] || row.radiance[2])) ++direct;
+        }
+    }
+    if (gi.transport_enabled) {
+        if (gi.bounce_max<gi.bounce_min)
+            throw std::invalid_argument("bounce_max below bounce_min");
+        uint64_t pixels=uint64_t(view.centerX*2.f)*uint64_t(view.centerY*2.f);
+        // Reserve one primary plus one visibility ray per active source
+        // and the reservoir. Pilots reuse exact primaries and cost no rays.
+        uint64_t reserve=pixels*(1u+std::max(direct,1u)+uint32_t(settings.shading_sampling_settings.enabled!=0));
+        if (reserve>=gi.frame_ray_cap) throw std::invalid_argument("frame_ray_cap below primary and direct reserve");
+        spare=static_cast<uint32_t>(gi.frame_ray_cap-reserve);
+        uint32_t fixed=64*(1+gi.bounce_min);
+        // At least one ticket per supported optional wave in every cohort.
+        uint32_t groups=std::min({uint32_t(pixels/64),uint32_t(double(spare)*gi.launch_share/fixed),
+                                  spare/(fixed+gi.bounce_max-gi.bounce_min)});
+        if (!groups) throw std::invalid_argument("insufficient continuation budget");
+        groups=std::min(groups,WorldTileDispatch::pathCount/64);
+        launches=groups*64;
+        spare-=groups*fixed;
+    }
+    const std::array<float,10> policy{
+        bits(launches),bits(spare),bits(gi.bounce_min),bits(gi.bounce_max),gi.global_share,
+        gi.detail_weight,gi.enclosure_weight,gi.light_weight,gi.tail_floor,
+        bits(gi.transport_enabled ? (1u | (gi.transport_history<<1u) | (gi.budget_view<<2u)) : 0u)};
+    // Geometry and the binned sun can stay unchanged when a point
+    // switches on. Reserve visibility again even on a cached frame.
+    auto publishTransport = [&](float* words) {
+        auto* start = words + distanceFrames_.GetFrameData(frame).uniformBufferSize/sizeof(float)
+                     - 29 - policy.size();
+        // The light intensity may change without moving either projection.
+        const std::array<float,3> radiance{spectrum.x,spectrum.y,spectrum.z};
+        std::memcpy(start-5,radiance.data(),sizeof(radiance));
+        VIXEN_LEDGER_WRITTEN(start-5,sizeof(radiance));
+        std::memcpy(start,policy.data(),sizeof(policy));
+        VIXEN_LEDGER_WRITTEN(start,sizeof(policy));
+    };
+    // Advance even when all geometry and both projections are cached.
+    const float phase = std::bit_cast<float>(++distanceVersions_[0].sequence);
+    if (distanceFrames_.IsInitialized() && distanceFrames_.GetUniformBuffer(frame) && version.key == key && distanceLayout_) {
+        auto* words = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
+        publishTransport(words);
+        report(0,0);
+        auto* tick = words + distanceFrames_.GetFrameData(frame).uniformBufferSize/sizeof(float)-22;
+        *tick = phase;
+        VIXEN_LEDGER_WRITTEN(tick,sizeof(float));
+        return distanceFrames_.GetUniformBuffer(frame);
+    }
+
+    const auto& prepared=*distanceLayout_;
+    const auto& sources=prepared.sources;
+    const auto& pageKeys=prepared.pages;
+    const Directory directory(prepared, occupancyGrid_.size());
+    const size_t words = directory.words;
+    const size_t pageStart = directory.pageStart;
+    auto* device = GetDevice();
+    VkPhysicalDeviceProperties properties{};
+    vkGetPhysicalDeviceProperties(*device->gpu, &properties);
+    if (std::bit_ceil(words*sizeof(float)) > properties.limits.maxStorageBufferRange)
+        throw std::length_error("Distance frame exceeds storage buffer range");
+    bool grown = EnsureStorageSlot(distanceFrames_, device, frame, words*sizeof(float));
+    auto* data = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
+    if (!data) throw std::runtime_error("Cannot publish distance frame");
+    auto write = [&](size_t address, const auto& rows) {
+        const size_t bytes = std::span(rows).size_bytes();
+        if (bytes) {
+            std::memcpy(data+address,rows.data(),bytes);
+            VIXEN_LEDGER_WRITTEN(data+address,bytes);
+        }
+    };
+    if (grown || version.key.recipe != distanceSerial_) {
+        write(0,occupancyGrid_);
+    }
+    if (grown || version.emission!=sources) {
+        write(directory.samples,sources->records);
+        version.emission=sources;
+    }
+    unsigned writes=0,forwarded=0;
+    for (size_t i=0;i<pageKeys.size();++i) {
+        if (!grown && version.pageStart==pageStart && i<version.pageKeys.size() && version.pageKeys[i]==pageKeys[i]) continue;
+        const Delta::Page* data=nullptr;
+        if(observer_ && observer_->prepared) {
+            auto& ready=observer_->prepared->pages;
+            auto it=ready.find(pageKeys[i]<0);
+            if(it!=ready.end()) { data=it->second; ++forwarded; }
+        }
+        write(pageStart+i*Delta::Words,data ? *data : Delta::Get(pageKeys[i]>0));
+        ++writes;
+    }
+    version.pageKeys=pageKeys;
+    version.pageStart=pageStart;
+    report(writes,forwarded);
+    const auto capacity=distanceFrames_.GetFrameData(frame).uniformBufferSize;
+    std::printf("[FRAME_STORAGE] slot=%u live=%zu capacity=%zu camera=%zu light=%zu\n",
+                frame,words*4,size_t(capacity),prepared.camera.entries.size(),prepared.light->entries.size());
+    const bool sameWorld = !grown && version.world.lock() == prepared.world;
+    directory.publish(capacity/sizeof(float), phase,
+        !sameWorld || version.partsAt != directory.parts,
+        !sameWorld || version.nodesAt != directory.nodes, write);
+    version.world = prepared.world;
+    version.nodesAt = directory.nodes;
+    version.partsAt = directory.parts;
+    publishTransport(data);
+    version.key = key;
+    return distanceFrames_.GetUniformBuffer(frame);
+}
+// Each retired slot releases precisely the module it recorded. The library
+// and its immutable SPIR-V stay pinned until the last worker has stopped.
+struct BodyOctreeSceneNode::RecipeRuntime {
+    std::shared_ptr<::ShaderManagement::ShaderDataBundle> source;
+    VkPipelineLayout layout;
+    RecipeJit::Compiler compiler;
+    RecipeJit::Cache<RecipeJit::Module> cache;
+    std::array<std::shared_ptr<RecipeJit::Module>,kRingSize> flights;
+    bool switching=false;
+    const std::string mode;
+    RecipeRuntime(VkDevice device,VkPhysicalDevice gpu,VkPipelineLayout l,decltype(source) input)
+        :source(std::move(input)),layout(l),compiler(device,gpu,l,source),
+         cache(12,[this](auto& key){return compiler.compile(key);},2),
+         mode(std::getenv("RECIPE_MODE") ? std::getenv("RECIPE_MODE") : "fused") {}
+};
+
+bool BodyOctreeSceneNode::QuiesceRecipeCompiler() {
+    if (!runtime_) return true;
+    runtime_->cache.retain({});
+    runtime_->switching=true;
+    return runtime_->cache.idle();
+}
+
+VkPipeline BodyOctreeSceneNode::SelectRecipePipeline(VkPipeline base,VkPipelineLayout layout,uint32_t frame) {
+    if (!distanceLayout_ || !recipeSource || !recipeSource->RecipeBundle()) return base;
+    if (!runtime_) runtime_=std::make_shared<RecipeRuntime>(GetDevice()->device,*GetDevice()->gpu,
+        layout,recipeSource->RecipeBundle());
+    auto& jit=*runtime_;
+    auto& pin=jit.flights.at(frame%kRingSize);
+    pin.reset();
+    const auto& f=distanceLayout_->fields;
+    const char* tier="base";
+    if (jit.source!=recipeSource->RecipeBundle() || jit.layout!=layout) {
+        if (!QuiesceRecipeCompiler()) return base;
+        jit.source=recipeSource->RecipeBundle();
+        jit.layout=layout;
+        jit.compiler.retarget(layout,jit.source);
+        jit.switching=false;
+    }
+    if (!jit.switching && jit.mode!="base") {
+        jit.cache.publish();
+        RecipeJit::Key shape{{f.kinds,UINT32_MAX,f.changed}}, fused{{f.kinds,f.chunks,f.changed}};
+        std::set<RecipeJit::Key> keep{shape,fused};
+        std::vector<RecipeJit::Demand> jobs{{shape,1.e12}};
+        if (jit.mode=="fused") {
+            double work=0;
+            if(observer_ && observer_->prepared) {
+                auto& plan=*observer_->prepared;
+                work=plan.pixels;
+                auto forecast=plan.forecast;
+                // This module is speculative. Binding below still uses the
+                // complete current set, including all off-camera occluders.
+                if(forecast.kinds) {
+                    RecipeJit::Key ahead{{forecast.kinds,forecast.chunks,forecast.changed}};
+                    keep.insert(ahead);
+                    jobs.push_back({ahead,double(plan.owners.size()+1)});
+                }
+                if(f.kinds&2u) {
+                    // Both edit states share the same closed plant program.
+                    RecipeJit::Key toggle{{f.kinds,f.chunks,1u-f.changed}};
+                    keep.insert(toggle);
+                    jobs.push_back({toggle,work+1});
+                }
+            }
+            jobs.push_back({fused,1.e11+work});
+            pin=jit.cache.get(fused);
+        }
+        jit.cache.retain(keep);
+        jit.cache.submit(std::move(jobs));
+        if (pin) tier="fused";
+        else if ((pin=jit.cache.get(shape))) tier="shape";
+    }
+    if(observer_ && pin) observer_->compileMs=pin->ns/1.e6;
+    std::printf("[PIPELINE] tier=%s kinds=%u chunks=%u changed=%u\n",tier,f.kinds,f.chunks,f.changed);
+    return pin ? pin->pipeline : base;
+}
+
 void BodyOctreeSceneNode::TypedDeviceReleaseImpl(TypedCleanupContext& ctx) {
     // Device-scoped: kept across recompiles (CleanupImpl does not touch it); released on device
     // loss and shutdown.
     // CRITICAL: these buffers must never be freed by a recompile (in-flight GPU objects; the
     // WSL/Dozen VM-panic trap), which is why they live here and not in TypedCleanupImpl.
+    observer_.reset();
+    runtime_.reset();
     NODE_LOG_INFO("[BodyOctreeSceneNode] DeviceRelease - destroying buffers");
     DestroyBuffers();
 }
@@ -1782,37 +1963,6 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
     }
 }
 
-void BodyOctreeSceneNode::WaitForDevice(VulkanDevice* device) {
-    ++rtQueryBuildCounts_.deviceWaits;
-    VK_CHECK_THROW(vkDeviceWaitIdle(device->device), "Unable to retire the LOD band table");
-}
-
-BodyOctreeSceneNode::PendingBounds::~PendingBounds() {
-    for (auto* ring : {&bounds, &order, &recipes, &bands}) ring->Cleanup();
-}
-
-void BodyOctreeSceneNode::PendingBounds::Allocate(VulkanDevice* device, VkDeviceSize bytes) {
-    const auto count = bytes / sizeof(Vixen::Codegen::Gpu::InstanceBound);
-    for (auto* ring : {&bounds, &order, &recipes, &bands}) ring->Initialize(device, kRingSize);
-    for (uint32_t i = 0; i < kRingSize; ++i) {
-        bounds.CreateStorageBuffer(i, bytes);
-        order.CreateStorageBuffer(i, count * sizeof(Vixen::Codegen::Gpu::InstanceOrder));
-        recipes.CreateStorageBuffer(i, count * sizeof(Vixen::Codegen::Gpu::InstanceRecipe));
-        bands.CreateStorageBuffer(i, count * sizeof(Vixen::Codegen::Gpu::InstanceBand));
-    }
-    capacity = bytes;
-}
-
-void BodyOctreeSceneNode::PendingBounds::Install(BodyOctreeSceneNode& scene) noexcept {
-    if (!capacity) return;
-    scene.boundPerFrame_.Swap(bounds);
-    scene.callOrderPerFrame_.Swap(order);
-    scene.recipePerFrame_.Swap(recipes);
-    scene.bandPerFrame_.Swap(bands);
-    scene.lodBandReportFrame_ = 0;
-    scene.lastReportedBands_.clear();
-}
-
 // Makes one ring slot hold `bytes`. A slot that is too small is replaced by the smallest power of two that
 // fits; its contents are lost and true is returned. The caller must know that no frame still reads the slot.
 bool BodyOctreeSceneNode::EnsureStorageSlot(PerFrameResources& ring, VulkanDevice* device, uint32_t slot,
@@ -1837,12 +1987,6 @@ void BodyOctreeSceneNode::EnsureInstanceSlot(VulkanDevice* device, uint32_t slot
         materialDirty_[slot] = true;
     if (motionGuidesEnabled_)
         EnsureStorageSlot(motionPerFrame_, device, slot, rows * sizeof(Vixen::Gpu::BodyInstanceMotion));
-    const auto bounds = std::max<size_t>(cameraBounds_.size(), 1u);
-    EnsureStorageSlot(boundPerFrame_, device, slot, bounds * sizeof(Vixen::Codegen::Gpu::InstanceBound));
-    EnsureStorageSlot(callOrderPerFrame_, device, slot, bounds * sizeof(Vixen::Codegen::Gpu::InstanceOrder));
-    EnsureStorageSlot(recipePerFrame_, device, slot, rows * sizeof(Vixen::Codegen::Gpu::InstanceRecipe));
-    if (EnsureStorageSlot(bandPerFrame_, device, slot, rows * sizeof(Vixen::Codegen::Gpu::InstanceBand)))
-        lodBandReportFrame_ = 0;  // the new slot holds no bands yet: skip the report until each slot was used
     if (grown) {
         transformDirtyRows_[slot] = {0u, ~0u};
         NODE_LOG_INFO("[BodyOctreeSceneNode] Instance ring slot " + std::to_string(slot) + " now holds " +
@@ -1851,34 +1995,16 @@ void BodyOctreeSceneNode::EnsureInstanceSlot(VulkanDevice* device, uint32_t slot
     }
 }
 
-void BodyOctreeSceneNode::EnsureLodBandTableAllocated(VulkanDevice* device, VkDeviceSize capacity) {
-    if (lodBandTablePerFrame_.IsInitialized() && capacity <= lodBandTableCapacity_) return;
-    if (lodBandTablePerFrame_.IsInitialized()) {
-        WaitForDevice(device);
-        lodBandTablePerFrame_.Cleanup();
-    }
-    lodBandTablePerFrame_.Initialize(device, kRingSize);
-    for (uint32_t i = 0; i < kRingSize; ++i) lodBandTablePerFrame_.CreateStorageBuffer(i, capacity);
-    lodBandTableCapacity_ = capacity;
-    lodBandTableSlotGeneration_.assign(kRingSize, 0u);
-}
-
-void BodyOctreeSceneNode::ReportLodBands(uint32_t frameIndex) {
-    // The slot's previous frame has completed (the ring is writable), so its bands are final.
-    const auto* bands = static_cast<const Vixen::Codegen::Gpu::InstanceBand*>(
-        bandPerFrame_.GetUniformBufferMapped(frameIndex));
-    const size_t rows = instances_.size();
+void BodyOctreeSceneNode::ReportLodBands() {
+    const auto& bands = distanceLayout_->bands;
+    const size_t rows = bands.size();
     ++lodBandReportFrame_;
-    if (bands == nullptr || lodBandReportFrame_ <= kRingSize) {
-        lastReportedBands_.assign(rows, ~0u);
-        return;
-    }
     uint32_t histogram[kLodBandsPerRecipe] = {};
     uint32_t changed = 0;
     uint32_t firstChanged = ~0u;
     lastReportedBands_.resize(rows, ~0u);
     for (size_t i = 0; i < rows; ++i) {
-        const uint32_t band = std::min(bands[i].band, kLodBandsPerRecipe - 1u);
+        const uint32_t band = bands[i];
         ++histogram[band];
         if (lastReportedBands_[i] != ~0u && lastReportedBands_[i] != band) {
             ++changed;
@@ -2943,13 +3069,9 @@ void BodyOctreeSceneNode::DestroyBuffers() {
     transformPerFrame_.Cleanup();
     materialPerFrame_.Cleanup();
     motionPerFrame_.Cleanup();
-    callOrderPerFrame_.Cleanup();
-    boundPerFrame_.Cleanup();
-    recipePerFrame_.Cleanup();
-    bandPerFrame_.Cleanup();
-    lodBandTablePerFrame_.Cleanup();
-    lodBandTableCapacity_ = 0;
-    lodBandTableSlotGeneration_.clear();
+    distanceFrames_.Cleanup();
+    distanceVersions_.clear();
+    distanceLayout_ = {};
     lastReportedBands_.clear();
     materialDirty_.clear();
     materialDirtyRows_.clear();

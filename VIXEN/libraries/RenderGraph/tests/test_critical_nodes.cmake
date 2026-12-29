@@ -1011,20 +1011,6 @@ if(VIXEN_GLSLC)
         DISCOVERY_TIMEOUT 120)
     message(STATUS "[RenderGraph Tests] Added: test_instance_occlusion_cull_device (Raster-proxy B1 M3 device gate)")
 
-    # GB1 device gate: dispatch the shipped tile scatter; a body in open sky must be listed.
-    set(_tile_bin_spvs)
-    foreach(_tile_bin_system TileBinPrepareSystem TileBinScatterSystem)
-        set(_tile_bin_src "${_brm_shader_dir}/Generated/${_tile_bin_system}.comp")
-        set(_tile_bin_spv "${CMAKE_CURRENT_BINARY_DIR}/${_tile_bin_system}.spv")
-        add_custom_command(
-            OUTPUT  ${_tile_bin_spv}
-            COMMAND ${VIXEN_GLSLC} -fshader-stage=compute --target-env=vulkan1.2
-                    ${_tile_bin_src} -o ${_tile_bin_spv}
-            DEPENDS ${_tile_bin_src}
-            COMMENT "Compiling ${_tile_bin_system}.comp -> SPIR-V (GB1 device gate)"
-            VERBATIM)
-        list(APPEND _tile_bin_spvs ${_tile_bin_spv})
-    endforeach()
     set(_counted_probe_src "${CMAKE_CURRENT_SOURCE_DIR}/Nodes/CountedLaunchProbe.comp")
     set(_counted_probe_spv "${CMAKE_CURRENT_BINARY_DIR}/CountedLaunchProbe.spv")
     add_custom_command(
@@ -1034,33 +1020,19 @@ if(VIXEN_GLSLC)
         DEPENDS ${_counted_probe_src}
         COMMENT "Compiling CountedLaunchProbe.comp -> SPIR-V (counted stage launch test)"
         VERBATIM)
-    list(APPEND _tile_bin_spvs ${_counted_probe_spv})
-    set(_camera_probe_src "${CMAKE_CURRENT_SOURCE_DIR}/Nodes/CameraCandidateProbe.comp")
-    set(_camera_probe_spv "${CMAKE_CURRENT_BINARY_DIR}/CameraCandidateProbe.spv")
-    add_custom_command(
-        OUTPUT  ${_camera_probe_spv}
-        COMMAND ${VIXEN_GLSLC} -fshader-stage=compute --target-env=vulkan1.2
-                -I${_brm_shader_dir} ${_camera_probe_src} -o ${_camera_probe_spv}
-        DEPENDS ${_camera_probe_src} ${_brm_shader_dir}/CameraCandidates.glsl
-                ${_brm_shader_dir}/Generated/InstanceOrder.glsl
-                ${_brm_shader_dir}/Generated/TileRankWord.glsl
-                ${_brm_shader_dir}/Generated/TileBinView.glsl
-        VERBATIM)
-    list(APPEND _tile_bin_spvs ${_camera_probe_spv})
-    add_custom_target(tile_bin_spv DEPENDS ${_tile_bin_spvs})
-    add_executable(test_tile_binning_device
-        Nodes/test_tile_binning_device.cpp
+    add_custom_target(counted_launch_spv DEPENDS ${_counted_probe_spv})
+    add_executable(test_counted_launch_device
+        Nodes/test_counted_launch_device.cpp
     )
-    add_dependencies(test_tile_binning_device tile_bin_spv)
-    target_link_libraries(test_tile_binning_device PRIVATE ${RENDERGRAPH_TEST_COMMON_LIBS})
-    target_compile_definitions(test_tile_binning_device PRIVATE
-        TILE_BIN_SPV_DIR="${CMAKE_CURRENT_BINARY_DIR}"
-        GPU_SYSTEM_MANIFEST="${_brm_shader_dir}/Generated/GpuSystems.manifest.json")
+    add_dependencies(test_counted_launch_device counted_launch_spv)
+    target_link_libraries(test_counted_launch_device PRIVATE ${RENDERGRAPH_TEST_COMMON_LIBS})
+    target_compile_definitions(test_counted_launch_device PRIVATE
+        COUNTED_LAUNCH_SPV_DIR="${CMAKE_CURRENT_BINARY_DIR}")
     if(VIXEN_WSL_DZN_ICD)
-        target_compile_definitions(test_tile_binning_device PRIVATE VIXEN_WSL_DZN_ICD="${VIXEN_WSL_DZN_ICD}")
+        target_compile_definitions(test_counted_launch_device PRIVATE VIXEN_WSL_DZN_ICD="${VIXEN_WSL_DZN_ICD}")
     endif()
-    set_target_properties(test_tile_binning_device PROPERTIES FOLDER "Tests/RenderGraph Tests")
-    vixen_gtest_discover_tests(RenderGraph test_tile_binning_device
+    set_target_properties(test_counted_launch_device PROPERTIES FOLDER "Tests/RenderGraph Tests")
+    vixen_gtest_discover_tests(RenderGraph test_counted_launch_device
         GPU
         DISCOVERY_MODE PRE_TEST
         DISCOVERY_TIMEOUT 120)

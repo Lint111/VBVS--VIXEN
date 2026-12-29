@@ -64,11 +64,16 @@ float sampleRecipeOccupancy(uint gridOffset, uint gridDim, vec3 gridAabbMin, flo
 vec3 recipeFieldGradient(uint recipeId, vec3 p, float params[6]) {
     recordRecipeEval(RECIPE_EVAL_GRADIENT_TAP, 6u);
     const float h = 1e-3;
-    vec2 e = vec2(h, 0.0);
-    return vec3(
-        evalRecipeField(recipeId, p + e.xyy, params) - evalRecipeField(recipeId, p - e.xyy, params),
-        evalRecipeField(recipeId, p + e.yxy, params) - evalRecipeField(recipeId, p - e.yxy, params),
-        evalRecipeField(recipeId, p + e.yyx, params) - evalRecipeField(recipeId, p - e.yyx, params));
+    // Keep one central difference in the loop body. Each field call
+    // can inline every registered recipe. Preserve tap order and signs.
+    vec3 gradient;
+    [[dont_unroll]] for (int axis = 0; axis < 3; ++axis) {
+        vec3 offset = vec3(0.0);
+        offset[axis] = h;
+        gradient[axis] = evalRecipeField(recipeId, p + offset, params)
+                       - evalRecipeField(recipeId, p - offset, params);
+    }
+    return gradient;
 }
 
 // occlusionOnly (any-hit rays: shadow and visibility queries) marches the same step sequence

@@ -3,6 +3,7 @@
 #include "FrameTrace.h"
 #include "Nodes/Common/PresentationSynchronization.h"
 #include "Nodes/ComputeDispatchNode.h"
+#include "Nodes/BodyOctreeSceneNode.h"
 #include "Core/NodeRegistration.h"
 #include "Core/RenderGraph.h"
 #include "Data/Nodes/ComputeDispatchNodeConfig.h"
@@ -510,6 +511,7 @@ std::vector<VkCommandBuffer> ComputeDispatchNode::RecordComputeCommands(Context&
         ReplayEntryBarriers(cmdBuffer, *myGroup, imageIndex, swapchainInfo);
     }
 
+    if (recipeScene) pipeline=recipeScene->SelectRecipePipeline(pipeline,pipelineLayout,frameIndex);
     BindComputePipeline(cmdBuffer, pipeline, pipelineLayout, descriptorSet);
     SetPushConstants(ctx, cmdBuffer, pipelineLayout, pushConstantData);
 

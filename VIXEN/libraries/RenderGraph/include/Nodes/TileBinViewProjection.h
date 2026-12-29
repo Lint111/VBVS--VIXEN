@@ -11,20 +11,11 @@
 
 namespace Vixen::RenderGraph {
 
-// This is a storage budget, independent of the number of calls. Each
-// occupied bit addresses an ordered range, not a fixed-size append queue.
-inline constexpr uint32_t kTileRankWordCapacity = 128u;
-static_assert(kTileRankWordCapacity <= 32u * 32u);
-constexpr uint32_t TileSlabCapacity(uint32_t leaves) {
-    return leaves + (leaves + 31u) / 32u + 1u;
-}
-
 inline void SetCameraCallCount(Vixen::Codegen::Gpu::TileBinView& view, int32_t calls) {
     view.callCount = calls;
-    view.pageSize = calls > 0 ? 1 + (calls - 1) / (32 * view.wordCapacity) : 1;
 }
 
-// GB1 (R857): the tile scatter's camera record, in the exact pixel convention of
+// The camera projection, in the exact pixel convention of
 // the primary rays (CameraRay.glsl getRayDir):
 //   ndc.x = 2(px + 0.5)/W - 1,  ndc.y = -(2(py + 0.5)/H - 1)
 //   dir   = forward + right * ndc.x * tan(fov/2) * aspect + up * ndc.y * tan(fov/2)
@@ -52,10 +43,11 @@ inline Vixen::Codegen::Gpu::TileBinView MakeTileBinView(const CameraData& camera
     view.centerX = 0.5f * static_cast<float>(width);
     view.centerY = 0.5f * static_cast<float>(height);
     view.nearPlane = 0.001f;
-    view.tileSize = 8.0f;
-    view.tilesX = static_cast<int32_t>((width + 7u) / 8u);
-    view.tilesY = static_cast<int32_t>((height + 7u) / 8u);
-    view.wordCapacity = static_cast<int32_t>(kTileRankWordCapacity);
+    // One bit per 8x8 workgroup. Cull with the same outward-rounded
+    // projected box as the ungrouped scatter.
+    view.tileSize = 32.0f;
+    view.tilesX = static_cast<int32_t>((width + 31u) / 32u);
+    view.tilesY = static_cast<int32_t>((height + 31u) / 32u);
     view.instanceCount = std::max(instanceCount, 0);
     const auto& inv = camera.invProjection;
     view.projectionZX = inv[3][2];

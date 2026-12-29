@@ -49,7 +49,9 @@
 #include "RenderGraphHeavyTestFixtures.h"
 #include "TestVulkanDeviceShell.h"
 #include "Generated/LightingConfig.g.h"
-#include "Generated/InstanceBand.g.h"
+#include "Nodes/BodyOctreeSceneNode.h"
+#include "Nodes/PartDirectory.h"
+#include "Nodes/WorldTileDispatch.h"
 #include "Nodes/InstanceBoundDerivation.h"
 #include "Generated/RenderSystems.g.h"
 #include "Recipe/UberShaderSplice.h"
@@ -681,39 +683,44 @@ protected:
         CreateHostBuffer(432, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyConfig, dummyConfigMem, true);
         const auto compiled = registry ? Vixen::SVO::Recipe::CompileRecipes(*registry)
                                        : Vixen::SVO::Recipe::CompiledRecipes{};
-        // The fixture has no tile dispatch. Publish the same single terminal
-        // range as Prepare for these small scenes, including off-camera casters.
+        // Use the production part layout even for standalone, single-pass scenes.
         ASSERT_FALSE(instances.empty());
-        ASSERT_LT(instances.size(), 32u);
-        const auto spheres = registry ? Vixen::RenderGraph::CollectRecipeBoundSpheres(*registry, compiled.fields)
-                                      : Vixen::RenderGraph::RecipeBoundSpheres{};
-        std::vector<Vixen::Codegen::Gpu::InstanceBand> bands(instances.size());
-        glm::vec3 low(std::numeric_limits<float>::max()), high(-low);
-        for (size_t i = 0; i < instances.size(); ++i) {
-            bands[i].variantRecipeId = instances[i].material.recipeId;
-            const auto bound = Vixen::RenderGraph::DeriveInstanceBound(instances[i], spheres);
-            bands[i].centerX = bound.centerX;
-            bands[i].centerY = bound.centerY;
-            bands[i].centerZ = bound.centerZ;
-            bands[i].radius = Vixen::RenderGraph::ShadowRangeRadius(instances[i], bound, spheres, {});
-            const glm::vec3 center(bound.centerX, bound.centerY, bound.centerZ);
-            low = glm::min(low, center - bound.radius);
-            high = glm::max(high, center + bound.radius);
+        const auto spheres = registry ? CollectRecipeBoundSpheres(*registry, compiled.fields)
+                                      : RecipeBoundSpheres{};
+        DistanceBricks::Atlas atlas;
+        if (registry && !compiled.words.empty()) {
+            atlas = DistanceBricks::Bake(*registry, spheres, {});
+            for (size_t i=std::bit_cast<uint32_t>(compiled.words.at(1)); i<compiled.words.size(); i+=2)
+                atlas.selectors.push_back(std::bit_cast<uint32_t>(compiled.words[i]));
         }
-        auto& root = bands.front();
-        root.shadowMinX = low.x; root.shadowMinY = low.y; root.shadowMinZ = low.z;
-        root.shadowMaxX = high.x; root.shadowMaxY = high.y; root.shadowMaxZ = high.z;
-        VkBuffer bandBuffer{};
-        VkDeviceMemory bandMemory{};
-        const auto bandBytes = bands.size() * sizeof(bands[0]);
-        CreateHostBuffer(bandBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, bandBuffer, bandMemory, false);
-        UploadHostBuffer(bandMemory, bands.data(), bandBytes);
-        VkBuffer recipeWords{};
-        VkDeviceMemory recipeWordsMem{};
-        const auto wordBytes = compiled.words.size() * sizeof(float);
-        CreateHostBuffer(std::max<size_t>(wordBytes, sizeof(float)), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
-                         recipeWords, recipeWordsMem, true);
-        if (wordBytes) UploadHostBuffer(recipeWordsMem, compiled.words.data(), wordBytes);
+        const CameraData camera{pc.cameraPos, pc.time, pc.cameraDir, pc.fov,
+                                pc.cameraUp, pc.aspect, pc.cameraRight, pc.debugMode};
+        const auto view = MakeTileBinView(camera, w, h, static_cast<int32_t>(instances.size()));
+        glm::vec3 sun{};
+        for (const auto& light : lighting.support.lights) {
+            if (light.kind != 0u || !(light.radiance[0] || light.radiance[1] || light.radiance[2])) continue;
+            const auto& d=light.direction_or_position;
+            sun={d[0],d[1],d[2]};
+            break;
+        }
+        auto frame = BodyOctreeSceneNode::Assemble({1,1,sun,view}, instances, spheres, {}, atlas, {});
+        const DistanceBricks::Directory directory(frame, compiled.words.size());
+        std::vector<float> words=compiled.words;
+        words.resize(directory.words);
+        auto write = [&](size_t offset, const auto& rows) {
+            auto span = std::span(rows);
+            ASSERT_LE(offset*sizeof(float)+span.size_bytes(),words.size()*sizeof(float));
+            if (!span.empty()) std::memcpy(words.data()+offset,span.data(),span.size_bytes());
+        };
+        write(directory.samples, frame.sources->records);
+        directory.publish(words.size(),std::bit_cast<float>(1u),true,true,write);
+        VkBuffer photonTiles{}, recipeWords{};
+        VkDeviceMemory tileMemory{}, recipeWordsMem{};
+        CreateHostBuffer(WorldTileDispatch::directoryBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+                         photonTiles,tileMemory,true);
+        const auto wordBytes=words.size()*sizeof(float);
+        CreateHostBuffer(wordBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, recipeWords,recipeWordsMem,false);
+        UploadHostBuffer(recipeWordsMem,words.data(),wordBytes);
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummySdf, dummySdfMem, true);
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyLookup, dummyLookupMem, true);
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyMip, dummyMipMem, true);
@@ -1080,7 +1087,7 @@ protected:
         VkDescriptorBufferInfo counterInfo{counterBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo instInfo{instBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo transformInfo{transformBuf, 0, VK_WHOLE_SIZE};
-        VkDescriptorBufferInfo bandInfo{bandBuffer, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo tilesInfo{photonTiles, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo wordsInfo{recipeWords, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo sdfInfo{dummySdf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo lookupInfo{dummyLookup, 0, VK_WHOLE_SIZE};
@@ -1159,8 +1166,9 @@ protected:
         const auto marchDeclared = WritesForDeclaredBindings(marchLayout, marchWrites.data(), marchWrites.size());
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(marchDeclared.size()), marchDeclared.data(), 0, nullptr);
 
-        const std::array<VkWriteDescriptorSet, 29> shadeWrites = {
-            wBuf(shadeDescSet, ShadeBinding::InstanceBandBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bandInfo),
+        const std::array<VkWriteDescriptorSet, 30> shadeWrites = {
+            wBuf(shadeDescSet, ShadeBinding::WorldPhotonTiles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &tilesInfo),
+            wBuf(shadeDescSet, ShadeBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &wordsInfo),
             wImg(shadeDescSet, ShadeBinding::sceneRadianceImage, &colorInfo),
             wBuf(shadeDescSet, ShadeBinding::ESVOBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
             wBuf(shadeDescSet, ShadeBinding::BrickBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bricksInfo),
@@ -1194,7 +1202,7 @@ protected:
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(shadeDeclared.size()), shadeDeclared.data(), 0, nullptr);
 
         const std::array<VkWriteDescriptorSet, 18> waveWrites = {
-            wBuf(waveDescSet, WaveBinding::InstanceBandBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bandInfo),
+            wBuf(waveDescSet, WaveBinding::WorldPhotonTiles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &tilesInfo),
             wBuf(waveDescSet, WaveBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
             wBuf(waveDescSet, WaveBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bricksInfo),
             wBuf(waveDescSet, WaveBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &matsInfo),
@@ -1406,8 +1414,8 @@ protected:
         vkDestroyBuffer(logicalDevice_, dummyBricks, nullptr);  vkFreeMemory(logicalDevice_, dummyBricksMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyMats, nullptr);    vkFreeMemory(logicalDevice_, dummyMatsMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyConfig, nullptr);  vkFreeMemory(logicalDevice_, dummyConfigMem, nullptr);
-        vkDestroyBuffer(logicalDevice_, bandBuffer, nullptr);
-        vkFreeMemory(logicalDevice_, bandMemory, nullptr);
+        vkDestroyBuffer(logicalDevice_, photonTiles, nullptr);
+        vkFreeMemory(logicalDevice_, tileMemory, nullptr);
         vkDestroyBuffer(logicalDevice_, recipeWords, nullptr);
         vkFreeMemory(logicalDevice_, recipeWordsMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummySdf, nullptr);     vkFreeMemory(logicalDevice_, dummySdfMem, nullptr);

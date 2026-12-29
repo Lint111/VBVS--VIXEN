@@ -1,3 +1,4 @@
+#include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/TileBinViewNode.h"
 #include "Core/NodeRegistration.h"
 #include "Core/NodeLogging.h"
@@ -31,6 +32,7 @@ void TileBinViewNode::TypedCompileImpl(TypedCompileContext& ctx) {
             viewRing_.CreateStorageBuffer(i, sizeof(TileBinView));
     }
     ctx.Out(TileBinViewNodeConfig::VIEW_BUFFER, viewRing_.GetUniformBuffer(0));
+    ctx.Out(TileBinViewNodeConfig::DISTANCE_BUFFER, viewRing_.GetUniformBuffer(0));
 }
 
 void TileBinViewNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
@@ -43,7 +45,9 @@ void TileBinViewNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
 
     *view = MakeTileBinView(camera, width, height, ctx.In(TileBinViewNodeConfig::INSTANCE_COUNT));
     SetCameraCallCount(*view, ctx.In(TileBinViewNodeConfig::CALL_COUNT));
+    if (!scene_) throw std::logic_error("Missing visibility scene");
     ctx.Out(TileBinViewNodeConfig::VIEW_BUFFER, viewRing_.GetUniformBuffer(frame));
+    ctx.Out(TileBinViewNodeConfig::DISTANCE_BUFFER, scene_->DistanceFrame(frame, *view));
 }
 
 void TileBinViewNode::TypedCleanupImpl(TypedCleanupContext&) {

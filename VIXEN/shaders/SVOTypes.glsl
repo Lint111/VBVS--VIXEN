@@ -312,8 +312,8 @@ int mipPolicyLevel(float footprint, float leafWorldSize, int maxLevel) {
 
 struct Material {
     vec3 albedo;
-    float metalness;
     float roughness;
+    float metalness;
     float emissive;
     vec2 padding;
 };

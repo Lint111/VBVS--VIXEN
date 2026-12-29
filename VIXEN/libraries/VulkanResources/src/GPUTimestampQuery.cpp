@@ -2,6 +2,7 @@
 #include "GPUTimestampQuery.h"
 #include "VulkanDevice.h"
 #include "ConfiguredOptionalPath.h"
+#include <algorithm>
 #include <stdexcept>
 #include <cstring>
 #include <iostream>
@@ -234,6 +235,11 @@ void CalibrateFrameTrace(VkDevice device) {
 #endif
 
 bool GPUTimestampQuery::ReadResults(uint32_t frameIndex) {
+    // Shared GPUQueryManager slots can occur anywhere in the pool.
+    return ReadPrefix(frameIndex, maxTimestamps_);
+}
+
+bool GPUTimestampQuery::ReadPrefix(uint32_t frameIndex, uint32_t count) {
     if (!timestampSupported_ || frameIndex >= framesInFlight_) {
         return false;
     }
@@ -242,7 +248,7 @@ bool GPUTimestampQuery::ReadResults(uint32_t frameIndex) {
     frame.resultsValid = false;
 
     // Only read if timestamps were actually written
-    if (!frame.hasBeenWritten) {
+    if (!count || count > maxTimestamps_ || !frame.hasBeenWritten) {
         return false;
     }
 
@@ -250,17 +256,13 @@ bool GPUTimestampQuery::ReadResults(uint32_t frameIndex) {
         return false;
     }
 
-    // Read the WHOLE pool with per-query availability. Slots are allocated as pairs
-    // (GPUQueryManager maps slot i -> queries 2i/2i+1), so the old fixed [0,2) read
-    // window only ever served slot 0 — every other consumer silently read zeros.
-    // Availability (rather than a plain batch read) keeps this non-blocking when some
-    // queries in the pool were reset but never written this frame: VK_NOT_READY then
-    // just means "not every query is available", and the per-query flags are authoritative.
+    // Even in a compact prefix a nonblocking read can be partial.
+    // Keep per-query availability authoritative for VK_NOT_READY.
     VkResult result = vkGetQueryPoolResults(
         device_->device,
         frame.timestampPool,
-        0, maxTimestamps_,
-        readScratch_.size() * sizeof(uint64_t),
+        0, count,
+        size_t(count) * 2 * sizeof(uint64_t),
         readScratch_.data(),
         2 * sizeof(uint64_t),
         VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WITH_AVAILABILITY_BIT
@@ -270,7 +272,8 @@ bool GPUTimestampQuery::ReadResults(uint32_t frameIndex) {
         return false;
     }
 
-    for (uint32_t i = 0; i < maxTimestamps_; ++i) {
+    std::fill(frame.available.begin() + count, frame.available.end(), 0);
+    for (uint32_t i = 0; i < count; ++i) {
         frame.results[i] = readScratch_[i * 2];
         frame.available[i] = (readScratch_[i * 2 + 1] != 0) ? 1 : 0;
     }

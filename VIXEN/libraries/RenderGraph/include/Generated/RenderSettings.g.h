@@ -22,11 +22,23 @@ struct HitAccumulationSettingsRow {
     float temporal_alpha;
 };
 struct PhotonGiSettingsRow {
+    std::uint32_t bounce_max;
+    std::uint32_t bounce_min;
+    std::uint32_t budget_view;
     float cell_size;
+    float detail_weight;
     std::uint32_t enabled;
+    float enclosure_weight;
+    std::uint32_t frame_ray_cap;
+    float global_share;
+    float launch_share;
+    float light_weight;
     std::uint32_t max_age;
     float radiance_clamp;
+    float tail_floor;
     float temporal_alpha;
+    std::uint32_t transport_enabled;
+    std::uint32_t transport_history;
 };
 struct ProbeGiSettingsRow {
     std::uint32_t amortization_factor;
