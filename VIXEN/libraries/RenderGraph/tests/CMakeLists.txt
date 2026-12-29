@@ -316,6 +316,16 @@ message(STATUS "⊗ test_descriptor_gatherer_comprehensive skipped (outdated API
 #   handle types used by nodes; compile-time type registration, no Vulkan runtime.
 
 if(TARGET GTest::gtest_main)
+    # Keep the allocation recorder isolated from the Vulkan loader and device tests.
+    add_executable(test_mapped_storage Nodes/test_mapped_storage.cpp)
+    target_link_libraries(test_mapped_storage PRIVATE GTest::gtest_main)
+    target_include_directories(test_mapped_storage PRIVATE ../include ${Vulkan_INCLUDE_DIRS})
+    if(TARGET Vulkan::Headers)
+        target_link_libraries(test_mapped_storage PRIVATE Vulkan::Headers)
+    endif()
+    set_target_properties(test_mapped_storage PROPERTIES FOLDER "Tests/RenderGraph Tests")
+    vixen_gtest_discover_tests(RenderGraph test_mapped_storage)
+
     add_executable(test_rendergraph_nodeconn
         Core/test_node_parameter_manager.cpp
         test_accumulation_gather.cpp

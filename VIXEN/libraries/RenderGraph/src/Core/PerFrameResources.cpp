@@ -3,6 +3,7 @@
 #include "Core/PerFrameResources.h"
 #include "FrameTrace.h"
 #include "VulkanDevice.h"
+#include "NodeHelpers/MappedStorage.h"
 #include <stdexcept>
 
 namespace Vixen::RenderGraph {
@@ -65,12 +66,17 @@ VkBuffer PerFrameResources::CreateBufferImpl(uint32_t frameIndex, VkDeviceSize b
     VkMemoryAllocateInfo allocInfo{};
     allocInfo.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
     allocInfo.allocationSize = memRequirements.size;
+    VkPhysicalDeviceMemoryProperties memory{};
+    vkGetPhysicalDeviceMemoryProperties(*device->gpu, &memory);
     allocInfo.memoryTypeIndex = FindMemoryType(
-        memRequirements.memoryTypeBits,
+        memory, memRequirements.memoryTypeBits,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT
     );
 
-    result = vkAllocateMemory(device->device, &allocInfo, nullptr, &frame.uniformMemory);
+    result = (usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
+        ? AllocateMappedStorage(device->device, device->gpuProperties.deviceType, memory,
+                                memRequirements.memoryTypeBits, allocInfo, &frame.uniformMemory)
+        : vkAllocateMemory(device->device, &allocInfo, nullptr, &frame.uniformMemory);
     if (result != VK_SUCCESS) {
         vkDestroyBuffer(device->device, frame.uniformBuffer, nullptr);
         frame.uniformBuffer = VK_NULL_HANDLE;
@@ -175,16 +181,10 @@ void PerFrameResources::Cleanup() {
     device = nullptr;
 }
 
-uint32_t PerFrameResources::FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties) {
-    if (!device) {
-        throw std::runtime_error("PerFrameResources::FindMemoryType - device is null");
-    }
-
-    VkPhysicalDeviceMemoryProperties memProperties;
-    vkGetPhysicalDeviceMemoryProperties(*device->gpu, &memProperties);
-
+uint32_t PerFrameResources::FindMemoryType(const VkPhysicalDeviceMemoryProperties& memProperties,
+                                           uint32_t typeFilter, VkMemoryPropertyFlags properties) {
     for (uint32_t i = 0; i < memProperties.memoryTypeCount; i++) {
-        if ((typeFilter & (1 << i)) &&
+        if ((typeFilter & (1u << i)) &&
             (memProperties.memoryTypes[i].propertyFlags & properties) == properties) {
             return i;
         }

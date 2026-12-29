@@ -177,7 +177,8 @@ private:
     VkBuffer CreateBufferImpl(uint32_t frameIndex, VkDeviceSize bufferSize, VkBufferUsageFlags usage);
 
     // Helper: Find memory type
-    uint32_t FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags properties);
+    static uint32_t FindMemoryType(const VkPhysicalDeviceMemoryProperties& memory,
+                                   uint32_t typeFilter, VkMemoryPropertyFlags properties);
 
     // Validation
     void ValidateFrameIndex(uint32_t frameIndex, const char* funcName) const;

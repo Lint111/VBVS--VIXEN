@@ -17,6 +17,9 @@ inline VkResult AllocateMappedStorage(
         for (uint32_t i = 0; i < memory.memoryTypeCount; ++i) {
             if (!(typeBits & (1u << i)) ||
                 (memory.memoryTypes[i].propertyFlags & localMapped) != localMapped) continue;
+            // A BAR heap may expose only a small window into a much larger device heap.
+            if (fallback.allocationSize > memory.memoryHeaps[memory.memoryTypes[i].heapIndex].size)
+                continue;
             auto request = fallback;
             request.memoryTypeIndex = i;
             const auto result = vkAllocateMemory(device, &request, nullptr, out);

@@ -13,6 +13,7 @@
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "VulkanDevice.h"
+#include "NodeHelpers/MappedStorage.h"
 #include "ConfiguredOptionalPath.h"
 #include "Memory/BatchedUploader.h"  // Inc1 M2: ResourceManagement::InvalidUploadHandle
 #include "MipBake.h"  // Lazy-Procedural-Delta-Baseline Inc0 M1: ConcatenateSdfWithMips
@@ -146,7 +147,11 @@ void CreateHostBuffer(VulkanDevice* device,
         VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
         context);
 
-    if (vkAllocateMemory(vkDevice, &allocInfo, nullptr, &outMemory) != VK_SUCCESS) {
+    const auto allocation = (usage & VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)
+        ? AllocateMappedStorage(vkDevice, device->gpuProperties.deviceType, memProps,
+                                req.memoryTypeBits, allocInfo, &outMemory)
+        : vkAllocateMemory(vkDevice, &allocInfo, nullptr, &outMemory);
+    if (allocation != VK_SUCCESS) {
         vkDestroyBuffer(vkDevice, outBuffer, nullptr);
         outBuffer = VK_NULL_HANDLE;
         throw std::runtime_error(std::string("[BodyOctreeSceneNode] vkAllocateMemory failed for ") + context);
