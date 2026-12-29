@@ -8,6 +8,7 @@
 #include "Core/RenderGraph.h"
 #include "Core/NodeLogging.h"
 #include "VulkanDevice.h"
+#include "NodeHelpers/MappedStorage.h"
 #include "IRenderTarget.h"   // Vixen::Vulkan::Resources::IRenderTarget (extent-driven sizing)
 #include <cstring>
 #include <vector>
@@ -237,7 +238,8 @@ void StorageBufferNode::CreateBuffer(VulkanDevice* device, VkDeviceSize sizeByte
         "StorageBufferNode SSBO"
     );
 
-    if (vkAllocateMemory(vkDevice, &allocInfo, nullptr, &memory_) != VK_SUCCESS) {
+    if (AllocateMappedStorage(vkDevice, device->gpuProperties.deviceType, memProps,
+                              req.memoryTypeBits, allocInfo, &memory_) != VK_SUCCESS) {
         vkDestroyBuffer(vkDevice, buffer_, nullptr);
         buffer_ = VK_NULL_HANDLE;
         throw std::runtime_error("[StorageBufferNode] vkAllocateMemory failed");
