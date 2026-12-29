@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Recipe/RecipeCalls.h"
+#include "Recipe/LiveProgram.h"
 #include <algorithm>
 #include <bit>
 #include <cstddef>
@@ -18,7 +19,7 @@
 namespace Vixen::SVO::Recipe {
 
 // A single binding shared by every visibility consumer. A fixed directory points to
-// parameter ranges and grids in the same version. There is no opcode stream.
+// parameter ranges and grids in the same version. Live operands carry their own compact program.
 struct RecipeMetaRowGpu {
     float boundCenter[3]{};
     float boundRadius = 0;
@@ -45,6 +46,8 @@ struct CompiledRecipeField {
     std::string function;
     std::string requirements;
     std::vector<RecipeCall> calls;
+    std::shared_ptr<const ProgramLibrary> library;
+    Program edit;
 };
 using RecipeFieldCache = std::map<uint32_t, std::shared_ptr<const CompiledRecipeField>>;
 
@@ -55,6 +58,16 @@ struct CompiledRecipes {
     std::vector<float> words;
     std::size_t slots = 0;
     bool material = false;
+
+    auto Library() const {
+        return fields.empty() ? nullptr : fields.begin()->second->library;
+    }
+    std::map<uint32_t,Program> Edits() const {
+        std::map<uint32_t,Program> edits;
+        for(auto& [id,field]:fields)
+            if(!field->edit.empty()) edits.emplace(id,field->edit);
+        return edits;
+    }
 
     [[nodiscard]] bool SameCode(const CompiledRecipes& other) const {
         return material == other.material && requirements == other.requirements && functions == other.functions;

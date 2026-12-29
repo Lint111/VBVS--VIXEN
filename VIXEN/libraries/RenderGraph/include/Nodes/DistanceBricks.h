@@ -13,6 +13,9 @@
 #include <map>
 #include "Grove.h"
 #include "FieldSet.h"
+#include "RecipeSchedule.h"
+
+namespace Vixen::RenderGraph::RecipeJit { struct Module; }
 
 namespace Vixen::RenderGraph::DistanceBricks {
 
@@ -257,11 +260,14 @@ struct Layout {
     List camera;
     std::shared_ptr<const List> light;
     RecipeJit::FieldSet fields;
+    RecipeJit::Key edits;
     std::shared_ptr<const struct Publication> sources;
 };
 
 struct Publication;
 struct Slot {
+    // The binding and its operands share this frame's existing fence.
+    std::shared_ptr<RecipeJit::Module> module;
     std::shared_ptr<const Publication> emission;
     uint32_t sequence = 0;
     std::vector<int> pageKeys;

@@ -1,6 +1,7 @@
 #pragma once
 #include "RecipeSchedule.h"
 #include "Specialize.h"
+#include "EditSpirv.h"
 #include "Nodes/ShaderLibraryNode.h"
 #include <fstream>
 #include <vulkan/vulkan.h>
@@ -13,6 +14,7 @@ using Clock=std::chrono::steady_clock;
 struct Module {
     VkDevice device;
     VkPipeline pipeline{};
+    VkPipelineLayout layout{};
     double ns=0;
     inline static std::atomic<unsigned> allocated=0;
     explicit Module(VkDevice d):device(d) { ++allocated; }
@@ -29,6 +31,8 @@ class Compiler {
     VkPipelineCache cache{};
     std::shared_ptr<::ShaderManagement::ShaderDataBundle> source;
     std::atomic<unsigned> builds=0;
+    Vixen::LockCensus::AtomicGate editing;
+    std::unique_ptr<EditSpirv> editor;
     static constexpr size_t MaxBytes=32*1024*1024;
     void open() {
         VkPipelineCacheCreateInfo create{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
@@ -75,6 +79,7 @@ public:
         vkDestroyPipelineCache(device,cache,nullptr);
     }
     void retarget(VkPipelineLayout l,decltype(source) next) {
+        editor.reset();
         layout=l;
         source=std::move(next);
     }
@@ -85,8 +90,20 @@ public:
             const auto& v=*key.begin();
             auto code=specialize(source->GetSpirv(::ShaderManagement::ShaderStage::Compute),
                                  {v.at(0),v.at(1),v.at(2)});
+            if (key.size()>1) {
+                Key requests;
+                for(auto it=std::next(key.begin());it!=key.end();++it) {
+                    if (it->empty() || it->front()!=UINT32_MAX) throw std::logic_error("invalid unit key");
+                    requests.emplace(it->begin()+1,it->end());
+                }
+                Vixen::LockCensus::AtomicGateGuard lock(editing);
+                if(!editor) editor=std::make_unique<EditSpirv>(code);
+                code=editor->apply(code,requests);
+                std::printf("[SPLICE] units=%zu reuse=%zu words=%zu\n",requests.size(),editor->reused(),code.size());
+            }
             auto entry=source->GetEntryPoint(::ShaderManagement::ShaderStage::Compute);
             auto result=std::make_shared<Module>(device);
+            result->layout=layout;
             VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,nullptr,0,code.size()*4,code.data()};
             VkShaderModule shader;
             if (vkCreateShaderModule(device,&mi,nullptr,&shader)!=VK_SUCCESS)

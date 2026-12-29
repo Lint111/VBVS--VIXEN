@@ -1076,6 +1076,14 @@ BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key ke
     BuildCameraBounds(bodies,bounds,bands,rows);
     Layout next;
     next.key=key;
+    // The first key component is always the ordinary field mask.
+    // Only closed, covered programs enter a specialized primary dispatch.
+    for(auto& [id,bound]:bounds) {
+        if (!bound.field || bound.field->edit.empty()) continue;
+        RecipeJit::Shape ops{UINT32_MAX,id};
+        ops.insert(ops.end(),bound.field->edit.begin(),bound.field->edit.end());
+        next.edits.insert(std::move(ops));
+    }
     next.parts=Place(bodies,bounds,bands,atlas,key.view,rows,next.selection,next.bands);
     const auto& placed=next.parts;
     // Camera motion can change LOD, and the grove expands with depth.
@@ -1281,7 +1289,7 @@ struct BodyOctreeSceneNode::RecipeRuntime {
     VkPipelineLayout layout;
     RecipeJit::Compiler compiler;
     RecipeJit::Cache<RecipeJit::Module> cache;
-    std::array<std::shared_ptr<RecipeJit::Module>,kRingSize> flights;
+    const std::string cut=std::getenv("RECIPE_EDIT_CUT") ? std::getenv("RECIPE_EDIT_CUT") : "unit";
     bool switching=false;
     const std::string mode;
     RecipeRuntime(VkDevice device,VkPhysicalDevice gpu,VkPipelineLayout l,decltype(source) input)
@@ -1302,7 +1310,10 @@ VkPipeline BodyOctreeSceneNode::SelectRecipePipeline(VkPipeline base,VkPipelineL
     if (!runtime_) runtime_=std::make_shared<RecipeRuntime>(GetDevice()->device,*GetDevice()->gpu,
         layout,recipeSource->RecipeBundle());
     auto& jit=*runtime_;
-    auto& pin=jit.flights.at(frame%kRingSize);
+    auto& slot=distanceVersions_.at(frame%kRingSize);
+    if(slot.key.recipe!=distanceSerial_ || distanceLayout_->key.recipe!=slot.key.recipe)
+        throw std::logic_error("recipe layout and parameter generation differ");
+    auto& pin=slot.module;
     pin.reset();
     const auto& f=distanceLayout_->fields;
     const char* tier="base";
@@ -1318,7 +1329,10 @@ VkPipeline BodyOctreeSceneNode::SelectRecipePipeline(VkPipeline base,VkPipelineL
         RecipeJit::Key shape{{f.kinds,UINT32_MAX,f.changed}}, fused{{f.kinds,f.chunks,f.changed}};
         std::set<RecipeJit::Key> keep{shape,fused};
         std::vector<RecipeJit::Demand> jobs{{shape,1.e12}};
-        if (jit.mode=="fused") {
+        const auto& edits=distanceLayout_->edits;
+        if (!edits.empty() && jit.cut!="data") {
+            tier=RecipeJit::SelectEdits(jit.cache,shape,fused,edits,jit.cut=="fused",keep,jobs,pin);
+        } else if (jit.mode=="fused") {
             double work=0;
             if(observer_ && observer_->prepared) {
                 auto& plan=*observer_->prepared;
@@ -1340,11 +1354,12 @@ VkPipeline BodyOctreeSceneNode::SelectRecipePipeline(VkPipeline base,VkPipelineL
             }
             jobs.push_back({fused,1.e11+work});
             pin=jit.cache.get(fused);
+            if(pin) tier="fused";
         }
         jit.cache.retain(keep);
         jit.cache.submit(std::move(jobs));
-        if (pin) tier="fused";
-        else if ((pin=jit.cache.get(shape))) tier="shape";
+        if (!pin && (pin=jit.cache.get(shape))) tier="shape";
+        if (pin && pin->layout!=layout) throw std::logic_error("recipe pipeline layout mismatch");
     }
     if(observer_ && pin) observer_->compileMs=pin->ns/1.e6;
     std::printf("[PIPELINE] tier=%s kinds=%u chunks=%u changed=%u\n",tier,f.kinds,f.chunks,f.changed);

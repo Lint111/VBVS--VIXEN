@@ -114,6 +114,13 @@ inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool force
         throw std::length_error("recipe directory exceeds address space");
     result.material = forceMaterial || RegistryRequiresMaterialVariant(registry);
     result.slots = ids.size();
+    // A structural change outside the supported ABI starts a fresh library.
+    const auto live=previous.empty() || result.material ? nullptr : previous.begin()->second->library;
+    auto boot=live || result.material ? nullptr : std::make_shared<ProgramLibrary>();
+    if (boot) {
+        auto& alias=boot->interpreter.family;
+        while (registry.Get(alias)) ++alias;
+    }
     result.words.resize(2 + ids.size() * (RecipeDirectoryStride+2));
     auto offset = [&] {
         if (result.words.size() > UINT32_MAX) throw std::length_error("recipe data exceeds address space");
@@ -125,7 +132,7 @@ inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool force
     std::vector<float> selectors;
     std::map<uint32_t,uint32_t> firstSelector;
     uint32_t chunk = 0;
-    fields << R"(
+    if(!live) fields << R"(
 float recipeWord(uint address) { return occupancyGrid[address]; }
 uint selector(uint address) { return floatBitsToUint(recipeWord(address)); }
 uint recipeDirectory(uint id) {
@@ -148,6 +155,10 @@ bool recipeExcluded(uint i, vec3 p, float best) {
     return gap > 0.0 && lower > best + 0.0001 * max(1.0, abs(best));
 }
 )";
+    if (boot) {
+        for (auto name : {"Sphere", "SmoothUnion", "Ellipsoid", "BoxRounded", "Union"})
+            requirements.emplace(std::string("#define YK_RECIPE_NEEDS_SdfCore_") + name + " 1");
+    }
     for (size_t slot = 0; slot < ids.size(); ++slot) {
         const auto id = ids[slot];
         const auto& entry = *registry.Get(id);
@@ -173,55 +184,88 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         };
         appendBytes(program);
         appendBytes(entry.pathInstances);
+        Program ops;
+        if (!result.material && !emission && entry.pathInstances.empty() && Editable(program))
+            for(const auto& op:program) ops.push_back(op.opCode);
+        const bool route=live && !ops.empty();
         auto& field = result.fields[id];
-        if (auto prior = previous.find(id); prior != previous.end() && prior->second->input == input) {
+        if (auto prior = previous.find(id); prior != previous.end() &&
+            prior->second->library == live && (live || result.material) && prior->second->input == input) {
             field = prior->second;
         } else {
             auto lowered = std::make_shared<CompiledRecipeField>();
             lowered->input = std::move(input);
             lowered->calls = RecipeCalls(program);
-            const bool split = lowered->calls.size() > 1;
-            const auto lower = [&](bool channels) {
-                std::string requirements;
-                auto function = RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
-                    false, channels && material, entry.DefaultMaterial(), channels && emission, &requirements);
-                if (function.empty())
-                    throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
-                if (!lowered->requirements.empty()) lowered->requirements += "\n";
-                lowered->requirements += requirements;
-                return function;
-            };
-            // The traversal and gradient queries request no output channels.
-            // Keep both signatures in one cached, interned family. A split
-            // hard union already has pure geometry, shared by both calls.
-            lowered->function = split ? LowerUnionCalls(program, *lowered) : lower(false);
-            if (material || emission) {
-                auto& distance = lowered->function;
-                distance.replace(distance.find("sdfRecipe_0("), std::string_view("sdfRecipe_0").size(), "sdfDistance_0");
-                if (split) {
-                    distance += "float sdfRecipe_0(vec3 p, float params[6], uint base, out uint materialId) {\n"
-                                "  materialId = floatBitsToUint(recipeWord(base));\n"
-                                "  return sdfDistance_0(p, params, base);\n}\n";
-                } else {
-                    distance += "\n" + lower(true);
+            lowered->library=live ? live : boot;
+            if (route) {
+                if (!live->fixed.contains(ops)) {
+                    lowered->edit=ops;
+                    // The interpreter executes the complete expression. Keep
+                    // the certified parent for a multi-child hard minimum.
+                    if (lowered->calls.size()>1) lowered->calls.clear();
+                }
+            } else {
+                const bool split = lowered->calls.size() > 1;
+                const auto lower = [&](bool channels) {
+                    std::string requirements;
+                    auto function = RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
+                        false, channels && material, entry.DefaultMaterial(), channels && emission, &requirements);
+                    if (function.empty())
+                        throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
+                    if (!lowered->requirements.empty()) lowered->requirements += "\n";
+                    lowered->requirements += requirements;
+                    return function;
+                };
+                // The traversal and gradient queries request no output channels.
+                // Keep both signatures in one cached, interned family. A split
+                // hard union already has pure geometry, shared by both calls.
+                lowered->function = split ? LowerUnionCalls(program, *lowered) : lower(false);
+                if (material || emission) {
+                    auto& distance = lowered->function;
+                    distance.replace(distance.find("sdfRecipe_0("), std::string_view("sdfRecipe_0").size(), "sdfDistance_0");
+                    if (split) {
+                        distance += "float sdfRecipe_0(vec3 p, float params[6], uint base, out uint materialId) {\n"
+                                    "  materialId = floatBitsToUint(recipeWord(base));\n"
+                                    "  return sdfDistance_0(p, params, base);\n}\n";
+                    } else {
+                        distance += "\n" + lower(true);
+                    }
                 }
             }
             field = std::move(lowered);
         }
-        std::istringstream lines(field->requirements);
-        for (std::string line; std::getline(lines, line);) requirements.insert(line);
-        const auto [family, fresh] = interned.try_emplace(field->function, id);
-        if (fresh) {
-            // All queries of a family share the same representative and
-            // word base. Rename their declarations and internal calls together.
-            std::string function(field->function);
-            for (std::string_view stem : {"sdfRecipe_", "sdfDistance_", "sdfCall_"}) {
-                const auto alias = std::string(stem) + "0";
-                const auto name = std::string(stem) + std::to_string(id);
-                for (size_t pos = 0; (pos = function.find(alias, pos)) != std::string::npos; pos += name.size())
-                    function.replace(pos, alias.size(), name);
+        ProgramLibrary::Binding binding{};
+        bool fresh=false;
+        if (live) {
+            if (route) binding=field->edit.empty() ? live->fixed.at(ops) : live->interpreter;
+            else if (auto hit=live->functions.find(field->function); hit!=live->functions.end())
+                binding=hit->second;
+            else return CompileRecipes(registry,forceMaterial);
+        } else {
+            {
+                std::istringstream lines(field->requirements);
+                for (std::string line; std::getline(lines, line);) requirements.insert(line);
             }
-            fields << function << '\n';
+            const auto [family, inserted] = interned.try_emplace(std::string_view(field->function), id);
+            fresh=inserted;
+            if (fresh) firstSelector.emplace(id,chunk);
+            binding={family->second,firstSelector.at(family->second)};
+            if (boot) {
+                if(!ops.empty()) boot->fixed.emplace(ops,binding);
+                boot->functions.emplace(field->function,binding);
+            }
+            if (fresh) {
+                // All queries of a family share the same representative and
+                // word base. Rename their declarations and internal calls together.
+                std::string function(field->function);
+                for (std::string_view stem : {"sdfRecipe_", "sdfDistance_", "sdfCall_"}) {
+                    const auto alias = std::string(stem) + "0";
+                    const auto name = std::string(stem) + std::to_string(id);
+                    for (size_t pos = 0; (pos = function.find(alias, pos)) != std::string::npos; pos += name.size())
+                        function.replace(pos, alias.size(), name);
+                }
+                fields << function << '\n';
+            }
         }
 
         RecipeMetaRowGpu row;
@@ -230,6 +274,11 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         for (int axis = 0; axis < 3; ++axis) row.gridAabbMin[axis] = entry.occupancyGridAabbMin[axis];
         row.gridCellSize = entry.occupancyGridCellSize;
         row.stepRelaxation = entry.stepRelaxation;
+        if (!field->edit.empty()) {
+            for(auto op:field->edit) result.words.push_back(std::bit_cast<float>(op));
+            result.words.push_back(std::bit_cast<float>(id));
+            result.words.push_back(std::bit_cast<float>(uint32_t(field->edit.size())));
+        }
         row.operandBase = offset();
         result.words.push_back(std::bit_cast<float>(entry.DefaultMaterial()));
         for (const auto& instruction : program)
@@ -252,15 +301,14 @@ bool recipeExcluded(uint i, vec3 p, float best) {
             row.gridDim = entry.occupancyGridDim;
             result.words.insert(result.words.end(), entry.occupancyGridValues.begin(), entry.occupancyGridValues.end());
         }
-        // Encode references, never opcodes. Appending a row of an existing
+        // Appending a row of an existing
         // family changes no shader source, even when its parameters relocate.
         static_assert(RecipeDirectoryStride==12);
         const auto address=4+slot*(RecipeDirectoryStride+2);
         result.words[address-2]=std::bit_cast<float>(id);
-        result.words[address-1]=std::bit_cast<float>(family->second);
+        result.words[address-1]=std::bit_cast<float>(binding.family);
         std::memcpy(result.words.data()+address,&row,sizeof row);
-        if (fresh) firstSelector.emplace(id,chunk);
-        uint32_t target=firstSelector.at(family->second);
+        uint32_t target=binding.chunk;
         auto bind=[&](uint32_t displacement) {
             selectors.push_back(std::bit_cast<float>(target++));
             selectors.push_back(std::bit_cast<float>(row.operandBase+displacement));
@@ -301,6 +349,18 @@ bool recipeExcluded(uint i, vec3 p, float best) {
     result.words.insert(result.words.end(),selectors.begin(),selectors.end());
     (void)offset();
 
+    if (live) {
+        result.functions=live->source;
+        result.requirements=live->requirements;
+        return result;
+    }
+    if (boot) {
+        // Extend the switch only after all existing selectors are fixed.
+        boot->interpreter.chunk=chunk;
+        EmitInterpreter(fields);
+        calls << "    case " << boot->interpreter.family << "u: return editedField(p,selector(row+8u));\n";
+        chunks << "    case " << chunk++ << "u: return editedField(p,base);\n";
+    }
     result.requirements = "#define YK_RECIPE_SPECIALIZED 1\n";
     if (result.material) result.requirements += "#define VIXEN_UBER_RECIPE_MATERIAL 1\n";
     for (const auto& line : requirements) result.requirements += line + "\n";
@@ -338,6 +398,10 @@ void getRecipeOccupancyGrid(uint recipeId, out uint gridOffset, out uint gridDim
 }
 )";
     result.functions = fields.str();
+    if(boot) {
+        boot->source=result.functions;
+        boot->requirements=result.requirements;
+    }
     return result;
 }
 
