@@ -6,6 +6,19 @@
 #include <span>
 #include <glm/glm.hpp>
 namespace yeroket::render {
+struct RenderMaterial {
+    float roughness;
+    float metallic;
+    float emission;
+    std::array<float, 3> emissionColor;
+    std::array<float, 3> albedo;
+    float transmission;
+    float absorption;
+    float ior;
+};
+inline constexpr RenderMaterial DefaultRenderMaterial() noexcept {
+    return RenderMaterial{0.5f, 0.0f, 0.0f, {0.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 1.0f}, 0.0f, 0.0f, 1.5f};
+}
 namespace callables::Vixen::Lighting::LightFalloffCallables {
 inline float LightRangeFade(uint32_t kind, float range, float distance) noexcept {
     if (kind != 1u || range < 0.0f)
@@ -223,7 +236,7 @@ static_assert(offsetof(FrameHitPayload, normal) == 32, "frame hit payload std430
 static_assert(offsetof(FrameHitPayload, emission) == 48, "frame hit payload std430 offset");
 static_assert(offsetof(FrameHitPayload, position) == 64, "frame hit payload std430 offset");
 static_assert(offsetof(FrameHitPayload, shadowVisibility) == 80, "frame hit payload std430 offset");
-inline constexpr char kFrameHitPayloadLayoutHash[] = "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda";
+inline constexpr char kFrameHitPayloadLayoutHash[] = "1ef5a01bdf1e79861a797ff09d821bb6eb56af547dcae1c45e95d371f9cdb8ba";
 inline constexpr std::size_t kFrameHitPayloadStrideBytes = 96u;
 struct RenderSystemNeighbourhood {
     std::span<const FrameHitPayload> values{};
@@ -264,9 +277,9 @@ inline constexpr std::array<RenderSystemImageBinding, 1> CORE_SHADE_UNLIT_output
     {"ShadedRadiance", "Rgba16f", "VK_FORMAT_R16G16B16A16_SFLOAT", 2u, true, true, 3u},
 }};
 inline constexpr std::array<RenderSystemSpec, 3> kRenderSystems = {{
-    {"core:shade-cel", RenderSystemId::CORE_SHADE_CEL, CORE_SHADE_CEL_output_channels.data(), 6u, CORE_SHADE_CEL_output_images.data(), 1u, "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda", 96u},
-    {"core:shade-lambert-ggx", RenderSystemId::CORE_SHADE_LAMBERT_GGX, CORE_SHADE_LAMBERT_GGX_output_channels.data(), 6u, CORE_SHADE_LAMBERT_GGX_output_images.data(), 1u, "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda", 96u},
-    {"core:shade-unlit", RenderSystemId::CORE_SHADE_UNLIT, CORE_SHADE_UNLIT_output_channels.data(), 6u, CORE_SHADE_UNLIT_output_images.data(), 1u, "6b944a29d6c581a24a4147c715e45e0e7d6530906971039f0774425385908dda", 96u},
+    {"core:shade-cel", RenderSystemId::CORE_SHADE_CEL, CORE_SHADE_CEL_output_channels.data(), 6u, CORE_SHADE_CEL_output_images.data(), 1u, "1ef5a01bdf1e79861a797ff09d821bb6eb56af547dcae1c45e95d371f9cdb8ba", 96u},
+    {"core:shade-lambert-ggx", RenderSystemId::CORE_SHADE_LAMBERT_GGX, CORE_SHADE_LAMBERT_GGX_output_channels.data(), 6u, CORE_SHADE_LAMBERT_GGX_output_images.data(), 1u, "1ef5a01bdf1e79861a797ff09d821bb6eb56af547dcae1c45e95d371f9cdb8ba", 96u},
+    {"core:shade-unlit", RenderSystemId::CORE_SHADE_UNLIT, CORE_SHADE_UNLIT_output_channels.data(), 6u, CORE_SHADE_UNLIT_output_images.data(), 1u, "1ef5a01bdf1e79861a797ff09d821bb6eb56af547dcae1c45e95d371f9cdb8ba", 96u},
 }};
 inline constexpr std::array<RenderSystemArgumentBinding, 20> kRenderSystemBindings = {{
     {"core:shade-cel:color", 1u, 2u, false},
@@ -714,5 +727,5 @@ inline void CORE_SHADE_UNLIT_DISPATCH_ENTRY(std::span<float> _renderOutput, std:
     CORE_SHADE_UNLIT_BODY(color, emission, radiance, hit, _renderNeighbourhood);
     CORE_SHADE_UNLIT_Write_SHADEDRADIANCE(_renderOutput, pixel, std::array<float, 3>{radiance.value[0], radiance.value[1], radiance.value[2]});
 }
-inline constexpr char kRenderBindingPlanFingerprint[] = "7b6623e63de6a03072574c158c6e9a76c6ea03658a65295169530b98c8489f78";
+inline constexpr char kRenderBindingPlanFingerprint[] = "100525adafe9f8c6531df34b6b99a83f8a0dbecdb305ec4c9a56ab5102f5bbaf";
 } // namespace yeroket::render
