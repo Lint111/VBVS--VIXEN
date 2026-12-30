@@ -92,6 +92,7 @@
  */
 
 #include <gtest/gtest.h>
+#include "MarchPipelines.h"
 #include "SdfTraceProbe.h"
 #include "PartDirectoryFixture.h"
 #include "merged/BodyInstanceRayMarch-SDI.g.h"
@@ -788,7 +789,12 @@ protected:
         deviceShell_->device = logicalDevice_;
     }
 
-    void TearDown() override { EndVulkanTest(); }
+    Vixen::RenderGraph::Tests::MarchPipelines marchPipelines_;
+
+    void TearDown() override {
+        marchPipelines_.Release(logicalDevice_);
+        EndVulkanTest();
+    }
 
     void PickUsableDevice() {
         uint32_t cnt = 0; ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &cnt, nullptr), VK_SUCCESS);
@@ -982,10 +988,6 @@ protected:
         VkImageView historyView = MakeView(historyImg, VK_FORMAT_R8G8B8A8_UNORM);
 
         ASSERT_FALSE(spirv.empty()) << "runtime-compiled SPIR-V is empty";
-        VkShaderModuleCreateInfo smc{}; smc.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        smc.codeSize = spirv.size()*4; smc.pCode = spirv.data();
-        VkShaderModule sm = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smc, nullptr, &sm), VK_SUCCESS);
 
         auto bindL = [](uint32_t b, VkDescriptorType t) {
             VkDescriptorSetLayoutBinding lb{}; lb.binding=b; lb.descriptorType=t;
@@ -1024,24 +1026,10 @@ protected:
             bindL(MarchBinding::BodyInstanceTransformBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // R424 hot localToWorld/worldToLocal stream
             bindL(MarchBinding::SdfTraceProbeBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // R464 test-only procedural SDF trace
         };
-        VkDescriptorSetLayoutCreateInfo dslci{}; dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dslci.bindingCount = uint32_t(bindings.size()); dslci.pBindings = bindings.data();
-        VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateDescriptorSetLayout(logicalDevice_, &dslci, nullptr, &dsl), VK_SUCCESS);
-
-        VkPushConstantRange pcr{}; pcr.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT; pcr.size=sizeof(pc);
-        VkPipelineLayoutCreateInfo plci{}; plci.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        plci.setLayoutCount=1; plci.pSetLayouts=&dsl; plci.pushConstantRangeCount=1; plci.pPushConstantRanges=&pcr;
-        VkPipelineLayout pl = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &plci, nullptr, &pl), VK_SUCCESS);
-
-        VkComputePipelineCreateInfo cpci{}; cpci.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        cpci.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        cpci.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT; cpci.stage.module=sm; cpci.stage.pName="main";
-        cpci.layout=pl;
-        if (tileGroups != 0) cpci.flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
-        VkPipeline pipeline = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateComputePipelines(logicalDevice_,VK_NULL_HANDLE,1,&cpci,nullptr,&pipeline), VK_SUCCESS);
+        Vixen::RenderGraph::Tests::MarchPipelines::Program program;
+        ASSERT_NO_FATAL_FAILURE(marchPipelines_.Get(logicalDevice_, spirv, bindings, sizeof(pc),
+            tileGroups ? VK_PIPELINE_CREATE_DISPATCH_BASE_BIT : 0, program));
+        const auto [dsl, pl, pipeline] = program;
 
         const std::array<VkDescriptorPoolSize,2> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  3},
@@ -1254,10 +1242,6 @@ protected:
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyBuffer(logicalDevice_,rb,nullptr); vkFreeMemory(logicalDevice_,rbMem,nullptr);
         vkDestroyDescriptorPool(logicalDevice_,pool2,nullptr);
-        vkDestroyPipeline(logicalDevice_,pipeline,nullptr);
-        vkDestroyPipelineLayout(logicalDevice_,pl,nullptr);
-        vkDestroyDescriptorSetLayout(logicalDevice_,dsl,nullptr);
-        vkDestroyShaderModule(logicalDevice_,sm,nullptr);
         vkDestroyImageView(logicalDevice_,colorView,nullptr); vkDestroyImageView(logicalDevice_,idView,nullptr);
         vkDestroyImageView(logicalDevice_,historyView,nullptr);
         vkDestroyImage(logicalDevice_,colorImg,nullptr); vkFreeMemory(logicalDevice_,colorMem,nullptr);
@@ -1530,7 +1514,11 @@ protected:
 // ---------------------------------------------------------------------------
 // THE GATE
 // ---------------------------------------------------------------------------
-TEST_F(BakedVsVirtualParityTest, VirtualRendersGeometricallyEquivalentToBaked) {
+class RecipeParityTest : public BakedVsVirtualParityTest, public testing::WithParamInterface<size_t> {};
+
+// Keep the two pictures and the bake counter together. Each recipe is an
+// independent case, so no test pays for all eight driver compilations.
+TEST_P(RecipeParityTest, VirtualRendersGeometricallyEquivalentToBaked) {
     std::printf("[ device ] %s\n", selectedDeviceName_.c_str());
     ASSERT_TRUE(deviceConfirmed_);
     ASSERT_NO_FATAL_FAILURE(CompileBakedShader());
@@ -1550,62 +1538,60 @@ TEST_F(BakedVsVirtualParityTest, VirtualRendersGeometricallyEquivalentToBaked) {
     const auto corpus = BuildCorpus();
     ASSERT_GE(corpus.size(), 3u) << "Task 14 requires >=3 corpus recipes including a domain-modifier one";
 
-    bool sawDomainModifierRecipe = false;
+    EXPECT_TRUE(std::any_of(corpus.begin(), corpus.end(), [](const auto& recipe) {
+        return !recipe.expectOccupancyGrid;
+    })) << "corpus must include at least one domain-modifier (non-occupancy-grid-eligible) recipe";
+    const auto& r = corpus.at(GetParam());
+    SCOPED_TRACE("recipe=" + r.name);
 
-    for (const auto& r : corpus) {
-        SCOPED_TRACE("recipe=" + r.name);
+    // Camera distance in WORLD units (kWorldGridSize scale), matching
+    // test_mip_fallback_render.cpp's own dist = 2.2*kWorldGridSize convention.
+    const float dist = 2.2f * kWorldGridSize;
+    const glm::vec3 eye = r.worldTarget + glm::vec3(0.0f, 0.0f, dist);
+    const PushConstants pc = MakeCamera(eye, r.worldTarget, kW, kH, 1);
 
-        // Camera distance in WORLD units (kWorldGridSize scale), matching
-        // test_mip_fallback_render.cpp's own dist = 2.2*kWorldGridSize convention.
-        const float dist = 2.2f * kWorldGridSize;
-        const glm::vec3 eye = r.worldTarget + glm::vec3(0.0f, 0.0f, dist);
-        const PushConstants pc = MakeCamera(eye, r.worldTarget, kW, kH, 1);
+    // --- Baked render ---
+    const uint32_t bakeCallsBefore = g_bakeCallCount;
+    std::vector<uint8_t> bakedRgba;
+    std::vector<HitRecordCpu> bakedHitRecords;
+    ASSERT_NO_FATAL_FAILURE(RenderBaked(r, bakedRgba, kW, kH, pc, bakedHitRecords));
+    EXPECT_EQ(g_bakeCallCount, bakeCallsBefore + 1u)
+        << "baked path should call BakeRecipeInstructionsToSdfWorld exactly once";
+    SavePng(("/tmp/parity_" + r.name + "_baked.png").c_str(), bakedHitRecords, kW, kH);
 
-        // --- Baked render ---
-        const uint32_t bakeCallsBefore = g_bakeCallCount;
-        std::vector<uint8_t> bakedRgba;
-        std::vector<HitRecordCpu> bakedHitRecords;
-        ASSERT_NO_FATAL_FAILURE(RenderBaked(r, bakedRgba, kW, kH, pc, bakedHitRecords));
-        EXPECT_EQ(g_bakeCallCount, bakeCallsBefore + 1u)
-            << "baked path should call BakeRecipeInstructionsToSdfWorld exactly once";
-        SavePng(("/tmp/parity_" + r.name + "_baked.png").c_str(), bakedHitRecords, kW, kH);
+    // --- Virtual render (NEVER-BAKED PROOF: counter must not move) ---
+    const uint32_t bakeCallsBeforeVirtual = g_bakeCallCount;
+    std::vector<uint8_t> virtualRgba;
+    std::vector<HitRecordCpu> virtualHitRecords;
+    ASSERT_NO_FATAL_FAILURE(RenderVirtual(r, virtualRgba, kW, kH, pc, virtualHitRecords));
+    EXPECT_EQ(g_bakeCallCount, bakeCallsBeforeVirtual)
+        << "VIRTUAL path must call zero bake functions — this is the whole point of Inc0";
+    SavePng(("/tmp/parity_" + r.name + "_virtual.png").c_str(), virtualHitRecords, kW, kH);
 
-        // --- Virtual render (NEVER-BAKED PROOF: counter must not move) ---
-        const uint32_t bakeCallsBeforeVirtual = g_bakeCallCount;
-        std::vector<uint8_t> virtualRgba;
-        std::vector<HitRecordCpu> virtualHitRecords;
-        ASSERT_NO_FATAL_FAILURE(RenderVirtual(r, virtualRgba, kW, kH, pc, virtualHitRecords));
-        EXPECT_EQ(g_bakeCallCount, bakeCallsBeforeVirtual)
-            << "VIRTUAL path must call zero bake functions — this is the whole point of Inc0";
-        SavePng(("/tmp/parity_" + r.name + "_virtual.png").c_str(), virtualHitRecords, kW, kH);
+    // --- Non-vacuity: both renders must show real geometry, independently ---
+    int bakedHits = 0, virtualHits = 0;
+    auto bakedMask   = CoverageMask(bakedHitRecords,   kW, kH, bakedHits);
+    auto virtualMask = CoverageMask(virtualHitRecords, kW, kH, virtualHits);
 
-        if (!r.expectOccupancyGrid) sawDomainModifierRecipe = true;
+    EXPECT_GT(bakedHits, kMinSilhouettePixels)
+        << "baked render's own silhouette must be non-trivial (floor=" << kMinSilhouettePixels << ")";
+    EXPECT_GT(virtualHits, kMinSilhouettePixels)
+        << "virtual render's own silhouette must be non-trivial (floor=" << kMinSilhouettePixels << ")";
 
-        // --- Non-vacuity: both renders must show real geometry, independently ---
-        int bakedHits = 0, virtualHits = 0;
-        auto bakedMask   = CoverageMask(bakedHitRecords,   kW, kH, bakedHits);
-        auto virtualMask = CoverageMask(virtualHitRecords, kW, kH, virtualHits);
-
-        EXPECT_GT(bakedHits, kMinSilhouettePixels)
-            << "baked render's own silhouette must be non-trivial (floor=" << kMinSilhouettePixels << ")";
-        EXPECT_GT(virtualHits, kMinSilhouettePixels)
-            << "virtual render's own silhouette must be non-trivial (floor=" << kMinSilhouettePixels << ")";
-
-        // --- IoU: FAILS outright on zero-vs-zero (ComputeIoU returns 0.0 for empty union,
-        // never a spurious 1.0) — combined with the two floor checks above, an empty-vs-empty
-        // pass is structurally impossible here. ---
-        const double iou = ComputeIoU(bakedMask, virtualMask);
-        std::printf("[PARITY] recipe=%s bakedHits=%d virtualHits=%d IoU=%.4f occGrid=%s\n",
-                    r.name.c_str(), bakedHits, virtualHits, iou,
-                    r.expectOccupancyGrid ? "yes" : "no");
-        EXPECT_GT(iou, kIoUFloor)
-            << "silhouette IoU below tolerance — baked vs virtual geometry mismatch for recipe '"
-            << r.name << "' (bakedHits=" << bakedHits << " virtualHits=" << virtualHits << ")";
-    }
-
-    EXPECT_TRUE(sawDomainModifierRecipe)
-        << "corpus must include at least one domain-modifier (non-occupancy-grid-eligible) recipe";
+    // --- IoU: FAILS outright on zero-vs-zero (ComputeIoU returns 0.0 for empty union,
+    // never a spurious 1.0) — combined with the two floor checks above, an empty-vs-empty
+    // pass is structurally impossible here. ---
+    const double iou = ComputeIoU(bakedMask, virtualMask);
+    std::printf("[PARITY] recipe=%s bakedHits=%d virtualHits=%d IoU=%.4f occGrid=%s\n",
+                r.name.c_str(), bakedHits, virtualHits, iou,
+                r.expectOccupancyGrid ? "yes" : "no");
+    EXPECT_GT(iou, kIoUFloor)
+        << "silhouette IoU below tolerance — baked vs virtual geometry mismatch for recipe '"
+        << r.name << "' (bakedHits=" << bakedHits << " virtualHits=" << virtualHits << ")";
 }
+
+INSTANTIATE_TEST_SUITE_P(BakedVsVirtual, RecipeParityTest, testing::Range(size_t{0}, BuildCorpus().size()),
+    [](const testing::TestParamInfo<size_t>& info) { return BuildCorpus().at(info.param).name; });
 
 TEST_F(BakedVsVirtualParityTest, RimleakSlabSphereMatchesAnalyticAndOccupancyOracle) {
     constexpr uint32_t kW = 500, kH = 500;

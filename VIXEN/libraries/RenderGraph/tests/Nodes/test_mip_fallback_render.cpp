@@ -26,6 +26,7 @@
  */
 
 #include <gtest/gtest.h>
+#include "MarchPipelines.h"
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 #include "PartDirectoryFixture.h"
 
@@ -249,7 +250,10 @@ protected:
         deviceShell_->SetUploader(std::move(uploader));
     }
 
+    Vixen::RenderGraph::Tests::MarchPipelines marchPipelines_;
+
     void TearDown() override {
+        marchPipelines_.Release(logicalDevice_);
         if (deviceShell_) { deviceShell_->device = VK_NULL_HANDLE; deviceShell_.reset(); }
         budgetManager_.reset();  // must go before vkDestroyDevice below (owns device-tied allocations)
         if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(logicalDevice_, commandPool_, nullptr);
@@ -527,10 +531,6 @@ protected:
 
         const auto spirv = ReadSpirv(GLSL_RAYMARCH_SPV);
         ASSERT_FALSE(spirv.empty()) << "SPIR-V missing: " << GLSL_RAYMARCH_SPV;
-        VkShaderModuleCreateInfo smc{}; smc.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        smc.codeSize = spirv.size()*4; smc.pCode = spirv.data();
-        VkShaderModule sm = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smc, nullptr, &sm), VK_SUCCESS);
 
         auto bindL = [](uint32_t b, VkDescriptorType t) {
             VkDescriptorSetLayoutBinding lb{}; lb.binding=b; lb.descriptorType=t;
@@ -566,23 +566,10 @@ protected:
             bindL(MarchBinding::InstanceSkipMaskBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1: InstanceSkipMaskBuffer
             bindL(MarchBinding::BodyInstanceTransformBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // R424 hot localToWorld/worldToLocal stream
         };
-        VkDescriptorSetLayoutCreateInfo dslci{}; dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dslci.bindingCount = uint32_t(bindings.size()); dslci.pBindings = bindings.data();
-        VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateDescriptorSetLayout(logicalDevice_, &dslci, nullptr, &dsl), VK_SUCCESS);
-
-        VkPushConstantRange pcr{}; pcr.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT; pcr.size=sizeof(pc);
-        VkPipelineLayoutCreateInfo plci{}; plci.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        plci.setLayoutCount=1; plci.pSetLayouts=&dsl; plci.pushConstantRangeCount=1; plci.pPushConstantRanges=&pcr;
-        VkPipelineLayout pl = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &plci, nullptr, &pl), VK_SUCCESS);
-
-        VkComputePipelineCreateInfo cpci{}; cpci.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        cpci.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        cpci.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT; cpci.stage.module=sm; cpci.stage.pName="main";
-        cpci.layout=pl;
-        VkPipeline pipeline = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateComputePipelines(logicalDevice_,VK_NULL_HANDLE,1,&cpci,nullptr,&pipeline), VK_SUCCESS);
+        Vixen::RenderGraph::Tests::MarchPipelines::Program program;
+        ASSERT_NO_FATAL_FAILURE(marchPipelines_.Get(logicalDevice_, spirv, bindings, sizeof(pc),
+            0, program));
+        const auto [dsl, pl, pipeline] = program;
 
         const std::array<VkDescriptorPoolSize,2> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  3},
@@ -728,10 +715,6 @@ protected:
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyBuffer(logicalDevice_,rb,nullptr); vkFreeMemory(logicalDevice_,rbMem,nullptr);
         vkDestroyDescriptorPool(logicalDevice_,pool2,nullptr);
-        vkDestroyPipeline(logicalDevice_,pipeline,nullptr);
-        vkDestroyPipelineLayout(logicalDevice_,pl,nullptr);
-        vkDestroyDescriptorSetLayout(logicalDevice_,dsl,nullptr);
-        vkDestroyShaderModule(logicalDevice_,sm,nullptr);
         vkDestroyImageView(logicalDevice_,colorView,nullptr); vkDestroyImageView(logicalDevice_,idView,nullptr);
         vkDestroyImageView(logicalDevice_,historyView,nullptr);
         vkDestroyImage(logicalDevice_,colorImg,nullptr); vkFreeMemory(logicalDevice_,colorMem,nullptr);

@@ -36,6 +36,7 @@
  */
 
 #include <gtest/gtest.h>
+#include "MarchPipelines.h"
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 #include "PartDirectoryFixture.h"
 
@@ -239,7 +240,10 @@ protected:
         deviceShell_->device = logicalDevice_;
     }
 
+    Vixen::RenderGraph::Tests::MarchPipelines marchPipelines_;
+
     void TearDown() override {
+        marchPipelines_.Release(logicalDevice_);
         if (deviceShell_) { deviceShell_->device = VK_NULL_HANDLE; deviceShell_.reset(); }
         if (commandPool_ != VK_NULL_HANDLE && logicalDevice_ != VK_NULL_HANDLE) {
             vkDestroyCommandPool(logicalDevice_, commandPool_, nullptr);
@@ -484,38 +488,13 @@ protected:
 
         const std::vector<uint32_t> spirv = ReadSpirv(spirvPath);
         ASSERT_FALSE(spirv.empty()) << "Failed to read compiled SPIR-V at " << spirvPath;
-        VkShaderModuleCreateInfo smci{};
-        smci.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        smci.codeSize = spirv.size() * sizeof(uint32_t); smci.pCode = spirv.data();
-        VkShaderModule shaderModule = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smci, nullptr, &shaderModule), VK_SUCCESS);
 
         const auto marchLayout = ReflectComputeLayout(spirv);
         const auto bindings = marchLayout.ToVulkanBindings();
-        VkDescriptorSetLayoutCreateInfo dslci{};
-        dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dslci.bindingCount = static_cast<uint32_t>(bindings.size()); dslci.pBindings = bindings.data();
-        VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateDescriptorSetLayout(logicalDevice_, &dslci, nullptr, &dsl), VK_SUCCESS);
-
-        VkPushConstantRange pcr{};
-        pcr.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT; pcr.offset = 0;
-        pcr.size = b2Enabled ? sizeof(PushConstantsB2) : sizeof(PushConstants);
-        VkPipelineLayoutCreateInfo plci{};
-        plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        plci.setLayoutCount = 1; plci.pSetLayouts = &dsl;
-        plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &pcr;
-        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &plci, nullptr, &pipelineLayout), VK_SUCCESS);
-
-        VkComputePipelineCreateInfo cpci{};
-        cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        cpci.stage.module = shaderModule; cpci.stage.pName = "main";
-        cpci.layout = pipelineLayout;
-        VkPipeline pipeline = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline), VK_SUCCESS);
+        Vixen::RenderGraph::Tests::MarchPipelines::Program program;
+        ASSERT_NO_FATAL_FAILURE(marchPipelines_.Get(logicalDevice_, spirv, bindings,
+            b2Enabled ? sizeof(PushConstantsB2) : sizeof(PushConstants), 0, program));
+        const auto [dsl, pipelineLayout, pipeline] = program;
 
         const auto poolSizes = PoolSizesFor(marchLayout);
         VkDescriptorPoolCreateInfo dpci{};
@@ -690,10 +669,6 @@ protected:
 
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyDescriptorPool(logicalDevice_, descPool, nullptr);
-        vkDestroyPipeline(logicalDevice_, pipeline, nullptr);
-        vkDestroyPipelineLayout(logicalDevice_, pipelineLayout, nullptr);
-        vkDestroyDescriptorSetLayout(logicalDevice_, dsl, nullptr);
-        vkDestroyShaderModule(logicalDevice_, shaderModule, nullptr);
         vkDestroyImageView(logicalDevice_, colorView, nullptr);
         vkDestroyImageView(logicalDevice_, idView, nullptr);
         vkDestroyImageView(logicalDevice_, historyView, nullptr);

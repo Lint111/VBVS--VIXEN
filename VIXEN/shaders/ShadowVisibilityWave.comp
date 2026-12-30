@@ -350,7 +350,10 @@ void analyticVisibility() {
 }
 
 void main() {
-    if (!hasPartDirectory()) return;
+    // Keep these exits separate. Dozen on NVIDIA folded the combined
+    // predicate into an early exit even for a valid tagged directory.
+    if (!partDirectoryFits()) return;
+    if (!partDirectoryTagged()) return;
     uint count=brickWord(brickHeader()-18u);
     uint index=waveSlot();
     uint passId=gl_WorkGroupID.z;

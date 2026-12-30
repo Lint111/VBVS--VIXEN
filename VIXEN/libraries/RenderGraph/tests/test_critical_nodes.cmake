@@ -503,7 +503,7 @@ if(VIXEN_WSL_DZN_ICD)
 endif()
 set_target_properties(test_baked_vs_virtual_parity PROPERTIES FOLDER "Tests/RenderGraph Tests")
 vixen_gtest_discover_tests(RenderGraph test_baked_vs_virtual_parity
-    GPU_TESTS "^BakedVsVirtualParityTest\\..*"
+    GPU_TESTS "^BakedVsVirtualParityTest\\..*" "^BakedVsVirtual/RecipeParityTest\\..*"
     DISCOVERY_MODE PRE_TEST
     DISCOVERY_TIMEOUT 120)
 message(STATUS "[RenderGraph Tests] Added: test_baked_vs_virtual_parity (Lazy-Procedural-Delta-Baseline Inc0 M6 Task 14)")

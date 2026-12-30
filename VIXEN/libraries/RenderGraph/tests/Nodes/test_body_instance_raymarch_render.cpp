@@ -34,6 +34,7 @@
 #include "ScopedEnvironment.h"
 #include "PartDirectoryFixture.h"
 #include <gtest/gtest.h>
+#include "MarchPipelines.h"
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 
 #include "Nodes/BodyOctreeSceneNode.h"
@@ -226,11 +227,12 @@ protected:
         ASSERT_EQ(vkCreateInstance(&instInfo, nullptr, &instance_), VK_SUCCESS)
             << "vkCreateInstance failed — is a Vulkan device available?";
 
-        ASSERT_NO_FATAL_FAILURE(PickSoftwarePhysicalDevice());
+        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
         ASSERT_TRUE(softwareConfirmed_)
             << "Refusing to run: no usable Vulkan device found (real GPU, software "
                "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'. "
                "Aborting before any vkQueueSubmit.";
+        std::cout << "[ device ] " << selectedDeviceName_ << "\n";
 
         ASSERT_NO_FATAL_FAILURE(CreateLogicalDevice());
         ASSERT_NO_FATAL_FAILURE(CreateCommandPool());
@@ -240,6 +242,8 @@ protected:
         submitOwner_->Attach(*deviceShell_);
     }
 
+    Vixen::RenderGraph::Tests::MarchPipelines marchPipelines_;
+
     void TearDown() override {
         if (deviceShell_) { deviceShell_->device = VK_NULL_HANDLE; deviceShell_.reset(); }
         if (commandPool_ != VK_NULL_HANDLE && logicalDevice_ != VK_NULL_HANDLE) {
@@ -247,6 +251,7 @@ protected:
             commandPool_ = VK_NULL_HANDLE;
         }
         if (logicalDevice_ != VK_NULL_HANDLE) {
+            marchPipelines_.Release(logicalDevice_);
             vkDestroyDevice(logicalDevice_, nullptr);
             logicalDevice_ = VK_NULL_HANDLE;
         }
@@ -256,7 +261,7 @@ protected:
         }
     }
 
-    void PickSoftwarePhysicalDevice() {
+    void PickPhysicalDevice() {
         uint32_t count = 0;
         ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &count, nullptr), VK_SUCCESS);
         ASSERT_GT(count, 0u) << "No Vulkan physical devices visible.";
@@ -499,7 +504,46 @@ protected:
                       // unmistakable in assertions.
                       std::vector<float>* outDepthDistances = nullptr,
                       std::vector<SelectionCandidate>* outSelections = nullptr) {
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: not the software rasterizer; refusing to submit.";
+        ASSERT_TRUE(softwareConfirmed_) << "ABORT: no usable Vulkan device; refusing to submit.";
+        const std::vector<uint32_t> spirv = ReadSpirv(GLSL_RAYMARCH_SPV);
+        ASSERT_FALSE(spirv.empty()) << "Failed to read compiled SPIR-V at " << GLSL_RAYMARCH_SPV;
+
+        // Descriptor set layout (including the split material/transform instance streams).
+        auto bind = [](uint32_t b, VkDescriptorType t) {
+            VkDescriptorSetLayoutBinding lb{};
+            lb.binding = b; lb.descriptorType = t; lb.descriptorCount = 1;
+            lb.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
+            return lb;
+        };
+        const std::array<VkDescriptorSetLayoutBinding, 24> bindings = {
+            bind(MarchBinding::outputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
+            bind(MarchBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            bind(MarchBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            bind(MarchBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            bind(MarchBinding::RayTraceBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            bind(MarchBinding::OctreeConfigsSSBO,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // I3.2: configs UBO→SSBO (runtime-sized)
+            bind(MarchBinding::ShaderCountersBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            bind(MarchBinding::idOutputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
+            bind(MarchBinding::BodyInstanceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
+            bind(MarchBinding::ChannelPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc2: SoA-SDF brick data
+            bind(MarchBinding::BrickLookupBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc2: brick-grid lookup
+            bind(MarchBinding::MipPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc1 M3: sparse-mip pool
+            bind(MarchBinding::InstanceIterDebugBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc1 M4b: per-instance iteration debug
+            bind(MarchBinding::TierRefTableBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Tiered-ESVO Inc2 M3: tier-ref table
+            bind(MarchBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Lazy-Procedural-Delta-Baseline Inc0 M6: occupancy grid
+            bind(MarchBinding::LightingConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc0 M3: LightingConfigSSBO
+            bind(MarchBinding::HitRecordBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc1 M3: HitRecordBuffer
+            bind(MarchBinding::ShadowConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc1 M4: ShadowConfigSSBO
+            bind(MarchBinding::AccumulationConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc2 M1: AccumulationConfigSSBO
+            bind(MarchBinding::historyImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),   // Sampled Lighting Inc2 M1: historyImage
+            bind(MarchBinding::PrevCameraConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc2 M3: PrevCameraConfigSSBO
+            bind(MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1: InstanceSkipMaskBuffer
+            bind(MarchBinding::depthDistanceImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),   // Raster-proxy B1 M1: depthDistanceImage
+            bind(MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // R424: hot localToWorld/worldToLocal stream
+        };
+        Vixen::RenderGraph::Tests::MarchPipelines::Program program;
+        ASSERT_NO_FATAL_FAILURE(marchPipelines_.Get(logicalDevice_, spirv, bindings, sizeof(PushConstants), 0, program));
+        const auto [dsl, pipelineLayout, pipeline] = program;
         ASSERT_NE(instanceTransformBuf, VK_NULL_HANDLE);
 
         // Dummy SSBOs for the trace (4) + counter (8) bindings the shader declares.
@@ -632,76 +676,6 @@ protected:
         ASSERT_NO_FATAL_FAILURE(CreateImage(w, h, kDepthFmt, depthImg, depthMem));
         VkImageView depthView = CreateView(depthImg, kDepthFmt);
         ASSERT_NE(depthView, VK_NULL_HANDLE);
-
-        // SPIR-V -> shader module.
-        const std::vector<uint32_t> spirv = ReadSpirv(GLSL_RAYMARCH_SPV);
-        ASSERT_FALSE(spirv.empty()) << "Failed to read compiled SPIR-V at " << GLSL_RAYMARCH_SPV;
-        VkShaderModuleCreateInfo smci{};
-        smci.sType    = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        smci.codeSize = spirv.size() * sizeof(uint32_t);
-        smci.pCode    = spirv.data();
-        VkShaderModule shaderModule = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smci, nullptr, &shaderModule), VK_SUCCESS);
-
-        // Descriptor set layout (including the split material/transform instance streams).
-        auto bind = [](uint32_t b, VkDescriptorType t) {
-            VkDescriptorSetLayoutBinding lb{};
-            lb.binding = b; lb.descriptorType = t; lb.descriptorCount = 1;
-            lb.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-            return lb;
-        };
-        const std::array<VkDescriptorSetLayoutBinding, 24> bindings = {
-            bind(MarchBinding::outputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::RayTraceBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::OctreeConfigsSSBO,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // I3.2: configs UBO→SSBO (runtime-sized)
-            bind(MarchBinding::ShaderCountersBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::idOutputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::BodyInstanceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ChannelPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc2: SoA-SDF brick data
-            bind(MarchBinding::BrickLookupBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc2: brick-grid lookup
-            bind(MarchBinding::MipPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc1 M3: sparse-mip pool
-            bind(MarchBinding::InstanceIterDebugBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc1 M4b: per-instance iteration debug
-            bind(MarchBinding::TierRefTableBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Tiered-ESVO Inc2 M3: tier-ref table
-            bind(MarchBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Lazy-Procedural-Delta-Baseline Inc0 M6: occupancy grid
-            bind(MarchBinding::LightingConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc0 M3: LightingConfigSSBO
-            bind(MarchBinding::HitRecordBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc1 M3: HitRecordBuffer
-            bind(MarchBinding::ShadowConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc1 M4: ShadowConfigSSBO
-            bind(MarchBinding::AccumulationConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc2 M1: AccumulationConfigSSBO
-            bind(MarchBinding::historyImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),   // Sampled Lighting Inc2 M1: historyImage
-            bind(MarchBinding::PrevCameraConfigSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Sampled Lighting Inc2 M3: PrevCameraConfigSSBO
-            bind(MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1: InstanceSkipMaskBuffer
-            bind(MarchBinding::depthDistanceImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),   // Raster-proxy B1 M1: depthDistanceImage
-            bind(MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // R424: hot localToWorld/worldToLocal stream
-        };
-        VkDescriptorSetLayoutCreateInfo dslci{};
-        dslci.sType        = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dslci.bindingCount = static_cast<uint32_t>(bindings.size());
-        dslci.pBindings    = bindings.data();
-        VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateDescriptorSetLayout(logicalDevice_, &dslci, nullptr, &dsl), VK_SUCCESS);
-
-        VkPushConstantRange pcr{};
-        pcr.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        pcr.offset = 0; pcr.size = sizeof(PushConstants);
-        VkPipelineLayoutCreateInfo plci{};
-        plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        plci.setLayoutCount = 1; plci.pSetLayouts = &dsl;
-        plci.pushConstantRangeCount = 1; plci.pPushConstantRanges = &pcr;
-        VkPipelineLayout pipelineLayout = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &plci, nullptr, &pipelineLayout), VK_SUCCESS);
-
-        VkComputePipelineCreateInfo cpci{};
-        cpci.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        cpci.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        cpci.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-        cpci.stage.module = shaderModule; cpci.stage.pName = "main";
-        cpci.layout = pipelineLayout;
-        VkPipeline pipeline = VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline),
-                  VK_SUCCESS);
 
         const std::array<VkDescriptorPoolSize, 2> poolSizes = {{
             {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  4},
@@ -890,7 +864,7 @@ protected:
         si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
 
         // FINAL SAFETY GATE before the only vkQueueSubmit.
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: software device not confirmed; refusing vkQueueSubmit.";
+        ASSERT_TRUE(softwareConfirmed_) << "ABORT: Vulkan device not confirmed; refusing vkQueueSubmit.";
         const auto t0 = std::chrono::steady_clock::now();
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
@@ -948,10 +922,6 @@ protected:
         vkDestroyImageView(logicalDevice_, depthView, nullptr);
         vkDestroyImage(logicalDevice_, depthImg, nullptr);  vkFreeMemory(logicalDevice_, depthMem, nullptr);
         vkDestroyDescriptorPool(logicalDevice_, descPool, nullptr);
-        vkDestroyPipeline(logicalDevice_, pipeline, nullptr);
-        vkDestroyPipelineLayout(logicalDevice_, pipelineLayout, nullptr);
-        vkDestroyDescriptorSetLayout(logicalDevice_, dsl, nullptr);
-        vkDestroyShaderModule(logicalDevice_, shaderModule, nullptr);
         vkDestroyImageView(logicalDevice_, colorView, nullptr);
         vkDestroyImageView(logicalDevice_, idView, nullptr);
         vkDestroyImageView(logicalDevice_, historyView, nullptr);
@@ -1076,8 +1046,6 @@ struct NodeBuffers {
 // Single-kind (octree 0) crack render — the decisive CPU-vs-GPU comparison image.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderRealShaderNearViewToPng) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
     ASSERT_TRUE(softwareConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
@@ -1268,8 +1236,6 @@ TEST_F(BodyInstanceRayMarchRenderTest, DepthDistanceImageMatchesHitRecords) {
 // kind-1 AND kind-2 count is the fix proof. Saves /tmp/glsl_shader_multikind.png.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderMultiKindBodiesProvesStrideFix) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
     ASSERT_TRUE(softwareConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
@@ -1496,8 +1462,6 @@ TEST_F(BodyInstanceRayMarchRenderTest, PickSelectionReturnsInstanceForTwoBodiesA
 // proving this is a per-instance exclusion, not a global regression.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
     ASSERT_TRUE(softwareConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
@@ -1628,8 +1592,6 @@ TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
 // hitT — the pre-fix code would have kept the stale (closer) record at every one of these pixels.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, EmptySkipMaskHitAlwaysOverwritesStaleCloserRecord) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
     ASSERT_TRUE(softwareConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
@@ -1766,8 +1728,6 @@ TEST_F(BodyInstanceRayMarchRenderTest, EmptySkipMaskHitAlwaysOverwritesStaleClos
 // Saves /tmp/glsl_sdf_smooth_near.png + /tmp/glsl_sdf_displaced_near.png for inspection.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfBodiesNoHoles) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
     ASSERT_TRUE(softwareConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
@@ -1977,8 +1937,6 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfBodiesNoHoles) {
 //   (c) PNG written to /tmp/glsl_sdf_multichannel.png for visual inspection.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfMultiChannel) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
     ASSERT_TRUE(softwareConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
@@ -2147,8 +2105,6 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfMultiChannel) {
 // PNG: /tmp/glsl_sdf_recipe_peanut.png (controller reads it).
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderRecipeBakedBody) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
     ASSERT_TRUE(softwareConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;

@@ -242,10 +242,13 @@ void _loadTrilinearCell(uint base, vec3 gridPos, int octreeIdx,
 
 // z0 = (c000,c100,c010,c110), z1 = (c001,c101,c011,c111) — see _loadTrilinearCell.
 float _interpolateTrilinearCell(vec3 f, vec4 z0, vec4 z1) {
-    return mix(
-        mix(mix(z0.x, z0.y, f.x), mix(z0.z, z0.w, f.x), f.y),
-        mix(mix(z1.x, z1.y, f.x), mix(z1.z, z1.w, f.x), f.y),
-        f.z);
+    // A missing corner is 1e9. Lowering mix(a,b,t) to a + t*(b-a)
+    // can erase the resident distance b at a brick face, even at t=1.
+    // Keep both weights explicit so the empty side cannot create a hit.
+    precise vec4 x = vec4(z0.xz,z1.xz)*(1.-f.x) + vec4(z0.yw,z1.yw)*f.x;
+    precise vec2 y = x.xz*(1.-f.y) + x.yw*f.y;
+    precise float value = y.x*(1.-f.z) + y.y*f.z;
+    return value;
 }
 
 // ---------------------------------------------------------------------------
