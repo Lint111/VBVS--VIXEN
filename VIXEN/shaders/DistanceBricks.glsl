@@ -99,6 +99,58 @@ float storedStep(vec3 p, vec3 direction, uint sdfBase, out uvec2 address) {
     return value;
 }
 
+// Where a stored part was hit: the tree that holds the surface, the point and
+// ray in its grid cells, and the node when a mip stands in for its bricks.
+struct StoredHit { int octree; uint mip; vec3 grid; vec3 ray; };
+StoredHit g_storedHit=StoredHit(-1,noMipNode,vec3(0.),vec3(0.));
+
+// A leaf with its far bit set holds another tree. The table is empty in a
+// scene without nested trees, so other scenes never walk nodes here.
+const int maxTierHops=5;
+bool nestedLeaf(vec3 cell, out uint node, out uint tier, out float edge) {
+    int level;
+    node=storedMipNode(ivec3(cell)/8,level);
+    edge=float(8<<level);
+    if (node==noMipNode) return false;
+    uvec2 leaf=esvoNodes[uint(octreeConfig.nodeArrayBase)+node];
+    tier=octreeConfig.tierRefTableBase+getTierRefIndex(leaf);
+    return getFarBit(leaf) && tier<uint(tierRefTable.length());
+}
+
+// The channel pools must be complete before a stored tree can be marched.
+bool storedSdfBase(out uint sdfBase) {
+    sdfBase=0u;
+    if (octreeConfig.bricksPerAxis<=0 || octreeConfig.brickSize!=8) return false;
+    if (octreeConfig.formatId==FORMAT_BINARY) return true;
+    if (octreeConfig.formatId!=FORMAT_STORED_SDF) return false;
+    sdfBase=channelBaseFloats(SEM_SDF);
+    return !storedResident() || sdfBase!=0xffffffffu;
+}
+
+vec3 tierOrigin(uint tier) {
+    return vec3(tierRefTable[tier].childOriginLocal[0],tierRefTable[tier].childOriginLocal[1],
+                tierRefTable[tier].childOriginLocal[2])-1.;
+}
+
+// Both trees are cubes related by an offset and a scale, so world distance
+// along the ray is unchanged when the march moves into the child.
+bool enterTier(uint tier, inout vec3 grid, inout vec3 ray, out uint sdfBase) {
+    int parent=g_octreeIdx;
+    float width=float(octreeConfig.bricksPerAxis*8);
+    uint child=tierRefTable[tier].childOctreeIndex;
+    sdfBase=0u;
+    if (child>=uint(configs.length())) return false;
+    g_octreeIdx=int(child);
+    if (!storedResident() || !storedSdfBase(sdfBase)) {
+        g_octreeIdx=parent;
+        return false;
+    }
+    float zoom=float(octreeConfig.bricksPerAxis*8)/tierRefTable[tier].childScale;
+    grid=(grid/width-tierOrigin(tier))*zoom+.5*float(octreeConfig.bricksPerAxis*8);
+    ray*=zoom/width;
+    return true;
+}
+
 uint g_partSteps=0u; // field evaluations of the last traced part
 
 // A single forward bracket in world metres. The plant inverse map is
@@ -142,13 +194,8 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
         uint index=brickWord(a+9u);
         if (index>=uint(configs.length())) return false;
         g_octreeIdx=int(index);
-        int side=octreeConfig.bricksPerAxis;
-        if (side<=0 || octreeConfig.brickSize!=8) return false;
-        if (octreeConfig.formatId==FORMAT_STORED_SDF) {
-            sdfBase=channelBaseFloats(SEM_SDF);
-            if (storedResident() && sdfBase==0xffffffffu) return false;
-        } else if (octreeConfig.formatId!=FORMAT_BINARY) return false;
-        float width=float(side*8);
+        if (!storedSdfBase(sdfBase)) return false;
+        float width=float(octreeConfig.bricksPerAxis*8);
         local=(octreeConfig.worldToLocal*vec4(local,1.)).xyz*width;
         velocity=mat3(octreeConfig.worldToLocal)*velocity*width;
         scale=1./length(velocity);
@@ -177,16 +224,76 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     }
     float dt=0.,last=0.,previous=0.;
     vec3 q0=local+t.x*velocity;
+    bool nested=stored && tierRefTable.length()>0;
+    int hops=0;
+    StoredHit parked=StoredHit(-1,noMipNode,vec3(0.),vec3(0.));
+    float parkedT=0.;
     int limit=stored ? max(1024,octreeConfig.bricksPerAxis*48) : 1024;
     for (int step=0;step<limit;++step) {
         ++g_partSteps;
         vec3 q=q0+dt*velocity;
-        float d;
+        float d, leafExit=3.402823e38;
         if (stored) {
-            d=storedStep(q,velocity*scale,sdfBase,address)*scale;
+            vec3 ray=velocity*scale;
+            if (nested) {
+                uint node,tier;
+                float edge;
+                vec3 cell=clamp(q+ray*.0002,vec3(0.),vec3(float(octreeConfig.bricksPerAxis*8)-.0005));
+                bool crossing=nestedLeaf(cell,node,tier,edge);
+                leafExit=gridExit(cell,ray,edge)+.0002;
+                if (crossing) {
+                    // The child is worth entering while its finest cell covers more
+                    // than the ray's footprint, measured where the child stands.
+                    vec3 middle=tierOrigin(tier)*float(octreeConfig.bricksPerAxis*8);
+                    float distance=t.x+dt+clamp(dot(middle-q,ray),0.,leafExit)*scale;
+                    bool visible=VIXEN_QUERY_RAY_SIZE_COEF<=0. || distance*VIXEN_QUERY_RAY_SIZE_COEF+pc.raySizeBias
+                        <tierRefTable[tier].childScale*edge*scale;
+                    StoredHit here=StoredHit(g_octreeIdx,node,q,ray);
+                    vec3 grid=q, childVelocity=velocity;
+                    if (visible && hops<maxTierHops && enterTier(tier,grid,childVelocity,sdfBase)) {
+                        ++hops;
+                        parked=here;
+                        parkedT=t.x+dt;
+                        float width=float(octreeConfig.bricksPerAxis*8);
+                        vec2 cube=forwardSlabs(-grid,vec3(width)-grid,childVelocity);
+                        float start=max(cube.x,0.);
+                        span=cube.y-start;
+                        t.x+=dt+start;
+                        velocity=childVelocity;
+                        q0=grid+start*velocity;
+                        scale=1./length(velocity);
+                        epsilon=octreeConfig.formatId==FORMAT_BINARY ? 0. : .001*scale;
+                        floorStep=.0001*scale;
+                        limit=step+max(1024,octreeConfig.bricksPerAxis*48);
+                        // Cut short by a nearer part: a miss here says nothing of the child.
+                        if (t.y-t.x<span) parkedT=-1.;
+                        span=min(span,t.y-t.x);
+                        dt=last=previous=0.;
+                        if (span<=0.) break;
+                        continue;
+                    }
+                    // A coverage bit is no proof of a surface, so it never shadows.
+                    if (!shadow && mipHasCoverage(node)) {
+                        g_storedHit=here;
+                        address=uvec2(0u);
+                        bracket=vec2(t.x+dt,t.x+last);
+                        return true;
+                    }
+                    dt+=max(floorStep,leafExit*scale);
+                    if (dt>=span) break;
+                    previous=0.;
+                    continue;
+                }
+            }
+            d=storedStep(q,ray,sdfBase,address);
+            if (shadow && !storedResident() && address.x!=0xffffffffu) {
+                address.x=0xffffffffu;
+                d=gridExit(clamp(q+ray*.0002,vec3(0.),vec3(float(octreeConfig.bricksPerAxis*8)-.0005)),ray,8.)+.0002;
+            }
+            d*=scale;
             if (address.x==0xffffffffu) {
                 dt+=max(floorStep,d);
-                if (dt>=span) return false;
+                if (dt>=span) break;
                 previous=0.;
                 continue;
             }
@@ -213,15 +320,30 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
                     address=uvec2(uint(abs(occupancyGrid[a+19u])),voxelNumber(min(uvec3(cell),uvec3(7))));
                 }
             }
+            if (stored) g_storedHit=StoredHit(g_octreeIdx,noMipNode,q0+dt*velocity,velocity*scale);
             bracket=t.x+vec2(dt,last);
             return true;
         }
         last=dt;
         previous=d;
-        dt+=max(floorStep,.98*d);
-        if (dt>span) return false;
+        // A distance in this tree knows nothing of the tree in the next leaf.
+        dt+=max(floorStep,min(.98*d,leafExit*scale));
+        if (dt>span) {
+            if (nested) break;
+            return false;
+        }
     }
-    ++g_recipeTraceExhaustedRays;
+    // A ray that left the child without a hit sees the mip of the leaf that held it.
+    if (parked.octree>=0 && parkedT>=0. && !shadow) {
+        g_octreeIdx=parked.octree;
+        if (mipHasCoverage(parked.mip)) {
+            g_storedHit=parked;
+            address=uvec2(0u);
+            bracket=vec2(parkedT);
+            return true;
+        }
+    }
+    if (dt<span) ++g_recipeTraceExhaustedRays;
     return false;
 }
 #endif

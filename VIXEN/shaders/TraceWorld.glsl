@@ -132,6 +132,36 @@ float voxelEmission(uint owner,vec3 world) {
 
 // Retain the local root through reduction. Reconstructing it from the
 // scaled world depth can move a gradient tap by an ulp at a cut.
+// The stored hit being resolved. A caller that has only a point leaves the
+// octree at -1 and gets the deepest resident tree that holds the point.
+StoredHit targetStored=StoredHit(-1,noMipNode,vec3(0.),vec3(0.));
+StoredHit storedAt(int octree, vec3 local, vec3 dir) {
+    g_octreeIdx=octree;
+    float width=float(octreeConfig.bricksPerAxis*8);
+    StoredHit at=StoredHit(octree,noMipNode,(octreeConfig.worldToLocal*vec4(local,1.)).xyz*width,
+        normalize(mat3(octreeConfig.worldToLocal)*dir));
+    if (tierRefTable.length()==0) return at;
+    for (int hop=0;hop<maxTierHops;++hop) {
+        uint node,tier,sdfBase;
+        float edge;
+        width=float(octreeConfig.bricksPerAxis*8);
+        if (!nestedLeaf(clamp(at.grid+at.ray*.0002,vec3(0.),vec3(width-.0005)),node,tier,edge)) break;
+        vec3 grid=at.grid, ray=at.ray;
+        if (!enterTier(tier,grid,ray,sdfBase)) {
+            at.mip=node;
+            break;
+        }
+        width=float(octreeConfig.bricksPerAxis*8);
+        if (any(lessThan(grid,vec3(-.01))) || any(greaterThan(grid,vec3(width+.01)))) {
+            g_octreeIdx=at.octree;
+            at.mip=node;
+            break;
+        }
+        at=StoredHit(g_octreeIdx,noMipNode,grid,normalize(ray));
+    }
+    return at;
+}
+
 vec3 resolveField(uint a, uint index, VisibilityRoot root, vec3 origin, vec3 dir, bool needNormal,
                   out vec3 normal, out uint material, out float emission, out float roughness) {
     BodyInstance inst = bodyInstances[index];
@@ -148,14 +178,15 @@ vec3 resolveField(uint a, uint index, VisibilityRoot root, vec3 origin, vec3 dir
     normal = vec3(0.0);
     uint kind=brickWord(a+10u);
     if (kind==4u) {
-        g_octreeIdx=int(inst.octreeIndex);
+        StoredHit at=targetStored;
+        if (at.octree<0) at=storedAt(int(inst.octreeIndex),p,rd);
+        g_octreeIdx=at.octree;
         int side=octreeConfig.bricksPerAxis;
-        vec3 grid=(octreeConfig.worldToLocal*vec4(p,1.)).xyz*float(side*8);
-        if (!storedResident()) {
-            vec3 ray=normalize(mat3(octreeConfig.worldToLocal)*rd);
+        vec3 grid=at.grid, ray=at.ray;
+        if (at.mip!=noMipNode || !storedResident()) {
             ivec3 cell=ivec3(clamp(grid+ray*.0002,vec3(0.),vec3(float(side*8)-.0005)));
             int level;
-            uint node=storedMipNode(cell/8,level);
+            uint node=at.mip!=noMipNode ? at.mip : storedMipNode(cell/8,level);
             vec3 albedo;
             float intensity;
             if (node!=noMipNode && shadeFromMipSample(node,albedo,normal,intensity)) {
@@ -166,7 +197,6 @@ vec3 resolveField(uint a, uint index, VisibilityRoot root, vec3 origin, vec3 dir
             return color;
         }
         if (octreeConfig.formatId==FORMAT_BINARY) {
-            vec3 ray=normalize(mat3(octreeConfig.worldToLocal)*rd);
             vec3 cell=clamp(floor(grid+ray*.0002),vec3(0),vec3(side*8-1));
             uint indexInGrid=_gridToLookupIdx(ivec3(cell)/8,side);
             uint slot=brickLookup[octreeConfig.brickLookupBase+indexInGrid];
@@ -335,6 +365,7 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
         if (isCloserHit(candidate.x,body,best.x,owner)) {
             targetAddress=address;
             targetPart=part;
+            if (tierRefTable.length()>0) targetStored=g_storedHit;
             best=candidate;
             owner=body;
         }
@@ -397,6 +428,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
         vec2 local = best * length(instanceWorldToLocalVector(owner,dir));
         VisibilityRoot root = VisibilityRoot(local.x,local.y,0u,1u);
         hit.color = resolveField(partAddress(targetPart),owner,root,origin,dir,true,hit.normal,material,hit.emission,hit.roughness);
+        targetStored.octree=-1;
         hit.brickIndex=targetAddress.x;
         hit.voxelIdx=targetAddress.y;
     }
