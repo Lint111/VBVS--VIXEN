@@ -273,6 +273,8 @@ struct Slot {
     std::shared_ptr<const Publication> emission;
     uint32_t sequence = 0;
     std::vector<int> pageKeys;
+    size_t valuesAt=SIZE_MAX, valueCount=0, samplesAt=0;
+    size_t inputBytesWritten = 0;  // Last publication into this slot, excluding the grid and directory.
     size_t pageStart=0;
     size_t partsAt=0, nodesAt=0;
     std::weak_ptr<const std::vector<struct Branch>> world;
@@ -382,7 +384,7 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
                    const RecipeBoundSpheres& recipes, const RecipeLodBandTable& bands,
                    const Atlas& atlas, const View& view,
                    std::span<const Vixen::Codegen::Gpu::InstanceBound> bounds,
-                   std::vector<uint32_t>& selection, std::vector<uint32_t>& selectedBands) {
+                   std::vector<uint32_t>& selection, std::vector<uint32_t>& selectedBands, std::span<const float> hostValues = {}) {
     std::vector<Part> parts;
     parts.reserve(view.callCount);
     selection.reserve(instances.size());
@@ -433,7 +435,9 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
         const uint32_t first=atlas.first.at(id);
         if (id==Grove::Plant) {
             if (!uniform) throw std::runtime_error("wind deformation needs a positive uniform frame");
-            const auto& p=inst.material.recipeParams;
+            const auto inputs = inst.Inputs(hostValues);
+            if (inputs.size() < 6) throw std::invalid_argument("a grove plant needs six growth inputs");
+            const auto* p = inputs.data();
             float depth=view.viewZx*root.x+view.viewZy*root.y+view.viewZz*root.z+view.viewZw;
             // A coarse crown replaces the whorl below a projected height.
             bool distant=depth>0 && view.focalY*p[0]*scale<depth*45.f;

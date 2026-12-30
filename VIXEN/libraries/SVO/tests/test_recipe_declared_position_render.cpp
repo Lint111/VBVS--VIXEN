@@ -79,11 +79,11 @@ std::string ComposeSliceShader(const std::string& sdfCoreGlsl, const std::string
                                 float worldHalfExtent) {
     std::ostringstream ss;
     ss << "#version 450\n";
+    ss << "layout(set = 0, binding = 1, std430) readonly buffer InParams { float recipeParameters[]; };\n";
     ss << sdfCoreGlsl << "\n";
     ss << emittedFieldFn << "\n";
     ss << "layout(local_size_x = 8, local_size_y = 8) in;\n";
     ss << "layout(set = 0, binding = 0, rgba32f) uniform image2D outImage;\n";
-    ss << "layout(set = 0, binding = 1, std430) readonly buffer InParams { float params[6]; };\n";
     ss << "void main() {\n";
     ss << "  ivec2 sz = imageSize(outImage);\n";
     ss << "  if (gl_GlobalInvocationID.x >= uint(sz.x) || gl_GlobalInvocationID.y >= uint(sz.y)) return;\n";
@@ -91,19 +91,23 @@ std::string ComposeSliceShader(const std::string& sdfCoreGlsl, const std::string
     ss << "  float v = (float(gl_GlobalInvocationID.y) + 0.5) / float(sz.y);\n";
     ss << "  float he = " << worldHalfExtent << ";\n";
     ss << "  vec3 p = vec3((u * 2.0 - 1.0) * he, (v * 2.0 - 1.0) * he, 0.0);\n";
-    ss << "  float pr[6] = float[6](params[0], params[1], params[2], params[3], params[4], params[5]);\n";
     ss << "  vec3 declaredPos;\n";
-    ss << "  float d = sdfRecipe_0(p, pr, declaredPos);\n";
+    ss << "  float d = sdfRecipe_0(p, 0u, declaredPos);\n";
     ss << "  float inside = d <= 0.0 ? 1.0 : 0.0;\n";
     ss << "  imageStore(outImage, ivec2(gl_GlobalInvocationID.xy), vec4(inside, inside, inside, 1.0));\n";
     ss << "}\n";
     return ss.str();
 }
 
+// The input values as a global array instead of a buffer: the field and the tape evaluator only need the name.
+constexpr const char* kZeroRecipeParameters =
+    "#define YK_RECIPE_PARAMETERS_DECLARED 1\n"
+    "float recipeParameters[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n";
+
 std::string ComposeTileTapeRaymarchShader(const std::string& sdfCoreGlsl,
     const std::string& evaluatorSource, const std::string& evaluatorAdapter) {
     std::ostringstream ss;
-    ss << "#version 450\n" << sdfCoreGlsl << "\n";
+    ss << "#version 450\n" << kZeroRecipeParameters << sdfCoreGlsl << "\n";
     ss << "struct RecipeTapeInstruction { uint opCode; float data[32]; };\n";
     ss << "layout(set=0,binding=0,rgba32f) uniform image2D outImage;\n";
     ss << "layout(set=0,binding=1,std430) readonly buffer InRecipeTape { RecipeTapeInstruction recipeTape[]; };\n";
@@ -155,11 +159,11 @@ void main() {
 std::string ComposeCompiledRecipeRaymarchShader(const std::string& sdfCoreGlsl,
     const std::string& recipeFieldGlsl) {
     std::ostringstream ss;
-    ss << "#version 450\n" << sdfCoreGlsl << "\n" << recipeFieldGlsl << "\n";
+    ss << "#version 450\nlayout(set=0,binding=1,std430) readonly buffer InParams { float recipeParameters[]; };\n"
+       << sdfCoreGlsl << "\n" << recipeFieldGlsl << "\n";
     ss << R"GLSL(
 layout(local_size_x=8,local_size_y=8) in;
 layout(set=0,binding=0,rgba32f) uniform image2D outImage;
-layout(set=0,binding=1,std430) readonly buffer InParams { float params[6]; };
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     ivec2 size = imageSize(outImage);
@@ -168,12 +172,10 @@ void main() {
     float v = (float(pixel.y) + 0.5) / float(size.y);
     float worldX = (u * 2.0 - 1.0) * 6.0;
     float worldY = (v * 2.0 - 1.0) * 6.0;
-    float recipeParams[6] = float[6](params[0], params[1], params[2],
-        params[3], params[4], params[5]);
     float hitDepth = -1000.0;
     for (uint stepIndex = 0u; stepIndex < 121u; ++stepIndex) {
         float z = -6.0 + float(stepIndex) * (12.0 / 120.0);
-        float distanceValue = sdfRecipe_0(vec3(worldX, worldY, z), recipeParams);
+        float distanceValue = sdfRecipe_0(vec3(worldX, worldY, z), 0u);
         if (distanceValue <= 0.0) {
             hitDepth = z;
             break;
@@ -1393,8 +1395,7 @@ TEST_F(DeclaredPositionRenderTest, IntervalPrunedTileTapesMatchFullAndUnrolledGp
         const std::string tapeAdapter = R"GLSL(
     bool EvaluateAtTile(uint offset, uint count, vec3 p, out float distanceValue, out uint clauses) {
         if (EvalRecipeTape(offset, count, p, distanceValue, clauses)) return true;
-        float params[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        distanceValue = sdfRecipe_0(p, params);
+        distanceValue = sdfRecipe_0(p, 0u);
         clauses = count;
         return true;
     }
@@ -1415,8 +1416,7 @@ TEST_F(DeclaredPositionRenderTest, IntervalPrunedTileTapesMatchFullAndUnrolledGp
 
         const std::string unrolledAdapter = R"GLSL(
     bool EvaluateAtTile(uint offset, uint count, vec3 p, out float distanceValue, out uint clauses) {
-        float params[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-        distanceValue = sdfRecipe_0(p, params);
+        distanceValue = sdfRecipe_0(p, 0u);
         clauses = count;
         return true;
     }
@@ -1886,7 +1886,7 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
             fields << RecipeGpuField(closed.data(), static_cast<std::uint32_t>(closed.size()),
                 static_cast<std::uint32_t>(local), declaresPosition) << "\n";
             dispatch << "case " << local << "u: distanceValue = sdfRecipe_" << local
-                << "(p, params" << (declaresPosition ? ", declaredPosition" : "") << "); break;\n";
+                << "(p, 0u" << (declaresPosition ? ", declaredPosition" : "") << "); break;\n";
         }
         dispatch << "default: distanceValue = -999.0; break; }\n";
         std::string fieldsWithTransport = fields.str();
@@ -1899,7 +1899,7 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
 
         const auto compose = [&]() {
             std::ostringstream shader;
-            shader << "#version 450\n" << sdfCoreGlsl << "\n"
+            shader << "#version 450\n" << kZeroRecipeParameters << sdfCoreGlsl << "\n"
                 << "struct RecipeTapeInstruction { uint opCode; float data[32]; };\n"
                 << "layout(set=0,binding=0,rgba32f) uniform image2D outImage;\n"
                 << "layout(set=0,binding=1,std430) readonly buffer InRecipeTape { RecipeTapeInstruction recipeTape[]; };\n"
@@ -1912,8 +1912,8 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
                 << fieldsWithTransport;
             shader << "\nvoid main() {\n"
                 << "vec3 p = vec3(float(gl_LocalInvocationID.x) - 3.5, float(gl_LocalInvocationID.y) - 3.5, 0.25);\n"
-                << "float params[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
-                << "if (gl_WorkGroupID.x != 0u) { params[0]=1.5; params[1]=-2.25; params[2]=7.5; params[3]=0.75; params[4]=42.0; params[5]=-0.5; }\n"
+                // Each form spans two workgroups. Compare the same zero and nonzero inputs in each stripe.
+                << "if (gl_WorkGroupID.x % 2u != 0u) recipeParameters = float[6](1.5, -2.25, 7.5, 0.75, 42.0, -0.5);\n"
                 << "float distanceValue = 0.0; vec3 declaredPosition = vec3(0.0); uint clauses = 0u;\n";
             // Each form occupies the same 16-pixel-wide image stripe. The single compiled module
             // selects inline, runtime, or tape by the X workgroup stripe. The field source is
@@ -2020,6 +2020,58 @@ TEST_F(DeclaredPositionRenderTest, CorpusInlineLiteralsMatchRuntimeOperandsAndTa
         EXPECT_EQ(inlineExact, results.size()) << "inline literals differ from runtime operands";
 }
 
+TEST_F(DeclaredPositionRenderTest, FieldAndTapeReadTheEighthWordOfEachBody) {
+    const std::array program{ParityCorpus::readParamOp(7)};
+    TapeStorageCounts counts;
+    const auto tape = PackAllocatedGpuTape(program, counts);
+    ASSERT_EQ(tape.size(), 1u);
+
+    // Binding two is the fixture's second input SSBO. Here its words hold two
+    // eight-input bodies after a four-word prefix. All other words are zero.
+    std::array<TileTapeRange, 64> words{};
+    const auto put = [&](size_t index, float value) {
+        words[index / 2][index % 2] = std::bit_cast<uint32_t>(value);
+    };
+    put(4 + 7, 1.25f);
+    put(12 + 7, -2.5f);
+    std::ostringstream shader;
+    shader << "#version 450\n#define YK_RECIPE_PARAMETER_BINDING 2\n"
+        << WithPathInstanceBuffer(WithGlyphOutlineBuffer(ReadWholeFile(SDF_CORE_KERNELS_GLSL_PATH), 31), 32) << "\n"
+        << "struct RecipeTapeInstruction { uint opCode; float data[32]; };\n"
+        << "layout(set=0,binding=0,rgba32f) uniform image2D outImage;\n"
+        << "layout(set=0,binding=1,std430) readonly buffer InRecipeTape { RecipeTapeInstruction recipeTape[]; };\n"
+        << "layout(set=0,binding=3,std430) writeonly buffer OutClauseCounts { uint clauseCounts[]; };\n"
+        << "layout(local_size_x=8,local_size_y=8) in;\n"
+        << TapeStorageDefines(counts) << ReadWholeFile(SDF_RECIPE_TAPE_GLSL_PATH) << "\n"
+        << RecipeGpuField(program.data(), static_cast<uint32_t>(program.size()), 0u, false) << R"(
+void main() {
+    uint start = 4u + 8u * (gl_LocalInvocationID.x % 2u);
+    vec3 declared;
+    float value;
+    uint clauses;
+    bool ok = EvalRecipeTape(0u, 1u, vec3(0), start, value, declared, clauses);
+    imageStore(outImage, ivec2(gl_LocalInvocationID.xy),
+        vec4(value, sdfRecipe_0(vec3(0), start), ok ? 1.0 : 0.0, 0.0));
+    clauseCounts[gl_LocalInvocationIndex] = clauses;
+})";
+    ShaderManagement::ShaderCompiler compiler;
+    ShaderManagement::CompilationOptions options;
+    options.sourceLanguage = ShaderManagement::CompilationOptions::SourceLanguage::GLSL;
+    const auto compiled = compiler.Compile(ShaderManagement::ShaderStage::Compute, shader.str(), "main", options);
+    ASSERT_TRUE(compiled.success) << compiled.GetFullLog();
+    std::vector<float> pixels;
+    std::vector<uint32_t> clauses;
+    double gpuMs = 0;
+    ASSERT_NO_FATAL_FAILURE(RenderRecipeTape(compiled.spirv, tape, words, 8, 8, pixels, clauses, gpuMs));
+    ASSERT_EQ(pixels.size(), 8u * 8u * 4u);
+    for (size_t i = 0; i < 64u; ++i) {
+        const float expected = i % 2u == 0 ? 1.25f : -2.5f;
+        ASSERT_EQ(pixels[i * 4 + 2], 1.f);
+        EXPECT_EQ(pixels[i * 4], expected);
+        EXPECT_EQ(pixels[i * 4 + 1], expected);
+    }
+}
+
 // The corpus test above gives the tape evaluator five opcodes only, so an evaluator that does not know AttachEmission
 // passes it. The evaluator has to take that opcode's operands off the stack and leave the distance alone. An opcode it
 // does not know stops the tape, and EvalRecipeTape returns false.
@@ -2037,7 +2089,7 @@ TEST_F(DeclaredPositionRenderTest, TapeEvaluatorRunsAttachEmission) {
     ranges[0] = {0u, static_cast<std::uint32_t>(tape.size())};
 
     std::ostringstream shader;
-    shader << "#version 450\n" << sdfCoreGlsl << "\n"
+    shader << "#version 450\n" << kZeroRecipeParameters << sdfCoreGlsl << "\n"
         << "struct RecipeTapeInstruction { uint opCode; float data[32]; };\n"
         << "layout(set=0,binding=0,rgba32f) uniform image2D outImage;\n"
         << "layout(set=0,binding=1,std430) readonly buffer InRecipeTape { RecipeTapeInstruction recipeTape[]; };\n"
@@ -2050,7 +2102,7 @@ TEST_F(DeclaredPositionRenderTest, TapeEvaluatorRunsAttachEmission) {
         << "vec3 p = vec3((vec2(gl_LocalInvocationID.xy) - 3.5) * 0.5, 0.25);\n"
         << "float distanceValue = 0.0; uint clauses = 0u;\n"
         << "bool evaluated = EvalRecipeTape(tileRanges[0].x, tileRanges[0].y, p, distanceValue, clauses);\n"
-        << "float inlineDistance = sdfRecipe_0(p, float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0));\n"
+        << "float inlineDistance = sdfRecipe_0(p, 0u);\n"
         << "imageStore(outImage, ivec2(gl_LocalInvocationID.xy), vec4(distanceValue, evaluated ? 1.0 : 0.0, inlineDistance, 0.0));\n"
         << "clauseCounts[gl_LocalInvocationIndex] = clauses;\n}\n";
 
@@ -2113,7 +2165,7 @@ TEST_F(DeclaredPositionRenderTest, TapeSelectTakesTheMaterialOfTheFieldItTakes) 
     ASSERT_FALSE(sdfCoreGlsl.empty());
     ASSERT_FALSE(tapeGlsl.empty());
     std::ostringstream shader;
-    shader << "#version 450\n" << sdfCoreGlsl << "\n"
+    shader << "#version 450\n" << kZeroRecipeParameters << sdfCoreGlsl << "\n"
         << "struct RecipeTapeInstruction { uint opCode; float data[32]; };\n"
         << "layout(set=0,binding=0,rgba32f) uniform image2D outImage;\n"
         << "layout(set=0,binding=1,std430) readonly buffer InRecipeTape { RecipeTapeInstruction recipeTape[]; };\n"
@@ -2125,7 +2177,7 @@ TEST_F(DeclaredPositionRenderTest, TapeSelectTakesTheMaterialOfTheFieldItTakes) 
         << "vec3 p = vec3((float(gl_LocalInvocationID.x) - 3.5) * 0.5, 0.0, 0.25);\n"
         << "uvec2 range = tileRanges[gl_LocalInvocationID.y];\n"
         << "float distanceValue = 0.0; uint materialId = 0u, clauses = 0u; vec3 declaredPosition;\n"
-        << "bool evaluated = EvalRecipeTapeMaterial(range.x, range.y, p, float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0), "
+        << "bool evaluated = EvalRecipeTapeMaterial(range.x, range.y, p, 0u, "
         << kNone << "u, distanceValue, materialId, declaredPosition, clauses);\n"
         << "imageStore(outImage, ivec2(gl_LocalInvocationID.xy), vec4(distanceValue, evaluated ? 1.0 : 0.0, float(materialId), 0.0));\n"
         << "clauseCounts[gl_LocalInvocationIndex] = clauses;\n}\n";
@@ -2294,7 +2346,7 @@ layout(local_size_x=8,local_size_y=8) in;
 void main() {
     ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
     vec3 p = vec3((vec2(pixel) - vec2(64,32)) * 0.078125, 0.0);
-    float params[6] = float[6](0,0,0,0,0,0);
+    const uint params = 0u;
     uint bad = 0;
     vec4 reference, reduced;
     for (int tap = 0; tap < 4; ++tap) {

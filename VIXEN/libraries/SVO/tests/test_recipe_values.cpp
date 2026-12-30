@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <random>
 #include <string>
 #include <vector>
 
@@ -122,15 +123,61 @@ TEST(RecipeValues, FaultsAreReportedOncePerRecipeWithTheNumberOfBodies) {
     EXPECT_EQ(faults[0].bodies, 3u);
     EXPECT_EQ(faults[1].recipeId, 5u);
     EXPECT_TRUE(faults[2].unknownRecipe);
+    EXPECT_NE(faults[2].Text().find("recipe 123 (first: body 4) are not drawn: the recipe is not registered"),
+              std::string::npos) << faults[2].Text();
 }
 
-TEST(RecipeValues, ARecipeWithTooFewDefaultsIsRefusedAndKeepsItsOldOnes) {
+TEST(RecipeValues, ARecipeWithTooFewDefaultsIsRefusedAndNoLongerKnown) {
     RecipeValues values = WithRecipes();
+    values.Submit({}, 1u);
     const auto refused = values.SetRecipe(7u, 9u, Numbers(8));
     ASSERT_TRUE(refused.has_value());
     EXPECT_NE(refused->find("recipe 7"), std::string::npos) << *refused;
+    EXPECT_TRUE(values.NeedsSubmit());
+    EXPECT_EQ(Read(values, values.Bind(0u, 7u, {}), 8u), Numbers(8, 70.0f)) << "the old program is drawn until then";
     values.Submit({}, 1u);
-    EXPECT_EQ(Read(values, values.Bind(0u, 7u, {}), 8u), Numbers(8, 70.0f));
+    EXPECT_FALSE(values.Knows(7u));
+    EXPECT_FALSE(values.Bind(0u, 7u, {}).has_value()) << "its new program would read past the old defaults";
+    ASSERT_EQ(values.Faults().size(), 1u);
+    const std::string text = values.Faults()[0].Text();
+    EXPECT_NE(text.find("needs 9 input values and declares defaults for 8"), std::string::npos) << text;
+
+    EXPECT_FALSE(values.SetRecipe(7u, 9u, Numbers(9, 20.0f)).has_value());
+    values.Submit({}, 1u);
+    EXPECT_EQ(Read(values, values.Bind(0u, 7u, {}), 9u), Numbers(9, 20.0f)) << "repaired";
+    EXPECT_EQ(values.FaultyBodies(), 0u);
+}
+
+TEST(RecipeValues, AStagedRecipeIsUsedOnlyAfterTheCommit) {
+    RecipeValues values = WithRecipes();
+    values.Submit({}, 1u);
+    const std::vector<float> old = Numbers(8, 70.0f);
+
+    // The shader in use still reads eight values; with two of them it would go on into the next recipe's.
+    EXPECT_FALSE(values.StageRecipe(7u, 1u, std::vector<float>{80}));
+    EXPECT_FALSE(values.StageRecipe(7u, 2u, std::vector<float>{90, 91})) << "the latest one wins";
+    EXPECT_FALSE(values.NeedsSubmit());
+    values.Submit({}, 1u);
+    EXPECT_EQ(Read(values, values.Bind(0u, 7u, {}), 8u), old);
+    values.CommitStaged();
+    EXPECT_TRUE(values.NeedsSubmit());
+    values.Submit({}, 1u);
+    EXPECT_EQ(Read(values, values.Bind(0u, 7u, {}), 2u), Numbers(2, 90.0f));
+
+    const auto refused = values.StageRecipe(7u, 3u, std::vector<float>{1, 2});
+    EXPECT_EQ(refused, "recipe 7 reads 3 input values but declares 2 defaults");
+    values.Submit({}, 1u);
+    EXPECT_TRUE(values.Bind(0u, 7u, {})) << "drawn until the commit";
+    values.CommitStaged();
+    values.Submit({}, 1u);
+    EXPECT_FALSE(values.Bind(0u, 7u, {}));
+
+    // A registration for a shader already in use is newer than what was staged before it.
+    EXPECT_FALSE(values.StageRecipe(7u, 1u, std::vector<float>{80}));
+    EXPECT_FALSE(values.SetRecipe(7u, 8u, old));
+    values.CommitStaged();
+    values.Submit({}, 1u);
+    EXPECT_EQ(Read(values, values.Bind(0u, 7u, {}), 8u), old);
 }
 
 TEST(RecipeValues, OneChangedValueUploadsOneValueIntoEveryRingSlot) {
@@ -264,6 +311,22 @@ TEST(RecipeValues, ABlockThatALongerListMovesBackToAnEarlierPlaceIsUploadedAgain
     }
 }
 
+TEST(RecipeValues, PreviousSpanMustCoverTheWholeFieldAndBelongToThisSubmission) {
+    RecipeValues values(2);
+    ASSERT_FALSE(values.SetRecipe(7u, 8u, std::vector<float>(8, -1.f)));
+    const std::vector<float> host{1,2,3,4,5,6,7,8, 11,12,13,14,15,16,17,18};
+    values.Submit(host, 1u);
+    const auto start = values.Bind(0u, 7u, {8u,8u});
+    ASSERT_TRUE(start);
+    EXPECT_EQ(values.Inputs(7u, *start).size(), 8u);
+    EXPECT_FLOAT_EQ(values.Inputs(7u, *start).back(), 18.f);
+    const auto previous = values.Previous(7u, {0u,8u}, *start);
+    EXPECT_FLOAT_EQ(values.Inputs(7u, previous).back(), 8.f);
+    EXPECT_EQ(values.Previous(7u, {0u,7u}, *start), *start);
+    EXPECT_EQ(values.Previous(7u, {9u,8u}, *start), *start);
+    EXPECT_EQ(values.Previous(7u, {UINT32_MAX,8u}, *start), *start);
+}
+
 TEST(RecipeValues, AWriteThatWouldLeaveAGapIsRefused) {
     RecipeValues values = WithRecipes();
     values.Submit(Numbers(4), 0u);
@@ -304,9 +367,9 @@ TEST(RecipeValuePlaces, RowsRemovedAndAddedEveryFrameKeepTheListLength) {
         std::vector<std::vector<float>> floats;
         std::vector<RecipeValueWrite> writes;
         for (uint32_t i = 0; i < 10u; ++i) {
-            const bool small = i % 5u == 0u;  // each frame removes and adds the same mix only on average
-            const uint32_t count = small ? 2u : 8u;
-            rows.push_back({small ? 5u : 7u, places.Take(count), next});
+            const bool few = i % 5u == 0u;  // each frame removes and adds the same mix only on average
+            const uint32_t count = few ? 2u : 8u;
+            rows.push_back({few ? 5u : 7u, places.Take(count), next});
             floats.push_back(Numbers(count, next));
             next += 10.0f;
         }
@@ -336,6 +399,139 @@ TEST(RecipeValuePlaces, ASharedPlaceIsFreeOnlyWhenItsLastRowIsGone) {
     EXPECT_EQ(places.Take(8u).first, 16u) << "one row still names it";
     places.Release(first);
     EXPECT_EQ(places.Take(8u).first, 0u);
+}
+
+TEST(RecipeValuePlaces, PlacesMadeFromTheRowsReuseOnlyWhatNoRowNames) {
+    // A list of 30: rows at 4..8 (named twice) and 12..20; free are 0..4, 8..12 and 20..30.
+    const std::vector<RecipeValueRange> rows{{12u, 8u}, {4u, 4u}, {}, {4u, 4u}};
+    RecipeValuePlaces places(rows, 30u);
+    EXPECT_EQ(places.End(), 30u);
+    EXPECT_EQ(places.Take(8u).first, 20u);
+    EXPECT_EQ(places.Take(4u).first, 0u);
+    places.Release(rows[1]);
+    EXPECT_EQ(places.Take(4u).first, 8u) << "one row still names 4..8";
+    places.Release(rows[3]);
+    EXPECT_EQ(places.Take(4u).first, 4u);
+    EXPECT_EQ(places.Take(4u).first, 28u) << "the free end is used before the list gets longer";
+    EXPECT_EQ(places.End(), 32u);
+}
+
+TEST(RecipeValuePlaces, OverlappingRowsKeepEveryValueThatOneOfThemNames) {
+    const auto places = [](std::vector<RecipeValueRange> rows, bool reversed) {
+        if (reversed) std::reverse(rows.begin(), rows.end());
+        return RecipeValuePlaces(rows, 8u);
+    };
+    for (const bool reversed : {false, true}) {
+        SCOPED_TRACE(reversed ? "reversed" : "in order");
+        const RecipeValueRange whole{0u, 8u}, start{0u, 5u}, middle{2u, 2u}, outside{20u, 4u}, across{6u, 6u};
+
+        // Two rows with one start.
+        EXPECT_EQ(places({whole, start}, reversed).Take(3u).first, 8u);
+        auto left = places({whole, start}, reversed);
+        left.Release(start);
+        EXPECT_EQ(left.Take(3u).first, 8u);
+        left = places({whole, start}, reversed);
+        left.Release(whole);
+        EXPECT_EQ(left.Take(3u).first, 5u);
+
+        // A row inside another one.
+        EXPECT_EQ(places({whole, middle}, reversed).Take(4u).first, 8u);
+        left = places({whole, middle}, reversed);
+        left.Release(middle);
+        EXPECT_EQ(left.Take(2u).first, 8u);
+        left = places({whole, middle}, reversed);
+        left.Release(whole);
+        EXPECT_EQ(left.Take(4u).first, 4u);
+        EXPECT_EQ(left.Take(2u).first, 0u);
+
+        // A row outside the list, and one that runs past its end, do not make the list longer.
+        left = places({whole, outside}, reversed);
+        EXPECT_EQ(left.End(), 8u);
+        EXPECT_EQ(left.Take(12u).first, 8u);
+        EXPECT_EQ(left.Take(4u).first, 20u);
+        left.Release(outside);
+        EXPECT_EQ(left.Take(4u).first, 24u) << "the taken range is still named";
+        left.Release(outside);
+        EXPECT_EQ(left.Take(4u).first, 20u);
+        left = places({{0u, 4u}, across}, reversed);
+        EXPECT_EQ(left.Take(2u).first, 4u);
+        EXPECT_EQ(left.Take(2u).first, 8u);
+        left.Release(across);
+        EXPECT_EQ(left.Take(2u).first, 6u);
+    }
+}
+
+TEST(RecipeValuePlaces, TheSmallestPlaceThatFitsIsTaken) {
+    // Free are 0..6, 8..12, 14..18 and everything from 20.
+    const std::vector<RecipeValueRange> rows{{6u, 2u}, {12u, 2u}, {18u, 2u}};
+    RecipeValuePlaces places(rows, 40u);
+    EXPECT_EQ(places.Take(3u).first, 8u);
+    EXPECT_EQ(places.Take(4u).first, 14u);
+    EXPECT_EQ(places.Take(1u).first, 11u) << "what is left of 8..12";
+    EXPECT_EQ(places.Take(5u).first, 0u);
+    EXPECT_EQ(places.Take(2u).first, 20u) << "one value is free at 5, too few";
+}
+
+// Against a plain count per value: no returned place holds a value that a row names, and the smallest place that
+// fits is taken, the first of equal ones. Rows name equal, overlapping and outside ranges.
+TEST(RecipeValuePlaces, ARandomMixOfRowsNeverGetsAValueThatIsInUse) {
+    std::mt19937 random(1226u);
+    const auto below = [&](uint32_t limit) { return static_cast<uint32_t>(random() % limit); };
+    for (uint32_t run = 0; run < 2000u; ++run) {
+        SCOPED_TRACE(run);
+        struct Row { RecipeValueRange range; uint32_t end; };  // end: what of the range was in the list
+        std::vector<Row> rows;
+        std::vector<RecipeValueRange> ranges;
+        const uint32_t listSize = below(24u);
+        for (uint32_t i = below(6u); i > 0u; --i) {
+            ranges.push_back({below(28u), below(8u)});
+            rows.push_back({ranges.back(), std::min(ranges.back().first + ranges.back().count, listSize)});
+        }
+        RecipeValuePlaces places(ranges, listSize);
+        uint32_t end = listSize;
+        for (uint32_t step = 0; step < 30u; ++step) {
+            const uint32_t action = below(4u);
+            if (action == 0u && !rows.empty()) {
+                const uint32_t row = below(static_cast<uint32_t>(rows.size()));
+                places.Release(rows[row].range);
+                // Rows with one range are alike to the caller: what is counted goes with the last of them.
+                for (Row& other : rows) {
+                    if (other.range.first == rows[row].range.first && other.range.count == rows[row].range.count)
+                        other.end = std::max(other.end, rows[row].end);
+                }
+                rows.erase(rows.begin() + row);
+            } else if (action == 1u && !rows.empty()) {
+                const Row& row = rows[below(static_cast<uint32_t>(rows.size()))];
+                const RecipeValueRange range = row.range;
+                places.Share(range);
+                rows.push_back({range, std::max(row.end, std::min(range.first + range.count, end))});
+            } else {
+                const uint32_t count = 1u + below(8u);
+                std::vector<bool> used(400u, false);
+                for (const Row& row : rows) {
+                    for (uint32_t at = row.range.first; at < row.end; ++at) used[at] = true;
+                }
+                uint32_t want = 0, smallest = ~0u;
+                for (uint32_t from = 0; from < used.size(); ++from) {
+                    if (used[from]) continue;
+                    uint32_t to = from;
+                    while (to < used.size() && !used[to]) ++to;
+                    const uint32_t size = to == used.size() ? ~0u - 1u : to - from;  // the last one has no end
+                    if (size >= count && size < smallest) {
+                        smallest = size;
+                        want = from;
+                    }
+                    from = to;
+                }
+                const RecipeValueRange place = places.Take(count);
+                ASSERT_EQ(place.first, want) << "step " << step;
+                ASSERT_EQ(place.count, count);
+                end = std::max(end, want + count);
+                rows.push_back({place, want + count});
+            }
+            ASSERT_EQ(places.End(), end) << "step " << step;
+        }
+    }
 }
 
 TEST(RecipeValuePlaces, NeighbouringFreePlacesJoinAndTheLastOneGrowsPastTheEnd) {

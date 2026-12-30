@@ -159,7 +159,7 @@ uint g_partSteps=0u; // field evaluations of the last traced part
 uint g_probeSteps=0u;
 bool g_probeHit=false;
 #endif
-void recordRecipeMarch(uint recipe, vec3 origin, vec3 velocity, float params[6], float world, float scale,
+void recordRecipeMarch(uint recipe, vec3 origin, vec3 velocity, uint params, float world, float scale,
                        float distance, float advance, vec2 interval, uint term, bool shadow) {
 #ifdef VIXEN_UBER_RECIPE_SPLICED
     if (recipe<2u || shadow) return;
@@ -236,8 +236,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     }
     bool planet=(fieldKinds&8u)!=0u && kind==3u;
     vec3 shape;
-    if (planet) shape=vec3(bodyInstances[owner].recipeParams[0],
-        bodyInstances[owner].recipeParams[1],bodyInstances[owner].recipeParams[2]);
+    if (planet) shape=sphereArguments(bodyInstances[owner].parameterStart);
     uint level=0u;
     if (fieldEdits!=0u && plant && occupancyGrid[a+19u]!=0.) {
         float cone=max(0.,footprint)+max(0.,t.x)*VIXEN_QUERY_RAY_SIZE_COEF;
@@ -348,7 +347,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
                                        lip-1.,length(velocity),dot(q,velocity))) return false;
         } else {
 #ifdef VIXEN_UBER_RECIPE_SPLICED
-            d=evalTileChunk(brickWord(a+9u),q,bodyInstances[owner].recipeParams,fieldChunks)*scale;
+            d=evalTileChunk(brickWord(a+9u),q,bodyInstances[owner].parameterStart,fieldChunks)*scale;
 #else
             return false;
 #endif
@@ -385,7 +384,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
             if (stored) g_storedHit=StoredHit(g_octreeIdx,noMipNode,q0+dt*velocity,velocity*scale);
             bracket=t.x+vec2(dt,last);
             if (exact && bracket.x>range.y) return false;
-            if (exact) recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].recipeParams,
+            if (exact) recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].parameterStart,
                 bracket.x,scale,d,dt-last,t,1u,shadow);
             return true;
         }
@@ -401,7 +400,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
                 dt=span;
                 continue;
             }
-            if (exact) recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].recipeParams,
+            if (exact) recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].parameterStart,
                 t.x+last,scale,d,dt-last,t,3u,shadow);
             return false;
         }
@@ -419,7 +418,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     if (exact) {
         // Out of steps within a quarter pixel: the pixel holds that surface.
         bool held=gap<=0. && closest<=clear;
-        recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].recipeParams,
+        recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].parameterStart,
             t.x+(held ? closest : last),scale,previous,floorStep,t,held ? 1u : 2u,shadow);
         if (held) {
             bracket=vec2(t.x+closest);

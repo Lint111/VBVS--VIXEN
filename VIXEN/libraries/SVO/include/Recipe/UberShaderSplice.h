@@ -82,11 +82,11 @@ inline std::string LowerUnionCalls(std::span<const SdfInstruction> program,
     std::ostringstream functions, body;
     const auto width = std::size(program.front().data);
     size_t certificate = 1 + width * program.size();
-    body << "float sdfRecipe_0(vec3 p, float params[6], uint base) {\n";
+    body << "float sdfRecipe_0(vec3 p, uint params, uint base) {\n";
     for (const auto& call : field.calls) {
         std::string requirements;
         auto function = RecipeGpuField(program.subspan(call.begin, call.end - call.begin),
-            0, false, {}, 0, true, false, false, 0, false, &requirements);
+            0, false, {}, 0, true, false, false, 0, false, &requirements, &field.parameterCount);
         if (function.empty()) throw std::runtime_error("unclosed recipe call");
         field.requirements += requirements + "\n";
         const std::string name = "sdfCall_0_" + std::to_string(call.begin);
@@ -133,6 +133,9 @@ inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool force
     std::map<uint32_t,uint32_t> firstSelector;
     uint32_t chunk = 0;
     if(!live) fields << R"(
+// Input spans and program words share the fenced distance frame. Their bases
+// come from the body and the program directory respectively.
+#define recipeParameters occupancyGrid
 float recipeWord(uint address) { return occupancyGrid[address]; }
 uint selector(uint address) { return floatBitsToUint(recipeWord(address)); }
 uint recipeDirectory(uint id) {
@@ -209,7 +212,8 @@ bool recipeExcluded(uint i, vec3 p, float best) {
                 const auto lower = [&](bool channels) {
                     std::string requirements;
                     auto function = RecipeGpuField(program, 0, declared, entry.pathInstances, 0u, true,
-                        false, channels && material, entry.DefaultMaterial(), channels && emission, &requirements);
+                        false, channels && material, entry.DefaultMaterial(), channels && emission, &requirements,
+                        &lowered->parameterCount);
                     if (function.empty())
                         throw std::runtime_error("recipe " + std::to_string(id) + " is not a closed field");
                     if (!lowered->requirements.empty()) lowered->requirements += "\n";
@@ -224,7 +228,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
                     auto& distance = lowered->function;
                     distance.replace(distance.find("sdfRecipe_0("), std::string_view("sdfRecipe_0").size(), "sdfDistance_0");
                     if (split) {
-                        distance += "float sdfRecipe_0(vec3 p, float params[6], uint base, out uint materialId) {\n"
+                        distance += "float sdfRecipe_0(vec3 p, uint params, uint base, out uint materialId) {\n"
                                     "  materialId = floatBitsToUint(recipeWord(base));\n"
                                     "  return sdfDistance_0(p, params, base);\n}\n";
                     } else {
@@ -364,17 +368,17 @@ bool recipeExcluded(uint i, vec3 p, float best) {
     result.requirements = "#define YK_RECIPE_SPECIALIZED 1\n";
     if (result.material) result.requirements += "#define VIXEN_UBER_RECIPE_MATERIAL 1\n";
     for (const auto& line : requirements) result.requirements += line + "\n";
-    fields << "float evalRecipeField(uint recipeId, vec3 p, float params[6]"
+    fields << "float evalRecipeField(uint recipeId, vec3 p, uint params"
            << (result.material ? ", out uint materialId, out float emission" : "") << ") {\n";
     if (result.material) fields << "  materialId = 0u; emission = 0.0;\n";
     fields << "  vec3 unusedDeclaredPos;\n  uint row=recipeDirectory(recipeId); if(row==0xffffffffu) return 3.402823e38; switch(selector(row-1u)) {\n" << calls.str()
            << "    default: return 0.0;\n  }\n}\n";
     if (result.material) {
-        fields << "float evalRecipeField(uint recipeId, vec3 p, float params[6]) {\n"
+        fields << "float evalRecipeField(uint recipeId, vec3 p, uint params) {\n"
                << "  vec3 unusedDeclaredPos;\n  uint row=recipeDirectory(recipeId); if(row==0xffffffffu) return 3.402823e38; switch(selector(row-1u)) {\n" << distances.str()
                << "    default: return 0.0;\n  }\n}\n";
     }
-    fields << "float evalTileChunk(uint slot, vec3 p, float params[6], uint activeChunks) {\n"
+    fields << "float evalTileChunk(uint slot, vec3 p, uint params, uint activeChunks) {\n"
            << "  vec3 unusedDeclaredPos;\n  uint at=selector(1u)+slot*2u,base=selector(at+1u); switch(selector(at)) {\n" << chunks.str()
            << "    default: return 3.402823e38;\n  }\n}\n";
     fields << R"(
@@ -397,6 +401,7 @@ void getRecipeOccupancyGrid(uint recipeId, out uint gridOffset, out uint gridDim
     gridDim = floatBitsToUint(recipeWord(i+10u));
 }
 )";
+    fields << "\n#undef recipeParameters\n";
     result.functions = fields.str();
     if(boot) {
         boot->source=result.functions;

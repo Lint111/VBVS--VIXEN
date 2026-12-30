@@ -77,6 +77,7 @@
 #include "VoxelChannelFormat.h"  // ChannelDesc, kMaxChannels, SemanticId, FieldKind (Inc3 M1)
 #include "Generated/BodyInstanceMotion.g.h"
 #include "Generated/BodyInstance.g.h"
+#include "Recipe/RecipeValues.h"
 #include "Generated/RecipeFrame.g.hpp"
 #include "TierRef.h"          // TierRef (Tiered-ESVO Inc2 M1 Task 1)
 
@@ -527,26 +528,35 @@ static_assert(sizeof(BodyInstanceTransformGpu) == 96,
               "the hot instance transform record is two packed 3x4 matrices");
 
 // Each instance index selects one row of the existing material ring. Both
-// argument generations travel with the material even when motion guides are off.
+// argument generations live in the fenced frame, even with motion guides off.
+inline constexpr uint32_t kUnknownRecipe = UINT32_MAX;
 using BodyInstanceMaterialGpu = Vixen::Gpu::BodyInstance;
 
 struct alignas(16) BodyInstanceGpu {
     BodyInstanceTransformGpu transform{};
     BodyInstanceMaterialGpu material{};
     Vixen::Gpu::BodyInstanceMotion motion{};
+    RecipeValueRange values{};
+    RecipeValueRange previousValues{};
+
+    std::span<const float> Inputs(std::span<const float> host) const {
+        return values.first <= host.size() && values.count <= host.size() - values.first
+            ? host.subspan(values.first, values.count) : std::span<const float>{};
+    }
 };
-static_assert(sizeof(BodyInstanceGpu) == 272);
 
 // Normalized phase and two argument sets are producer inputs. The producer
 // supplies a local sphere only when linear interpolation encloses the entire
 // transition. Otherwise zero radius retains the authored parameter-range bound.
 struct RecipeFrameState {
-    std::array<float, std::size(BodyInstanceMaterialGpu{}.recipeParams)> arguments{};
+    std::vector<float> arguments;
     glm::vec3 center{};
     float radius = 0;
 };
 
-inline bool AdvanceRecipeFrame(BodyInstanceGpu& instance, uint32_t frame,
+// Rotate two disjoint spans in the producer's input list. No body stores a
+// pointer into that list, so a later append cannot invalidate a row.
+inline bool AdvanceRecipeFrame(BodyInstanceGpu& instance, std::vector<float>& host, uint32_t frame,
                                const RecipeFrameState& start, const RecipeFrameState& end,
                                float phase, uint32_t continuousMask = ~0u) {
     auto& row = instance.material;
@@ -554,9 +564,27 @@ inline bool AdvanceRecipeFrame(BodyInstanceGpu& instance, uint32_t frame,
         (row.recipeFrame == frame || frame - row.recipeFrame > 0x7fffffffu))) return false;
     // The C# callable runs once here per lane. Shaders consume only the result.
     using Vixen::Animation::FrameArgument;
-    std::memcpy(row.previousRecipeParams, row.recipeParams, sizeof row.recipeParams);
-    for (size_t i = 0; i < start.arguments.size(); ++i)
-        row.recipeParams[i] = FrameArgument(start.arguments[i], end.arguments[i], phase, (continuousMask >> i) & 1u);
+    const auto count = start.arguments.size();
+    if (count != end.arguments.size() || host.size() > UINT32_MAX || count > (UINT32_MAX - host.size()) / 2) return false;
+    const auto prior = instance.Inputs(host);
+    if (prior.size() != count) {
+        const auto oldFirst = instance.values.first;
+        instance.values = {static_cast<uint32_t>(host.size()), static_cast<uint32_t>(count)};
+        const auto n = std::min(prior.size(), count);
+        host.resize(host.size() + count);
+        if (n) std::copy_n(host.data() + oldFirst, n, host.data() + instance.values.first);
+    }
+    auto& scratch = instance.previousValues;
+    if (scratch.count != count || scratch.first > host.size() || count > host.size() - scratch.first ||
+        (scratch.first < instance.values.first + count && instance.values.first < scratch.first + count)) {
+        scratch = {static_cast<uint32_t>(host.size()), static_cast<uint32_t>(count)};
+        host.resize(host.size() + count);
+    }
+    std::swap(instance.values, instance.previousValues);
+    for (size_t i = 0; i < count; ++i) {
+        const bool continuous = i < 32 ? ((continuousMask >> i) & 1u) : continuousMask == ~0u;
+        host[instance.values.first + i] = FrameArgument(start.arguments[i], end.arguments[i], phase, continuous);
+    }
     row.recipeBoundCenterX = FrameArgument(start.center.x, end.center.x, phase, 1u);
     row.recipeBoundCenterY = FrameArgument(start.center.y, end.center.y, phase, 1u);
     row.recipeBoundCenterZ = FrameArgument(start.center.z, end.center.z, phase, 1u);
@@ -564,7 +592,8 @@ inline bool AdvanceRecipeFrame(BodyInstanceGpu& instance, uint32_t frame,
             std::isfinite(row.recipeBoundCenterX) && std::isfinite(row.recipeBoundCenterY) &&
             std::isfinite(row.recipeBoundCenterZ) && std::isfinite(start.radius) && std::isfinite(end.radius)
         ? FrameArgument(start.radius, end.radius, phase, 1u) : 0.0f;
-    if (std::memcmp(row.previousRecipeParams, row.recipeParams, sizeof row.recipeParams) != 0)
+    if (count && std::memcmp(host.data() + instance.previousValues.first,
+                             host.data() + instance.values.first, count * sizeof(float)) != 0)
         instance.motion.valid = 0u; // Deformation needs a proof of surface correspondence.
     row.recipeFrame = frame;
     return true;

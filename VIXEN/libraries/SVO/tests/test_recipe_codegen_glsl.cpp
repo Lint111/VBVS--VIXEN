@@ -38,9 +38,9 @@ TEST(RecipeGpuField, SingleSphereProducesComposableFunction) {
     const std::string glsl = RecipeGpuField(prog, 1, /*recipeId=*/7);
 
     // Composable function, not a trace main: exactly one function, named by id, takes vec3
-    // + the per-instance params[6] array (Recipe-Parameterization M2 Task 5), returns float,
+    // + the index of the body's first input value, returns float,
     // no [numthreads]/main()/RWTexture/cbuffer trace-shader scaffolding.
-    EXPECT_NE(glsl.find("float sdfRecipe_7(vec3 p, float params[6]) {"), std::string::npos);
+    EXPECT_NE(glsl.find("float sdfRecipe_7(vec3 p, uint params) {"), std::string::npos);
     EXPECT_EQ(glsl.find("void main"), std::string::npos);
     EXPECT_EQ(glsl.find("numthreads"), std::string::npos);
     EXPECT_EQ(glsl.find("cbuffer"), std::string::npos);
@@ -98,7 +98,7 @@ TEST(RecipeGpuField, DeclaredPositionEmitsOutParamAndInlineAssignment) {
                                                               /*emitDeclaredPositionOutParam=*/true);
 
     // Signature carries the out-param.
-    EXPECT_NE(glsl.find("float sdfRecipe_9(vec3 p, float params[6], out vec3 declaredPos) {"),
+    EXPECT_NE(glsl.find("float sdfRecipe_9(vec3 p, uint params, out vec3 declaredPos) {"),
               std::string::npos) << glsl;
     // Inline assignment happens BEFORE the resolve segment's sphere call — i.e. the meta
     // segment's out-param write precedes the SdfCore_Sphere call textually, proving the
@@ -127,8 +127,7 @@ TEST(RecipeGpuField, EveryNumericLiteralHasDecimalPoint) {
     // Every bare integer token (a run of digits NOT adjacent to '.', and not part of an
     // identifier like sdfRecipe_1 or t0) would indicate a literal emitted without ".0".
     // std::regex's ECMAScript flavor has no lookbehind, so scan manually instead.
-    // Array-size/index brackets ([...]) are the one deliberate exception (Recipe-
-    // Parameterization M2 Task 5's params[6] argument/params[N] indexed reads) — those
+    // Array-size/index brackets ([...]) are the one deliberate exception — those
     // digits are compile-time array dimensions/indices, never GLSL float-typed values, so
     // GLSL's int/float overload split (the guard's whole reason to exist) doesn't apply.
     for (size_t i = 0; i < glsl.size(); ) {

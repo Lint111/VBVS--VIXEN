@@ -245,20 +245,21 @@ vec3 resolveField(uint a, uint index, VisibilityRoot root, vec3 origin, vec3 dir
     if (declared>0.) emission=declared;
     if (recipe < 2u) {
         vec3 q=world ? p-instanceTranslation(index) : p;
-        float freq=inst.recipeParams[2];
+        vec3 shape=sphereArguments(inst.parameterStart);
+        float freq=shape.z;
         vec3 s=sin(q*freq);
-        normal=normalize(normalize(q)+inst.recipeParams[1]*freq*cos(q*freq)*s.yzx*s.zxy);
+        normal=normalize(normalize(q)+shape.y*freq*cos(q*freq)*s.yzx*s.zxy);
     }
 #ifdef VIXEN_UBER_RECIPE_SPLICED
     else {
         if (needNormal) {
             normal = IsProxy(root) ? normalize(-rd) : normalize(
-                recipeEntryFaceGradient(recipe, ro, rd, root.t, root.outsideT, inst.recipeParams));
+                recipeEntryFaceGradient(recipe, ro, rd, root.t, root.outsideT, inst.parameterStart));
         }
 #ifdef VIXEN_UBER_RECIPE_MATERIAL
         float radiance;
         recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);
-        evalRecipeField(recipe, p, inst.recipeParams, material, radiance);
+        evalRecipeField(recipe, p, inst.parameterStart, material, radiance);
         if (radiance > 0.0) emission = radiance;
         if (material != 0u && material < materials.length()) color *= materials[material].albedo;
 #endif

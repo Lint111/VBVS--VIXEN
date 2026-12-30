@@ -8,14 +8,15 @@
 namespace Vixen::App {
 
 BodyInstanceSceneStats BodyInstanceScenePiece::Update(
-    std::vector<Vixen::SVO::BodyInstanceGpu> instances, std::uint64_t sectionRevision) {
+    std::vector<Vixen::SVO::BodyInstanceGpu> instances, std::uint64_t sectionRevision,
+    std::span<const float> values) {
     if (hasRevision_ && sectionRevision == lastRevision_)
         return {false, instances.size(), 0};
     lastRevision_ = sectionRevision;
     hasRevision_ = true;
     BodyInstanceSceneStats result;
     result.submitted = instances.size();
-    application_.SetBodyInstances(std::move(instances));
+    application_.SetBodyInstances(std::move(instances), values);
     sceneInitialized_ = true;
     hasInstances_ = result.submitted != 0;
     ++uploadCount_;

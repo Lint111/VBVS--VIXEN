@@ -48,9 +48,7 @@ public:
         // runtime row, including zero for the neutral instance colour.
         std::optional<uint32_t> defaultMaterialId;
         uint32_t DefaultMaterial() const { return defaultMaterialId.value_or(0u); }
-        // Explicit bake-time scalar snapshot. The transport contract remains the existing
-        // six-float BodyInstanceGpu carrier; this CPU-side vector carries the same effective
-        // values into BakeRegistryToPool without creating per-recipe GPU parameter blocks.
+        // Defaults shared by baking and bodies without an explicit value range.
         std::vector<float> parameterValues;
         uint32_t bakeResolution = 0;   // 0 = engine default
         float    bandVoxels     = 0.f; // 0 = engine default

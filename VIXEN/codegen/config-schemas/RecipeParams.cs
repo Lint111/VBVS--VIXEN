@@ -2,14 +2,10 @@ using Yeroket.Util.KernelFramework;
 
 namespace Vixen.Gpu;
 
-// Recipe-Load-Tier-Contract M2 (precision tier): the FIRST [GpuStruct] schema for a recipe
-// render-param block (previously hand-authored in ShellOctreeGpu.h's BodyInstanceGpu::recipeParams
-// / RecipeInstanceBucketing.comp's BodyInstance::recipeParams — recipeId/providerKind stay outside
-// this struct, unaffected). Mirrors ShellOctreeGpu.h's own recipeParams comment:
-// "params.xyz = (radius, displaceAmp, displaceFreq); 3 spare" — this schema models exactly those
-// 3 meaningful floats (radius/displaceAmp/displaceFreq) as ONE Float3, leaving the 3 spare floats
-// unmodeled (this milestone's prototype only needs the currently-meaningful lanes; the spare floats
-// are not yet used by any recipe and adding them here would be speculative).
+// Recipe-Load-Tier-Contract M2 (precision tier): the first [GpuStruct] schema for a recipe
+// render-param block. It models the three input values of the built-in displaced sphere: radius,
+// displaceAmp and displaceFreq. Bodies read their input values from the shared value buffer
+// (RecipeValues.h); recipeId/providerKind stay outside this struct.
 //
 // Per-field precision-eligibility decision (direction doc's open question #1, resolved for this
 // prototype): ALL THREE render-shape params (radius, displaceAmp, displaceFreq) are marked

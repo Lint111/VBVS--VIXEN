@@ -224,7 +224,7 @@ std::string InjectShadowCast(std::string source, float distance) {
         "        vec3 castRd = normalize(-castRo + vec3((float(gl_GlobalInvocationID.x) - 3.5) * 0.03,\n"
         "                                                (float(gl_GlobalInvocationID.y) - 3.5) * 0.03, 0.0));\n"
         "        BodyInstance caster;\n"
-        "        caster.recipeParams = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
+        "        caster.parameterStart = 0u;\n"
         "        caster.recipeFrame = 1u; caster.recipeBoundRadius = 4.0; caster.recipeBoundCenter = vec3(0.0);\n"
         "        if (!HasSurface(fieldVisibility(caster, 2u, vec3(0.0), castRo, castRd, 1.0, 1.0, 0.0, 0.002, 0.0, 1e30, true)))\n"
         "            recordRecipeEval(RECIPE_EVAL_MATERIAL, 1u);\n"
@@ -243,7 +243,7 @@ std::string InjectCameraRayAlongFace(std::string source, float height, float pix
     if (at == std::string::npos) return {};
     source.insert(at + marker.size(),
         "    if (gl_GlobalInvocationID.x < 8u && gl_GlobalInvocationID.y < 8u) {\n"
-        "        BodyInstance caster; caster.recipeParams = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);\n"
+        "        BodyInstance caster; caster.parameterStart = 0u;\n"
         "        caster.recipeFrame = 1u; caster.recipeBoundCenter = vec3(0.0); caster.recipeBoundRadius = " + std::to_string(boundRadius) + ";\n"
         "        vec3 castOrigin = vec3(-3.0, 0.6 + " + std::to_string(height) + ",\n"
         "                               (float(gl_GlobalInvocationID.y * 8u + gl_GlobalInvocationID.x) - 31.5) * 0.01);\n"
@@ -369,6 +369,7 @@ struct ParityRecipe {
     // Recipe-Parameterization M4 Task 11: ReadParam values in the coordinate space of each
     // program. The semantic value is the same, but localSpaceProgram is authored in bake-grid
     // units while worldSpaceProgram is authored in world units. Empty for non-ReadParam entries.
+    std::optional<std::vector<float>> defaults;
     std::vector<float> worldParamSnapshot;  // values passed to the virtual world-space program
     std::vector<float> bakeParamSnapshot;   // values passed to the baked local-space program
 };
@@ -1379,7 +1380,7 @@ protected:
             entry.boundCenter = r.authoredBoundCenter;
             entry.boundRadius = r.authoredBoundRadius;
         }
-        entry.parameterValues = r.worldParamSnapshot;
+        entry.parameterValues = r.defaults.value_or(r.worldParamSnapshot);
         const auto boundsResult = Vixen::SVO::Recipe::AnalyzeRecipeRegistration(entry, 24.0f, 0.9f);
         EXPECT_EQ(boundsResult.occupancyAvailable, r.expectOccupancyGrid)
             << "recipe '" << r.name << "': occupancy grid eligibility mismatch vs corpus expectation";
@@ -1443,14 +1444,11 @@ protected:
         Vixen::SVO::SetInstanceTranslationComponent(inst, 0, 0.0f); Vixen::SVO::SetInstanceTranslationComponent(inst, 1, 0.0f); Vixen::SVO::SetInstanceTranslationComponent(inst, 2, 0.0f);  // unused: field samples world p directly
         Vixen::SVO::SetInstanceUniformScale(inst, 1.0f); inst.material.octreeIndex=0u;
         inst.material.providerKind=1u;  // PROVIDER_PROCEDURAL
-        inst.material.recipeId=kRecipeId;
+        inst.material.recipeId=recipeKnownToNode_ ? kRecipeId : kRecipeId + 1u;
         inst.material.color[0]=1.0f; inst.material.color[1]=1.0f; inst.material.color[2]=1.0f;
-        // Recipe-Parameterization M4 Task 11: recipeParams[] uses the world-space value for
-        // worldSpaceProgram. The baked path receives the equivalent bake-grid value above.
-        for (size_t i = 0; i < r.worldParamSnapshot.size() && i < 6; ++i)
-            inst.material.recipeParams[i] = r.worldParamSnapshot[i];
+        inst.values = {0, static_cast<uint32_t>(r.worldParamSnapshot.size())};
         ASSERT_GT(pc.instanceCount, 0);
-        node->SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu>(pc.instanceCount, inst));
+        node->SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu>(pc.instanceCount, inst), r.worldParamSnapshot);
         node->Setup();
         ASSERT_NO_THROW(node->Compile());
         // The renderer finds a procedural body through the parts of its published recipe.
@@ -1483,6 +1481,7 @@ protected:
 
     // sn-recipecount1: compile the virtual shader with VIXEN_RECIPE_EVAL_COUNTERS and keep the
     // RayTraceBuffer header of the last render (zero-filled before each dispatch).
+    bool recipeKnownToNode_ = true;
     bool recipeEvalCountersVariant_ = false;
     bool captureRayTraceHeader_ = false;
     bool injectShadowCast_ = false;
@@ -1592,6 +1591,71 @@ TEST_P(RecipeParityTest, VirtualRendersGeometricallyEquivalentToBaked) {
 
 INSTANTIATE_TEST_SUITE_P(BakedVsVirtual, RecipeParityTest, testing::Range(size_t{0}, BuildCorpus().size()),
     [](const testing::TestParamInfo<size_t>& info) { return BuildCorpus().at(info.param).name; });
+
+// Eight spheres of different sizes; each size is an input value or, for the reference, a constant. A value
+// that is missing, late or read from the wrong place changes the size of at least one sphere.
+TEST_F(BakedVsVirtualParityTest, EightInputValuesRenderLikeConstants) {
+    constexpr uint32_t kW = 400, kH = 400, kSpheres = 8;
+    ParityRecipe constants;
+    constants.name = "eight_constants";
+    constants.worldTarget = glm::vec3(0.5f * kWorldGridSize);
+    constants.authoredBoundCenter = constants.worldTarget;
+    constants.authoredBoundRadius = 4.5f;
+    constants.expectOccupancyGrid = true;
+    ParityRecipe inputs = constants;
+    inputs.name = "eight_inputs";
+    // Supplying the defaults instead of the explicit host values shrinks every sphere.
+    inputs.defaults.emplace(kSpheres, 0.f);
+    inputs.expectOccupancyGrid = false;   // the distances are only known when a body is drawn
+    for (uint32_t i = 0; i < kSpheres; ++i) {
+        const float angle = glm::radians(360.0f * static_cast<float>(i) / static_cast<float>(kSpheres));
+        const SdfInstruction sphere = sphereAt(
+            constants.worldTarget + 3.0f * glm::vec3(std::cos(angle), std::sin(angle), 0.0f), 0.2f);
+        const float grow = 0.1f * static_cast<float>(i + 1u);
+        SdfInstruction constant{};
+        constant.opCode = static_cast<uint8_t>(SdfOpCode::PushParam);
+        constant.data[0] = grow;
+        inputs.worldParamSnapshot.push_back(grow);
+        for (auto [recipe, value] : {std::pair{&constants, constant}, std::pair{&inputs, readParam(i)}}) {
+            recipe->worldSpaceProgram.insert(recipe->worldSpaceProgram.end(), {sphere, value, mathSub()});
+            if (i > 0u) recipe->worldSpaceProgram.push_back(combine(SdfOpCode::Union, 0.0f));
+        }
+    }
+    const PushConstants pc = MakeCamera(constants.worldTarget + glm::vec3(0.0f, 0.0f, 2.2f * kWorldGridSize),
+                                        constants.worldTarget, kW, kH, 1);
+    const auto mask = [&](const ParityRecipe& recipe, std::vector<uint8_t>& out, int& hits) {
+        std::vector<uint8_t> rgba;
+        std::vector<HitRecordCpu> records;
+        ASSERT_NO_FATAL_FAILURE(RenderVirtual(recipe, rgba, kW, kH, pc, records));
+        out = CoverageMask(records, kW, kH, hits);
+        const auto name = recipeKnownToNode_ ? recipe.name : "missing";
+        std::printf("[RECIPE_PICTURE] %s hits=%d pixels=%u\n", name.c_str(), hits, kW * kH);
+        if (const char* dir = std::getenv("VIXEN_RECIPE_PICTURE_DIR"))
+            SavePng((std::string(dir) + "/" + name + ".png").c_str(), records, kW, kH);
+    };
+    std::vector<uint8_t> wanted, got, unknown;
+    int wantedHits = 0, gotHits = 0, unknownHits = 0;
+    ASSERT_NO_FATAL_FAILURE(mask(constants, wanted, wantedHits));
+    ASSERT_NO_FATAL_FAILURE(mask(inputs, got, gotHits));
+    EXPECT_GT(wantedHits, 3000);
+    EXPECT_EQ(wanted, got) << "constants " << wantedHits << " pixels, inputs " << gotHits;
+
+    // Changing only word eight must alter the picture without changing the program or defaults.
+    auto smaller = inputs;
+    smaller.name = "eighth_changed";
+    smaller.worldParamSnapshot.back() = 0.f;
+    std::vector<uint8_t> changed;
+    int changedHits = 0;
+    ASSERT_NO_FATAL_FAILURE(mask(smaller, changed, changedHits));
+    EXPECT_GT(changedHits, 3000);
+    EXPECT_LT(changedHits, gotHits);
+    EXPECT_TRUE(std::ranges::equal(changed, got, [](uint8_t a, uint8_t b) { return a <= b; }));
+
+    // The node has no values for the recipe, so the shader would read another recipe's: nothing may be drawn.
+    recipeKnownToNode_ = false;
+    ASSERT_NO_FATAL_FAILURE(mask(inputs, unknown, unknownHits));
+    EXPECT_EQ(unknownHits, 0);
+}
 
 TEST_F(BakedVsVirtualParityTest, RimleakSlabSphereMatchesAnalyticAndOccupancyOracle) {
     constexpr uint32_t kW = 500, kH = 500;

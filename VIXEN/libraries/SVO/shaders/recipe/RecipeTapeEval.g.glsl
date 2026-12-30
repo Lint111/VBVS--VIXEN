@@ -58,6 +58,22 @@ layout(std430, binding = YK_RECIPE_PLAN_SLOT_BINDING) readonly buffer YkRecipePl
 #define YK_RECIPE_TAPE_PLAN_SLOT(index) 0u
 #define YK_RECIPE_TAPE_HAS_PLAN_SLOTS 0u
 #endif
+// The input values of a recipe are a run of recipeParameters; `params` is the index of its first value.
+#ifndef YK_RECIPE_NO_PARAMETERS
+#define YK_RECIPE_NO_PARAMETERS 0xFFFFFFFFu
+#endif
+// YK_RECIPE_PARAMETERS_DECLARED: the consumer has declared recipeParameters itself, for its field functions too.
+#if defined(YK_RECIPE_PARAMETERS_DECLARED) || defined(YK_RECIPE_PARAMETER_BINDING)
+#ifndef YK_RECIPE_PARAMETERS_DECLARED
+layout(std430, binding = YK_RECIPE_PARAMETER_BINDING) readonly buffer YkRecipeParameterBuffer { float recipeParameters[]; };
+#endif
+#define YK_RECIPE_TAPE_PARAMETER(index) recipeParameters[index]
+#define YK_RECIPE_TAPE_HAS_PARAMETERS 1u
+#else
+// A consumer with no parameter descriptor can still evaluate tapes that read no input.
+#define YK_RECIPE_TAPE_PARAMETER(index) 0.0
+#define YK_RECIPE_TAPE_HAS_PARAMETERS 0u
+#endif
 #ifndef RECIPE_TAPE_SHARED_CHUNK
 #define RECIPE_TAPE_SHARED_CHUNK 0
 #endif
@@ -70,7 +86,7 @@ shared RecipeTapeInstruction recipeTapeShared[RECIPE_TAPE_SHARED_CHUNK];
 #define YK_TAPE_OPCODE(index) recipeTape[index].opCode
 #define YK_TAPE_DATA(index, slot) recipeTape[index].data[slot]
 #endif
-bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise vec3 p, float params[6],
+bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise vec3 p, uint params,
     out float outputValues[64], out RecipeTapeOutput outputLayout[64],
     out uint outputCount, out uint outputValueCount, out vec3 declaredPosition, out uint executedClauses) {
     RecipeTapeValues values;
@@ -656,8 +672,9 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
             case 96u: { // ReadParam
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0));
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase)) : (parameterBase < 6u ? params[parameterBase] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase)));
                 ++executedClauses;
             } break;
             case 97u: { // RestorePos
@@ -775,10 +792,11 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
             case 111u: { // ReadParamFloat3
                 if (valueBase + 3u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0)) * 3u;
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : (parameterBase + 0u < 6u ? params[parameterBase + 0u] : 0.0)));
-                RecipeTapeValuesSet(values, valueBase + 1u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 1u)) : (parameterBase + 1u < 6u ? params[parameterBase + 1u] : 0.0)));
-                RecipeTapeValuesSet(values, valueBase + 2u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 2u)) : (parameterBase + 2u < 6u ? params[parameterBase + 2u] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 0u)));
+                RecipeTapeValuesSet(values, valueBase + 1u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 1u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 1u)));
+                RecipeTapeValuesSet(values, valueBase + 2u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 2u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 2u)));
                 ++executedClauses;
             } break;
             case 112u: { // DeclarePosition
@@ -1061,8 +1079,9 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
             case 180u: { // ReadParamU32
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0)) * 1u;
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : (parameterBase + 0u < 6u ? params[parameterBase + 0u] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 0u)));
                 ++executedClauses;
             } break;
             // default: return false; invalid opcodes take the coherent validation path below.
@@ -1073,8 +1092,9 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
             case 181u: { // ReadParamQ16
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0)) * 1u;
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : (parameterBase + 0u < 6u ? params[parameterBase + 0u] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 0u)));
                 ++executedClauses;
             } break;
             case 182u: { // GlyphOutline
@@ -1135,12 +1155,11 @@ bool EvalRecipeTapeOutputsWithParams(uint tapeOffset, uint tapeCount, precise ve
 bool EvalRecipeTapeOutputs(uint tapeOffset, uint tapeCount, precise vec3 p,
     out float outputValues[64], out RecipeTapeOutput outputLayout[64],
     out uint outputCount, out uint outputValueCount, out uint executedClauses) {
-    float params[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
     vec3 declaredPosition;
-    return EvalRecipeTapeOutputsWithParams(tapeOffset, tapeCount, p, params, outputValues, outputLayout,
+    return EvalRecipeTapeOutputsWithParams(tapeOffset, tapeCount, p, YK_RECIPE_NO_PARAMETERS, outputValues, outputLayout,
         outputCount, outputValueCount, declaredPosition, executedClauses);
 }
-bool EvalRecipeTape(uint tapeOffset, uint tapeCount, precise vec3 p, float params[6], out float distanceValue, out vec3 declaredPosition, out uint executedClauses) {
+bool EvalRecipeTape(uint tapeOffset, uint tapeCount, precise vec3 p, uint params, out float distanceValue, out vec3 declaredPosition, out uint executedClauses) {
     float outputValues[64]; RecipeTapeOutput outputLayout[64];
     uint outputCount, outputValueCount;
     if (!EvalRecipeTapeOutputsWithParams(tapeOffset, tapeCount, p, params, outputValues, outputLayout,
@@ -1148,7 +1167,7 @@ bool EvalRecipeTape(uint tapeOffset, uint tapeCount, precise vec3 p, float param
     distanceValue = outputValues[outputLayout[0].valueOffset];
     return true;
 }
-bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, precise vec3 p, float params[6], uint materialDefault,
+bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, precise vec3 p, uint params, uint materialDefault,
     out float outputValues[64], out RecipeTapeOutput outputLayout[64],
     out uint outputCount, out uint outputValueCount, out vec3 declaredPosition, out uint executedClauses, out uint materialId) {
     RecipeTapeValues values;
@@ -1889,8 +1908,9 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
             case 96u: { // ReadParam
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0));
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase)) : (parameterBase < 6u ? params[parameterBase] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase)));
                 RecipeTapeMaterialsSet(materials, valueBase + 0u, 0u);
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
@@ -2056,10 +2076,11 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
             case 111u: { // ReadParamFloat3
                 if (valueBase + 3u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0)) * 3u;
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : (parameterBase + 0u < 6u ? params[parameterBase + 0u] : 0.0)));
-                RecipeTapeValuesSet(values, valueBase + 1u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 1u)) : (parameterBase + 1u < 6u ? params[parameterBase + 1u] : 0.0)));
-                RecipeTapeValuesSet(values, valueBase + 2u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 2u)) : (parameterBase + 2u < 6u ? params[parameterBase + 2u] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 0u)));
+                RecipeTapeValuesSet(values, valueBase + 1u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 1u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 1u)));
+                RecipeTapeValuesSet(values, valueBase + 2u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 2u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 2u)));
                 RecipeTapeMaterialsSet(materials, valueBase + 0u, 0u);
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 RecipeTapeMaterialsSet(materials, valueBase + 1u, 0u);
@@ -2409,8 +2430,9 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
             case 180u: { // ReadParamU32
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0)) * 1u;
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : (parameterBase + 0u < 6u ? params[parameterBase + 0u] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 0u)));
                 RecipeTapeMaterialsSet(materials, valueBase + 0u, 0u);
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
@@ -2423,8 +2445,9 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
             case 181u: { // ReadParamQ16
                 if (valueBase + 1u > uint(RECIPE_TAPE_VALUE_COUNT)) { valid = false; break; }
                 if ((encoded & 0x80000000u) != 0u && YK_RECIPE_TAPE_HAS_PLAN_SLOTS == 0u) { valid = false; break; }
+                if ((encoded & 0x80000000u) == 0u && (YK_RECIPE_TAPE_HAS_PARAMETERS == 0u || params == YK_RECIPE_NO_PARAMETERS)) { valid = false; break; }
                 uint parameterBase = uint(YK_TAPE_DATA(instructionIndex, 0)) * 1u;
-                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : (parameterBase + 0u < 6u ? params[parameterBase + 0u] : 0.0)));
+                RecipeTapeValuesSet(values, valueBase + 0u, ((encoded & 0x80000000u) != 0u ? float(YK_RECIPE_TAPE_PLAN_SLOT(parameterBase + 0u)) : YK_RECIPE_TAPE_PARAMETER(params + parameterBase + 0u)));
                 RecipeTapeMaterialsSet(materials, valueBase + 0u, 0u);
                 RecipeTapeMaterialPresentSet(materialPresent, valueBase + 0u, 0u);
                 ++executedClauses;
@@ -2497,7 +2520,7 @@ bool EvalRecipeTapeOutputsWithParamsMaterial(uint tapeOffset, uint tapeCount, pr
         ? RecipeTapeMaterialsGet(materials, materialSlot) : materialDefault;
     return true;
 }
-bool EvalRecipeTapeMaterial(uint tapeOffset, uint tapeCount, precise vec3 p, float params[6], uint materialDefault, out float distanceValue, out uint materialId, out vec3 declaredPosition, out uint executedClauses) {
+bool EvalRecipeTapeMaterial(uint tapeOffset, uint tapeCount, precise vec3 p, uint params, uint materialDefault, out float distanceValue, out uint materialId, out vec3 declaredPosition, out uint executedClauses) {
     float outputValues[64]; RecipeTapeOutput outputLayout[64];
     uint outputCount, outputValueCount;
     if (!EvalRecipeTapeOutputsWithParamsMaterial(tapeOffset, tapeCount, p, params, materialDefault,
@@ -2517,3 +2540,5 @@ bool EvalRecipeTape(uint tapeOffset, uint tapeCount, precise vec3 p, out float d
 #undef YK_TAPE_DATA
 #undef YK_RECIPE_TAPE_PLAN_SLOT
 #undef YK_RECIPE_TAPE_HAS_PLAN_SLOTS
+#undef YK_RECIPE_TAPE_PARAMETER
+#undef YK_RECIPE_TAPE_HAS_PARAMETERS

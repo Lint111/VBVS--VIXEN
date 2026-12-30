@@ -135,7 +135,19 @@ public:
     VkPipeline SelectRecipePipeline(VkPipeline pipeline, VkPipelineLayout layout, uint32_t frame);
     size_t QueryCount() const { return distanceLayout_->parts.size(); }
     VkBuffer DistanceFrame(uint32_t frame, const DistanceBricks::View& view);
-    void SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances);
+    // Rows hold ranges in the submitted list. The return value counts rows using
+    // fallback values or waiting for a recipe. Only a rendered frame reports them.
+    uint32_t SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances, std::span<const float> values = {});
+    bool UpdateValues(uint32_t first, std::span<const float> values);
+    uint32_t FaultyBodies() const { return recipeValues_.FaultyBodies(); }
+    std::span<const float> GetRecipeValues() const { return recipeValues_.Values(); }
+    std::span<const float> GetHostRecipeValues() const { return recipeValues_.HostValues(); }
+    std::span<const float> InstanceInputs(uint32_t row) const {
+        const auto& material = instanceMaterials_.at(row);
+        if (material.providerKind != Vixen::SVO::PROVIDER_PROCEDURAL ||
+            material.recipeId == Vixen::SVO::kUnknownRecipe) return {};
+        return recipeValues_.Inputs(material.recipeId, material.parameterStart - occupancyGrid_.size());
+    }
 
     /**
      * Row delta (R864.4 / RE5): overwrite the listed rows of the staged list. Touches only those rows in the transform/material/motion streams, marks
@@ -240,7 +252,9 @@ public:
     void SetMaterialTable(std::vector<std::uint8_t> tableBytes);
 
     // Frame-boundary publication after all readers of the previous version finish.
+    static Vixen::SVO::RecipeValues BuiltinValues();
     struct RecipeTables {
+        Vixen::SVO::RecipeValues values = BuiltinValues();
         DistanceBricks::Atlas atlas;
         std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphs;
         std::vector<uint32_t> bake;
@@ -263,7 +277,8 @@ public:
         const DistanceBricks::Atlas& previous);
     static Layout Assemble(DistanceBricks::Key key,const Bodies& bodies,
         const RecipeBoundSpheres& bounds,const RecipeLodBandTable& bands,
-        const DistanceBricks::Atlas& atlas,std::shared_ptr<const Layout> previous);
+        const DistanceBricks::Atlas& atlas,std::shared_ptr<const Layout> previous,
+        std::span<const float> hostValues = {});
     auto AtlasSnapshot() const { return distanceAtlas_; }
     auto Sources() const { return distanceLayout_; }
     auto CurrentKey() const {
@@ -429,6 +444,10 @@ private:
     void EnsureInstanceSlot(Vixen::Vulkan::Resources::VulkanDevice* device, uint32_t slot);
     void ReportLodBands();
     void RefreshInstanceStreams();
+    void ReportValueFaults();
+    void ReportValueError(const std::string& text);
+    static Vixen::SVO::BodyInstanceMaterialGpu BoundMaterial(
+        Vixen::SVO::RecipeValues& values, const Vixen::SVO::BodyInstanceGpu& body, uint32_t row, size_t prefix);
     void DestroyBuffers();
     void DestroyOctreeBuffers();   // P2.3: destroy ONLY the 6 octree/channel buffers (ring untouched)
     struct ShellGenerationMetrics;
@@ -613,6 +632,9 @@ private:
 
     // Current instance list (set by SetInstances; uploaded in ExecuteImpl).
     std::vector<Vixen::SVO::BodyInstanceGpu> instances_;
+    Vixen::SVO::RecipeValues recipeValues_ = BuiltinValues();
+    std::vector<Vixen::SVO::RecipeValueFault> reportedFaults_;
+    bool valueFaultsChanged_ = false;
     std::vector<Vixen::Gpu::BodyInstanceMotion> instanceMotions_;
     bool motionGuidesEnabled_ = false;
     std::vector<Vixen::SVO::BodyInstanceTransformGpu> instanceTransforms_;

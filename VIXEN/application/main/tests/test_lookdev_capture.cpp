@@ -568,7 +568,6 @@ struct RecipePreviewSceneBundle {
     std::string sourcePath;
     uint32_t numericRecipeId = 0;
     Vixen::SVO::RecipeRegistry::RecipeEntry entry;
-    std::array<float, 6> params{};
     glm::vec3 frameCenter = Vixen::App::Lookdev::kStageAnchor;
     float scale = 0.08f;
     float boundRadius = 0.0f;
@@ -632,22 +631,18 @@ bool ReadBinaryFile(const std::filesystem::path& path, std::vector<uint8_t>& byt
     return true;
 }
 
-bool ParseRecipeParams(std::array<float, 6>& params, std::string& error) {
+bool ParseRecipeParams(std::vector<float>& params, std::string& error) {
     const char* raw = std::getenv("VIXEN_LOOKDEV_RECIPE_PARAMS");
     if (!raw || *raw == '\0') return true;
     std::istringstream values(raw);
     std::string token;
     size_t index = 0;
     while (std::getline(values, token, ',')) {
-        if (index >= params.size()) {
-            error = "R796 recipe preview failed: VIXEN_LOOKDEV_RECIPE_PARAMS has more than six values; "
-                    "fix: pass exactly six comma-separated floats";
-            return false;
-        }
+        if (index == params.size()) params.push_back(0.f);
         char* end = nullptr;
         const float value = std::strtof(token.c_str(), &end);
         if (end == token.c_str() || *end != '\0' || !std::isfinite(value)) {
-            error = "R796 recipe preview failed: invalid recipeParams value '" + token +
+            error = "R796 recipe preview failed: invalid recipe value '" + token +
                     "'; fix: pass finite comma-separated floats in VIXEN_LOOKDEV_RECIPE_PARAMS";
             return false;
         }
@@ -747,7 +742,7 @@ uint32_t RecipePreviewNumericId(std::string_view name) {
 }
 
 bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::RecipeEntry& entry,
-                    std::array<float, 6>& params, const Vixen::SVO::RuntimeMaterialTable* materialTable,
+                    const Vixen::SVO::RuntimeMaterialTable* materialTable,
                     std::string& error) {
     const std::string extension = std::filesystem::path(sourcePath).extension().string();
     if (extension == ".vrc") {
@@ -794,7 +789,8 @@ bool LoadRecipeFile(const std::string& sourcePath, Vixen::SVO::RecipeRegistry::R
         document.DeriveBoundsOf(entry, previewCenter, previewRadius);
         entry.boundCenter = glm::vec3(previewCenter[0], previewCenter[1], previewCenter[2]);
         entry.boundRadius = previewRadius;
-        params = document.EffectiveParameterValues();
+        const auto defaults = document.EffectiveParameterValues();
+        entry.parameterValues.assign(defaults.begin(), defaults.end());
     } else {
         error = "R796 recipe preview failed: unsupported recipe file '" + sourcePath +
             "'; fix: provide a .vrc or .vxd render_recipe asset";
@@ -844,7 +840,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
 
     scene.sourcePath = sourcePath;
     scene.numericRecipeId = RecipePreviewNumericId(scene.recipeId);
-    if (!LoadRecipeFile(sourcePath, scene.entry, scene.params, materialTable, error)) return false;
+    if (!LoadRecipeFile(sourcePath, scene.entry, materialTable, error)) return false;
 
     const bool editorDocumentPlacement = std::filesystem::path(sourcePath).extension() == ".vxd";
     if (editorDocumentPlacement) {
@@ -853,7 +849,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
         scene.frameCenter = Vixen::App::Lookdev::kStageAnchor;
         scene.scale = 1.0f;
     }
-    if (!ParseRecipeParams(scene.params, error) || !ParseRecipeScale(scene.scale, error)) return false;
+    if (!ParseRecipeParams(scene.entry.parameterValues, error) || !ParseRecipeScale(scene.scale, error)) return false;
     if (!LoadRecipeGlyphRows(scene.entry, scene.recipeId, sourcePath, error)) return false;
     std::vector<uint32_t> pending;
     for (const auto& instruction : scene.entry.bytecode)
@@ -880,9 +876,8 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
                 return false;
             }
             Vixen::SVO::RecipeRegistry::RecipeEntry dependencyEntry;
-            std::array<float, 6> dependencyParams{};
             if (!packSource.Ready(*recipe, error) ||
-                !LoadRecipeFile(recipe->document, dependencyEntry, dependencyParams, materialTable, error) ||
+                !LoadRecipeFile(recipe->document, dependencyEntry, materialTable, error) ||
                 !LoadRecipeGlyphRows(dependencyEntry, recipe->id, recipe->path, error)) return false;
             for (const auto& instruction : dependencyEntry.bytecode)
                 if (static_cast<Vixen::SVO::Recipe::SdfOpCode>(instruction.opCode) ==
@@ -929,7 +924,7 @@ bool LoadNamedRecipePreview(RecipePreviewSceneBundle& scene, std::string& error,
         bounds.ok = std::isfinite(bounds.radius) && bounds.radius > 0.0f;
         boundsSource = "document-model";
     } else {
-        const std::span<const float> boundParams(scene.params.data(), scene.params.size());
+        const std::span<const float> boundParams(scene.entry.parameterValues);
         bounds = Vixen::SVO::Recipe::DeriveConservativeBounds(
             scene.entry.bytecode.data(), static_cast<uint32_t>(scene.entry.bytecode.size()), boundParams);
         if (!bounds.ok) {
@@ -2070,9 +2065,8 @@ public:
             instance.material.color[2] = 1.0f;
             instance.material.providerKind = 1u;
             instance.material.recipeId = recipeScene.numericRecipeId;
-            std::copy(recipeScene.params.begin(), recipeScene.params.end(),
-                      std::begin(instance.material.recipeParams));
-            SetBodyInstances({instance});
+            instance.values = {0u, static_cast<uint32_t>(recipeScene.entry.parameterValues.size())};
+            SetBodyInstances({instance}, recipeScene.entry.parameterValues);
         } else if (glyphSdfScene || sdfFilterNonText) {
             if (glyphSdfCompare || sdfFilterNonText)
                 SetRecipePool(std::move(glyphScene.pool));
@@ -2289,7 +2283,7 @@ public:
         }
         rows.insert(rows.end(), scene->GetInstances().begin(), scene->GetInstances().end());
         std::printf("[ROWS_BEFORE] added=%s rows=%zu\n", requested, rows.size());
-        SetBodyInstances(std::move(rows));
+        SetBodyInstances(std::move(rows), scene->GetHostRecipeValues());
         return true;
     }
 
@@ -3148,7 +3142,7 @@ private:
             const Vixen::SVO::RecipeRegistry::RecipeEntry* entry = nullptr;
             glm::vec3 translation{0.0f};
             float scale = 1.0f;
-            std::array<float, 6> params{};
+            std::span<const float> params;
         };
         auto bodyOf = [&](std::uint32_t index, Body& body) {
             if (index >= instances.size()) return false;
@@ -3161,8 +3155,7 @@ private:
             body.entry = registry.Get(instance.material.recipeId);
             body.translation = {rows[0][3], rows[1][3], rows[2][3]};
             body.scale = rows[0][0];
-            std::copy(std::begin(instance.material.recipeParams), std::begin(instance.material.recipeParams) + 6,
-                      body.params.begin());
+            body.params = bodyScene->InstanceInputs(index);
             return body.entry != nullptr;
         };
         auto fieldOf = [&](const Body& body) {

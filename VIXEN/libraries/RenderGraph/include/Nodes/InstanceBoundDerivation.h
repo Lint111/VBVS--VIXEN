@@ -56,7 +56,8 @@ inline RecipeBoundSpheres CollectRecipeBoundSpheres(const Vixen::SVO::RecipeRegi
 inline constexpr float kStoredLocalSpan = 10.0f; // unit octree to instance space
 
 inline Vixen::Codegen::Gpu::InstanceBound DeriveInstanceBound(const Vixen::SVO::BodyInstanceGpu& instance,
-                                                              const RecipeBoundSpheres& recipes) {
+                                                              const RecipeBoundSpheres& recipes,
+        std::span<const float> hostValues = {}) {
     constexpr uint32_t kProviderProcedural = 1u;  // SceneBindings.glsl PROVIDER_PROCEDURAL
     constexpr uint32_t kFirstRegistryRecipe = 2u;  // ids 0/1 are the legacy analytic spheres
 
@@ -66,8 +67,9 @@ inline Vixen::Codegen::Gpu::InstanceBound DeriveInstanceBound(const Vixen::SVO::
         local.center = glm::vec3(0.5f * kStoredLocalSpan);
         local.radius = 0.5f * kStoredLocalSpan * std::sqrt(3.0f);
     } else if (material.recipeId < kFirstRegistryRecipe) {
-        const float displacement = material.recipeId == 1u ? std::fabs(material.recipeParams[1]) : 0.0f;
-        local.radius = material.recipeParams[0] + displacement + 0.01f;
+        const auto inputs = instance.Inputs(hostValues);
+        const float displacement = material.recipeId == 1u && inputs.size() >= 2 ? std::fabs(inputs[1]) : 0.0f;
+        local.radius = (inputs.empty() ? 0.0f : inputs.front()) + displacement + 0.01f;
     } else if (const auto found = recipes.find(material.recipeId); found != recipes.end()) {
         local = {found->second.center, found->second.radius};
         if (material.recipeFrame && material.recipeBoundRadius > 0.0f) {
@@ -132,12 +134,12 @@ inline float ShadowRangeRadius(const Vixen::SVO::BodyInstanceGpu& instance,
 // independently of camera rejection. The suffix has no per-instance cap.
 inline int32_t BuildCameraBounds(std::span<const Vixen::SVO::BodyInstanceGpu> instances,
     const RecipeBoundSpheres& recipes, const RecipeLodBandTable& ladders,
-    std::vector<Vixen::Codegen::Gpu::InstanceBound>& rows) {
+    std::vector<Vixen::Codegen::Gpu::InstanceBound>& rows, std::span<const float> hostValues = {}) {
     rows.resize(instances.size());
     for (size_t i = 0; i < instances.size(); ++i) {
         const auto& instance = instances[i];
         const auto& material = instance.material;
-        const auto parent = DeriveInstanceBound(instance, recipes);
+        const auto parent = DeriveInstanceBound(instance, recipes, hostValues);
         rows[i] = parent;
         const auto field = recipes.find(material.recipeId);
         std::span<const Vixen::SVO::Recipe::RecipeCall> calls;

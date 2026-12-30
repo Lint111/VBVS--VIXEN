@@ -208,16 +208,14 @@ TEST(EmitterTableBuild, OnlyEmissiveInstancesPowerScalesWithAreaAndCdfAccumulate
     EXPECT_EQ(t.totals.sparseEntryCount, 2u);
 }
 
-// A recipe reads all six inputs of its instance as it likes. None of them is a light strength.
+// A recipe reads its input values as it likes. Where they lie says nothing about light.
 TEST(EmitterTableBuild, ARecipeInputIsNoLight) {
     Scene scene(false, false);
     BodyInstanceGpu inst = MakeInstance(1, 0, kGridRecipe, {0, 0, 0}, 1.0f, {1.0f, 1.0f, 1.0f}, 0.0f);
-    for (uint32_t slot = 0; slot < std::size(inst.material.recipeParams); ++slot) {
-        BodyInstanceGpu shaped = inst;
-        shaped.material.recipeParams[slot] = 2.0f;
-        const EmitterTable table = BuildEmitterTable(std::span(&shaped, 1), scene.shapes, {});
-        EXPECT_TRUE(table.recipe.empty()) << "input " << slot << " made the instance a light";
-    }
+    inst.values = {2u, 6u};
+    inst.material.parameterStart = 2u;
+    const EmitterTable table = BuildEmitterTable(std::span(&inst, 1), scene.shapes, {});
+    EXPECT_TRUE(table.recipe.empty());
 }
 
 TEST(EmitterTableBuild, EmptyWhenNothingEmits) {

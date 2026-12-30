@@ -31,7 +31,7 @@
  *      permitted here per project policy) the fixture's SetUp() calls GTEST_SKIP()
  *      and this TEST_F reports SKIPPED rather than FAILED/CRASHED — but (1) and (2)
  *      above still run and still assert, since they aren't part of this fixture. Every
- *      corpus program is dispatched with a ZERO-FILLED params[6] (matching evalRecipe()'s
+ *      corpus program is dispatched with a ZERO-FILLED value buffer (matching evalRecipe()'s
  *      own default-empty-span behavior) — this test proves structural opcode coverage
  *      including ReadParam/ReadParamFloat3's bounds-check-fail-safe path, NOT the
  *      params-vary-without-recompile claim; that is (4) below.
@@ -40,9 +40,9 @@
  *      Recipe-Parameterization M2 Task 7) — the harder, more important check the M1-era
  *      harness above does not cover: compiles ONE ReadParam/ReadParamFloat3-using corpus
  *      program to SPIR-V EXACTLY ONCE, then re-dispatches that SAME compiled module
- *      several times with DIFFERENT params[6] buffer contents (never re-invoking
+ *      several times with DIFFERENT value buffer contents (never re-invoking
  *      glslang between dispatches), asserting CPU evalRecipe(prog, p, params) and GPU
- *      sdfRecipe_0(p, params) agree at EACH value. This is the actual property P4 exists
+ *      sdfRecipe_0(p, 0) agree at EACH value. This is the actual property P4 exists
  *      for — params vary without a shader recompile — which a per-program-fixed-value
  *      corpus sweep cannot exercise on its own. Same GPU-required/SKIP behavior as (3).
  *
@@ -295,7 +295,7 @@ FieldSamples EvaluateWithEmission(const std::vector<SdfInstruction>& program, co
     return samples;
 }
 
-// The GLSL field of a recipe with emission: `float sdfRecipe_0(vec3 p, float params[6], out float emission)`.
+// The GLSL field of a recipe with emission: `float sdfRecipe_0(vec3 p, uint params, out float emission)`.
 std::string EmissionField(const std::vector<SdfInstruction>& program) {
     return Vixen::SVO::Recipe::RecipeGpuField(program, /*recipeId=*/0u, /*declaredPositionOutParam=*/false, {},
         /*glyphIndexBase=*/0u, /*boundedGlyph=*/false, /*readInstructionOperands=*/false, /*carryMaterialId=*/false,
@@ -314,7 +314,7 @@ std::vector<std::vector<SdfInstruction>> ProgramsWithABrokenEmission() {
 
 // ---------------------------------------------------------------------------
 // Compose the full GLSL compute shader source for one corpus program:
-//   #version 450 + SdfCoreKernels.g.glsl + emitted sdfRecipe_0(vec3, float[6]) + wrapper main().
+//   #version 450 + SdfCoreKernels.g.glsl + emitted sdfRecipe_0(vec3, uint) + wrapper main().
 //
 // Recipe-Parameterization M2 Task 7: params are read from a THIRD SSBO binding (2), not
 // baked as literals — this is what lets Task 7's dedicated sweep test below rewrite the
@@ -324,6 +324,10 @@ std::vector<std::vector<SdfInstruction>> ProgramsWithABrokenEmission() {
 // RecipeGlslCompiles gate below still pass a caller-chosen (usually zero-filled) params
 // buffer once per compile, matching evalRecipe()'s own default-empty-span CPU reference.
 // ---------------------------------------------------------------------------
+// The recipe input values; the emitted field reads them from the index in its second argument.
+constexpr const char* kInputValueBuffer =
+    "layout(set = 0, binding = 2, std430) readonly buffer InParams { float recipeParameters[]; };\n";
+
 std::string ReadGlyphInstanceGlsl() {
     ShaderManagement::ShaderPreprocessor preprocessor;
     const auto result = preprocessor.PreprocessFile(GLYPH_OUTLINE_INSTANCE_GLSL_PATH);
@@ -342,7 +346,7 @@ std::string ComposeComputeShader(const std::string& sdfCoreGlsl,
     ss << ReadGlyphInstanceGlsl() << "\n";
     ss << GlyphBufferDeclaration();
     ss << sdfCoreGlsl << "\n";
-    ss << emittedFieldFn << "\n";
+    ss << kInputValueBuffer << emittedFieldFn << "\n";
     ss << R"GLSL(
 layout(local_size_x = 64) in;
 
@@ -352,14 +356,10 @@ layout(set = 0, binding = 0, std430) readonly buffer InPoints {
 layout(set = 0, binding = 1, std430) writeonly buffer OutValues {
     float values[];
 };
-layout(set = 0, binding = 2, std430) readonly buffer InParams {
-    float params[6];
-};
 
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) return;
-    float p[6] = float[6](params[0], params[1], params[2], params[3], params[4], params[5]);
-    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, p);
+    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, 0u);
 }
 )GLSL";
     return ss.str();
@@ -373,16 +373,14 @@ std::string ComposeGlyphComputeShader(const std::string& glyphInstanceGlsl,
     // R631: the runtime glyph SSBO must be declared before the emitted field function is
     // parsed; the function now indexes this buffer instead of defining a local literal array.
     ss << GlyphBufferDeclaration() << sdfCoreGlsl << "\n";
-    ss << emittedFieldFn << "\n";
+    ss << kInputValueBuffer << emittedFieldFn << "\n";
     ss << R"GLSL(
 layout(local_size_x = 64) in;
 layout(set = 0, binding = 0, std430) readonly buffer InPoints { vec4 points[]; };
 layout(set = 0, binding = 1, std430) writeonly buffer OutValues { float values[]; };
-layout(set = 0, binding = 2, std430) readonly buffer InParams { float params[6]; };
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) return;
-    float p[6] = float[6](params[0], params[1], params[2], params[3], params[4], params[5]);
-    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, p);
+    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, 0u);
 }
 )GLSL";
     return ss.str();
@@ -405,7 +403,7 @@ std::string ComposeComputeShaderWithSecondOutput(const std::string& sdfCoreGlsl,
     ss << ReadGlyphInstanceGlsl() << "\n";
     ss << GlyphBufferDeclaration();
     ss << sdfCoreGlsl << "\n";
-    ss << emittedFieldFn << "\n";
+    ss << kInputValueBuffer << emittedFieldFn << "\n";
     ss << R"GLSL(
 layout(local_size_x = 64) in;
 
@@ -414,9 +412,6 @@ layout(set = 0, binding = 0, std430) readonly buffer InPoints {
 };
 layout(set = 0, binding = 1, std430) writeonly buffer OutValues {
     float values[];
-};
-layout(set = 0, binding = 2, std430) readonly buffer InParams {
-    float params[6];
 };
 layout(set = 0, binding = 3, std430) writeonly buffer OutSecond {
     vec4 secondValues[];
@@ -427,9 +422,8 @@ vec4 Padded(float value) { return vec4(value, 0.0, 0.0, 0.0); }
 
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) return;
-    float p[6] = float[6](params[0], params[1], params[2], params[3], params[4], params[5]);
     )GLSL" << outputType << R"GLSL( second;
-    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, p, second);
+    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, 0u, second);
     secondValues[gl_GlobalInvocationID.x] = Padded(second);
 }
 )GLSL";
@@ -1063,14 +1057,14 @@ void main() {
     float emission;
     vec3 p = points[i].xyz;
     BodyInstance body = bodies[1];
-    float d = evalRecipeField(10u, p, body.recipeParams, material, emission);
+    float d = evalRecipeField(10u, p, body.parameterStart, material, emission);
     switch (i % 9u) {
         case 0u: results[i] = d; break;
         case 1u: results[i] = float(material); break;
         case 2u: results[i] = emission; break;
-        case 3u: results[i] = evalRecipeField(body.recipeId, p, body.recipeParams); break;
+        case 3u: results[i] = evalRecipeField(body.recipeId, p, body.parameterStart); break;
         case 4u: results[i] = RecipeRootProbe(0.75, 0.25, -0.125, 0.5); break;
-        case 6u: results[i] = body.previousRecipeParams[3]; break;
+        case 6u: results[i] = occupancyGrid[body.previousParameterStart + 3u]; break;
         case 7u: results[i] = float(body.recipeFrame); break;
         case 8u: results[i] = body.recipeBoundRadius; break;
         case 5u: results[i] = RecipeBracketRoot(0.25, 1.0, 0.25, -0.125); break;
@@ -1087,7 +1081,9 @@ void main() {
     Vixen::SVO::BodyInstanceGpu animated{};
     animated.material.recipeId = 11;
     animated.material.providerKind = 1;
-    Vixen::SVO::RecipeFrameState start{{}, {}, 2};
+    std::vector<float> inputs(6);
+    animated.values = {0u, 6u};
+    Vixen::SVO::RecipeFrameState start{inputs, {}, 2};
     auto end = start;
     end.arguments[3] = 1;
     end.radius = 4;
@@ -1101,13 +1097,16 @@ void main() {
         ASSERT_EQ(emission.distances.size(), points.size());
         const auto motion = DrawnProgram(*registry.Get(11));
         std::array<float, 6> params{};
-        const float previous = animated.material.recipeParams[3];
-        ASSERT_TRUE(Vixen::SVO::AdvanceRecipeFrame(animated, ++frame, start, end, phase));
-        std::copy_n(animated.material.recipeParams, params.size(), params.begin());
+        const float previous = inputs[animated.values.first + 3];
+        ASSERT_TRUE(Vixen::SVO::AdvanceRecipeFrame(animated, inputs, ++frame, start, end, phase));
+        std::copy_n(animated.Inputs(inputs).begin(), params.size(), params.begin());
         EXPECT_EQ(params[3], phase);
+        animated.material.parameterStart = compiled.words.size() + animated.values.first;
+        animated.material.previousParameterStart = compiled.words.size() + animated.previousValues.first;
         const Vixen::SVO::BodyInstanceMaterialGpu rows[] = {{}, animated.material};
         std::vector<uint32_t> words(compiled.words.size());
         std::memcpy(words.data(), compiled.words.data(), words.size() * sizeof(uint32_t));
+        for (float value : inputs) words.push_back(std::bit_cast<uint32_t>(value));
         std::vector<float> actual;
         ASSERT_NO_FATAL_FAILURE(DispatchAndReadback(module.spirv, points, actual, {}, {}, words, rows));
         for (size_t i = 0; i < points.size(); i += 9) {
@@ -1633,7 +1632,7 @@ TEST_F(RecipeGlslNumericalParityTest, TypedRecipeValueGoldenVectorsMatchCpuAndGp
 // Recipe-Parameterization M2 Task 7 — the harder, more important check: compile ONE
 // ReadParam/ReadParamFloat3-using program ONCE, then sweep SEVERAL DIFFERENT params[6]
 // values through the SAME compiled SPIR-V module (never recompiling between them),
-// confirming CPU evalRecipe(prog, p, params) and GPU sdfRecipe_0(p, params) agree at
+// confirming CPU evalRecipe(prog, p, params) and GPU sdfRecipe_0(p, 0) agree at
 // EACH value. This is the actual claim under test — param values vary without a shader
 // recompile. GlslMatchesCpuEvalAcrossCorpus above does the same for every program, with
 // two sets of values only.
@@ -2102,16 +2101,14 @@ TEST_F(RecipeGlslNumericalParityTest, KernelEmittedGlslMatchesCpuEval_BothParamT
         // side owns the <id> choice — same tolerance as the CPU round-trip).
         std::ostringstream ss;
         ss << "#version 450\n" << ReadGlyphInstanceGlsl() << "\n"
-           << GlyphBufferDeclaration() << sdfCoreGlsl << "\n" << it->second << "\n"
+           << GlyphBufferDeclaration() << sdfCoreGlsl << "\n" << kInputValueBuffer << it->second << "\n"
            << "layout(local_size_x = 64) in;\n"
            << "layout(set = 0, binding = 0, std430) readonly buffer InPoints { vec4 points[]; };\n"
            << "layout(set = 0, binding = 1, std430) writeonly buffer OutValues { float values[]; };\n"
-           << "layout(set = 0, binding = 2, std430) readonly buffer InParams { float params[6]; };\n"
            << "void main() {\n"
            << "    if (gl_GlobalInvocationID.x >= points.length()) return;\n"
-           << "    float p[6] = float[6](params[0], params[1], params[2], params[3], params[4], params[5]);\n"
            << "    values[gl_GlobalInvocationID.x] = " << m[1].str()
-           << "(points[gl_GlobalInvocationID.x].xyz, p);\n"
+           << "(points[gl_GlobalInvocationID.x].xyz, 0u);\n"
            << "}\n";
 
         auto compOut = compiler.Compile(ShaderManagement::ShaderStage::Compute, ss.str(), "main", opts);

@@ -22,6 +22,7 @@
 #include <spirv/unified1/spirv.hpp>
 #include "ShaderCompiler.h"
 #include "Recipe/UberShaderSplice.h"
+#include "Recipe/RecipeParityCorpus.h"
 #include "ShaderBundleBuilder.h"
 
 #ifndef BODY_INSTANCE_RAYMARCH_COMP_PATH
@@ -699,6 +700,26 @@ TEST(UberShaderSplice, GridOffsetsAddressTheSameGeneration) {
     }
 }
 
+TEST(UberShaderSplice, InputCountCoversPlacedCopiesAndSurvivesCachedLowering) {
+    using namespace Vixen::SVO::Recipe::ParityCorpus;
+    const auto reading = [](int index) {
+        return std::vector<SdfInstruction>{readParamOp(index),
+            ParityCorpus::sphere(glm::vec3(0.f), 0.5f), mathMaxOp()};
+    };
+    RecipeRegistry registry;
+    RecipeRegistry::RecipeEntry entry;
+    entry.bytecode = reading(4);
+    entry.planProgram = reading(7);
+    entry.parameterValues.resize(8);
+    ASSERT_EQ(registry.Register(17, entry), RecipeRegistry::RegisterResult::Ok);
+    auto first = CompileRecipes(registry, true);
+    ASSERT_EQ(first.fields.at(17)->parameterCount, 8u);
+    EXPECT_NE(first.functions.find("recipeParameters[params + 7u]"), std::string::npos);
+    const auto cached = CompileRecipes(registry, true, first.fields);
+    EXPECT_EQ(cached.fields.at(17), first.fields.at(17));
+    EXPECT_EQ(cached.fields.at(17)->parameterCount, 8u);
+}
+
 // R485: validate the compiled representation, rather than parsing text with a CPU parser.
 TEST(UberShaderSplice, AuthoredBinary32WordsSurviveGlslCompilation) {
     constexpr std::array<std::uint32_t, 14> words{
@@ -713,7 +734,7 @@ TEST(UberShaderSplice, AuthoredBinary32WordsSurviveGlslCompilation) {
         instruction.data[0] = std::bit_cast<float>(words[i]);
         source += RecipeGpuField(&instruction, 1, static_cast<std::uint32_t>(i));
     }
-    source += "void main() { float params[6];\n";
+    source += "void main() { uint params = 0u;\n";
     for (std::size_t i = 0; i < words.size(); ++i)
         source += "values[" + std::to_string(i) + "] = sdfRecipe_" + std::to_string(i)
             + "(vec3(0.0), params);\n";

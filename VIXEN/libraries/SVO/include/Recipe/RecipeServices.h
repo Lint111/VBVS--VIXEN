@@ -908,7 +908,8 @@ struct RecipeSceneAnalysis {
     bool carryMaterialId = false,
     std::uint32_t materialDefault = 0u,
     bool carryEmission = false,
-    std::string* requirements = nullptr) {
+    std::string* requirements = nullptr,
+    uint32_t* parameterCount = nullptr) {
     const auto& services = GetRecipeServiceApis();
     if (!services.available || services.gpu.lower == nullptr || services.gpu.text == nullptr ||
         services.gpu.release == nullptr) return {};
@@ -950,6 +951,14 @@ struct RecipeSceneAnalysis {
     };
     auto field = text(YK_RECIPE_GPU_PART_FIELD);
     if (requirements) *requirements = text(YK_RECIPE_GPU_PART_REQUIREMENTS);
+    if (parameterCount) {
+        uint32_t count = 0;
+        if (!services.gpu.parameterCount || services.gpu.parameterCount(module, &count) != YK_RECIPE_GPU_OK) {
+            services.gpu.release(module);
+            throw std::runtime_error("recipe field lowering did not report its input count");
+        }
+        *parameterCount = std::max(*parameterCount, count);
+    }
     services.gpu.release(module);
     return field;
 }

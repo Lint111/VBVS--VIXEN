@@ -226,8 +226,8 @@ TEST(ShellOctreeGpu, ConcatAcceptsMoreThanThree) {
 TEST(ShellOctreeGpu, InstanceStreamsHaveStableRecords) {
     EXPECT_EQ(sizeof(Affine3x4Gpu), 48u);
     EXPECT_EQ(sizeof(BodyInstanceTransformGpu), 96u);
-    EXPECT_EQ(sizeof(BodyInstanceMaterialGpu), 96u);
-    EXPECT_EQ(sizeof(BodyInstanceGpu), 272u);
+    EXPECT_EQ(sizeof(BodyInstanceMaterialGpu), 64u);
+    EXPECT_EQ(sizeof(BodyInstanceGpu), 256u);
 }
 
 TEST(ShellOctreeGpu, InstanceStreamsPackContiguousRecords) {
@@ -239,19 +239,16 @@ TEST(ShellOctreeGpu, InstanceStreamsPackContiguousRecords) {
     source[0].material.octreeIndex = 7u;
     source[0].material.providerKind = 1u;
     source[0].material.recipeId = 11u;
-    source[0].material.recipeParams[0] = 0.45f;
-    source[0].material.recipeParams[1] = 0.12f;
-    source[0].material.recipeParams[2] = 8.0f;
+    source[0].material.parameterStart = 47u;
+    source[0].material.previousParameterStart = 31u;
 
     SetInstanceTranslationScale(source[1], {-5.0f, 6.0f, 7.5f}, 8.0f);
     source[1].material.color[0] = 0.4f;
     source[1].material.color[1] = 0.5f;
     source[1].material.color[2] = 0.6f;
     source[1].material.octreeIndex = 2u;
-    source[1].material.recipeParams[0] = 1.25f;
-    source[1].material.recipeParams[1] = -0.25f;
-    source[1].material.recipeParams[2] = 16.0f;
-    source[1].material.previousRecipeParams[5] = -5.0f;
+    source[1].material.parameterStart = 103u;
+    source[1].material.previousParameterStart = 97u;
     source[1].material.recipeFrame = 57u;
     source[1].material.recipeBoundRadius = 6.0f;
 
@@ -259,7 +256,7 @@ TEST(ShellOctreeGpu, InstanceStreamsPackContiguousRecords) {
     const std::vector<uint8_t> materials = PackInstanceMaterials(source);
     ASSERT_EQ(transforms.size(), source.size() * sizeof(BodyInstanceTransformGpu));
     ASSERT_EQ(materials.size(), source.size() * sizeof(BodyInstanceMaterialGpu));
-    EXPECT_EQ(transforms.size() + materials.size(), source.size() * (96u + 96u));
+    EXPECT_EQ(transforms.size() + materials.size(), source.size() * (96u + 64u));
     EXPECT_EQ(std::memcmp(transforms.data(), &source[0].transform, sizeof(BodyInstanceTransformGpu)), 0);
     EXPECT_EQ(std::memcmp(transforms.data() + sizeof(BodyInstanceTransformGpu), &source[1].transform,
                           sizeof(BodyInstanceTransformGpu)), 0);

@@ -137,14 +137,14 @@ void main() {
                 const uint fieldRecipe = instanceFieldRecipe(int(rep), inst.recipeId);
                 recordRecipeEval(RECIPE_EVAL_CELL_SHADE_GRADIENT, 6u);
                 g = vec3(
-                    evalRecipeField(fieldRecipe, p + e.xyy, inst.recipeParams) - evalRecipeField(fieldRecipe, p - e.xyy, inst.recipeParams),
-                    evalRecipeField(fieldRecipe, p + e.yxy, inst.recipeParams) - evalRecipeField(fieldRecipe, p - e.yxy, inst.recipeParams),
-                    evalRecipeField(fieldRecipe, p + e.yyx, inst.recipeParams) - evalRecipeField(fieldRecipe, p - e.yyx, inst.recipeParams));
+                    evalRecipeField(fieldRecipe, p + e.xyy, inst.parameterStart) - evalRecipeField(fieldRecipe, p - e.xyy, inst.parameterStart),
+                    evalRecipeField(fieldRecipe, p + e.yxy, inst.parameterStart) - evalRecipeField(fieldRecipe, p - e.yxy, inst.parameterStart),
+                    evalRecipeField(fieldRecipe, p + e.yyx, inst.parameterStart) - evalRecipeField(fieldRecipe, p - e.yyx, inst.parameterStart));
                 haveField = true;
             }
 #endif
             if (!haveField && inst.recipeId < 2u) {
-                vec3 lp = vec3(inst.recipeParams[0], inst.recipeParams[1], inst.recipeParams[2]);
+                vec3 lp = sphereArguments(inst.parameterStart);
                 g = sdfGradient(inst.recipeId, p, vec3(0.0), lp);
                 haveField = true;
             }

@@ -343,9 +343,8 @@ void VulkanGraphApplication::PreTick() {
             auto* scene = static_cast<BodyOctreeSceneNode*>(
                 renderGraph ? renderGraph->GetInstance(bodyOctreeSceneNode_) : nullptr);
             if (scene && !scene->GetInstances().empty()) {
-                const auto& instances = scene->GetInstances();
-                Vixen::SVO::BodyInstanceRowDelta delta{static_cast<uint32_t>(instances.size() - 1), instances.back()};
-                auto& body = delta.instance;
+                auto instances = scene->GetInstances();
+                auto& body = instances.back();
                 const auto* recipe = proceduralRecipes_.Get(body.material.recipeId);
                 if (recipe && body.material.providerKind == 1u && body.material.color[0] == 1.0f &&
                     body.material.color[1] == 0.85f && body.material.color[2] == 0.2f) {
@@ -356,8 +355,10 @@ void VulkanGraphApplication::PreTick() {
                     const Vixen::SVO::RecipeFrameState start{{-sweep}, recipe->boundCenter,
                                                               recipe->boundRadius - 2.0f * sweep};
                     const Vixen::SVO::RecipeFrameState end{{sweep}, recipe->boundCenter, recipe->boundRadius};
-                    if (Vixen::SVO::AdvanceRecipeFrame(body, recipeFrame, start, end, phase))
-                        scene->UpdateInstanceRows({&delta, 1});
+                    const auto inputs = scene->GetHostRecipeValues();
+                    std::vector<float> values(inputs.begin(), inputs.end());
+                    if (Vixen::SVO::AdvanceRecipeFrame(body, values, recipeFrame, start, end, phase))
+                        scene->SetInstances(std::move(instances), values);
                 }
             }
         }
@@ -366,6 +367,8 @@ void VulkanGraphApplication::PreTick() {
             if (auto* scene = static_cast<BodyOctreeSceneNode*>(
                     renderGraph ? renderGraph->GetInstance(bodyOctreeSceneNode_) : nullptr)) {
                 auto instances = scene->GetInstances();
+                const auto inputs = scene->GetHostRecipeValues();
+                std::vector<float> values(inputs.begin(), inputs.end());
                 for (size_t i = 0; i < instances.size(); ++i) {
                     auto& body = instances[i];
                     if (body.material.providerKind != 1u) continue;
@@ -385,9 +388,9 @@ void VulkanGraphApplication::PreTick() {
                                                        center, recipe->boundRadius};
                     auto end = start;
                     end.arguments[3] = 3.0f;
-                    Vixen::SVO::AdvanceRecipeFrame(body, recipeFrame, start, end, phase, 1u << 3);
+                    Vixen::SVO::AdvanceRecipeFrame(body, values, recipeFrame, start, end, phase, 1u << 3);
                 }
-                scene->SetInstances(std::move(instances));
+                scene->SetInstances(std::move(instances), values);
             }
         }
 
@@ -2746,14 +2749,15 @@ void VulkanGraphApplication::PublishRecipeCompileFailure() {
     recipeCompilePendingSerial_ = 0;
 }
 
-void VulkanGraphApplication::SetBodyInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances) {
+void VulkanGraphApplication::SetBodyInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances,
+                                              std::span<const float> values) {
     // M-wire Task 8: forward the host-side instance list to BodyOctreeSceneNode, which will
     // re-upload the instance SSBO (binding 10) on the next compile tick.
     // Replaces the StarSystemGenerator::Register + MarkVoxelSceneDirty flow for body rendering.
     auto* node = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
         renderGraph->GetInstance(bodyOctreeSceneNode_));
     if (node) {
-        node->SetInstances(std::move(instances));
+        node->SetInstances(std::move(instances), values);
         AdvanceRecipeEditSerial();
     } else if (mainLogger) {
         VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::SetBodyInstances] bodyOctreeSceneNode_ not found — bodies not updated");

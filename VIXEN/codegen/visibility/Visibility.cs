@@ -13,7 +13,7 @@ public struct FieldRay
     public Float3 direction; public float radius;
     public Float3 center; public float relaxation;
     public Float3 arguments0; public float stepScale;
-    public Float3 arguments1; public float worldScale;
+    public uint parameterStart; public float worldScale;
     public Float3 gridMin; public float cellSize;
     public uint gridOffset;
     public uint gridDim;

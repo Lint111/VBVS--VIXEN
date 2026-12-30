@@ -177,10 +177,10 @@ if(NOT VIXEN_KERNEL_PROVIDER_ROOT STREQUAL "")
 endif()
 # Not cached: a cached root would hide a later YEROKET_ROOT environment value.
 vixen_resolve_yeroket_root("${_home_candidates}" YEROKET_ROOT)
-# This is the standalone VIXEN pin. It is also the federation pin used by
-# Undertow main-wave and is known to accept implicit queue-delivery markers.
+# This is the standalone VIXEN pin. The recipe GPU ABI supplies the input
+# count and reads a body-specific range of the fenced frame.
 # Recipe compilation consumes parameter words, kernel reachability and shared root operators.
-set(_vixen_tracked_yeroket_kernel_sha "b1e477399faa22dd58ad9fe2fbdd52da9ae8dc1f")
+set(_vixen_tracked_yeroket_kernel_sha "0b8b646cfff7cb98444a48977ee66bcd71946d3d")
 if(NOT VIXEN_KERNEL_PROVIDER_REVISION STREQUAL "")
     set(_vixen_tracked_yeroket_kernel_sha "${VIXEN_KERNEL_PROVIDER_REVISION}")
 endif()

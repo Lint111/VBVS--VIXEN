@@ -536,7 +536,8 @@ protected:
     // Run a node lifecycle (Setup → Compile → Execute → read outputs → call fn → Cleanup).
     template<typename Fn>
     void RunNode(BodyOctreeSceneNode* node, std::unique_ptr<NodeInstance>& nodeBase,
-                 const std::vector<Vixen::SVO::BodyInstanceGpu>& instances, Fn&& fn) {
+                 const std::vector<Vixen::SVO::BodyInstanceGpu>& instances, Fn&& fn,
+                 std::span<const float> values = {}) {
         using C = BodyOctreeSceneNodeConfig;
         Resource devRes; SetHandleVal<VulkanDevice*>(devRes, deviceShell_.get());
         Resource poolRes; SetHandleVal<VkCommandPool>(poolRes, commandPool_);
@@ -544,7 +545,7 @@ protected:
         node->SetInput(C::VULKAN_DEVICE_IN_Slot::index,    0, &devRes);
         node->SetInput(C::COMMAND_POOL_Slot::index,        0, &poolRes);
         node->SetInput(C::CURRENT_FRAME_INDEX_Slot::index, 0, &frRes);
-        node->SetInstances(instances);
+        node->SetInstances(instances, values);
         node->Setup();
         ASSERT_NO_THROW(node->Compile());
         fi = 0; SetHandleVal<uint32_t>(frRes, fi);
@@ -840,7 +841,8 @@ TEST_F(RecipeAuthoringGateTest, StoredAndProceduralShareNearestHit) {
     for (float offset : {-1.f,1.f}) {
         auto sphere=MakeInst(0,0,offset,1.f,0u);
         sphere.material.providerKind=Vixen::SVO::PROVIDER_PROCEDURAL;
-        sphere.material.recipeParams[0]=.15f;
+        const std::array inputs{.15f, 0.f, 0.f};
+        sphere.values={0u,3u};
         const auto pc=MakeCamera({0,0,3},{0,0,0},width,width,2);
         BodyOctreeSceneNodeType type("BodyOctreeScene");
         auto base=type.CreateInstance("mixed");
@@ -851,6 +853,6 @@ TEST_F(RecipeAuthoringGateTest, StoredAndProceduralShareNearestHit) {
             ASSERT_NO_FATAL_FAILURE(Render(*scene,buffers...,pc,width,width,&hits));
             EXPECT_EQ(picks[picks.size()/2].y,offset>0 ? 1u : 0u);
             EXPECT_TRUE(std::ranges::any_of(picks,[](auto id){return id.y==0u && id.x>0u;}));
-        });
+        },inputs);
     }
 }

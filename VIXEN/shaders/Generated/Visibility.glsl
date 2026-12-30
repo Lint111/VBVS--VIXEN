@@ -12,7 +12,7 @@ struct FieldRay {
     float relaxation;
     vec3 arguments0;
     float stepScale;
-    vec3 arguments1;
+    uint parameterStart;
     float worldScale;
     vec3 gridMin;
     float cellSize;

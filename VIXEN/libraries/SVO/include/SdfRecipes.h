@@ -33,7 +33,7 @@ enum ProviderKind : uint32_t {
     PROVIDER_PROCEDURAL = 1u,   // analytic SDF recipe (this file)
 };
 
-// recipeParams layout: .x = radius, .y = displaceAmp, .z = displaceFreq, rest spare.
+// Input values of the two built-in recipes: radius, displaceAmp, displaceFreq; the rest is spare.
 struct RecipeParams {
     float radius;
     float displaceAmp;

@@ -11,10 +11,11 @@ public struct BodyInstance
     public uint octreeIndex;
     public uint providerKind;
     public uint recipeId;
-    [GpuArray(6)] public float recipeParams;
+    // Absolute word offsets in the same fenced frame as the compiled operands.
+    public uint parameterStart;
     public float emission;
     public uint recipeFrame;
-    [GpuArray(6)] public float previousRecipeParams;
+    public uint previousParameterStart;
     public Float3 recipeBoundCenter;
     // Zero selects the conservative bound for the whole parameter domain.
     public float recipeBoundRadius;

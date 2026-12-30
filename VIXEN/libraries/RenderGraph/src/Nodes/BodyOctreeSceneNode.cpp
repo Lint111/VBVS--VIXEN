@@ -285,11 +285,74 @@ RowRange ChangedRows(const std::vector<Row>& before, const std::vector<Row>& aft
 
 }  // namespace
 
-void BodyOctreeSceneNode::SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances) {
+Vixen::SVO::RecipeValues BodyOctreeSceneNode::BuiltinValues() {
+    Vixen::SVO::RecipeValues result(kRingSize);
+    constexpr std::array<float, 3> sphere{};  // radius, amplitude, frequency
+    for (uint32_t id : {0u, 1u}) result.SetRecipe(id, sphere.size(), sphere);
+    return result;
+}
+
+// Bodies that are missing or show wrong values must be reported in a Release build too, where the logger is
+// compiled out.
+void BodyOctreeSceneNode::ReportValueError(const std::string& text) {
+#if VIXEN_LOG_OUTPUT && VIXEN_LOG_MIN_LEVEL <= VIXEN_LOG_LEVEL_ERROR
+    NODE_LOG_ERROR("[BodyOctreeSceneNode] " + text);
+#else
+    std::fprintf(stderr, "[BodyOctreeSceneNode] %s\n", text.c_str());
+#endif
+}
+
+bool BodyOctreeSceneNode::UpdateValues(uint32_t first, std::span<const float> values) {
+    const auto host = recipeValues_.HostValues();
+    if (first <= host.size() && values.size() <= host.size() - first) {
+        if (values.empty() || std::memcmp(host.data() + first, values.data(), values.size_bytes()) == 0) return true;
+        recipeValues_.Update(first, values);
+        ++rtQueryInstanceEpoch_;
+        emitterTableDirty_ = true;
+        return true;
+    }
+    ReportValueError("UpdateValues refused: " + std::to_string(values.size()) +
+                   " values from index " + std::to_string(first) + " do not fit a list of " +
+                   std::to_string(recipeValues_.HostValues().size()));
+    return false;
+}
+
+// Called by a frame, not when bodies are handed over: a host may do that before the graph is built, and the build
+// brings the recipes' defaults.
+void BodyOctreeSceneNode::ReportValueFaults() {
+    auto faults = recipeValues_.Faults();
+    if (faults == reportedFaults_) return;
+    for (const Vixen::SVO::RecipeValueFault& fault : faults) ReportValueError(fault.Text());
+    reportedFaults_ = std::move(faults);
+}
+
+Vixen::SVO::BodyInstanceMaterialGpu BodyOctreeSceneNode::BoundMaterial(
+    Vixen::SVO::RecipeValues& values, const Vixen::SVO::BodyInstanceGpu& body, uint32_t row, size_t prefix) {
+    auto material = body.material;
+    if (material.providerKind != Vixen::SVO::PROVIDER_PROCEDURAL) {
+        values.Unbind(row);
+        return material;
+    }
+    const auto first = values.Bind(row, material.recipeId, body.values);
+    if (!first) {
+        material.recipeId = Vixen::SVO::kUnknownRecipe;
+        material.parameterStart = material.previousParameterStart = 0;
+        return material;
+    }
+    if (prefix + values.Values().size() > UINT32_MAX) throw std::length_error("recipe frame address overflow");
+    material.parameterStart = static_cast<uint32_t>(prefix) + *first;
+    material.previousParameterStart = static_cast<uint32_t>(prefix) +
+        values.Previous(material.recipeId, body.previousValues, *first);
+    return material;
+}
+
+uint32_t BodyOctreeSceneNode::SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances,
+                                          std::span<const float> values) {
     // Stash the new list. ExecuteImpl uploads it each frame into the current ring slot and grows that
     // slot first when the list no longer fits, so neither a value change nor a new body needs a recompile.
     if (instances.size() > INT32_MAX) throw std::length_error("Instance stream exceeds shader address range");
     const int32_t previousInstanceCount = instanceCount_;
+    recipeValues_.Submit(values, static_cast<uint32_t>(instances.size()));
     instances_     = std::move(instances);
     instanceCount_ = static_cast<int32_t>(instances_.size());
     RefreshInstanceStreams();
@@ -299,6 +362,7 @@ void BodyOctreeSceneNode::SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu> 
         NODE_LOG_INFO("[BodyOctreeSceneNode] SetInstances: " +
                       std::to_string(instanceCount_) + " instances staged for next Execute");
     }
+    return FaultyBodies();
 }
 
 bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyInstanceRowDelta> rows) {
@@ -321,7 +385,8 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
         const Vixen::SVO::BodyInstanceGpu& next = delta.instance;
         const Vixen::SVO::BodyInstanceGpu& cur = instances_[row];
         const bool transformChanged = std::memcmp(&next.transform, &cur.transform, sizeof(next.transform)) != 0;
-        const bool materialRowChanged = std::memcmp(&next.material, &cur.material, sizeof(next.material)) != 0;
+        const bool inputsChanged = next.values != cur.values || next.previousValues != cur.previousValues;
+        const bool materialRowChanged = inputsChanged || std::memcmp(&next.material, &cur.material, sizeof(next.material)) != 0;
         const bool motionChanged = motionGuidesEnabled_ &&
             std::memcmp(&next.motion, &cur.motion, sizeof(next.motion)) != 0;
         if (!transformChanged && !materialRowChanged && !motionChanged) continue;
@@ -330,7 +395,7 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
             next.material.octreeIndex != cur.material.octreeIndex ||
             next.material.recipeId != cur.material.recipeId ||
             (next.material.providerKind == Vixen::SVO::PROVIDER_PROCEDURAL &&
-             (std::memcmp(next.material.recipeParams, cur.material.recipeParams, sizeof(next.material.recipeParams)) != 0 ||
+             (inputsChanged ||
               next.material.recipeBoundCenterX != cur.material.recipeBoundCenterX ||
               next.material.recipeBoundCenterY != cur.material.recipeBoundCenterY ||
               next.material.recipeBoundCenterZ != cur.material.recipeBoundCenterZ ||
@@ -341,7 +406,8 @@ bool BodyOctreeSceneNode::UpdateInstanceRows(std::span<const Vixen::SVO::BodyIns
         }
         if (motionGuidesEnabled_ && row < instanceMotions_.size()) instanceMotions_[row] = next.motion;
         if (materialRowChanged) {
-            instanceMaterials_[row] = next.material;
+            instanceMaterials_[row] = BoundMaterial(recipeValues_, next, row, occupancyGrid_.size());
+            valueFaultsChanged_ = true;
             materialChanged = true;
             include(materialRows, row);
         }
@@ -364,9 +430,11 @@ void BodyOctreeSceneNode::RefreshInstanceStreams() {
     for (const Vixen::SVO::BodyInstanceGpu& instance : instances_) {
         nextTransforms.push_back(instance.transform);
         if (motionGuidesEnabled_) instanceMotions_.push_back(instance.motion);
-        nextMaterials.push_back(instance.material);
+        nextMaterials.push_back(BoundMaterial(recipeValues_, instance, static_cast<uint32_t>(nextMaterials.size()),
+                                              occupancyGrid_.size()));
     }
 
+    valueFaultsChanged_ = true;
     AddDirtyRows(transformDirtyRows_, kRingSize, ChangedRows(instanceTransforms_, nextTransforms));
     instanceTransforms_ = std::move(nextTransforms);
 
@@ -584,6 +652,18 @@ BodyOctreeSceneNode::RecipeTables BodyOctreeSceneNode::PrepareTables(const Vixen
         throw std::logic_error("chunk directory disagrees with compiled program");
     for (size_t i=first;i<code.words.size();i+=2)
         tables.atlas.selectors.push_back(std::bit_cast<uint32_t>(code.words[i]));
+    // A body supplies the same values to every shell and to every call in
+    // its drawn program. The lowering cache owns the count, including on an edit.
+    for (const auto& [id, field] : code.fields) {
+        const auto* entry = registry.Get(id);
+        if (!entry || !field) throw std::logic_error("missing compiled recipe inputs");
+        auto count = field->parameterCount;
+        if (const auto* shells = registry.ShellVariants(id))
+            for (uint32_t variant : *shells)
+                count = std::max(count, code.fields.at(variant)->parameterCount);
+        if (auto error = tables.values.SetRecipe(id, count, entry->parameterValues))
+            throw std::runtime_error(*error);
+    }
     tables.bands = BuildRecipeLodBandTable(registry, tolerance);
     return tables;
 }
@@ -599,6 +679,14 @@ void BodyOctreeSceneNode::PublishRecipes(
     };
     auto* device = GetDevice();
     auto words = programs.Staged().words;
+    // The worker may have finished after a host submission. Bind the newest
+    // rows against the candidate defaults before activation can change a reader.
+    auto& values = tables.values;
+    values.Submit(recipeValues_.HostValues(), static_cast<uint32_t>(instances_.size()));
+    std::vector<Vixen::SVO::BodyInstanceMaterialGpu> materials;
+    materials.reserve(instances_.size());
+    for (uint32_t row = 0; row < instances_.size(); ++row)
+        materials.push_back(BoundMaterial(values, instances_[row], row, words.size()));
     if (tables.bake.empty()) tables.bake.push_back(0u);
     const bool newGlyphs = !same(tables.glyphs, glyphOutlineInstances_) || tables.bake != glyphOutlineFlatWords_;
     const bool newBands = tables.bands.slotByRecipe != recipeLodBands_.slotByRecipe ||
@@ -610,6 +698,7 @@ void BodyOctreeSceneNode::PublishRecipes(
     {
         // Parameters are part of the current fenced distance frame. The
         // old non-ring descriptor remains immutable during streaming.
+        check("values");
         check("parameters");
         if (newGlyphs) glyphs.Prepare(GetOutput(C::GLYPH_OUTLINE_BUFFER.index), tables.glyphs, "glyph outlines");
         check("glyphs");
@@ -619,7 +708,7 @@ void BodyOctreeSceneNode::PublishRecipes(
         check("bands");
         // The world shadow queries use the parent prefix. Camera calls
         // share the same directory and append their certified child bounds.
-        BuildCameraBounds(instances_, tables.bounds, tables.bands, rows);
+        BuildCameraBounds(instances_, tables.bounds, tables.bands, rows, values.HostValues());
         check("world bounds");
         // EnsureInstanceSlot grows this frame after the fence wait.
         check("camera rings");
@@ -640,6 +729,12 @@ void BodyOctreeSceneNode::PublishRecipes(
     glyphs.Commit(glyphOutlineBuffer_, glyphOutlineMemory_);
     bake.Commit(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
     occupancyGrid_.swap(words);
+    recipeValues_ = std::move(values);
+    valueFaultsChanged_ = true;
+    if (!same(instanceMaterials_, materials)) {
+        instanceMaterials_.swap(materials);
+        std::fill(materialDirty_.begin(), materialDirty_.end(), true);
+    }
     distanceAtlas_ = std::move(tables.atlas);
     distanceSerial_ = serial;
     glyphOutlineInstances_.swap(tables.glyphs);
@@ -658,6 +753,9 @@ void BodyOctreeSceneNode::PublishRecipes(
 
 void BodyOctreeSceneNode::SetOccupancyGrid(std::vector<float> concatenatedGrid) {
     occupancyGrid_ = std::move(concatenatedGrid);
+    RefreshInstanceStreams();
+    ++rtQueryInstanceEpoch_;
+    for (auto& slot : distanceVersions_) slot.valuesAt = SIZE_MAX;
     NODE_LOG_INFO("[BodyOctreeSceneNode] SetOccupancyGrid: " +
                   std::to_string(occupancyGrid_.size()) + " floats staged");
 }
@@ -834,7 +932,7 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // 3b) Hot transform and cold material rings — allocate once, persistent across recompile.
     // A placeholder capacity of at least 1 record keeps both descriptors valid for an empty scene.
     {
-        BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_);
+        BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_, GetHostRecipeValues());
         // Only the first compile creates the slots. Later growth belongs to Execute, where the slot's
         // fence has completed; here another frame may still read it.
         if (!transformPerFrame_.IsInitialized())
@@ -907,6 +1005,12 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
 }
 
 void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
+    if (recipeValues_.NeedsSubmit()) {
+        recipeValues_.Submit(recipeValues_.HostValues(), static_cast<uint32_t>(instances_.size()));
+        RefreshInstanceStreams();
+        ++rtQueryInstanceEpoch_;
+    }
+    if (std::exchange(valueFaultsChanged_, false)) ReportValueFaults();
     // OOC R1: a MONOTONIC per-node Execute counter is the clock for the off-tick retire/reclaim
     // ledger (Rematerialize + ReclaimRetiredBuffers). It is deliberately NOT CURRENT_FRAME_INDEX,
     // which FrameSyncNode already reduces mod MAX_FRAMES_IN_FLIGHT (it cycles 0,1,0,1…) and so
@@ -988,7 +1092,7 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     // The fence for frameIndex has already completed, so this slot may be replaced and written. It grows
     // before the copy: the copy clears the slot's range, so a row that did not fit would never arrive.
     // A value edit can change the child call count without changing the parent list.
-    const int32_t calls = BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_);
+    const int32_t calls = BuildCameraBounds(instances_, recipeBoundSpheres_, recipeLodBands_, cameraBounds_, GetHostRecipeValues());
     if (device != nullptr) EnsureInstanceSlot(device, frameIndex);
 
     // Copy the transform rows this ring slot does not have yet.
@@ -1109,11 +1213,11 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
 // rounding. All addresses in the footer are word offsets.
 BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key key,const Bodies& bodies,
     const RecipeBoundSpheres& bounds,const RecipeLodBandTable& bands,const DistanceBricks::Atlas& atlas,
-    std::shared_ptr<const Layout> previous) {
+    std::shared_ptr<const Layout> previous, std::span<const float> hostValues) {
     using namespace DistanceBricks;
     const auto start=RecipeJit::Clock::now();
     std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
-    BuildCameraBounds(bodies,bounds,bands,rows);
+    BuildCameraBounds(bodies,bounds,bands,rows,hostValues);
     Layout next;
     next.key=key;
     // The first key component is always the ordinary field mask.
@@ -1124,7 +1228,7 @@ BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key ke
         ops.insert(ops.end(),bound.field->edit.begin(),bound.field->edit.end());
         next.edits.insert(std::move(ops));
     }
-    next.parts=Place(bodies,bounds,bands,atlas,key.view,rows,next.selection,next.bands);
+    next.parts=Place(bodies,bounds,bands,atlas,key.view,rows,next.selection,next.bands,hostValues);
     const auto& placed=next.parts;
     // Camera motion can change LOD, and the grove expands with depth.
     // Validate the full placed directory before sharing any spatial index.
@@ -1186,7 +1290,7 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         requested.sun=distanceLayout_->sources->sun;
     if (!distanceLayout_ || !(requested==distanceLayout_->key)) {
         requested.sun=KeyDirection(look_);
-        Adopt(Assemble(requested,instances_,recipeBoundSpheres_,recipeLodBands_,distanceAtlas_,distanceLayout_));
+        Adopt(Assemble(requested,instances_,recipeBoundSpheres_,recipeLodBands_,distanceAtlas_,distanceLayout_,GetHostRecipeValues()));
     }
     static const bool ahead=!std::getenv("RECIPE_DEMAND_ONLY");
     if(ahead) {
@@ -1253,10 +1357,28 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         std::memcpy(start,policy.data(),sizeof(policy));
         VIXEN_LEDGER_WRITTEN(start,sizeof(policy));
     };
+    const size_t valuesAt = occupancyGrid_.size();
+    const auto inputs = recipeValues_.Values();
+    const bool moved = version.valuesAt != valuesAt;
+    auto publishValues = [&](float* data, bool grown) {
+        version.inputBytesWritten = 0;
+        if (grown || moved) recipeValues_.MarkAll(frame);
+        for (auto [begin, end] : recipeValues_.TakeDirty(frame)) {
+            auto* target = data + valuesAt + begin;
+            const size_t bytes = (end - begin) * sizeof(float);
+            std::memcpy(target, inputs.data() + begin, bytes);
+            version.inputBytesWritten += bytes;
+            VIXEN_LEDGER_WRITTEN(target, bytes);
+        }
+        version.valuesAt = valuesAt;
+        version.valueCount = inputs.size();
+    };
     // Advance even when all geometry and both projections are cached.
     const float phase = std::bit_cast<float>(++distanceVersions_[0].sequence);
-    if (distanceFrames_.IsInitialized() && distanceFrames_.GetUniformBuffer(frame) && version.key == key && distanceLayout_) {
+    if (distanceFrames_.IsInitialized() && distanceFrames_.GetUniformBuffer(frame) && version.key == key &&
+        !moved && version.valueCount == inputs.size() && distanceLayout_) {
         auto* words = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
+        publishValues(words, false);
         publishTransport(words);
         report(0,0);
         auto* tick = words + distanceFrames_.GetFrameData(frame).uniformBufferSize/sizeof(float)-22;
@@ -1268,7 +1390,7 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     const auto& prepared=*distanceLayout_;
     const auto& sources=prepared.sources;
     const auto& pageKeys=prepared.pages;
-    const Directory directory(prepared, occupancyGrid_.size());
+    const Directory directory(prepared, valuesAt + inputs.size());
     const size_t words = directory.words;
     const size_t pageStart = directory.pageStart;
     auto* device = GetDevice();
@@ -1286,10 +1408,12 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
             VIXEN_LEDGER_WRITTEN(data+address,bytes);
         }
     };
-    if (grown || version.key.recipe != distanceSerial_) {
+    if (grown || moved || version.key.recipe != distanceSerial_) {
         write(0,occupancyGrid_);
     }
-    if (grown || version.emission!=sources) {
+    publishValues(data, grown);
+    if (grown || version.samplesAt != directory.samples || version.emission!=sources) {
+        version.samplesAt = directory.samples;
         write(directory.samples,sources->records);
         version.emission=sources;
     }

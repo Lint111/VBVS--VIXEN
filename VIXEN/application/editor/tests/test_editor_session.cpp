@@ -11,6 +11,9 @@
 #include "MessageBus.h"
 #include "graph/LookdevSceneDefinition.h"
 #include "Nodes/CameraNode.h"
+#include "Nodes/BodyOctreeSceneNode.h"
+#include "Recipe/RecipeParityCorpus.h"
+#include <algorithm>
 #include "Nodes/UIRenderNode.h"
 
 #include <gtest/gtest.h>
@@ -665,6 +668,61 @@ TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothingWhileEdit
     for (int i = 0; i < 6; ++i) ASSERT_NO_FATAL_FAILURE(Dispatch("Undo", Json::object()));
     EXPECT_EQ(app_->DocumentModel().ParameterCount(), 1u);
     EXPECT_FALSE(app_->DocumentModel().HasUnsavedChanges());
+}
+
+TEST_F(EditorSession, InputValuesGoLiveTogetherWithTheProgramThatReadsThem) {
+    using namespace Vixen::SVO::Recipe;
+    constexpr uint32_t recipe = 0x50425546u;
+    const auto reading = [](int input, std::vector<float> defaults) {   // reads the inputs up to this one
+        Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+        entry.bytecode = {ParityCorpus::readParamOp(input), ParityCorpus::sphere(glm::vec3(0.0f), 0.5f),
+                          ParityCorpus::mathMaxOp()};
+        entry.parameterValues = std::move(defaults);
+        return entry;
+    };
+    const auto& scene = *static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+        app_->GetRenderGraph()->GetInstanceByName("body_octree_scene"));
+    const auto inUse = [&](const std::vector<float>& defaults) {
+        return !std::ranges::search(scene.GetRecipeValues(), defaults).empty();
+    };
+    constexpr auto Ok = Vixen::SVO::RecipeRegistry::RegisterResult::Ok;
+
+    const std::vector<float> eight{8101, 8102, 8103, 8104, 8105, 8106, 8107, 8108};
+    ASSERT_EQ(app_->RegisterProceduralRecipe(recipe, reading(7, eight)), Ok);
+    app_->RecompileProceduralShader();
+    ASSERT_TRUE(TicksUntil([&] { return !app_->IsRecipePicturePending(); }, ShaderBuilds()));
+    ASSERT_EQ(Ticks(2), TickStatus::Running);
+    ASSERT_TRUE(inUse(eight));
+
+    const std::vector<float> two{8201, 8202};
+    app_->HoldProceduralShaderSwapForTest(true);
+    ASSERT_EQ(app_->ReplaceProceduralRecipe(recipe, reading(1, two)), Ok);
+    app_->RecompileProceduralShader();
+    ASSERT_TRUE(TicksUntil([&] { return scene.staged != nullptr; }, ShaderBuilds())) << "the new shader is not being built";
+    ASSERT_EQ(Ticks(5), TickStatus::Running);
+    EXPECT_TRUE(inUse(eight)) << "the shader in use reads eight values";
+    EXPECT_FALSE(inUse(two));
+    app_->HoldProceduralShaderSwapForTest(false);
+    ASSERT_TRUE(TicksUntil([&] { return !app_->IsRecipePicturePending(); }, ShaderBuilds()));
+    ASSERT_EQ(Ticks(2), TickStatus::Running);
+    EXPECT_TRUE(inUse(two));
+    EXPECT_FALSE(inUse(eight));
+
+    const std::vector<float> others{8301, 8302};
+    // A same-shape edit still publishes a new table. It reuses the reader.
+    auto* reader = app_->GetRenderGraph()->GetInstanceByName("compute_shader_lib");
+    ASSERT_NE(reader, nullptr);
+    using C = Vixen::RenderGraph::ShaderLibraryNodeConfig;
+    const auto bundle = [&] { return reader->GetOutput(C::SHADER_DATA_BUNDLE.index, 0)
+        ->GetHandle<C::SHADER_DATA_BUNDLE_Slot::Type>(); };
+    const auto before = bundle();
+    ASSERT_NE(before, nullptr);
+    ASSERT_EQ(app_->ReplaceProceduralRecipe(recipe, reading(1, others)), Ok);
+    app_->RecompileProceduralShader();
+    ASSERT_TRUE(TicksUntil([&] { return !app_->IsRecipePicturePending(); }, ShaderBuilds()));
+    EXPECT_EQ(before, bundle());
+    EXPECT_TRUE(inUse(others));
+    EXPECT_FALSE(inUse(two));
 }
 
 TEST_F(EditorSession, AnIndexThatIsNoIndexDoesNotMeanTheFirstOne) {

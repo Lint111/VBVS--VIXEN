@@ -240,8 +240,7 @@ layout(set = 0, binding = 0, std430) readonly buffer InPoints { vec4 points[]; }
 layout(set = 0, binding = 1, std430) writeonly buffer OutValues { float values[]; };
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) return;
-    float p[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, p);
+    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, 0u);
 }
 )GLSL";
 
@@ -549,8 +548,7 @@ layout(set = 0, binding = 0, std430) readonly buffer InPoints { vec4 points[]; }
 layout(set = 0, binding = 1, std430) writeonly buffer OutValues { float values[]; };
 void main() {
     if (gl_GlobalInvocationID.x >= points.length()) return;
-    float p[6] = float[6](0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
-    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, p);
+    values[gl_GlobalInvocationID.x] = sdfRecipe_0(points[gl_GlobalInvocationID.x].xyz, 0u);
 }
 )GLSL";
 

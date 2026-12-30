@@ -828,6 +828,7 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
             auto key=scene->CurrentKey();
             key.recipe=recipeRequest_;
             scene->changes.submit(recipeRequest_,[registry,dirty=std::move(dirty),key,
+                inputs=std::vector<float>(scene->GetHostRecipeValues().begin(),scene->GetHostRecipeValues().end()),
                 rows=BodyOctreeSceneNode::Bodies(scene->GetInstances().begin(),scene->GetInstances().end()),
                 material=ForceProceduralMaterialVariant(),cache=recipePrograms_.Live().fields,
                 atlas=scene->AtlasSnapshot(),tolerance=renderPathConfig_.shellTolerancePx,sources=scene->Sources()]() mutable {
@@ -843,7 +844,7 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
                 next.code=Vixen::SVO::Recipe::CompileRecipes(*registry,material,cache);
                 auto& t=next.tables;
                 t=BodyOctreeSceneNode::PrepareTables(*registry,next.code,tolerance,atlas);
-                if (sources) next.layout=BodyOctreeSceneNode::Assemble(key,rows,t.bounds,t.bands,t.atlas,std::move(sources));
+                if (sources) next.layout=BodyOctreeSceneNode::Assemble(key,rows,t.bounds,t.bands,t.atlas,std::move(sources),inputs);
                 std::printf("[ASSEMBLE_EDIT] ms=%.4f\n",std::chrono::duration<double,std::milli>(
                     std::chrono::steady_clock::now()-start).count());
                 return next;

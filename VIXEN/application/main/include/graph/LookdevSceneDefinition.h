@@ -553,7 +553,6 @@ inline std::vector<Vixen::SVO::BodyInstanceGpu> BodyInstances(
         materialData.providerKind = useStoredHull ? 0u : 1u;
         materialData.octreeIndex = 0u;
         materialData.recipeId = recipe.recipeId;
-        if (useStoredHull) materialData.recipeParams[0] = recipe.edgeSmoothness;
         if (recipe.material == Material::Lamp) materialData.emission = serviceLightsEnabled ? 0.25f : 2.0f;
         if (recipe.material == Material::Window || recipe.material == Material::Worklight)
             materialData.emission = 0.25f;

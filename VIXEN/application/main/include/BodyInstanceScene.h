@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 #include <vector>
 #include <glm/glm.hpp>
 
@@ -24,7 +25,8 @@ public:
     explicit BodyInstanceScenePiece(VulkanGraphApplication& application) : application_(application) {}
 
     BodyInstanceSceneStats Update(std::vector<Vixen::SVO::BodyInstanceGpu> instances,
-                                  std::uint64_t sectionRevision);
+                                  std::uint64_t sectionRevision,
+                                  std::span<const float> values = {});
     void Clear();
     void SetCamera(glm::vec3 eye, glm::vec3 target, glm::vec3 up, float verticalFov);
 

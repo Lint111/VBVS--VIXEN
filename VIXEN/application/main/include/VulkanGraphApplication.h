@@ -785,7 +785,8 @@ public:
     void MarkVoxelSceneDirty();
     // M-wire: push the current per-body instance list into BodyOctreeSceneNode so it re-uploads the
     // SSBO on the next compile tick. Replaces the StarSystemGenerator + MarkVoxelSceneDirty flow.
-    void SetBodyInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances);
+    void SetBodyInstances(std::vector<Vixen::SVO::BodyInstanceGpu> instances,
+                          std::span<const float> values = {});
     // RE5: update only the listed rows of the staged instance list (parameter/transform/material
     // edits). Returns false when the rows do not fit the staged list; the caller then uses
     // SetBodyInstances. The TLAS epoch moves only when a row's geometry (transform/provider) changed.

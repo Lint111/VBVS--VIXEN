@@ -220,22 +220,6 @@ struct DDGILeakGateDebugShadeCpu {
     uint32_t diagShadeAnyHitCount;
 };
 
-// Procedural BodyInstance layout (only the fields this test needs to set).
-Vixen::SVO::BodyInstanceGpu MakeProceduralSphere(glm::vec3 center, float radius,
-                                                 float r, float g, float b) {
-    Vixen::SVO::BodyInstanceGpu inst{};
-    Vixen::SVO::SetInstanceTranslationComponent(inst, 0, center.x); Vixen::SVO::SetInstanceTranslationComponent(inst, 1, center.y); Vixen::SVO::SetInstanceTranslationComponent(inst, 2, center.z);
-    Vixen::SVO::SetInstanceUniformScale(inst, 1.0f);   // unused by Procedural
-    inst.material.color[0] = r; inst.material.color[1] = g; inst.material.color[2] = b;
-    inst.material.octreeIndex  = 0u;     // unused by Procedural
-    inst.material.providerKind = 1u;     // PROVIDER_PROCEDURAL
-    inst.material.recipeId     = 0u;     // sphere
-    inst.material.recipeParams[0] = radius;
-    inst.material.recipeParams[1] = 0.0f;  // displaceAmp
-    inst.material.recipeParams[2] = 0.0f;  // displaceFreq
-    return inst;
-}
-
 std::vector<uint32_t> ReadSpirv(const char* path) {
     std::ifstream f(path, std::ios::binary | std::ios::ate);
     if (!f) return {};
@@ -286,6 +270,20 @@ bool ReferenceOccluded(const glm::vec3& surfacePoint, const glm::vec3& normal,
 class ShadowCorrectnessTest
     : public Vixen::RenderGraph::Tests::RenderGraphHeavyVulkanTest {
 protected:
+    std::vector<float> host;
+    // Procedural BodyInstance layout (only the fields this test needs to set).
+    Vixen::SVO::BodyInstanceGpu MakeProceduralSphere(glm::vec3 center, float radius,
+                                                     float r, float g, float b) {
+        Vixen::SVO::BodyInstanceGpu inst{};
+        Vixen::SVO::SetInstanceTranslationComponent(inst, 0, center.x); Vixen::SVO::SetInstanceTranslationComponent(inst, 1, center.y); Vixen::SVO::SetInstanceTranslationComponent(inst, 2, center.z);
+        Vixen::SVO::SetInstanceUniformScale(inst, 1.0f);   // unused by Procedural
+        inst.material.color[0] = r; inst.material.color[1] = g; inst.material.color[2] = b;
+        inst.material.octreeIndex  = 0u;     // unused by Procedural
+        inst.material.providerKind = 1u;     // PROVIDER_PROCEDURAL
+        inst.material.recipeId     = 0u;     // sphere
+        inst.values = Vixen::SVO::AddRecipeValues(host, {radius, 0.f, 0.f});
+        return inst;
+    }
     void VerifyDirectionalShadow(bool registeredRecipes);
     std::array<std::array<uint8_t, 3>, 4> LitPoint(const yeroket::render::Light& light);
     // Set: the picture of this generated system alone, without the shade pass that draws over it.
@@ -798,9 +796,15 @@ protected:
             sun={d[0],d[1],d[2]};
             break;
         }
-        auto frame = BodyOctreeSceneNode::Assemble({1,1,sun,view}, instances, spheres, {}, atlas, {});
-        const DistanceBricks::Directory directory(frame, compiled.words.size());
+        auto frame = BodyOctreeSceneNode::Assemble({1,1,sun,view}, instances, spheres, {}, atlas, {}, host);
+        auto bound = instances;
         std::vector<float> words=compiled.words;
+        for (auto& row : bound) {
+            row.material.parameterStart = static_cast<uint32_t>(words.size()) + row.values.first;
+            row.material.previousParameterStart = static_cast<uint32_t>(words.size()) + row.previousValues.first;
+        }
+        words.insert(words.end(), host.begin(), host.end());
+        const DistanceBricks::Directory directory(frame, words.size());
         words.resize(directory.words);
         auto write = [&](size_t offset, const auto& rows) {
             auto span = std::span(rows);
@@ -823,7 +827,7 @@ protected:
         CreateHostBuffer(static_cast<VkDeviceSize>(instances.size()) * sizeof(uint32_t) + 4,
                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyIter, dummyIterMem, true);
 
-        const std::vector<uint8_t> materialBytes = Vixen::SVO::PackInstanceMaterials(instances);
+        const std::vector<uint8_t> materialBytes = Vixen::SVO::PackInstanceMaterials(bound);
         const std::vector<uint8_t> transformBytes = Vixen::SVO::PackInstanceTransforms(instances);
         VkBuffer instBuf = VK_NULL_HANDLE, transformBuf = VK_NULL_HANDLE;
         VkDeviceMemory instMem = VK_NULL_HANDLE, transformMem = VK_NULL_HANDLE;
@@ -1459,7 +1463,7 @@ void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
             Vixen::SVO::RecipeRegistry::RecipeEntry entry{};
             Vixen::SVO::Recipe::SdfInstruction sphere{};
             sphere.opCode = static_cast<uint8_t>(Vixen::SVO::Recipe::SdfOpCode::Sphere);
-            sphere.data[3] = instances[i].material.recipeParams[0];
+            sphere.data[3] = instances[i].Inputs(host)[0];
             entry.bytecode = {sphere};
             entry.boundRadius = sphere.data[3] + 0.01f;
             entry.stepRelaxation = 0.9f;
@@ -1632,13 +1636,13 @@ void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
     using namespace Vixen::SVO;
     auto& caster = instances[1];
     RecipeFrameState away{{8,0,0}, {8,0,0}, occluderRadius + 0.01f};
-    RecipeFrameState overTarget{{}, {}, occluderRadius + 0.01f};
+    RecipeFrameState overTarget{{0,0,0}, {}, occluderRadius + 0.01f};
     const auto transform = caster.transform;
     for (uint32_t frame = 1; frame <= 2; ++frame) {
-        ASSERT_TRUE(AdvanceRecipeFrame(caster, frame, away, overTarget, float(frame - 1)));
+        ASSERT_TRUE(AdvanceRecipeFrame(caster, host, frame, away, overTarget, float(frame - 1)));
         ASSERT_EQ(std::memcmp(&caster.transform, &transform, sizeof transform), 0);
         auto moved = centers;
-        moved[1].x += caster.material.recipeParams[0];
+        moved[1].x += caster.Inputs(host)[0];
         const bool blocked = ReferenceOccluded(targetSurfacePoint, targetNormal, lightDir, biasEps,
                                                maxDist, moved, radii, 0);
         ASSERT_EQ(blocked, frame == 2);
@@ -1815,7 +1819,10 @@ TEST_F(ShadowCorrectnessTest, ARecipeInputDoesNotLightTheBody) {
     ASSERT_NO_FATAL_FAILURE(RenderSceneShaded({body}, lighting, MakeShadow(true), pc, kW, kH, plain));
     for (uint32_t slot = 3; slot < 6; ++slot) {
         auto shaped = body;
-        shaped.material.recipeParams[slot] = 2.0f;
+        const auto first = static_cast<uint32_t>(host.size());
+        const auto radius = body.Inputs(host).front();
+        shaped.values = Vixen::SVO::AddRecipeValues(host, {radius, 0.f, 0.f, 0.f, 0.f, 0.f});
+        host[first + slot] = 2.0f;
         std::vector<uint8_t> rgba;
         ASSERT_NO_FATAL_FAILURE(RenderSceneShaded({shaped}, lighting, MakeShadow(true), pc, kW, kH, rgba));
         const size_t middle = (kH / 2 * kW + kW / 2) * 4;

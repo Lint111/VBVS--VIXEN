@@ -67,6 +67,7 @@
 #include <array>
 #include <cmath>
 #include <cstddef>
+#include <cstdio>
 #include <cstring>
 #include <chrono>
 #include <cstdlib>
@@ -92,6 +93,32 @@ namespace Vixen::RenderGraph {
 // Check the device bytes as well as the host copies. A rollback that only resets
 // the serial, or restores a handle after overwriting its memory, must fail.
 struct RecipeSceneProbe {
+    // Register a synthetic layout without a compiled field. Real scenes can
+    // only install layouts along with their programs via PublishRecipes.
+    static auto Register(BodyOctreeSceneNode& scene, uint32_t id, uint32_t needed, std::span<const float> defaults) {
+        return scene.recipeValues_.SetRecipe(id, needed, defaults);
+    }
+
+    static const auto& Materials(const BodyOctreeSceneNode& scene) { return scene.instanceMaterials_; }
+
+    static const float* DistanceSlot(BodyOctreeSceneNode& scene, uint32_t slot) {
+        return static_cast<const float*>(scene.distanceFrames_.GetUniformBufferMapped(slot));
+    }
+
+    static const auto* MaterialSlot(BodyOctreeSceneNode& scene, uint32_t slot) {
+        return static_cast<const Vixen::SVO::BodyInstanceMaterialGpu*>(
+            scene.materialPerFrame_.GetUniformBufferMapped(slot));
+    }
+
+    static size_t CapacityWords(BodyOctreeSceneNode& scene, uint32_t slot) {
+        if (!scene.distanceFrames_.IsInitialized()) return 0;
+        return scene.distanceFrames_.GetFrameData(slot).uniformBufferSize / sizeof(float);
+    }
+
+    static size_t InputBytes(const BodyOctreeSceneNode& scene, uint32_t slot) {
+        return scene.distanceVersions_.at(slot).inputBytesWritten;
+    }
+
     // Feed the ray-query builder a controlled shell directory. The ID shader reads only
     // the TLAS, so the first octree can occupy a large prefix without baking a large world.
     static void SetProxyCount(BodyOctreeSceneNode& scene, uint32_t index, size_t count) {
@@ -141,10 +168,15 @@ struct RecipeSceneProbe {
         auto buffer=scene.DistanceFrame(slot,view);
         ASSERT_NE(buffer,VK_NULL_HANDLE);
         ASSERT_EQ(buffer,scene.distanceFrames_.GetUniformBuffer(slot));
-        const auto* data=static_cast<const float*>(scene.distanceFrames_.GetUniformBufferMapped(slot));
+        const auto* data=DistanceSlot(scene, slot);
         ASSERT_NE(data,nullptr);
         ASSERT_GE(scene.distanceFrames_.GetFrameData(slot).uniformBufferSize,scene.occupancyGrid_.size()*sizeof(float));
         EXPECT_EQ(std::memcmp(data,scene.occupancyGrid_.data(),scene.occupancyGrid_.size()*sizeof(float)),0);
+        const auto* material = MaterialSlot(scene, slot);
+        ASSERT_NE(material, nullptr);
+        ASSERT_EQ(material->recipeId, 7u);
+        ASSERT_EQ(scene.InstanceInputs(0).size(), 8u);
+        EXPECT_EQ(data[material->parameterStart + 7u], 100.f + value);
     }
 
     static void Check(BodyOctreeSceneNode& scene, VkDevice device, uint32_t value, size_t words) {
@@ -258,16 +290,18 @@ TEST(BodyOctreeRecipeGeneration, ParameterOnlyDeltaInvalidatesOffCameraGeometry)
     Vixen::SVO::SetInstanceTranslationScale(caster, {20000,0,0}, 1.0f);
     caster.material.providerKind = 1u;
     caster.material.recipeId = 7u;
-    node->SetInstances({caster});
+    std::vector<float> host(8);
+    caster.values = {0u, 8u};
+    ASSERT_FALSE(RecipeSceneProbe::Register(*node, 7u, 8u, host));
+    node->SetInstances({caster}, host);
     node->ClearNeedsRecompile();
     const auto epoch = node->GetInstanceEpoch();
-    caster.material.recipeParams[3] = 21;
-    const Vixen::SVO::BodyInstanceRowDelta delta{0, caster};
-    ASSERT_TRUE(node->UpdateInstanceRows({&delta, 1}));
+    const std::array changed{21.f};
+    ASSERT_TRUE(node->UpdateValues(7, changed));
     EXPECT_NE(node->GetInstanceEpoch(), epoch);
     EXPECT_FALSE(node->NeedsRecompile());
     const auto after = node->GetInstanceEpoch();
-    ASSERT_TRUE(node->UpdateInstanceRows({&delta, 1}));
+    ASSERT_TRUE(node->UpdateValues(7, changed));
     EXPECT_EQ(node->GetInstanceEpoch(), after);
 }
 
@@ -854,6 +888,8 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
         code.fields[7] = field;
         programs.Stage(++request, std::move(code));
         BodyOctreeSceneNode::RecipeTables tables;
+        const std::vector<float> defaults(8u, 100.f + value);
+        ASSERT_FALSE(tables.values.SetRecipe(7, 8u, defaults));
         tables.bounds[7].field = programs.Staged().fields.at(7);
         tables.atlas.first.emplace(7,0);
         for (const auto& call : field->calls) {
@@ -894,7 +930,7 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     const auto stable = RecipeSceneProbe::Handles(scene);
     // Cover both the in-place range update and an allocation for a larger directory.
     for (const auto words : {2u, 4u}) {
-        for (const auto fault : {"parameters", "glyphs", "bake",
+        for (const auto fault : {"values", "parameters", "glyphs", "bake",
                                  "bands", "world bounds", "camera rings", "retirement", "shader"}) {
             SCOPED_TRACE(fault);
             SCOPED_TRACE(words);
@@ -992,8 +1028,243 @@ TEST_F(BodyOctreeLifetimeTest, BodiesAddedAfterTheRecompilePointAreDrawnInTheSam
 }
 
 // ---------------------------------------------------------------------------
+// Recipe input values (R770): each body reads its own values, in every ring slot, after every kind of change.
+// ---------------------------------------------------------------------------
+TEST_F(BodyOctreeLifetimeTest, EveryBodyKeepsItsRecipeValuesInEveryRingSlot) {
+    using C = BodyOctreeSceneNodeConfig;
+    BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
+    auto nodeBase = nodeType.CreateInstance("body_octree_recipe_values");
+    auto* node = dynamic_cast<BodyOctreeSceneNode*>(nodeBase.get());
+    ASSERT_NE(node, nullptr);
+    Resource deviceRes;  SetHandleVal<VulkanDevice*>(deviceRes, deviceShell_.get());
+    Resource poolRes;    SetHandleVal<VkCommandPool>(poolRes, commandPool_);
+    Resource frameRes;   SetHandleVal<uint32_t>(frameRes, 0u);
+    node->SetInput(C::VULKAN_DEVICE_IN_Slot::index,    0, &deviceRes);
+    node->SetInput(C::COMMAND_POOL_Slot::index,        0, &poolRes);
+    node->SetInput(C::CURRENT_FRAME_INDEX_Slot::index, 0, &frameRes);
+
+    // Recipe 40 reads eight values, more than the six that the body record had room for; recipe 41 reads two.
+    const std::vector<float> defaults{70, 71, 72, 73, 74, 75, 76, 77};
+    ASSERT_FALSE(RecipeSceneProbe::Register(*node, 40u, 8u, defaults));
+    ASSERT_FALSE(RecipeSceneProbe::Register(*node, 41u, 2u, std::vector<float>{50, 51}));
+    EXPECT_TRUE(RecipeSceneProbe::Register(*node, 42u, 9u, defaults)) << "too few defaults must be refused";
+
+    std::vector<float> host;
+    std::vector<Vixen::SVO::BodyInstanceGpu> bodies = MakeInstances(12u, 0.0f);
+    const auto give = [&](size_t body, uint32_t recipe, uint32_t count) {
+        bodies[body].material.providerKind = 1u;
+        bodies[body].material.recipeId = recipe;
+        bodies[body].values = {static_cast<uint32_t>(host.size()), count};
+        for (uint32_t i = 0; i < count; ++i) host.push_back(1000.0f * static_cast<float>(body + 1u) + static_cast<float>(i));
+    };
+    for (size_t body = 0; body < bodies.size(); ++body) give(body, body % 3u == 2u ? 41u : 40u, body % 3u == 2u ? 2u : 8u);
+    give(4u, 40u, 3u);  // five values short
+
+    // What the shader does: find the body's start index in its record and read from there.
+    const auto check = [&](const char* when, uint32_t faulty, size_t expectedBytes = SIZE_MAX) {
+        for (uint32_t slot = 0; slot < FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT; ++slot) {
+            SetHandleVal<uint32_t>(frameRes, slot);
+            ASSERT_NO_THROW(node->Execute()) << when;
+            CameraData camera{};
+            camera.cameraPos = {0,0,-10};
+            camera.cameraDir = {0,0,1};
+            camera.cameraRight = {1,0,0};
+            camera.cameraUp = {0,1,0};
+            camera.fov = 45;
+            camera.aspect = 1;
+            auto view = MakeTileBinView(camera, 64, 64, static_cast<int32_t>(node->GetInstances().size()));
+            const auto capacity = RecipeSceneProbe::CapacityWords(*node, slot);
+            ASSERT_NE(node->DistanceFrame(slot, view), VK_NULL_HANDLE);
+            const bool replaced = RecipeSceneProbe::CapacityWords(*node, slot) > capacity;
+            const float* values = RecipeSceneProbe::DistanceSlot(*node, slot);
+            ASSERT_NE(values, nullptr) << when;
+            const auto& rows = node->GetInstances();
+            const auto* materials = RecipeSceneProbe::MaterialSlot(*node, slot);
+            ASSERT_NE(materials, nullptr);
+            const auto written = RecipeSceneProbe::InputBytes(*node, slot);
+            std::printf("RECIPE_UPLOAD phase=%s bodies=%zu slot=%u bytes=%zu full=%zu\n",
+                        when, rows.size(), slot, written, node->GetRecipeValues().size_bytes());
+            if (replaced) {
+                EXPECT_EQ(written, node->GetRecipeValues().size_bytes()) << when << " slot " << slot;
+            } else if (expectedBytes != SIZE_MAX) {
+                EXPECT_EQ(written, expectedBytes) << when << " slot " << slot;
+            }
+            for (size_t row = 0; row < rows.size(); ++row) {
+                const uint32_t needed = rows[row].material.recipeId == 40u ? 8u : 2u;
+                ASSERT_EQ(materials[row].recipeId, rows[row].material.recipeId);
+                const uint32_t start = materials[row].parameterStart;
+                ASSERT_EQ(start, RecipeSceneProbe::Materials(*node)[row].parameterStart);
+                ASSERT_LE(start + needed, node->GetRecipeValues().size()) << when;
+                for (uint32_t i = 0; i < needed; ++i) {
+                    const float want = i < rows[row].values.count ? host[rows[row].values.first + i]
+                                                                  : (needed == 8u ? 70.0f : 50.0f) + static_cast<float>(i);
+                    EXPECT_EQ(values[start + i], want) << when << ": slot " << slot << " row " << row << " value " << i;
+                }
+            }
+        }
+        EXPECT_EQ(node->FaultyBodies(), faulty) << when;   // counted when the values are placed for a frame
+    };
+
+    EXPECT_EQ(node->SetInstances(bodies, host), 1u);
+    node->Setup();
+    ASSERT_NO_THROW(node->Compile());
+    node->ClearNeedsRecompile();
+    check("submitted", 1u, node->GetRecipeValues().size_bytes());
+
+    host[bodies[7].values.first + 7u] = -1.0f;
+    ASSERT_TRUE(node->UpdateValues(bodies[7].values.first + 7u, std::span(host).subspan(bodies[7].values.first + 7u, 1u)));
+    host[bodies[4].values.first + 2u] = -2.0f;
+    ASSERT_TRUE(node->UpdateValues(bodies[4].values.first + 2u, std::span(host).subspan(bodies[4].values.first + 2u, 1u)));
+    EXPECT_FALSE(node->UpdateValues(static_cast<uint32_t>(host.size()), std::vector<float>{1.0f}));
+    // Two host words change. One also feeds a block completed from defaults.
+    check("values changed", 1u, 3 * sizeof(float));
+
+    node->SortInstancesFrontToBack(glm::vec3(1000.0f, 0.0f, 0.0f));
+    check("sorted from one side", 1u);
+    node->SortInstancesFrontToBack(glm::vec3(-1000.0f, 0.0f, 0.0f));
+    check("sorted from the other side", 1u);
+
+    // One row takes the values of another; the short body becomes complete.
+    std::vector<Vixen::SVO::BodyInstanceRowDelta> edits;
+    for (uint32_t row = 0; row < node->GetInstances().size(); ++row) {
+        const auto& body = node->GetInstances()[row];
+        if (body.values.count != 3u) continue;
+        edits.push_back({row, body});
+        edits.back().instance.values = bodies[0].values;
+    }
+    ASSERT_EQ(edits.size(), 1u);
+    ASSERT_TRUE(node->UpdateInstanceRows(edits));
+    check("row edited", 0u);
+    edits[0].instance.values.count = 5u;
+    ASSERT_TRUE(node->UpdateInstanceRows(edits));
+    check("row edited to too few values", 1u);
+
+    // A recipe registered while bodies are shown moves every value; nothing is submitted again by the host.
+    ASSERT_FALSE(RecipeSceneProbe::Register(*node, 3u, 4u, std::vector<float>{1, 2, 3, 4}));
+    check("recipe registered", 1u);
+
+    // The distance directory may leave room for these rows. With no reallocation
+    // only the new inputs and the relocated eight-word fallback need copying.
+    for (uint32_t extra = 0; extra < 200u; ++extra) {
+        bodies.push_back(bodies[0]);
+        give(bodies.size() - 1u, 40u, 8u);
+    }
+    EXPECT_EQ(node->SetInstances(bodies, host), 1u);
+    check("grown", 1u, (200u * 8u + 8u) * sizeof(float));
+    check("unchanged", 1u, 0);
+    const auto last = bodies.back().values.first + 7u;
+    host[last] = -3.f;
+    ASSERT_TRUE(node->UpdateValues(last, std::span(host).subspan(last, 1u)));
+    check("one of many", 1u, sizeof(float));
+
+    // Put the last body's range beyond every slot's old capacity. This forces
+    // actual buffer replacement even if the spatial directory has spare room.
+    size_t capacity = 0;
+    for (uint32_t slot = 0; slot < FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT; ++slot)
+        capacity = std::max(capacity, RecipeSceneProbe::CapacityWords(*node, slot));
+    host.resize(capacity);
+    give(bodies.size() - 1u, 40u, 8u);
+    EXPECT_EQ(node->SetInstances(bodies, host), 1u);
+    check("reallocated", 1u, node->GetRecipeValues().size_bytes());
+    for (uint32_t slot = 0; slot < FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT; ++slot)
+        EXPECT_GT(RecipeSceneProbe::CapacityWords(*node, slot), capacity);
+    EXPECT_FALSE(node->NeedsRecompile()) << "recipe values must not rebuild the graph";
+
+    // A shown recipe registered again with too few defaults: its bodies are not drawn until it is repaired.
+    const auto drawn = [&] {
+        return std::ranges::count_if(RecipeSceneProbe::Materials(*node), [](const auto& material) {
+            return material.recipeId == 40u;
+        });
+    };
+    const auto before = drawn();
+    EXPECT_GT(before, 200);
+#if !VIXEN_LOG_OUTPUT
+    testing::internal::CaptureStderr();
+#endif
+    EXPECT_TRUE(RecipeSceneProbe::Register(*node, 40u, 9u, defaults));
+    EXPECT_NO_THROW(node->Execute());
+#if !VIXEN_LOG_OUTPUT  // a Release build has no logger; the missing bodies must be reported all the same
+    const std::string reported = testing::internal::GetCapturedStderr();
+    EXPECT_NE(reported.find("bodies of recipe 40"), std::string::npos) << reported;
+    EXPECT_NE(reported.find("needs 9 input values and declares defaults for 8"), std::string::npos) << reported;
+#endif
+    EXPECT_EQ(drawn(), 0);
+    EXPECT_EQ(node->FaultyBodies(), static_cast<uint32_t>(before));
+    ASSERT_FALSE(RecipeSceneProbe::Register(*node, 40u, 8u, defaults));
+    check("repaired", 1u);
+    EXPECT_EQ(drawn(), before);
+
+    ExpectNoValidationErrors("recipe values");
+
+    vkDeviceWaitIdle(logicalDevice_);
+    node->Cleanup(CleanupReason::FinalTeardown);
+    nodeBase.reset();
+    ReleaseDeviceShell();
+    DestroyDeviceAndCommandPool();
+    ExpectNoValidationErrors("recipe values device destroy");
+}
+
+// A host hands over its bodies before the graph is built, and the recipes' defaults come with the first build.
+// A body is reported as missing when a frame does without it, not while its recipe is still on its way.
+TEST_F(BodyOctreeLifetimeTest, OnlyAFrameThatLacksABodyReportsIt) {
+    using C = BodyOctreeSceneNodeConfig;
+    BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
+    auto nodeBase = nodeType.CreateInstance("body_octree_early_bodies");
+    auto* node = dynamic_cast<BodyOctreeSceneNode*>(nodeBase.get());
+    ASSERT_NE(node, nullptr);
+    Resource deviceRes;  SetHandleVal<VulkanDevice*>(deviceRes, deviceShell_.get());
+    Resource poolRes;    SetHandleVal<VkCommandPool>(poolRes, commandPool_);
+    Resource frameRes;   SetHandleVal<uint32_t>(frameRes, 0u);
+    node->SetInput(C::VULKAN_DEVICE_IN_Slot::index,    0, &deviceRes);
+    node->SetInput(C::COMMAND_POOL_Slot::index,        0, &poolRes);
+    node->SetInput(C::CURRENT_FRAME_INDEX_Slot::index, 0, &frameRes);
+
+    // The logger writes to stdout; a build without one reports on stderr.
+    const auto said = [](const std::function<void()>& work) {
+        testing::internal::CaptureStdout();
+        testing::internal::CaptureStderr();
+        work();
+        return testing::internal::GetCapturedStdout() + testing::internal::GetCapturedStderr();
+    };
+    const auto bodiesOf = [&](uint32_t recipe) {
+        std::vector<Vixen::SVO::BodyInstanceGpu> bodies = MakeInstances(3u, 0.0f);
+        for (auto& body : bodies) {
+            body.material.providerKind = Vixen::SVO::PROVIDER_PROCEDURAL;
+            body.material.recipeId = recipe;
+        }
+        return bodies;
+    };
+
+    const std::string early = said([&] {
+        EXPECT_EQ(node->SetInstances(bodiesOf(43u)), 3u) << "the caller is told at once";
+        EXPECT_FALSE(RecipeSceneProbe::Register(*node, 43u, 1u, std::vector<float>{7.0f}));
+        node->Setup();
+        EXPECT_NO_THROW(node->Compile());
+        node->ClearNeedsRecompile();
+        EXPECT_NO_THROW(node->Execute());
+    });
+    EXPECT_EQ(early.find("bodies of recipe 43"), std::string::npos) << early;
+    EXPECT_EQ(node->FaultyBodies(), 0u);
+
+    const std::string missing = said([&] {
+        EXPECT_EQ(node->SetInstances(bodiesOf(44u)), 3u);
+        EXPECT_NO_THROW(node->Execute());
+    });
+    EXPECT_NE(missing.find("3 bodies of recipe 44"), std::string::npos) << missing;
+    const std::string again = said([&] { EXPECT_NO_THROW(node->Execute()); });
+    EXPECT_EQ(again.find("bodies of recipe 44"), std::string::npos) << "reported once, not every frame: " << again;
+
+    vkDeviceWaitIdle(logicalDevice_);
+    node->Cleanup(CleanupReason::FinalTeardown);
+    nodeBase.reset();
+    ReleaseDeviceShell();
+    DestroyDeviceAndCommandPool();
+    ExpectNoValidationErrors("early bodies device destroy");
+}
+
+// ---------------------------------------------------------------------------
 // Recipe-Parameterization M3 Task 9 — THE MOST IMPORTANT CLAIM IN THIS PLAN:
-// pure recipeParams[] value updates (same registered bytecode, same instance count) must
+// pure input value updates (same registered bytecode, same instance count) must
 // NEVER trigger BodyOctreeSceneNode::SetInstances's recompile-avoidance logic to fire
 // MarkNeedsRecompile(). This is the exact fragile/load-bearing logic SetInstances's own
 // comment calls out ("Do NOT call MarkNeedsRecompile for a steady same-size update — the
@@ -1045,14 +1316,16 @@ TEST_F(BodyOctreeLifetimeTest, ReadParamValueSweepNeverMarksNodeNeedsRecompile) 
 
     // One PROVIDER_PROCEDURAL instance carrying the ReadParam recipe id — mirrors
     // VIXEN_PROCEDURAL_UBER_DEMO's own instance shape (BuildRenderGraph.cpp M3 Task 8).
+    std::vector<float> host;
     auto makeReadParamInstance = [&](float paramValue) {
         Vixen::SVO::BodyInstanceGpu inst{};
         Vixen::SVO::SetInstanceUniformScale(inst, 1.0f);
         inst.material.providerKind    = 1u;   // PROVIDER_PROCEDURAL
         inst.material.recipeId        = kReadParamRecipeId;
-        inst.material.recipeParams[0] = paramValue;
+        inst.values = Vixen::SVO::AddRecipeValues(host, {paramValue});
         return inst;
     };
+    ASSERT_FALSE(RecipeSceneProbe::Register(*node, kReadParamRecipeId, 1u, std::vector<float>{0.0f}));
 
     const uint32_t kInstanceCount = 3u;
     std::vector<Vixen::SVO::BodyInstanceGpu> initial(kInstanceCount, makeReadParamInstance(0.0f));
@@ -1061,7 +1334,7 @@ TEST_F(BodyOctreeLifetimeTest, ReadParamValueSweepNeverMarksNodeNeedsRecompile) 
     // into, so this is the documented growth path, not the steady-state claim under test. The
     // real "pure param update never recompiles" claim only applies POST-compile (below), once a
     // ring actually exists to compare capacity against.
-    node->SetInstances(initial);
+    node->SetInstances(initial, host);
 
     node->Setup();
     ASSERT_NO_THROW(node->Compile());
@@ -1070,7 +1343,7 @@ TEST_F(BodyOctreeLifetimeTest, ReadParamValueSweepNeverMarksNodeNeedsRecompile) 
     ASSERT_FALSE(node->NeedsRecompile()) << "post-Compile baseline must start clean";
 
     // =========================================================================
-    // THE ASSERTION: N frames of PURE recipeParams[] value updates — SAME bytecode
+    // THE ASSERTION: N frames of PURE input value updates — SAME bytecode
     // (registry never re-registers), SAME instance COUNT (kInstanceCount every frame,
     // matching SetInstances's own "steady same-size update" language) — must produce
     // ZERO recompile requests. A sine sweep mirrors the live demo's actual value shape
@@ -1080,10 +1353,10 @@ TEST_F(BodyOctreeLifetimeTest, ReadParamValueSweepNeverMarksNodeNeedsRecompile) 
     uint32_t recompileFlagCount = 0;
     for (uint32_t f = 0; f < kFrames; ++f) {
         const float sweepValue = 3.0f * std::sin(static_cast<float>(f) * 0.13f);
+        host.clear();
         std::vector<Vixen::SVO::BodyInstanceGpu> instances(kInstanceCount, makeReadParamInstance(sweepValue));
-        // Same-size vector, different recipeParams[0] content only — the exact shape of a
-        // real per-frame param sweep, never touching instance COUNT or recipe bytecode.
-        node->SetInstances(std::move(instances));
+        // The same bodies with another input value: neither the count nor the recipe changes.
+        EXPECT_EQ(node->SetInstances(std::move(instances), host), 0u);
         if (node->NeedsRecompile()) {
             ++recompileFlagCount;
             ADD_FAILURE() << "frame " << f << " (params[0]=" << sweepValue
@@ -1098,7 +1371,7 @@ TEST_F(BodyOctreeLifetimeTest, ReadParamValueSweepNeverMarksNodeNeedsRecompile) 
     }
     EXPECT_EQ(recompileFlagCount, 0u)
         << "expected ZERO recompiles across " << kFrames
-        << " frames of pure recipeParams value updates; got " << recompileFlagCount;
+        << " frames of pure input value updates; got " << recompileFlagCount;
     ExpectNoValidationErrors("no-recompile-proof execute sweep");
 
     vkDeviceWaitIdle(logicalDevice_);
@@ -1114,8 +1387,8 @@ TEST_F(BodyOctreeLifetimeTest, ReadParamValueSweepNeverMarksNodeNeedsRecompile) 
 // the exact same no-recompile invariant, but at the diversity-stress demo's own ceiling
 // (min(N,192) instances, per M2's documented 192-instance tier-0 ceiling), with BOTH
 // per-frame-updated parameters M3 introduces exercised together every frame — a scalar
-// shape parameter (recipeParams[3]) on EVERY instance, plus an animated declared position
-// (recipeParams[0..2]) on a quarter of them (index % 4 == 0, mirroring
+// shape parameter (value 3) on EVERY instance, plus an animated declared position
+// (values 0..2) on a quarter of them (index % 4 == 0, mirroring
 // VulkanGraphApplication::PreTick's own subset choice). This is the single most important
 // correctness bar for M3 per its own plan doc: a silent per-frame recompile at N=192 would
 // be a severe, misleading performance artifact that would corrupt M4's entire measurement.
@@ -1179,17 +1452,17 @@ TEST_F(BodyOctreeLifetimeTest, DiversityStressParamSweepAtScaleNeverMarksNodeNee
         basePositions.emplace_back(static_cast<float>(i) * 30.0f, 0.0f, 0.0f);
     }
 
+    std::vector<float> host;
     auto makeDiversityInstance = [&](uint32_t i, float shapeParam, const glm::vec3& declaredPos) {
         Vixen::SVO::BodyInstanceGpu inst{};
         Vixen::SVO::SetInstanceUniformScale(inst, 1.0f);
         inst.material.providerKind    = 1u;  // PROVIDER_PROCEDURAL
         inst.material.recipeId        = 100u + i;
-        inst.material.recipeParams[0] = declaredPos.x;
-        inst.material.recipeParams[1] = declaredPos.y;
-        inst.material.recipeParams[2] = declaredPos.z;
-        inst.material.recipeParams[3] = shapeParam;
+        inst.values = Vixen::SVO::AddRecipeValues(host, {declaredPos.x, declaredPos.y, declaredPos.z, shapeParam});
         return inst;
     };
+    for (uint32_t i = 0; i < kInstanceCount; ++i)
+        ASSERT_FALSE(RecipeSceneProbe::Register(*node, 100u + i, 4u, std::vector<float>(4u)));
 
     std::vector<Vixen::SVO::BodyInstanceGpu> initial(kInstanceCount);
     for (uint32_t i = 0; i < kInstanceCount; ++i) {
@@ -1198,7 +1471,7 @@ TEST_F(BodyOctreeLifetimeTest, DiversityStressParamSweepAtScaleNeverMarksNodeNee
     // The very FIRST SetInstances legitimately flags NeedsRecompile (no ring exists yet) --
     // same documented growth-path exemption ReadParamValueSweepNeverMarksNodeNeedsRecompile
     // above relies on; the claim under test only applies POST-compile.
-    node->SetInstances(initial);
+    node->SetInstances(initial, host);
 
     node->Setup();
     ASSERT_NO_THROW(node->Compile());
@@ -1207,7 +1480,7 @@ TEST_F(BodyOctreeLifetimeTest, DiversityStressParamSweepAtScaleNeverMarksNodeNee
     ASSERT_FALSE(node->NeedsRecompile()) << "post-Compile baseline must start clean";
 
     // =========================================================================
-    // THE ASSERTION: many frames of pure recipeParams[] value updates across ALL
+    // THE ASSERTION: many frames of pure input value updates across ALL
     // kInstanceCount instances (shape param every instance, declared position on a quarter of
     // them) — SAME bytecode (registry never re-registers), SAME instance COUNT every frame —
     // must produce ZERO recompile requests. More frames than the single-body test (120 vs 50)
@@ -1218,8 +1491,20 @@ TEST_F(BodyOctreeLifetimeTest, DiversityStressParamSweepAtScaleNeverMarksNodeNee
     constexpr int kAnimatedPositionStride = 4;  // mirrors BuildRenderGraph.cpp/PreTick's own stride
     uint32_t recompileFlagCount = 0;
     uint32_t observedInstanceCount = 0;
+    CameraData camera{};
+    camera.cameraPos = {0, 0, -10};
+    camera.cameraDir = {0, 0, 1};
+    camera.cameraRight = {1, 0, 0};
+    camera.cameraUp = {0, 1, 0};
+    camera.fov = 45;
+    camera.aspect = 1;
+    const auto view = MakeTileBinView(camera, 64, 64, kInstanceCount);
+    std::vector<double> frameUs;
+    frameUs.reserve(kFrames);
+    size_t uploaded = 0;
     for (uint32_t f = 0; f < kFrames; ++f) {
         const float t = static_cast<float>(f);
+        host.clear();
         std::vector<Vixen::SVO::BodyInstanceGpu> instances(kInstanceCount);
         for (uint32_t i = 0; i < kInstanceCount; ++i) {
             const float shapeParam = 3.0f * std::sin(t * 0.05f + static_cast<float>(i));
@@ -1236,7 +1521,8 @@ TEST_F(BodyOctreeLifetimeTest, DiversityStressParamSweepAtScaleNeverMarksNodeNee
         ASSERT_EQ(observedInstanceCount, kInstanceCount)
             << "frame " << f << ": instance count must stay constant across the whole test";
 
-        node->SetInstances(std::move(instances));
+        const auto start = std::chrono::steady_clock::now();
+        EXPECT_EQ(node->SetInstances(std::move(instances), host), 0u);
         if (node->NeedsRecompile()) {
             ++recompileFlagCount;
             ADD_FAILURE() << "frame " << f << ": SetInstances raised NeedsRecompile on a pure "
@@ -1248,9 +1534,20 @@ TEST_F(BodyOctreeLifetimeTest, DiversityStressParamSweepAtScaleNeverMarksNodeNee
         frameIndex = f;
         SetHandleVal<uint32_t>(frameRes, frameIndex);
         ASSERT_NO_THROW(node->Execute()) << "Execute threw on frame " << f;
+        const auto slot = f % FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
+        ASSERT_NE(node->DistanceFrame(slot, view), VK_NULL_HANDLE);
+        const auto elapsed = std::chrono::steady_clock::now() - start;
+        frameUs.push_back(std::chrono::duration<double, std::micro>(elapsed).count());
+        uploaded += RecipeSceneProbe::InputBytes(*node, slot);
     }
+    // Report host submission through mapped-slot publication. Drawing and GPU time are separate.
+    std::sort(frameUs.begin(), frameUs.end());
+    std::printf("RECIPE_SWEEP bodies=%u frames=%u input_bytes=%zu p50_us=%.2f p95_us=%.2f\n",
+                kInstanceCount, kFrames, uploaded, frameUs[kFrames / 2], frameUs[kFrames * 95 / 100]);
+    EXPECT_GT(uploaded, 0u);
+    EXPECT_LT(uploaded, node->GetRecipeValues().size_bytes() * kFrames);
     EXPECT_EQ(recompileFlagCount, 0u)
-        << "expected ZERO recompiles across " << kFrames << " frames of pure recipeParams "
+        << "expected ZERO recompiles across " << kFrames << " frames of pure input "
            "value updates at N=" << kInstanceCount << " instances; got " << recompileFlagCount;
     EXPECT_EQ(observedInstanceCount, kInstanceCount)
         << "instance count must have stayed exactly " << kInstanceCount << " for the entire run";

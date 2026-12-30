@@ -711,6 +711,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             };
 
             std::vector<Vixen::SVO::BodyInstanceGpu> uberBodies;
+            std::vector<float> uberValues;
             uberBodies.reserve(static_cast<size_t>(n));
             constexpr float kSpacingZ = 40.0f;  // overlapping bound spheres along +Z sight line
             constexpr float kBaseZ    = 30.0f;
@@ -778,7 +779,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 // (Box/Torus carry no position offset of their own) -- for this demo, authoring
                 // boundCenter/boundRadius explicitly sidesteps relying on
                 // DeriveConservativeBounds's local-origin-relative result matching a body's
-                // actual world placement (recipeParams/worldPos are NOT read for recipeId>=2;
+                // actual world placement (values/worldPos are NOT read for recipeId>=2;
                 // the field function samples WORLD p directly, unlike the legacy analytic path).
                 if (!(i < 3 && shape == 0)) {
                     entry.boundCenter = center;
@@ -800,12 +801,6 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 inst.material.octreeIndex = 0u;    // unused by Procedural
                 inst.material.providerKind = 1u;   // PROVIDER_PROCEDURAL
                 inst.material.recipeId = recipeId; // >=2 -> routes through the spliced uber path
-                // Recipe-Parameterization M2 Task 6: seed a real per-instance varying value
-                // (not the previous all-zero placeholder) so a future ReadParam-using recipe
-                // (M3's live demo) has something live to read; none of these N demo programs
-                // use ReadParam yet, so this is inert today but proves the SSBO carries a
-                // genuinely varying value end-to-end per instance.
-                inst.material.recipeParams[0] = static_cast<float>(i % 10);
                 uberBodies.push_back(inst);
             }
 
@@ -814,7 +809,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             // sd = |p-center| - kReadParamDemoBaseRadius - params[0] (MathSub is non-commutative
             // a-b; stack order [sphereSD, readParam] gives a=sphereSD, b=params[0]). Subtracting a
             // runtime-read scalar from a baked sphere's distance field is exactly a radius offset,
-            // so this body's rendered radius = kReadParamDemoBaseRadius + recipeParams[0], varied
+            // so this body's rendered radius = kReadParamDemoBaseRadius + its value 0, varied
             // live in PreTick() (VIXEN_PROCEDURAL_UBER_DEMO's own sweep, gated on the SAME env var
             // — see PreTick's "Recipe-Parameterization M3 Task 8" block). recipeId = 2+n is the
             // next free id after the N structurally-varied bodies just registered above.
@@ -838,11 +833,12 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 rpSphere.data[0] = rpCenter.x; rpSphere.data[1] = rpCenter.y; rpSphere.data[2] = rpCenter.z;
                 rpSphere.data[3] = kReadParamDemoBaseRadius;
                 SdfInstruction rpRead{}; rpRead.opCode = (uint8_t)SdfOpCode::ReadParam;
-                rpRead.paramMask = 1; rpRead.data[0] = 0.0f;  // index 0 into recipeParams[]
+                rpRead.paramMask = 1; rpRead.data[0] = 0.0f;  // the body's value 0
                 SdfInstruction rpSub{}; rpSub.opCode = (uint8_t)SdfOpCode::MathSub;
 
                 Vixen::SVO::RecipeRegistry::RecipeEntry rpEntry{};
                 rpEntry.bytecode    = { rpSphere, rpRead, rpSub };
+                rpEntry.parameterValues = {0.0f};
                 rpEntry.boundCenter = rpCenter;
                 rpEntry.boundRadius = kReadParamDemoBaseRadius + kReadParamDemoSweepMax + 2.0f;  // margin
 
@@ -859,7 +855,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     rpInst.material.octreeIndex  = 0u;     // unused by Procedural
                     rpInst.material.providerKind = 1u;     // PROVIDER_PROCEDURAL
                     rpInst.material.recipeId     = readParamRecipeId;
-                    rpInst.material.recipeParams[0] = 0.0f;  // PreTick's sweep overwrites this every frame
+                    rpInst.values = Vixen::SVO::AddRecipeValues(uberValues, {0.0f});  // PreTick's sweep overwrites this every frame
                     uberBodies.push_back(rpInst);
                     VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: registered "
                                      "ReadParam demo body recipeId=" + std::to_string(readParamRecipeId) +
@@ -868,7 +864,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             }
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
-                bodyScene->SetInstances(std::move(uberBodies));
+                bodyScene->SetInstances(std::move(uberBodies), uberValues);
                 VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_PROCEDURAL_UBER_DEMO: seeded " +
                                  std::to_string(n) + " zero-bake procedural body instances "
                                  "(0 BakeSdfWorld/BuildSdfBodyOctree calls for these bodies)");
@@ -964,7 +960,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             constexpr float kGridSpacing     = 30.0f;  // > 2*kGridBoundRadius, no bound-sphere overlap
             constexpr float kGridBoundRadius = 12.0f;  // matches uber-demo's own non-legacy bound radius
             constexpr float kGridBaseY       = 64.0f;
-            // M3: per-instance runtime-mutated shape parameter (recipeParams[3], see the
+            // M3: per-instance runtime-mutated shape parameter (value 3, see the
             // ReadParam/MathSub program suffix above) sweeps in [-kShapeParamSweepMax,
             // +kShapeParamSweepMax] every frame (VulkanGraphApplication::PreTick) -- boundRadius
             // must cover the full swept range, same reasoning as the uber-demo's own ReadParam
@@ -1026,6 +1022,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             };
 
             std::vector<Vixen::SVO::BodyInstanceGpu> diversityBodies;
+            std::vector<float> diversityValues;
             diversityBodies.reserve(static_cast<size_t>(diversityInstantiated));
             int registeredCount = 0;
             for (int i = 0; i < diversityN; ++i) {
@@ -1085,7 +1082,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 }
 
                 // Meta segment (M1's proven contract): ReadParamFloat3(idx=0) pushes
-                // recipeParams[0..2] as a float3, DeclarePosition pops it, assigns the GLSL
+                // values 0..2 as a float3, DeclarePosition pops it, assigns the GLSL
                 // out-param, and translates the sample point for the resolve segment that
                 // follows -- NOT a baked literal, per the M2 prompt's own "this is the actual
                 // point of the milestone" framing.
@@ -1094,7 +1091,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 SdfInstruction declarePos{}; declarePos.opCode = (uint8_t)SdfOpCode::DeclarePosition;
 
                 // M3: every instance also gets a genuinely runtime-mutated SHAPE parameter --
-                // recipeParams[3] (a scalar, ReadParam idx=3; idx 0 is reserved by the float3
+                // value 3 (a scalar, ReadParam idx=3; idx 0 is reserved by the float3
                 // declared-position read above, so idx=3 lands past that 3-slot range with no
                 // aliasing), subtracted from the resolve segment's own final SDF value via
                 // MathSub (a-b, a=resolveSegment result, b=params[3]) -- the exact same shape
@@ -1125,6 +1122,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 // boundCenter/boundRadius handling or attempt to resolve AABB coexistence -- it
                 // just authors the existing fields with this instance's placement, the same
                 // mechanism every prior demo already uses for a non-whitelisted program.
+                entry.parameterValues = {declaredPos.x, declaredPos.y, declaredPos.z, 0.0f};
                 entry.boundCenter = declaredPos;
                 // Margin covers both the M3 shape-param sweep (kShapeParamSweepMax) and, for the
                 // animated-position subset, the orbit radius (kOrbitRadius, defined below near
@@ -1149,21 +1147,15 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                     inst.material.octreeIndex = 0u;    // unused by Procedural
                     inst.material.providerKind = 1u;   // PROVIDER_PROCEDURAL
                     inst.material.recipeId = recipeId;
-                    // recipeParams[0..2] = the declared world position, sourced via
-                    // ReadParamFloat3(idx=0) inside the recipe above -- M2 supplies this ONCE at
-                    // scene setup (a static-per-run spatial layout, per the prompt's own "does
-                    // not need to animate every frame" scope note); M3 will later mutate this
-                    // same field per-frame via the identical SetInstances() path, not a new one.
-                    inst.material.recipeParams[0] = declaredPos.x;
-                    inst.material.recipeParams[1] = declaredPos.y;
-                    inst.material.recipeParams[2] = declaredPos.z;
-                    inst.material.recipeParams[3] = 0.0f;  // M3: PreTick's per-frame sweep overwrites this
+                    // The declared world position and the shape value; PreTick changes both every frame.
+                    inst.values = Vixen::SVO::AddRecipeValues(diversityValues,
+                                                              {declaredPos.x, declaredPos.y, declaredPos.z, 0.0f});
                     diversityBodies.push_back(inst);
                 }
             }
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
-                bodyScene->SetInstances(std::move(diversityBodies));
+                bodyScene->SetInstances(std::move(diversityBodies), diversityValues);
                 VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_RECIPE_DIVERSITY_STRESS_DEMO: registered " +
                                  std::to_string(registeredCount) + "/" + std::to_string(diversityN) +
                                  " distinct recipe programs, seeded " +
@@ -2561,6 +2553,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             constexpr float kTargetRadius   = 24.0f;
             constexpr float kOccluderRadius = 8.0f;
             constexpr float kOccluderGap    = 3.0f;  // standoff so the occluder doesn't contain surfacePoint
+            std::vector<float> shadowValues;
             auto placeProceduralSphere = [&](float cx, float cy, float cz, float radius,
                                              float r, float g, float b) {
                 Vixen::SVO::BodyInstanceGpu inst{};
@@ -2569,9 +2562,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 inst.material.octreeIndex = 0u;
                 inst.material.providerKind = 1u;  // PROVIDER_PROCEDURAL
                 inst.material.recipeId = 0u;      // sphere
-                inst.material.recipeParams[0] = radius;
-                inst.material.recipeParams[1] = 0.0f;
-                inst.material.recipeParams[2] = 0.0f;
+                inst.values = Vixen::SVO::AddRecipeValues(shadowValues, {radius, 0.0f, 0.0f});
                 return inst;
             };
             const glm::vec3 targetCenter(64.0f, 64.0f, 64.0f);
@@ -2593,7 +2584,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 placeProceduralSphere(150.0f, 64.0f, 64.0f, kTargetRadius, 0.9f, 0.9f, 0.9f), // lit control
             };
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
-                bodyScene->SetInstances(std::move(shadowBodies));
+                bodyScene->SetInstances(std::move(shadowBodies), shadowValues);
                 VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_SHADOW_DEMO: seeded target+occluder+litControl body instances");
             }
         } else if (Vixen::Core::Env::Enabled("VIXEN_STARLIGHT_DEMO")) {
@@ -2604,13 +2595,14 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             constexpr float kStarRadius = 8.0f;
             constexpr float kStarEmission = 16.0f;
             constexpr float kStarLightRange = 100.0f;
-            auto makeSphere = [](glm::vec3 center, float radius, glm::vec3 color, float emission) {
+            std::vector<float> starValues;
+            auto makeSphere = [&starValues](glm::vec3 center, float radius, glm::vec3 color, float emission) {
                 Vixen::SVO::BodyInstanceGpu inst{};
                 Vixen::SVO::SetInstanceTranslationScale(inst, glm::vec3(center.x, center.y, center.z), 1.0f);
                 inst.material.color[0] = color.x; inst.material.color[1] = color.y; inst.material.color[2] = color.z;
                 inst.material.providerKind = 1u;  // PROVIDER_PROCEDURAL
                 inst.material.recipeId = 0u;      // sphere
-                inst.material.recipeParams[0] = radius;
+                inst.values = Vixen::SVO::AddRecipeValues(starValues, {radius, 0.0f, 0.0f});
                 inst.material.emission = emission;
                 return inst;
             };
@@ -2635,7 +2627,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 star.material.color[2] * star.material.emission, kStarLightRange);
 
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
-                bodyScene->SetInstances(std::move(starBodies));
+                bodyScene->SetInstances(std::move(starBodies), starValues);
                 VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] VIXEN_STARLIGHT_DEMO: seeded one emissive star and three bodies");
             }
             if (auto* lighting = static_cast<LightingConfigNode*>(renderGraph->GetInstance(lightingConfigNode))) {
@@ -3235,7 +3227,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             //       registered live via RecipeRegistry instead of baked directly.
             //   (b) Emission: the recipe-VM/RecipeEntry has NO emission opcode or material-tag
             //       field (confirmed again here: BodyInstanceGpu carries only worldPos/
-            //       renderScale/color/octreeIndex/providerKind/recipeId/recipeParams -- no
+            //       renderScale/color/octreeIndex/providerKind/recipeId/values -- no
             //       emission field anywhere, ShellOctreeGpu.h:349-357). More fundamentally,
             //       BuildLightTreeCut (LightTree.h) structurally REQUIRES an already-baked
             //       Octree+SerializedOctree+MipPool with a SEM_EMISSION voxel channel -- the
@@ -4333,10 +4325,11 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
             }
         } else {
             // Default — Procedural SDF bodies (Increment 1): true smooth spheres, no octree.
-            // worldPos = world centre; recipeParams = (radius, displaceAmp, displaceFreq).
+            // worldPos = world centre; values = (radius, displaceAmp, displaceFreq).
             // Radius 24 matches the prior Stored shells' on-screen size (kHalf=24), so the
             // default camera frames all three. providerKind=1 selects the Procedural path.
             constexpr float kRadius = 24.0f;
+            std::vector<float> defaultValues;
             auto placeProcedural = [&](float cx, float cy, float cz,
                                        float r, float g, float b,
                                        uint32_t recipeId, float amp, float freq) {
@@ -4348,9 +4341,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 inst.material.octreeIndex = 0u;              // unused by Procedural
                 inst.material.providerKind = 1u;             // PROVIDER_PROCEDURAL
                 inst.material.recipeId     = recipeId;       // 0 = sphere, 1 = displaced sphere
-                inst.material.recipeParams[0] = kRadius;
-                inst.material.recipeParams[1] = amp;
-                inst.material.recipeParams[2] = freq;
+                inst.values = Vixen::SVO::AddRecipeValues(defaultValues, {kRadius, amp, freq});
                 return inst;
             };
             std::vector<Vixen::SVO::BodyInstanceGpu> defaultBodies = {
@@ -4359,7 +4350,7 @@ void VulkanGraphApplication::BuildRecipeSvoGraph(NodeHandle cameraNode,
                 placeProcedural(114.0f, 64.0f, 64.0f, 0.85f, 0.90f, 1.00f, 0u, 0.0f, 0.0f),  // right  — smooth sphere
             };
             if (auto* bodyScene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode))) {
-                bodyScene->SetInstances(std::move(defaultBodies));
+                bodyScene->SetInstances(std::move(defaultBodies), defaultValues);
                 VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Seeded 3 Procedural SDF body instances (standalone fallback)");
             }
         }

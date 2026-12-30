@@ -42,6 +42,8 @@ static_assert(offsetof(RecipeMetaRowGpu, stepRelaxation) == 11 * sizeof(float));
 // Cache only the last input per recipe. Comparing the full input avoids
 // treating a digest collision or a bitwise-distinct operand as an unchanged edit.
 struct CompiledRecipeField {
+    // Includes every part of the drawn field, including its placement program.
+    uint32_t parameterCount = 0;
     std::string input;
     std::string function;
     std::string requirements;

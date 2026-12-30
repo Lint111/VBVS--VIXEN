@@ -342,6 +342,7 @@ private:
     // The document's body as the renderer gets it: no instance when nothing is drawable, and the bounds of its field.
     struct BodyView {
         std::vector<Vixen::SVO::BodyInstanceGpu> instances;
+        std::vector<float> values;  // the recipe input values that the instances name
         glm::vec3 boundCenter{0.0f};
         float boundRadius = 0.0f;
     };

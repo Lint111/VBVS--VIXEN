@@ -13,6 +13,11 @@
 #define RECIPE_SPHERE           0u
 #define RECIPE_DISPLACED_SPHERE 1u
 
+// The two built-in fields have three inputs. A registry field may have none.
+vec3 sphereArguments(uint first) {
+    return vec3(occupancyGrid[first], occupancyGrid[first + 1u], occupancyGrid[first + 2u]);
+}
+
 // params = (radius, displaceAmp, displaceFreq)
 float sdfDisplacement(vec3 d, float freq) {
     return sin(freq * d.x) * sin(freq * d.y) * sin(freq * d.z);
@@ -61,7 +66,7 @@ float sampleRecipeOccupancy(uint gridOffset, uint gridDim, vec3 gridAabbMin, flo
     return occupancyGrid[idx];
 }
 
-vec3 recipeFieldGradient(uint recipeId, vec3 p, float params[6]) {
+vec3 recipeFieldGradient(uint recipeId, vec3 p, uint params) {
     recordRecipeEval(RECIPE_EVAL_GRADIENT_TAP, 6u);
     const float h = 1e-3;
     // Keep one central difference in the loop body. Each field call
@@ -93,7 +98,7 @@ vec3 recipeFieldGradient(uint recipeId, vec3 p, float params[6]) {
 // normal is taken there. Every other hit keeps the gradient at the hit point unchanged.
 // One gradient call site, two passes at most.
 vec3 recipeEntryFaceGradient(uint recipeId, vec3 ro, vec3 rd, float hitT, float outsideT,
-                             float params[6]) {
+                             uint params) {
     const float kTap = 1e-3;                       // recipeFieldGradient's h
     const float kCreaseLengthSquared = (0.9 * 2.0 * kTap) * (0.9 * 2.0 * kTap);
     const float kRetreat = 4.0 * kTap;
@@ -165,9 +170,7 @@ float FieldClearance(FieldRay ray, float t, bool shadow) {
 float FieldDistance(FieldRay ray, float t, bool shadow, bool refinement) {
     vec3 p = ray.origin + ray.direction * t;
 #ifdef VIXEN_UBER_RECIPE_SPLICED
-    float args[6] = float[6](ray.arguments0.x, ray.arguments0.y, ray.arguments0.z,
-                             ray.arguments1.x, ray.arguments1.y, ray.arguments1.z);
-    float d = evalRecipeField(ray.recipe, p, args);
+    float d = evalRecipeField(ray.recipe, p, ray.parameterStart);
     recordRecipeEval(refinement ? RECIPE_EVAL_REFINEMENT :
         (shadow ? RECIPE_EVAL_SHADOW_ANYHIT : RECIPE_EVAL_TRAVERSAL), 1u);
 #ifdef VIXEN_RECIPE_EVAL_COUNTERS
@@ -198,8 +201,8 @@ VisibilityRoot fieldVisibility(BodyInstance inst, uint recipe, vec3 center, vec3
     ray.direction = rd;
     ray.recipe = recipe;
     ray.center = center;
-    ray.arguments0 = vec3(inst.recipeParams[0], inst.recipeParams[1], inst.recipeParams[2]);
-    ray.arguments1 = vec3(inst.recipeParams[3], inst.recipeParams[4], inst.recipeParams[5]);
+    ray.arguments0 = recipe < 2u ? sphereArguments(inst.parameterStart) : vec3(0.0);
+    ray.parameterStart = inst.parameterStart;
     ray.stepScale = scale;
     ray.worldScale = worldScale;
     ray.bias = bias;
@@ -249,10 +252,10 @@ VisibilityRoot fieldVisibility(BodyInstance inst, uint recipe, vec3 center, vec3
     if (recipe >= 2u && root.steps != 0u && !IsProxy(root)) {
         float t = HasSurface(root) ? root.t : probeLastT;
         vec3 p = ro + rd * t;
-        float d = HasSurface(root) ? evalRecipeField(recipe, p, inst.recipeParams) : probeLastD;
+        float d = HasSurface(root) ? evalRecipeField(recipe, p, inst.parameterStart) : probeLastD;
         vec3 gradient = HasSurface(root) ? (shadow ? vec3(0.0) :
-            normalize(recipeEntryFaceGradient(recipe, ro, rd, t, root.outsideT, inst.recipeParams))) :
-            recipeFieldGradient(recipe, p, inst.recipeParams);
+            normalize(recipeEntryFaceGradient(recipe, ro, rd, t, root.outsideT, inst.parameterStart))) :
+            recipeFieldGradient(recipe, p, inst.parameterStart);
         uint term = HasSurface(root) ? SDF_TRACE_TERM_HIT :
             IsStalled(root) ? SDF_TRACE_TERM_STALLED :
             (RanOutOfSteps(root) ? SDF_TRACE_TERM_BUDGET : SDF_TRACE_TERM_EXIT);

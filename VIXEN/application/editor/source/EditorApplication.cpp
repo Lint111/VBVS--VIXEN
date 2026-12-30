@@ -2759,7 +2759,7 @@ void EditorApplication::ShowBody(BodyView body) {
         return;
     }
     shownBody_ = std::move(body);
-    SetBodyInstances(shownBody_.instances);
+    SetBodyInstances(shownBody_.instances, shownBody_.values);
     previewRevisionSerial_ = RecipeEditSerial();
 }
 
@@ -3142,15 +3142,15 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     inst.material.octreeIndex = 0u;
     inst.material.providerKind = Vixen::SVO::PROVIDER_PROCEDURAL;
     inst.material.recipeId = kEditorProceduralRecipeId;
-    for (size_t i = 0; i < snapshot.parameterValues.size(); ++i)
-        inst.material.recipeParams[i] = snapshot.parameterValues[i];
+    inst.values = {0u, static_cast<uint32_t>(snapshot.parameterValues.size())};
     // An unresolved/disabled set consumer expands to the neutral PushParam program. Do not
     // submit that neutral field as a body: the body bounds would then fill the whole viewport
     // with a flat grey rectangle. An empty instance list lets the normal editor background show
     // while the layer rows retain their located "no surface" state.
     if (pictureChanges && IsRecipePicturePending() && !heldView_) heldView_.emplace();
     if (hasDrawableProgram) {
-        ShowBody({{inst}, entry.boundCenter, entry.boundRadius});
+        ShowBody({{inst}, {snapshot.parameterValues.begin(), snapshot.parameterValues.end()}, entry.boundCenter,
+                  entry.boundRadius});
     } else {
         ShowBody({});
         logger_->Info("[EditorApplication] preview has no drawable surface; showing empty scene");

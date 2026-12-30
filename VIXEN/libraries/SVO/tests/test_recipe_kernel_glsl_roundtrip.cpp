@@ -2,8 +2,8 @@
 // compile-round-trip gate for the KERNEL-FRAMEWORK-emitted GLSL face.
 //
 // The kernel repo's new GlslAstVisitor lowers recipe bytecode (and any
-// [VMKernel] body) to composable `float sdfRecipe_<id>(vec3 p, float
-// params[6])` functions — the same signature contract as the VIXEN
+// [VMKernel] body) to composable `float sdfRecipe_<id>(vec3 p, uint
+// params)` functions — the same signature contract as the VIXEN
 // RecipeServices GPU field lowerer.
 // This test proves those kernel-emitted functions round-trip VIXEN's ACTUAL
 // glslang-backed ShaderCompiler — the real acceptance criterion, not a
@@ -47,17 +47,16 @@ std::string ComposeComputeShader(const std::string& sdfCoreGlsl,
                                   const std::string& fnName) {
     std::ostringstream ss;
     ss << "#version 450\n";
+    ss << "layout(set = 0, binding = 2, std430) readonly buffer InParams { float recipeParameters[]; };\n";
     ss << sdfCoreGlsl << "\n";
     ss << emittedFieldFn << "\n";
     ss << "layout(local_size_x = 64) in;\n"
        << "layout(set = 0, binding = 0, std430) readonly buffer InPoints { vec4 points[]; };\n"
        << "layout(set = 0, binding = 1, std430) writeonly buffer OutValues { float values[]; };\n"
-       << "layout(set = 0, binding = 2, std430) readonly buffer InParams { float params[6]; };\n"
        << "void main() {\n"
        << "    if (gl_GlobalInvocationID.x >= points.length()) return;\n"
-       << "    float p[6] = float[6](params[0], params[1], params[2], params[3], params[4], params[5]);\n"
        << "    values[gl_GlobalInvocationID.x] = " << fnName
-       << "(points[gl_GlobalInvocationID.x].xyz, p);\n"
+       << "(points[gl_GlobalInvocationID.x].xyz, 0u);\n"
        << "}\n";
     return ss.str();
 }

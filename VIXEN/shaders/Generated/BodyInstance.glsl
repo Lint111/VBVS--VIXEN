@@ -6,10 +6,10 @@ struct BodyInstance {
     uint octreeIndex;
     uint providerKind;
     uint recipeId;
-    float recipeParams[6];
+    uint parameterStart;
     float emission;
     uint recipeFrame;
-    float previousRecipeParams[6];
+    uint previousParameterStart;
     vec3 recipeBoundCenter;
     float recipeBoundRadius;
 };
