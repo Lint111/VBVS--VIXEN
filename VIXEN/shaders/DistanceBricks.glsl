@@ -153,6 +153,36 @@ bool enterTier(uint tier, inout vec3 grid, inout vec3 ray, out uint sdfBase) {
 
 uint g_partSteps=0u; // field evaluations of the last traced part
 
+// Only the recipe census and the trace probe variants compile this record. A ray may
+// march several parts of one body: its steps add up and its nearest surface stays.
+#ifdef VIXEN_SDF_TRACE_PROBE
+uint g_probeSteps=0u;
+bool g_probeHit=false;
+#endif
+void recordRecipeMarch(uint recipe, vec3 origin, vec3 velocity, float params[6], float world, float scale,
+                       float distance, float advance, vec2 interval, uint term, bool shadow) {
+#ifdef VIXEN_UBER_RECIPE_SPLICED
+    if (recipe<2u || shadow) return;
+#ifdef VIXEN_RECIPE_EVAL_COUNTERS
+    if (term==1u) { recordRecipeHitSteps(g_partSteps); }
+#endif
+#ifdef VIXEN_SDF_TRACE_PROBE
+    g_probeSteps+=g_partSteps;
+    if (term==SDF_TRACE_TERM_HIT || !g_probeHit) {
+        float t=world/scale;
+        vec3 ray=velocity*scale, p=origin+ray*t;
+        vec3 gradient=recipeFieldGradient(recipe,p,params);
+        g_probeHit=term==SDF_TRACE_TERM_HIT;
+        sdfTraceProbeRecord(ivec2(gl_GlobalInvocationID.xy),g_probeSteps,term,recipe,0u,t,distance/scale,p,
+            gradient,0.,interval.x/scale,interval.y/scale,advance/scale);
+    } else {
+        sdfTraceProbeWords[(uint(gl_GlobalInvocationID.y)*uint(imageSize(outputImage).x)+
+            uint(gl_GlobalInvocationID.x))*SDF_TRACE_PROBE_WORDS]=g_probeSteps;
+    }
+#endif
+#endif
+}
+
 // A single forward bracket in world metres. The plant inverse map is
 // affine along a ray, so the directional scale stays constant through
 // the entire march. Every ray sees the same phase and voxel overrides.
@@ -162,6 +192,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     vec3 lo=brickVector(a)-origin, hi=brickVector(a+4u)-origin;
     vec2 t=forwardSlabs(lo,hi,dir);
     t.x=max(t.x,range.x);
+    float whole=t.y-t.x;
     t.y=min(t.y,range.y);
     float scale=occupancyGrid[a+8u];
     if (t.x>t.y || scale<=0.) return false;
@@ -224,6 +255,18 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     }
     float dt=0.,last=0.,previous=0.;
     vec3 q0=local+t.x*velocity;
+    // A recipe is an exact distance: the floor step may not jump a chord that
+    // two clear samples cannot exclude.
+    bool exact=!stored && !planet && !plant;
+    float clear=range.y-t.x;
+    if (exact) {
+        // Take the same steps whether or not a nearer hit ends the ray, so that
+        // coincident surfaces tie exactly. Stop once the ray is clear that far.
+        epsilon=.000005*scale;
+        span=whole;
+        floorStep=max(.00002*scale,whole/512.);
+    }
+    float coarse=floorStep, finest=.00001*scale, gap=3.402823e38, closest=0.;
     bool nested=stored && tierRefTable.length()>0;
     int hops=0;
     StoredHit parked=StoredHit(-1,noMipNode,vec3(0.),vec3(0.));
@@ -311,6 +354,25 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
 #endif
             if (fieldEdits!=0u && plant) d=composeDelta(a,toRest(a,origin+dir*(t.x+dt)),d,level);
         }
+        if (exact) {
+            float pixel=.25*(max(0.,footprint)+max(0.,t.x+dt)*max(0.,VIXEN_QUERY_RAY_SIZE_COEF));
+            if (d-pixel<gap) {
+                gap=d-pixel;
+                closest=dt;
+            }
+#ifdef VIXEN_RECIPE_EVAL_COUNTERS
+            recordRecipeEval(shadow ? RECIPE_EVAL_SHADOW_ANYHIT : RECIPE_EVAL_TRAVERSAL,1u);
+            if (!shadow) { recordRecipeNearSurface(d,t.x+dt,VIXEN_QUERY_RAY_SIZE_COEF,false); }
+#endif
+            if (d>epsilon && previous>0.) {
+                if (floorStep>finest && previous+d<dt-last) {
+                    floorStep=max(finest,min(floorStep,dt-last)*.25);
+                    dt=last+max(floorStep,.98*previous);
+                    continue;
+                }
+                floorStep=min(coarse,2.*floorStep);
+            }
+        }
         if (d<=epsilon) {
             if (d<0. && previous>0.) dt=mix(last,dt,previous/(previous-d));
             if (plant && occupancyGrid[a+19u]!=0.) {
@@ -322,14 +384,25 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
             }
             if (stored) g_storedHit=StoredHit(g_octreeIdx,noMipNode,q0+dt*velocity,velocity*scale);
             bracket=t.x+vec2(dt,last);
+            if (exact && bracket.x>range.y) return false;
+            if (exact) recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].recipeParams,
+                bracket.x,scale,d,dt-last,t,1u,shadow);
             return true;
         }
         last=dt;
         previous=d;
         // A distance in this tree knows nothing of the tree in the next leaf.
         dt+=max(floorStep,min(.98*d,leafExit*scale));
+        if (exact && last>clear) return false;
         if (dt>span) {
             if (nested) break;
+            // A floor step is no proof that the rest of the interval is clear.
+            if (exact && last<span && d<=span-last+epsilon) {
+                dt=span;
+                continue;
+            }
+            if (exact) recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].recipeParams,
+                t.x+last,scale,d,dt-last,t,3u,shadow);
             return false;
         }
     }
@@ -340,6 +413,16 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
             g_storedHit=parked;
             address=uvec2(0u);
             bracket=vec2(parkedT);
+            return true;
+        }
+    }
+    if (exact) {
+        // Out of steps within a quarter pixel: the pixel holds that surface.
+        bool held=gap<=0. && closest<=clear;
+        recordRecipeMarch(bodyInstances[owner].recipeId,local,velocity,bodyInstances[owner].recipeParams,
+            t.x+(held ? closest : last),scale,previous,floorStep,t,held ? 1u : 2u,shadow);
+        if (held) {
+            bracket=vec2(t.x+closest);
             return true;
         }
     }
