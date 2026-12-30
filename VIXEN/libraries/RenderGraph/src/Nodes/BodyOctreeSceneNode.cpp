@@ -18,6 +18,10 @@
 #include "Memory/BatchedUploader.h"  // Inc1 M2: ResourceManagement::InvalidUploadHandle
 #include "MipBake.h"  // Lazy-Procedural-Delta-Baseline Inc0 M1: ConcatenateSdfWithMips
 #include "EmitterPower.h"  // R502.2: EmitterRootPowers
+#include "RecipeEmitterTable.h"
+#include "Recipe/UberShaderSplice.h"
+#include "Nodes/InstanceBoundDerivation.h"
+#include "Nodes/RecipeLodBandTable.h"
 #include "Recipe/RecipeBaker.h" // runtime recipe edits bake on the shared RunAsync producer
 #include "ResidencyDefault.h"  // Lazy-Procedural-Delta-Baseline Inc0 M2: DeriveResidencyDefault
 #include "EnvironmentFlags.h"
@@ -550,6 +554,39 @@ struct RecipeBuffer {
     }
 };
 } // namespace
+
+BodyOctreeSceneNode::RecipeTables BodyOctreeSceneNode::PrepareTables(const Vixen::SVO::RecipeRegistry& registry,
+    const Vixen::SVO::Recipe::CompiledRecipes& code,float tolerance,
+    const DistanceBricks::Atlas& previous) {
+    // R892.14: the walk reads baked rows only. A row registered without an imported
+    // font, or a band no bake covers, stops the shader build with the reason.
+    std::vector<std::uint32_t> glyphBakeStream;
+    std::string glyphBakeError;
+    const std::vector<std::uint32_t> unbakedGlyphRows = registry.UnbakedGlyphRows();
+    if (!unbakedGlyphRows.empty())
+        glyphBakeError = std::to_string(unbakedGlyphRows.size()) + " GlyphOutline row(s) were registered "
+            "without a baked glyph (first: row " + std::to_string(unbakedGlyphRows.front()) +
+            "). Fix: give the recipe entry glyphBakedRows from a font imported by glyph-bake";
+    if (!glyphBakeError.empty() || !registry.BuildGlyphBakeStream(glyphBakeStream, &glyphBakeError)) {
+        throw std::runtime_error("glyph rows cannot be rendered: " + glyphBakeError);
+    }
+    const auto glyphs = registry.GlyphOutlineBlob();
+    RecipeTables tables;
+    tables.glyphs.assign(glyphs.begin(), glyphs.end());
+    tables.bake = std::move(glyphBakeStream);
+    tables.emitters = Vixen::SVO::BuildRecipeEmitterShapes(registry);
+    tables.bounds = CollectRecipeBoundSpheres(registry, code.fields);
+    tables.atlas = DistanceBricks::Bake(registry, tables.bounds,previous);
+    // Select the canonical function, independent of this instance's
+    // operand base. Several chunks may enable the same compiled case.
+    const auto first=code.words.empty() ? 0u : std::bit_cast<uint32_t>(code.words.at(1));
+    if (first+2*tables.atlas.blocks.size()!=code.words.size())
+        throw std::logic_error("chunk directory disagrees with compiled program");
+    for (size_t i=first;i<code.words.size();i+=2)
+        tables.atlas.selectors.push_back(std::bit_cast<uint32_t>(code.words[i]));
+    tables.bands = BuildRecipeLodBandTable(registry, tolerance);
+    return tables;
+}
 
 void BodyOctreeSceneNode::PublishRecipes(
     Vixen::SVO::Recipe::RecipePublication& programs, uint64_t serial, RecipeTables tables,

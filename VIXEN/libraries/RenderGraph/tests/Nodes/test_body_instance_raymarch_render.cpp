@@ -2408,7 +2408,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
     const PushConstants pc = MakeCamera(eye, focus, kW, kH, 1);
 
     // Re-reads handles each call so a re-materialized (recreated) buffer is picked up.
-    auto renderAndMeasure = [&](const char* png, int& outWidth, int& outBodyPx,
+    auto renderAndMeasure = [&](VkBuffer directory, const char* png, int& outWidth, int& outBodyPx,
                                 std::vector<uint8_t>* outStableBytes = nullptr) {
         NodeBuffers b;
         b.nodes       = node->GetOutput(C::OCTREE_NODES_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
@@ -2427,7 +2427,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
         // HitRecordCpu comment. PNG from albedo.
         std::vector<uint8_t> rgba; double ms = 0.0;
         std::vector<HitRecordCpu> hitRecords;
-        ASSERT_NO_FATAL_FAILURE(RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, inst, transform,
+        ASSERT_NO_FATAL_FAILURE(RenderToRgba(directory, b.nodes, b.bricks, b.materials, b.config, inst, transform,
                                              b.sdf, b.brickLookup, pc, kW, kH, rgba, ms, &hitRecords));
         if (outStableBytes != nullptr) {
             // HitRecordCpu has four std430 padding words. Compare only its defined
@@ -2469,7 +2469,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
 
     // --- render A (single sphere) ---
     int widthA = 0, pxA = 0;
-    renderAndMeasure(GpuPngPath("glsl_sdf_remat_A.png").c_str(), widthA, pxA);
+    renderAndMeasure(PartDirectoryFor(*node, pc, kW, kH), GpuPngPath("glsl_sdf_remat_A.png").c_str(), widthA, pxA);
 
     // --- EDIT at runtime: sphere∪sphere peanut (two offset lobes, wider than A) ---
     // Inc2a: object-centered (local); center=(32,32,32) places the pair back at the same
@@ -2494,7 +2494,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
     // --- render B on eight consecutive frames after the publication flip ---
     int widthB = 0, pxB = 0;
     std::vector<uint8_t> firstFrameBytes;
-    renderAndMeasure(GpuPngPath("glsl_sdf_remat_B.png").c_str(), widthB, pxB, &firstFrameBytes);
+    const VkBuffer editedDirectory = PartDirectoryFor(*node, pc, kW, kH);
+    renderAndMeasure(editedDirectory, GpuPngPath("glsl_sdf_remat_B.png").c_str(), widthB, pxB, &firstFrameBytes);
     const uint64_t generationB = node->PublishedShellGeneration();
     for (uint32_t frame = 1; frame < 8u; ++frame) {
         frameIndex = frame % 2u;
@@ -2503,7 +2504,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
         ASSERT_EQ(node->PublishedShellGeneration(), generationB);
         std::vector<uint8_t> frameBytes;
         int frameWidth = 0, framePixels = 0;
-        renderAndMeasure(nullptr, frameWidth, framePixels, &frameBytes);
+        renderAndMeasure(editedDirectory, nullptr, frameWidth, framePixels, &frameBytes);
         EXPECT_EQ(frameBytes, firstFrameBytes) << "render bytes changed on post-flip frame " << frame;
     }
     UnsetTestEnv("VIXEN_STORED_SDF_DEMO");

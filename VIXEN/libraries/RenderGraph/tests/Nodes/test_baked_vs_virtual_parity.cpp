@@ -1455,8 +1455,6 @@ protected:
         node->SetInput(C::COMMAND_POOL_Slot::index,        0, &poolRes);
         node->SetInput(C::CURRENT_FRAME_INDEX_Slot::index, 0, &frRes);
 
-        node->SetOccupancyGrid(occupancyBlob);
-
         Vixen::SVO::BodyInstanceGpu inst{};
         Vixen::SVO::SetInstanceTranslationComponent(inst, 0, 0.0f); Vixen::SVO::SetInstanceTranslationComponent(inst, 1, 0.0f); Vixen::SVO::SetInstanceTranslationComponent(inst, 2, 0.0f);  // unused: field samples world p directly
         Vixen::SVO::SetInstanceUniformScale(inst, 1.0f); inst.material.octreeIndex=0u;
@@ -1471,6 +1469,10 @@ protected:
         node->SetInstances(std::vector<Vixen::SVO::BodyInstanceGpu>(pc.instanceCount, inst));
         node->Setup();
         ASSERT_NO_THROW(node->Compile());
+        // The renderer finds a procedural body through the parts of its published recipe.
+        Vixen::SVO::Recipe::RecipePublication programs;
+        programs.Stage(1u, Vixen::SVO::Recipe::CompileRecipes(registry));
+        node->PublishRecipes(programs, 1u, BodyOctreeSceneNode::PrepareTables(registry, programs.Staged(), 0.0f, {}), {});
         frameIndex = 0; SetHandleVal<uint32_t>(frRes, frameIndex);
         ASSERT_NO_THROW(node->Execute());
 
