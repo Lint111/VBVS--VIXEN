@@ -1710,7 +1710,7 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
     mirrorParams.srcWidth = kW; mirrorParams.srcHeight = kH;
     mirrorParams.instanceCount = maxInstances;
     const uint32_t mirrorCameraWord0 = CullMaskWord(0u, mirrorInstances.data(), mirrorConfigs.data(),
-                                                    tileMaxReadback.data(), mirrorParams, 0u);
+                                                    tileMaxReadback.data(), mirrorParams);
     std::printf("[b1-ab] mirror camera0=0x%08x gpu camera0=0x%08x\n",
                 mirrorCameraWord0, producedMask[kCameraMaskWordBase]);
     EXPECT_EQ(mirrorCameraWord0, producedMask[kCameraMaskWordBase])

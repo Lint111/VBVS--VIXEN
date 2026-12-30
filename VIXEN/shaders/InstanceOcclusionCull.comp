@@ -168,7 +168,8 @@ void main() {
     // Bodies past the end of the mask stay visible: SceneBindings.glsl reads a
     // word outside the buffer as not skipped.
     if (cameraWordIdx >= skipMask.length()) return;
-    uint word = skipMask[cameraWordIdx];
+    // The buffer outlives the frame: start clean, or a body hidden once stays hidden.
+    uint word = 0u;
     for (uint lane = 0u; lane < 32u; ++lane) {
         uint instIdx = wordIdx * 32u + lane;
         if (instIdx >= pc.dims.z) break;

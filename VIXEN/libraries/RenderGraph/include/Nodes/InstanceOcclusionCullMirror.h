@@ -138,13 +138,13 @@ inline bool InstanceOccluded(const CullInstance& inst, const CullOctreeConfig& c
     return true;
 }
 
-// One shader thread's work: compute one B1 camera-visibility word. The caller
-// supplies only the existing camera-region word; bucket ownership lives in the
-// separate low region and is never mixed into this result.
+// One shader thread's work: compute one B1 camera-visibility word from this
+// frame alone. Bucket ownership lives in the separate low region and is never
+// mixed into this result.
 inline uint32_t CullMaskWord(uint32_t wordIdx, const CullInstance* instances,
                              const CullOctreeConfig* configs, const float* tileMax,
-                             const CullParams& p, uint32_t existingWord) {
-    uint32_t word = existingWord;
+                             const CullParams& p) {
+    uint32_t word = 0u;
     for (uint32_t lane = 0; lane < 32u; ++lane) {
         const uint32_t instIdx = wordIdx * 32u + lane;
         if (instIdx >= p.instanceCount) break;

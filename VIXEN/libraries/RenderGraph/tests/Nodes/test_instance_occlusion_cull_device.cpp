@@ -63,10 +63,11 @@ constexpr uint32_t kCameraWordBase = Vixen::RenderGraph::Mirror::kCameraVisibili
 
 class InstanceOcclusionCullDeviceTest : public ComputeDeviceTest {
 protected:
-    // Runs the shader once over a uniform distance-4 wall. `mask` is the skip mask before and after;
+    // Runs the shader once over a uniform wall at distance `wallDistance`. `mask` is the skip mask before and after;
     // only its first `boundWords` words are bound to the shader.
     void RunCull(const std::vector<Vixen::SVO::BodyInstanceGpu>& instances, const Vixen::Gpu::OctreeConfig& config,
-                 const CullPush& push, std::vector<uint32_t>& mask, uint32_t boundWords);
+                 const CullPush& push, std::vector<uint32_t>& mask, uint32_t boundWords,
+                 float wallDistance = 4.0f);
 };
 
 TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
@@ -117,7 +118,7 @@ TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
     mParams.instanceCount = 3u;
     std::vector<float> mTiles(kTiles * kTiles, 4.0f);
     const uint32_t mirrorCameraWord0 =
-        CullMaskWord(0u, mInsts, &mCfg, mTiles.data(), mParams, 0u);
+        CullMaskWord(0u, mInsts, &mCfg, mTiles.data(), mParams);
     ASSERT_EQ(mirrorCameraWord0, (1u << 0) | (1u << 2))
         << "mirror precondition drifted — fix the mirror suite first";
 
@@ -136,7 +137,7 @@ TEST_F(InstanceOcclusionCullDeviceTest, MaskWordsMatchMirrorOnSyntheticScene) {
 
 void InstanceOcclusionCullDeviceTest::RunCull(const std::vector<Vixen::SVO::BodyInstanceGpu>& instances,
                                               const Vixen::Gpu::OctreeConfig& config, const CullPush& push,
-                                              std::vector<uint32_t>& mask, uint32_t boundWords) {
+                                              std::vector<uint32_t>& mask, uint32_t boundWords, float wallDistance) {
     // --- Device resources --------------------------------------------------
     const VkDeviceSize maskBytes = mask.size() * sizeof(uint32_t);
     const auto materialData = Vixen::SVO::PackInstanceMaterials(instances);
@@ -152,7 +153,7 @@ void InstanceOcclusionCullDeviceTest::RunCull(const std::vector<Vixen::SVO::Body
     UploadBuffer(cfgMem, &config, sizeof(config));
     UploadBuffer(maskMem, mask.data(), maskBytes);
 
-    // Tile-max image: 16x16 R32_SFLOAT storage, cleared to the 4.0 wall.
+    // Tile-max image: 16x16 R32_SFLOAT storage, cleared to the wall distance.
     VkImage tileImage{}; VkDeviceMemory tileMem{}; VkImageView tileView{};
     {
         VkImageCreateInfo ici{};
@@ -288,7 +289,7 @@ void InstanceOcclusionCullDeviceTest::RunCull(const std::vector<Vixen::SVO::Body
                          0, 0, nullptr, 0, nullptr, 1, &toDst);
 
     VkClearColorValue wall{};
-    wall.float32[0] = 4.0f;  // uniform distance-4 wall in every tile
+    wall.float32[0] = wallDistance;  // the same in every tile
     VkImageSubresourceRange range{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     vkCmdClearColorImage(cmd, tileImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, &wall, 1, &range);
 
@@ -370,4 +371,36 @@ TEST_F(InstanceOcclusionCullDeviceTest, BodiesPastTheMaskAreNotWritten) {
         EXPECT_EQ(mask[w], ~0u) << "word " << w << ": every body it covers is occluded";
     for (uint32_t w = kWords; w < mask.size(); ++w)
         EXPECT_EQ(mask[w], 0u) << "word " << w << " lies behind the bound mask";
+}
+
+// The mask buffer lives on from frame to frame. A body that was hidden must be drawn again as soon as
+// nothing hides it, whether the wall went away or the body came forward.
+TEST_F(InstanceOcclusionCullDeviceTest, HiddenBodyIsDrawnAgainWhenNothingHidesIt) {
+    std::vector<Vixen::SVO::BodyInstanceGpu> instances(2);
+    for (auto& inst : instances) {
+        Vixen::SVO::SetInstanceTranslationComponent(inst, 2, 5.0f);  // behind the distance-4 wall
+        Vixen::SVO::SetInstanceUniformScale(inst, 1.0f);
+        inst.material.octreeIndex = 0u;
+        inst.material.providerKind = 0u;
+    }
+    Vixen::Gpu::OctreeConfig config{};
+    config.traceBoundsMaxX = 0.125f; config.traceBoundsMaxY = 0.125f; config.traceBoundsMaxZ = 0.5f;
+    config.localToWorld = glm::mat4(1.0f);
+    config.worldToLocal = glm::mat4(1.0f);
+    CullPush push{};
+    push.prevViewProj = glm::ortho(-1.0f, 1.0f, -1.0f, 1.0f, -1.0f, 100.0f);
+    push.dims[0] = kSrcW; push.dims[1] = kSrcH; push.dims[2] = 2u;
+
+    std::vector<uint32_t> mask(kWords, 0u);
+    mask[0] = 1u << 5;  // the low region belongs to another writer
+    ASSERT_NO_FATAL_FAILURE(RunCull(instances, config, push, mask, kWords));
+    ASSERT_EQ(mask[kCameraWordBase], 3u) << "both bodies start hidden";
+
+    Vixen::SVO::SetInstanceTranslationComponent(instances[1], 2, 2.0f);  // in front of the wall
+    ASSERT_NO_FATAL_FAILURE(RunCull(instances, config, push, mask, kWords));
+    EXPECT_EQ(mask[kCameraWordBase], 1u) << "the body in front of the wall is still hidden";
+
+    ASSERT_NO_FATAL_FAILURE(RunCull(instances, config, push, mask, kWords, 50.0f));
+    EXPECT_EQ(mask[kCameraWordBase], 0u) << "bodies stay hidden after the wall is gone";
+    EXPECT_EQ(mask[0], 1u << 5);
 }

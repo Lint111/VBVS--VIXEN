@@ -212,7 +212,7 @@ TEST(InstanceOcclusionCullMirror, CameraInsideAabbNeverCulled) {
     EXPECT_FALSE(InstanceOccluded(BoxInstance(), BoxConfig(), tiles.data(), params));
 }
 
-// === Word packing / OR-composition =======================================
+// === Word packing =======================================
 
 TEST(InstanceOcclusionCullMirror, MaskWordSetsBitsOnlyForOccludedInstances) {
     // inst0 occluded (the canonical box), inst1 visible (in front of the wall:
@@ -226,19 +226,16 @@ TEST(InstanceOcclusionCullMirror, MaskWordSetsBitsOnlyForOccludedInstances) {
     params.instanceCount = 3u;
     auto tiles = Tiles(4.0f);
     const uint32_t word = CullMaskWord(0u, insts.data(), cfgs.data(),
-                                       tiles.data(), params, 0u);
+                                       tiles.data(), params);
     EXPECT_EQ(word, (1u << 0) | (1u << 2));
 }
 
-TEST(InstanceOcclusionCullMirror, MaskWordOrComposesExistingBits) {
-    // The ownership writer already set bit 5; the cull's word must
-    // preserve it while adding its own occlusion bits.
+TEST(InstanceOcclusionCullMirror, MaskWordClearsTheBitOfABodyThatIsNoLongerHidden) {
     std::vector<CullInstance> insts = {BoxInstance()};
     std::vector<CullOctreeConfig> cfgs = {BoxConfig()};
-    auto tiles = Tiles(4.0f);
-    const uint32_t word = CullMaskWord(0u, insts.data(), cfgs.data(),
-                                       tiles.data(), BoxParams(), 1u << 5);
-    EXPECT_EQ(word, (1u << 0) | (1u << 5));
+    auto wall = Tiles(4.0f), open = Tiles(50.0f);
+    EXPECT_EQ(CullMaskWord(0u, insts.data(), cfgs.data(), wall.data(), BoxParams()), 1u);
+    EXPECT_EQ(CullMaskWord(0u, insts.data(), cfgs.data(), open.data(), BoxParams()), 0u);
 }
 
 TEST(InstanceOcclusionCullMirror, MaskWordIgnoresInstancesBeyondCount) {
@@ -250,6 +247,6 @@ TEST(InstanceOcclusionCullMirror, MaskWordIgnoresInstancesBeyondCount) {
     params.instanceCount = 1u;
     auto tiles = Tiles(4.0f);
     const uint32_t word = CullMaskWord(0u, insts.data(), cfgs.data(),
-                                       tiles.data(), params, 0u);
+                                       tiles.data(), params);
     EXPECT_EQ(word, 1u << 0);
 }
