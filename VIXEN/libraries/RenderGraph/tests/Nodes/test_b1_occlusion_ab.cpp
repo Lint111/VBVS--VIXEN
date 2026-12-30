@@ -37,6 +37,7 @@
 
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
+#include "PartDirectoryFixture.h"
 
 #include "Headers.h"
 
@@ -420,7 +421,7 @@ protected:
     // of this SPV must bind exactly this superset or vkCreateComputePipelines
     // rejects the layout).
     // ------------------------------------------------------------------
-    void March(VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
+    void March(VkBuffer partDirectory, VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
               VkBuffer configBuf, VkBuffer instanceBuf, VkBuffer instanceTransformBuf,
               VkBuffer skipMaskBuf, VkDeviceSize skipMaskBufSize,
               VkImage depthImg, VkImageView depthView, bool clearDepth,
@@ -452,10 +453,9 @@ protected:
                          VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                          iterBuf, iterMem, /*zero=*/true);
 
-        VkBuffer dummyTierRef = VK_NULL_HANDLE, dummyOccGrid = VK_NULL_HANDLE;
-        VkDeviceMemory dummyTierRefMem = VK_NULL_HANDLE, dummyOccGridMem = VK_NULL_HANDLE;
+        VkBuffer dummyTierRef = VK_NULL_HANDLE;
+        VkDeviceMemory dummyTierRefMem = VK_NULL_HANDLE;
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyTierRef, dummyTierRefMem, true);
-        CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyOccGrid, dummyOccGridMem, true);
 
         VkBuffer dummyLighting = VK_NULL_HANDLE, hitRecordBuf = VK_NULL_HANDLE,
                  dummyShadow = VK_NULL_HANDLE, dummyAccum = VK_NULL_HANDLE, dummyPrevCam = VK_NULL_HANDLE;
@@ -547,7 +547,7 @@ protected:
         VkDescriptorBufferInfo mipInfo{dummyMip, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo iterInfo{iterBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo tierRefInfo{dummyTierRef, 0, VK_WHOLE_SIZE};
-        VkDescriptorBufferInfo occGridInfo{dummyOccGrid, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo occGridInfo{partDirectory, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo lightingInfo{dummyLighting, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo hitRecordInfo{hitRecordBuf, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo shadowInfo{dummyShadow, 0, VK_WHOLE_SIZE};
@@ -707,7 +707,6 @@ protected:
         vkDestroyBuffer(logicalDevice_, dummyMip, nullptr);    vkFreeMemory(logicalDevice_, dummyMipMem, nullptr);
         vkDestroyBuffer(logicalDevice_, iterBuf, nullptr);     vkFreeMemory(logicalDevice_, iterMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyTierRef, nullptr); vkFreeMemory(logicalDevice_, dummyTierRefMem, nullptr);
-        vkDestroyBuffer(logicalDevice_, dummyOccGrid, nullptr); vkFreeMemory(logicalDevice_, dummyOccGridMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyLighting, nullptr);  vkFreeMemory(logicalDevice_, dummyLightingMem, nullptr);
         vkDestroyBuffer(logicalDevice_, hitRecordBuf, nullptr); vkFreeMemory(logicalDevice_, hitRecordMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyShadow, nullptr);    vkFreeMemory(logicalDevice_, dummyShadowMem, nullptr);
@@ -924,7 +923,7 @@ protected:
     // split skip-mask buffer used by the B1 chain. One request/one invocation keeps the
     // regression deterministic and avoids the binding-14 multi-writer race documented by
     // the per-pixel iteration readback below.
-    void DispatchShadowRay(VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
+    void DispatchShadowRay(VkBuffer partDirectory, VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
                            VkBuffer configBuf, VkBuffer instanceBuf, VkBuffer instanceTransformBuf,
                            VkBuffer skipMaskBuf, VkDeviceSize skipMaskBufSize,
                            const PushConstants& push, const ShadowRayRequestCpu& request,
@@ -939,11 +938,9 @@ protected:
 
         VkBuffer rayTraceBuf = VK_NULL_HANDLE, channelPoolBuf = VK_NULL_HANDLE;
         VkBuffer brickLookupBuf = VK_NULL_HANDLE, mipPoolBuf = VK_NULL_HANDLE;
-        VkBuffer occupancyGridBuf = VK_NULL_HANDLE;
         VkBuffer tierRefBuf = VK_NULL_HANDLE, requestBuf = VK_NULL_HANDLE, resultBuf = VK_NULL_HANDLE;
         VkDeviceMemory rayTraceMem = VK_NULL_HANDLE, channelPoolMem = VK_NULL_HANDLE;
         VkDeviceMemory brickLookupMem = VK_NULL_HANDLE, mipPoolMem = VK_NULL_HANDLE;
-        VkDeviceMemory occupancyGridMem = VK_NULL_HANDLE;
         VkBuffer glyphOutlineBuf = VK_NULL_HANDLE;
         VkDeviceMemory glyphOutlineMem = VK_NULL_HANDLE;
         VkBuffer glyphOutlineFlatBuf = VK_NULL_HANDLE;
@@ -955,7 +952,6 @@ protected:
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, mipPoolBuf, mipPoolMem, true);
         // R506 added binding 48 to ShadowRayTrace.comp for procedural-recipe occupancy data.
         // This fixture has no occupancy cells, so bind the documented one-byte empty grid.
-        CreateHostBuffer(1, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, occupancyGridBuf, occupancyGridMem, true);
         // The shared glyph outline blob (binding 51) the recipe kernels read; this fixture has no glyphs.
         CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, glyphOutlineBuf, glyphOutlineMem, true);
         // R768 added the packed production outline stream at binding 52. This direct shader
@@ -1035,7 +1031,7 @@ protected:
             {requestBuf, 0, VK_WHOLE_SIZE},
             {resultBuf, 0, VK_WHOLE_SIZE},
             {instanceTransformBuf, 0, VK_WHOLE_SIZE},
-            {occupancyGridBuf, 0, VK_WHOLE_SIZE},
+            {partDirectory, 0, VK_WHOLE_SIZE},
             {glyphOutlineBuf, 0, VK_WHOLE_SIZE},
             {glyphOutlineFlatBuf, 0, VK_WHOLE_SIZE},
         }};
@@ -1095,7 +1091,6 @@ protected:
         vkDestroyBuffer(logicalDevice_, tierRefBuf, nullptr); vkFreeMemory(logicalDevice_, tierRefMem, nullptr);
         vkDestroyBuffer(logicalDevice_, requestBuf, nullptr); vkFreeMemory(logicalDevice_, requestMem, nullptr);
         vkDestroyBuffer(logicalDevice_, resultBuf, nullptr); vkFreeMemory(logicalDevice_, resultMem, nullptr);
-        vkDestroyBuffer(logicalDevice_, occupancyGridBuf, nullptr); vkFreeMemory(logicalDevice_, occupancyGridMem, nullptr);
         vkDestroyBuffer(logicalDevice_, glyphOutlineBuf, nullptr); vkFreeMemory(logicalDevice_, glyphOutlineMem, nullptr);
         vkDestroyBuffer(logicalDevice_, glyphOutlineFlatBuf, nullptr); vkFreeMemory(logicalDevice_, glyphOutlineFlatMem, nullptr);
     }
@@ -1417,7 +1412,7 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
         VkImageView scratchDepthView = CreateView(scratchDepthImg, VK_FORMAT_R32_SFLOAT);
 
         std::vector<uint32_t> singleIter; std::vector<HitRecordCpu> singleHitRecords;
-        March(nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
+        March(PartDirectoryFor(*node, singlePc, 1, 1, /*frame=*/1), nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
               skipMaskForThisMeasurement, skipMaskForThisMeasurementSize,
               scratchDepthImg, scratchDepthView, /*clearDepth=*/true,
               singlePc, /*w=*/1, /*h=*/1, maxInstances, singleIter, singleHitRecords,
@@ -1476,7 +1471,8 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
 
     // --- Pass A: all-zero mask, B1-ON SPV, clear+write the depth image fresh. ---
     std::vector<uint32_t> iterA; std::vector<HitRecordCpu> hitRecordsA;
-    ASSERT_NO_FATAL_FAILURE(March(nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
+    const VkBuffer directory = PartDirectoryFor(*node, pc, kW, kH);
+    ASSERT_NO_FATAL_FAILURE(March(directory, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
                                   maskBuf, maskBufSize, depthImg, depthView, /*clearDepth=*/true,
                                   pc, kW, kH, maxInstances, iterA, hitRecordsA));
     ASSERT_EQ(iterA.size(), 5u);
@@ -1541,7 +1537,7 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
     shadowPc.raySizeBias = 0.0f;
     uint32_t shadowVisible = 1u;
     ASSERT_NO_FATAL_FAILURE(DispatchShadowRay(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
+        directory, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
         maskBuf, maskBufSize, shadowPc, shadowRequest, shadowVisible));
     std::printf("[b1-shadow] camera-culled occ1 shadow result=%u (0=occluded)\n",
                 shadowVisible);
@@ -1552,7 +1548,7 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
     // distances the cull step just consumed; production leaves it alone across A->B
     // this same frame). ---
     std::vector<uint32_t> iterB; std::vector<HitRecordCpu> hitRecordsB;
-    ASSERT_NO_FATAL_FAILURE(March(nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
+    ASSERT_NO_FATAL_FAILURE(March(directory, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
                                   maskBuf, maskBufSize, depthImg, depthView, /*clearDepth=*/false,
                                   pc, kW, kH, maxInstances, iterB, hitRecordsB));
     ASSERT_EQ(iterB.size(), 5u);
@@ -1624,7 +1620,7 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
     std::vector<uint32_t> iterB2;
     std::vector<HitRecordCpu> hitRecordsB2;
     ASSERT_NO_FATAL_FAILURE(March(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
+        directory, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
         maskBuf, maskBufSize, depthImg, depthView, /*clearDepth=*/false,
         pc, kW, kH, maxInstances, iterB2, hitRecordsB2,
         GLSL_RAYMARCH_B2_SPV, proxyPixelsBuf, /*proxyAabbCount=*/1u));

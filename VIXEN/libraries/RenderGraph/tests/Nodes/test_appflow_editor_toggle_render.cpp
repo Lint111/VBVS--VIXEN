@@ -16,6 +16,7 @@
  */
 
 #include "ScopedEnvironment.h"
+#include "PartDirectoryFixture.h"
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 
@@ -343,7 +344,7 @@ protected:
     }
 
     // Render using the real BodyInstanceRayMarch shader and read its current geometry output.
-    void RenderToHitRecords(VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
+    void RenderToHitRecords(BodyOctreeSceneNode& scene, VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
                             VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lookup,
                             const PushConstants& pc, uint32_t w, uint32_t h,
                             std::vector<HitRecordCpu>& outHitRecords, double& ms) {
@@ -437,7 +438,9 @@ protected:
             w.dstSet=ds; w.dstBinding=b; w.descriptorCount=1;
             w.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w.pBufferInfo=info; return w;
         };
-        const std::array<VkWriteDescriptorSet,17> writes = {
+        VkDescriptorBufferInfo partDirectory{PartDirectoryFor(scene, pc, w, h), 0, VK_WHOLE_SIZE};
+        const std::array<VkWriteDescriptorSet, 18> writes = {
+            wB(MarchBinding::OccupancyGridBuffer,&partDirectory),
             wI(MarchBinding::outputImage,&colImg), wB(MarchBinding::ESVOBuffer,&nodesI), wB(MarchBinding::BrickBuffer,&bricksI), wB(MarchBinding::MaterialBuffer,&matsI), wB(MarchBinding::RayTraceBuffer,&traceI),
             wB(MarchBinding::OctreeConfigsSSBO,&cfgI), wB(MarchBinding::ShaderCountersBuffer,&ctrI), wI(MarchBinding::idOutputImage,&idImgI), wB(MarchBinding::BodyInstanceBuffer,&instI), wB(MarchBinding::ChannelPoolBuffer,&sdfI), wB(MarchBinding::BrickLookupBuffer,&lookupI), wB(MarchBinding::MipPoolBuffer,&mipI),
             wB(MarchBinding::InstanceIterDebugBuffer,&iterI),  // Inc1 M4b: per-instance iteration debug
@@ -565,13 +568,13 @@ protected:
         VkBuffer cfgBuf  = buf(C::OCTREE_CONFIG_BUFFER_Slot::index);
         VkBuffer instBuf = buf(C::INSTANCE_BUFFER_Slot::index);
         VkBuffer instTransformBuf = buf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index);
-        VkBuffer sdfBuf  = buf(C::OCTREE_SDF_BUFFER_Slot::index);
-        VkBuffer lookBuf = buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index);
+        VkBuffer sdfBuf  = buf(C::SHELL_DATA_BUFFER_Slot::index);
+        VkBuffer lookBuf = buf(C::SHELL_LOOKUP_BUFFER_Slot::index);
         ASSERT_NE(nodes, VK_NULL_HANDLE); ASSERT_NE(cfgBuf, VK_NULL_HANDLE);
         ASSERT_NE(instTransformBuf, VK_NULL_HANDLE);
 
         double ms = 0.0;
-        ASSERT_NO_FATAL_FAILURE(RenderToHitRecords(nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
+        ASSERT_NO_FATAL_FAILURE(RenderToHitRecords(*node, nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
                                                    sdfBuf, lookBuf, pc, w, h, outHitRecords, ms));
 
         vkDeviceWaitIdle(logicalDevice_);

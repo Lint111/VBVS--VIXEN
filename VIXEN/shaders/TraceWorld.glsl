@@ -151,6 +151,20 @@ vec3 resolveField(uint a, uint index, VisibilityRoot root, vec3 origin, vec3 dir
         g_octreeIdx=int(inst.octreeIndex);
         int side=octreeConfig.bricksPerAxis;
         vec3 grid=(octreeConfig.worldToLocal*vec4(p,1.)).xyz*float(side*8);
+        if (!storedResident()) {
+            vec3 ray=normalize(mat3(octreeConfig.worldToLocal)*rd);
+            ivec3 cell=ivec3(clamp(grid+ray*.0002,vec3(0.),vec3(float(side*8)-.0005)));
+            int level;
+            uint node=storedMipNode(cell/8,level);
+            vec3 albedo;
+            float intensity;
+            if (node!=noMipNode && shadeFromMipSample(node,albedo,normal,intensity)) {
+                color*=albedo;
+                if (intensity>0.) emission=intensity;
+            }
+            if (needNormal) normal=instanceLocalToWorldNormal(index,normal);
+            return color;
+        }
         if (octreeConfig.formatId==FORMAT_BINARY) {
             vec3 ray=normalize(mat3(octreeConfig.worldToLocal)*rd);
             vec3 cell=clamp(floor(grid+ray*.0002),vec3(0),vec3(side*8-1));
@@ -305,10 +319,18 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
         uint a = partAddress(part);
         uint body = brickWord(a+7u);
         if (body==receiver || body==emitter) continue;
+#if defined(VIXEN_PRIMARY_TILE_CANDIDATES) || defined(VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES)
+        // Only camera rays consult the previous frame's visibility mask.
+        if (!anyHit && isInstanceSkippedForPrimary(int(body))) continue;
+#endif
         if (point && isPointLightSourceInstance(body,bodyInstances[body],source)) continue;
         vec2 candidate;
         uvec2 address;
-        if (!tracePart(a,origin,dir,vec2(range.x,best.x),footprint,anyHit,candidate,address)) continue;
+        bool struck=tracePart(a,origin,dir,vec2(range.x,best.x),footprint,anyHit,candidate,address);
+#ifdef VIXEN_GPU_TRACE_HOOKS
+        if (!anyHit) instanceIterCount[body]=g_partSteps;
+#endif
+        if (!struck) continue;
         if (anyHit) {targetPart=part; return true;}
         if (isCloserHit(candidate.x,body,best.x,owner)) {
             targetAddress=address;

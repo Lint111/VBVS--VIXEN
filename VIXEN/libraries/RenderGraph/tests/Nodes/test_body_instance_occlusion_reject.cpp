@@ -24,6 +24,7 @@
 
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
+#include "PartDirectoryFixture.h"
 
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Data/Nodes/BodyOctreeSceneNodeConfig.h"
@@ -289,7 +290,7 @@ protected:
     // Dispatches the real shader at w*h and reads back BOTH the colour image and the
     // per-instance iteration-count debug buffer (binding 14). maxInstances sizes the
     // debug buffer (one uint per slot); instanceIterCounts is resized to maxInstances.
-    void RenderAndReadIterCounts(VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
+    void RenderAndReadIterCounts(BodyOctreeSceneNode& scene, VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
                                  VkBuffer configBuf, VkBuffer instanceBuf, VkBuffer instanceTransformBuf,
                                  const PushConstants& pc, uint32_t w, uint32_t h,
                                  uint32_t maxInstances,
@@ -430,7 +431,9 @@ protected:
             w2.descriptorType = t; w2.pBufferInfo = info;
             return w2;
         };
-        const std::array<VkWriteDescriptorSet, 17> writes = {
+        VkDescriptorBufferInfo partDirectory{PartDirectoryFor(scene, pc, w, h), 0, VK_WHOLE_SIZE};
+        const std::array<VkWriteDescriptorSet, 18> writes = {
+            wBuf(MarchBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &partDirectory),
             wImg(MarchBinding::outputImage, &colorInfo),
             wBuf(MarchBinding::ESVOBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
             wBuf(MarchBinding::BrickBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bricksInfo),
@@ -664,7 +667,7 @@ TEST_F(BodyInstanceOcclusionRejectTest, OccludedInstanceHasZeroTraversalIteratio
 
     std::vector<uint32_t> iterCounts;
     ASSERT_NO_FATAL_FAILURE(RenderAndReadIterCounts(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
+        *node, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
         pc, kW, kH, static_cast<uint32_t>(instances.size()), iterCounts));
 
     ASSERT_EQ(iterCounts.size(), 3u);
@@ -754,7 +757,7 @@ TEST_F(BodyInstanceOcclusionRejectTest, NonOccludedInstancesStillTraverse) {
 
     std::vector<uint32_t> iterCounts;
     ASSERT_NO_FATAL_FAILURE(RenderAndReadIterCounts(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
+        *node, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf,
         pc, kW, kH, static_cast<uint32_t>(instances.size()), iterCounts));
 
     ASSERT_EQ(iterCounts.size(), 1u);

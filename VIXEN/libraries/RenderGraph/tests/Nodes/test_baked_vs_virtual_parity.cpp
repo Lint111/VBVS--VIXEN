@@ -93,6 +93,7 @@
 
 #include <gtest/gtest.h>
 #include "SdfTraceProbe.h"
+#include "PartDirectoryFixture.h"
 #include "merged/BodyInstanceRayMarch-SDI.g.h"
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 
@@ -909,7 +910,7 @@ protected:
     void RenderToRgba(const std::vector<uint32_t>& spirv,
                       VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
                       VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lookup, VkBuffer mip,
-                      VkBuffer tierRef, VkBuffer occGrid,
+                      VkBuffer tierRef, VkBuffer partDirectory,
                       const PushConstants& pc, uint32_t w, uint32_t h,
                       std::vector<uint8_t>& rgba, double& ms,
                       std::vector<HitRecordCpu>* outHitRecords = nullptr,
@@ -931,15 +932,14 @@ protected:
         CreateHostBuffer(rimleakTraceSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                          rimleakTraceBuf, rimleakTraceMem, true);
         VkBuffer dummySdf=VK_NULL_HANDLE, dummyLookup=VK_NULL_HANDLE, dummyMip=VK_NULL_HANDLE, dummyIter=VK_NULL_HANDLE,
-                 dummyTierRef=VK_NULL_HANDLE, dummyOccGrid=VK_NULL_HANDLE;
+                 dummyTierRef=VK_NULL_HANDLE;
         VkDeviceMemory dSdfMem=VK_NULL_HANDLE, dLookupMem=VK_NULL_HANDLE, dMipMem=VK_NULL_HANDLE, dIterMem=VK_NULL_HANDLE,
-                       dTierRefMem=VK_NULL_HANDLE, dOccGridMem=VK_NULL_HANDLE;
+                       dTierRefMem=VK_NULL_HANDLE;
         CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyIter,dIterMem,true);
         if (sdf     == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummySdf,dSdfMem,true); sdf = dummySdf; }
         if (lookup  == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyLookup,dLookupMem,true); lookup = dummyLookup; }
         if (mip     == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyMip,dMipMem,true); mip = dummyMip; }
         if (tierRef == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyTierRef,dTierRefMem,true); tierRef = dummyTierRef; }
-        if (occGrid == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyOccGrid,dOccGridMem,true); occGrid = dummyOccGrid; }
 
         // Sampled Lighting Inc0-Inc2 bindings (17-22): this harness only checks GEOMETRIC
         // equivalence (baked vs virtual octree traversal), not shading, so these are bound as
@@ -1063,7 +1063,7 @@ protected:
             matsI{mats,0,VK_WHOLE_SIZE}, traceI{traceBuf,0,VK_WHOLE_SIZE}, cfgI{cfg,0,VK_WHOLE_SIZE},
             instI{inst,0,VK_WHOLE_SIZE},
             sdfI{sdf,0,VK_WHOLE_SIZE}, lookupI{lookup,0,VK_WHOLE_SIZE}, iterI{dummyIter,0,VK_WHOLE_SIZE}, mipI{mip,0,VK_WHOLE_SIZE},
-            tierRefI{tierRef,0,VK_WHOLE_SIZE}, occGridI{occGrid,0,VK_WHOLE_SIZE},
+            tierRefI{tierRef,0,VK_WHOLE_SIZE}, occGridI{partDirectory,0,VK_WHOLE_SIZE},
             lightingI{dummyLighting,0,VK_WHOLE_SIZE}, hitRecordI{dummyHitRecord,0,VK_WHOLE_SIZE},
             shadowI{dummyShadow,0,VK_WHOLE_SIZE}, accumI{dummyAccum,0,VK_WHOLE_SIZE},
             prevCamI{dummyPrevCam,0,VK_WHOLE_SIZE},
@@ -1269,7 +1269,6 @@ protected:
         if (dummyLookup  != VK_NULL_HANDLE) { vkDestroyBuffer(logicalDevice_,dummyLookup,nullptr);  vkFreeMemory(logicalDevice_,dLookupMem,nullptr); }
         if (dummyMip     != VK_NULL_HANDLE) { vkDestroyBuffer(logicalDevice_,dummyMip,nullptr);     vkFreeMemory(logicalDevice_,dMipMem,nullptr); }
         if (dummyTierRef != VK_NULL_HANDLE) { vkDestroyBuffer(logicalDevice_,dummyTierRef,nullptr); vkFreeMemory(logicalDevice_,dTierRefMem,nullptr); }
-        if (dummyOccGrid != VK_NULL_HANDLE) { vkDestroyBuffer(logicalDevice_,dummyOccGrid,nullptr); vkFreeMemory(logicalDevice_,dOccGridMem,nullptr); }
         vkDestroyBuffer(logicalDevice_,dummyIter,nullptr); vkFreeMemory(logicalDevice_,dIterMem,nullptr);
         vkDestroyBuffer(logicalDevice_,dummyLighting,nullptr);   vkFreeMemory(logicalDevice_,dLightingMem,nullptr);
         vkDestroyBuffer(logicalDevice_,dummyHitRecord,nullptr);  vkFreeMemory(logicalDevice_,dHitRecordMem,nullptr);
@@ -1365,9 +1364,9 @@ protected:
             buf(C::OCTREE_NODES_BUFFER_Slot::index), buf(C::OCTREE_BRICKS_BUFFER_Slot::index),
             buf(C::OCTREE_MATERIALS_BUFFER_Slot::index), buf(C::OCTREE_CONFIG_BUFFER_Slot::index),
             buf(C::INSTANCE_BUFFER_Slot::index), buf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index),
-            buf(C::OCTREE_SDF_BUFFER_Slot::index),
-            buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index), buf(C::OCTREE_MIPPOOL_BUFFER_Slot::index),
-            buf(C::OCTREE_TIERREFTABLE_BUFFER_Slot::index), buf(C::OCTREE_OCCUPANCYGRID_BUFFER_Slot::index),
+            buf(C::SHELL_DATA_BUFFER_Slot::index),
+            buf(C::SHELL_LOOKUP_BUFFER_Slot::index), buf(C::OCTREE_MIPPOOL_BUFFER_Slot::index),
+            buf(C::OCTREE_TIERREFTABLE_BUFFER_Slot::index), PartDirectoryFor(*node, pc, kW, kH),
             pc, kW, kH, rgba, ms, &hitRecords));
 
         vkDeviceWaitIdle(logicalDevice_);
@@ -1481,9 +1480,9 @@ protected:
             buf(C::OCTREE_NODES_BUFFER_Slot::index), buf(C::OCTREE_BRICKS_BUFFER_Slot::index),
             buf(C::OCTREE_MATERIALS_BUFFER_Slot::index), buf(C::OCTREE_CONFIG_BUFFER_Slot::index),
             buf(C::INSTANCE_BUFFER_Slot::index), buf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index),
-            buf(C::OCTREE_SDF_BUFFER_Slot::index),
-            buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index), buf(C::OCTREE_MIPPOOL_BUFFER_Slot::index),
-            buf(C::OCTREE_TIERREFTABLE_BUFFER_Slot::index), buf(C::OCTREE_OCCUPANCYGRID_BUFFER_Slot::index),
+            buf(C::SHELL_DATA_BUFFER_Slot::index),
+            buf(C::SHELL_LOOKUP_BUFFER_Slot::index), buf(C::OCTREE_MIPPOOL_BUFFER_Slot::index),
+            buf(C::OCTREE_TIERREFTABLE_BUFFER_Slot::index), PartDirectoryFor(*node, pc, kW, kH),
             pc, kW, kH, rgba, ms, &hitRecords, outSdfTraces, outGpuMs,
             tileGroups, outSubmissionGpuMs));
 

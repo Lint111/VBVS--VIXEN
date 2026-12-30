@@ -33,6 +33,8 @@
  */
 
 #include "ScopedEnvironment.h"
+#include "PartDirectoryFixture.h"
+#include "TestReflectedLayout.h"
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 
@@ -355,7 +357,7 @@ protected:
     }
 
     // Render using the real BodyInstanceRayMarch shader (binding 5 = SSBO, I3.2).
-    void RenderToRgba(VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
+    void RenderToRgba(BodyOctreeSceneNode& scene, VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
                       VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lookup,
                       const PushConstants& pc, uint32_t w, uint32_t h,
                       std::vector<uint8_t>& rgba, double& ms,
@@ -412,29 +414,8 @@ protected:
         VkShaderModule sm = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smc, nullptr, &sm), VK_SUCCESS);
 
-        auto bindL = [](uint32_t b, VkDescriptorType t) {
-            VkDescriptorSetLayoutBinding lb{}; lb.binding=b; lb.descriptorType=t;
-            lb.descriptorCount=1; lb.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT; return lb;
-        };
-        const std::array<VkDescriptorSetLayoutBinding,17> bindings = {
-            bindL(MarchBinding::outputImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bindL(MarchBinding::ESVOBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::BrickBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::MaterialBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::RayTraceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::OctreeConfigsSSBO, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::ShaderCountersBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::idOutputImage, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bindL(MarchBinding::BodyInstanceBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::ChannelPoolBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::BrickLookupBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::MipPoolBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bindL(MarchBinding::InstanceIterDebugBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Inc1 M4b: per-instance iteration debug
-            bindL(MarchBinding::TierRefTableBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // TierRefTableBuffer (placeholder)
-            bindL(MarchBinding::HitRecordBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // HitRecordBuffer (placeholder)
-            bindL(MarchBinding::InstanceSkipMaskBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1: InstanceSkipMaskBuffer
-            bindL(MarchBinding::BodyInstanceTransformBuffer,VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // R424 hot localToWorld/worldToLocal stream
-        };
+        const auto marchLayout = ReflectComputeLayout(spirv);
+        const auto bindings = marchLayout.ToVulkanBindings();
         VkDescriptorSetLayoutCreateInfo dslci{}; dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         dslci.bindingCount = uint32_t(bindings.size()); dslci.pBindings = bindings.data();
         VkDescriptorSetLayout dsl = VK_NULL_HANDLE;
@@ -453,10 +434,7 @@ protected:
         VkPipeline pipeline = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateComputePipelines(logicalDevice_,VK_NULL_HANDLE,1,&cpci,nullptr,&pipeline), VK_SUCCESS);
 
-        const std::array<VkDescriptorPoolSize,2> poolSizes = {{
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  2},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 15},
-        }};
+        const auto poolSizes = PoolSizesFor(marchLayout);
         VkDescriptorPoolCreateInfo dpci{}; dpci.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         dpci.maxSets=1; dpci.poolSizeCount=uint32_t(poolSizes.size()); dpci.pPoolSizes=poolSizes.data();
         VkDescriptorPool pool2 = VK_NULL_HANDLE;
@@ -486,7 +464,9 @@ protected:
             w.dstSet=ds; w.dstBinding=b; w.descriptorCount=1;
             w.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w.pBufferInfo=info; return w;
         };
-        const std::array<VkWriteDescriptorSet,17> writes = {
+        VkDescriptorBufferInfo partDirectory{PartDirectoryFor(scene, pc, w, h), 0, VK_WHOLE_SIZE};
+        const std::array<VkWriteDescriptorSet, 18> writes = {
+            wB(MarchBinding::OccupancyGridBuffer,&partDirectory),
             wI(MarchBinding::outputImage,&colImg), wB(MarchBinding::ESVOBuffer,&nodesI), wB(MarchBinding::BrickBuffer,&bricksI), wB(MarchBinding::MaterialBuffer,&matsI), wB(MarchBinding::RayTraceBuffer,&traceI),
             wB(MarchBinding::OctreeConfigsSSBO,&cfgI), wB(MarchBinding::ShaderCountersBuffer,&ctrI), wI(MarchBinding::idOutputImage,&idImgI), wB(MarchBinding::BodyInstanceBuffer,&instI), wB(MarchBinding::ChannelPoolBuffer,&sdfI), wB(MarchBinding::BrickLookupBuffer,&lookupI), wB(MarchBinding::MipPoolBuffer,&mipI),
             wB(MarchBinding::InstanceIterDebugBuffer,&iterI),  // Inc1 M4b: per-instance iteration debug
@@ -495,7 +475,9 @@ protected:
             wB(MarchBinding::InstanceSkipMaskBuffer,&skipMaskI),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1
             wB(MarchBinding::BodyInstanceTransformBuffer,&instTransformI),  // R424 hot localToWorld/worldToLocal stream
         };
-        vkUpdateDescriptorSets(logicalDevice_, uint32_t(writes.size()), writes.data(), 0, nullptr);
+        const auto declaredWrites = WritesForDeclaredBindings(marchLayout, writes.data(), writes.size());
+        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(declaredWrites.size()),
+                               declaredWrites.data(), 0, nullptr);
 
         VkCommandBufferAllocateInfo cbai{}; cbai.sType=VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
         cbai.commandPool=commandPool_; cbai.level=VK_COMMAND_BUFFER_LEVEL_PRIMARY; cbai.commandBufferCount=1;
@@ -637,8 +619,8 @@ protected:
         VkBuffer cfgBuf  = buf(C::OCTREE_CONFIG_BUFFER_Slot::index);
         VkBuffer instBuf = buf(C::INSTANCE_BUFFER_Slot::index);
         VkBuffer instTransformBuf = buf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index);
-        VkBuffer sdfBuf  = buf(C::OCTREE_SDF_BUFFER_Slot::index);
-        VkBuffer lookBuf = buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index);
+        VkBuffer sdfBuf  = buf(C::SHELL_DATA_BUFFER_Slot::index);
+        VkBuffer lookBuf = buf(C::SHELL_LOOKUP_BUFFER_Slot::index);
         ASSERT_NE(nodes, VK_NULL_HANDLE); ASSERT_NE(cfgBuf, VK_NULL_HANDLE);
         ASSERT_NE(instTransformBuf, VK_NULL_HANDLE);
 
@@ -649,7 +631,7 @@ protected:
         double ms = 0.0;
         std::vector<HitRecordCpu> localHitRecords;
         std::vector<HitRecordCpu>& hitRecords = outHitRecords ? *outHitRecords : localHitRecords;
-        ASSERT_NO_FATAL_FAILURE(RenderToRgba(nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
+        ASSERT_NO_FATAL_FAILURE(RenderToRgba(*node, nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
                                              sdfBuf, lookBuf, pc, w, h, outRgba, ms, &hitRecords));
 
         outHitPixels = 0;

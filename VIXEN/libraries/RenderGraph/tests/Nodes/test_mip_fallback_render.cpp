@@ -27,6 +27,7 @@
 
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
+#include "PartDirectoryFixture.h"
 
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Data/Nodes/BodyOctreeSceneNodeConfig.h"
@@ -466,7 +467,7 @@ protected:
 
     // Render using the real BodyInstanceRayMarch shader (bindings 0-5,9-22,35,47; binding 8
     // does not exist in the reflected SPIR-V — see the descriptor-layout comment below).
-    void RenderToRgba(VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
+    void RenderToRgba(BodyOctreeSceneNode& scene, VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
                       VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lookup, VkBuffer mip,
                       const PushConstants& pc, uint32_t w, uint32_t h,
                       std::vector<uint8_t>& rgba, double& ms,
@@ -479,11 +480,10 @@ protected:
         VkBuffer traceBuf=VK_NULL_HANDLE;
         VkDeviceMemory traceMem=VK_NULL_HANDLE;
         CreateHostBuffer(kRayTraceBufferSize, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, traceBuf, traceMem, true);
-        VkBuffer dummySdf=VK_NULL_HANDLE, dummyLookup=VK_NULL_HANDLE, dummyMip=VK_NULL_HANDLE, dummyIter=VK_NULL_HANDLE, dummyTierRef=VK_NULL_HANDLE, dummyOccGrid=VK_NULL_HANDLE;
-        VkDeviceMemory dSdfMem=VK_NULL_HANDLE, dLookupMem=VK_NULL_HANDLE, dMipMem=VK_NULL_HANDLE, dIterMem=VK_NULL_HANDLE, dTierRefMem=VK_NULL_HANDLE, dOccGridMem=VK_NULL_HANDLE;
+        VkBuffer dummySdf=VK_NULL_HANDLE, dummyLookup=VK_NULL_HANDLE, dummyMip=VK_NULL_HANDLE, dummyIter=VK_NULL_HANDLE, dummyTierRef=VK_NULL_HANDLE;
+        VkDeviceMemory dSdfMem=VK_NULL_HANDLE, dLookupMem=VK_NULL_HANDLE, dMipMem=VK_NULL_HANDLE, dIterMem=VK_NULL_HANDLE, dTierRefMem=VK_NULL_HANDLE;
         CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyIter,dIterMem,true);  // Inc1 M4b binding 14
         CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyTierRef,dTierRefMem,true);  // tier-crossing binding 15
-        CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyOccGrid,dOccGridMem,true);  // M6 Task 13 occupancy grid binding 16
         if (sdf    == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummySdf,dSdfMem,true); sdf = dummySdf; }
         if (lookup == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyLookup,dLookupMem,true); lookup = dummyLookup; }
         if (mip    == VK_NULL_HANDLE) { CreateHostBuffer(256,VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,dummyMip,dMipMem,true); mip = dummyMip; }
@@ -604,7 +604,7 @@ protected:
             matsI{mats,0,VK_WHOLE_SIZE}, traceI{traceBuf,0,VK_WHOLE_SIZE}, cfgI{cfg,0,VK_WHOLE_SIZE},
             instI{inst,0,VK_WHOLE_SIZE},
             sdfI{sdf,0,VK_WHOLE_SIZE}, lookupI{lookup,0,VK_WHOLE_SIZE}, iterI{dummyIter,0,VK_WHOLE_SIZE}, mipI{mip,0,VK_WHOLE_SIZE},
-            tierRefI{dummyTierRef,0,VK_WHOLE_SIZE}, occGridI{dummyOccGrid,0,VK_WHOLE_SIZE},
+            tierRefI{dummyTierRef,0,VK_WHOLE_SIZE}, occGridI{PartDirectoryFor(scene, pc, w, h), 0, VK_WHOLE_SIZE},
             lightingI{dummyLighting,0,VK_WHOLE_SIZE}, hitRecordI{dummyHitRecord,0,VK_WHOLE_SIZE},
             shadowI{dummyShadow,0,VK_WHOLE_SIZE}, accumI{dummyAccum,0,VK_WHOLE_SIZE},
             prevCamI{dummyPrevCam,0,VK_WHOLE_SIZE},
@@ -743,7 +743,6 @@ protected:
         if (dummyMip    != VK_NULL_HANDLE) { vkDestroyBuffer(logicalDevice_,dummyMip,nullptr);    vkFreeMemory(logicalDevice_,dMipMem,nullptr); }
         vkDestroyBuffer(logicalDevice_,dummyIter,nullptr); vkFreeMemory(logicalDevice_,dIterMem,nullptr);
         vkDestroyBuffer(logicalDevice_,dummyTierRef,nullptr); vkFreeMemory(logicalDevice_,dTierRefMem,nullptr);
-        vkDestroyBuffer(logicalDevice_,dummyOccGrid,nullptr); vkFreeMemory(logicalDevice_,dOccGridMem,nullptr);
         vkDestroyBuffer(logicalDevice_,dummyLighting,nullptr);   vkFreeMemory(logicalDevice_,dLightingMem,nullptr);
         vkDestroyBuffer(logicalDevice_,dummyHitRecord,nullptr);  vkFreeMemory(logicalDevice_,dHitRecordMem,nullptr);
         vkDestroyBuffer(logicalDevice_,dummyShadow,nullptr);     vkFreeMemory(logicalDevice_,dShadowMem,nullptr);
@@ -866,7 +865,7 @@ protected:
 
         std::vector<uint8_t> rgba; double ms = 0.0;
         std::vector<HitRecordCpu> hitRecords;
-        ASSERT_NO_FATAL_FAILURE(RenderToRgba(nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
+        ASSERT_NO_FATAL_FAILURE(RenderToRgba(*node, nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
                                              shellDataBuf, shellLookupBuf, mipBuf,
                                              pc, kW, kH, rgba, ms, &hitRecords));
 
@@ -1033,7 +1032,7 @@ protected:
             double probeMs = 0.0;
             uint32_t iterCount = 0u;
             ASSERT_NO_FATAL_FAILURE(RenderToRgba(
-                buf(C::OCTREE_NODES_BUFFER_Slot::index),
+                *node, buf(C::OCTREE_NODES_BUFFER_Slot::index),
                 buf(C::OCTREE_BRICKS_BUFFER_Slot::index),
                 buf(C::OCTREE_MATERIALS_BUFFER_Slot::index), configBuf,
                 buf(C::INSTANCE_BUFFER_Slot::index),
@@ -1052,7 +1051,7 @@ protected:
             std::vector<uint8_t> rgba; double ms = 0.0;
             std::vector<HitRecordCpu> hitRecords;
             ASSERT_NO_FATAL_FAILURE(RenderToRgba(
-                buf(C::OCTREE_NODES_BUFFER_Slot::index), buf(C::OCTREE_BRICKS_BUFFER_Slot::index),
+                *node, buf(C::OCTREE_NODES_BUFFER_Slot::index), buf(C::OCTREE_BRICKS_BUFFER_Slot::index),
                 buf(C::OCTREE_MATERIALS_BUFFER_Slot::index), configBuf,
                 buf(C::INSTANCE_BUFFER_Slot::index),
                 buf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index), shellDataBuf, shellLookupBuf, mipBuf,

@@ -34,6 +34,8 @@
 
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
+#include "PartDirectoryFixture.h"
+#include "TestReflectedLayout.h"
 
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Data/Nodes/BodyOctreeSceneNodeConfig.h"
@@ -343,7 +345,7 @@ protected:
     // tierRefTableBuf (binding 15) — the one extension over
     // test_body_instance_occlusion_reject.cpp's own RenderAndReadIterCounts, needed
     // for a genuine (not placeholder) tier-crossing scene.
-    void RenderAndReadIterCounts(VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
+    void RenderAndReadIterCounts(BodyOctreeSceneNode& scene, VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
                                  VkBuffer configBuf, VkBuffer instanceBuf, VkBuffer instanceTransformBuf,
                                  VkBuffer tierRefTableBuf,
                                  VkBuffer sdfChannelPoolBuf, VkBuffer brickLookupBuf, VkBuffer mipPoolBuf,
@@ -420,31 +422,8 @@ protected:
         VkShaderModule shaderModule = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &smci, nullptr, &shaderModule), VK_SUCCESS);
 
-        auto bind = [](uint32_t b, VkDescriptorType t) {
-            VkDescriptorSetLayoutBinding lb{};
-            lb.binding = b; lb.descriptorType = t; lb.descriptorCount = 1;
-            lb.stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-            return lb;
-        };
-        const std::array<VkDescriptorSetLayoutBinding, 17> bindings = {
-            bind(MarchBinding::outputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::RayTraceBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::OctreeConfigsSSBO,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ShaderCountersBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::idOutputImage,  VK_DESCRIPTOR_TYPE_STORAGE_IMAGE),
-            bind(MarchBinding::BodyInstanceBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::ChannelPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::BrickLookupBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::MipPoolBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::InstanceIterDebugBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),
-            bind(MarchBinding::TierRefTableBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // M4: TierRefTableBuffer
-            bind(MarchBinding::HitRecordBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // HitRecordBuffer (placeholder)
-            bind(MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1: InstanceSkipMaskBuffer
-            bind(MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER),  // InstanceTransformBuffer
-        };
+        const auto marchLayout = ReflectComputeLayout(spirv);
+        const auto bindings = marchLayout.ToVulkanBindings();
         VkDescriptorSetLayoutCreateInfo dslci{};
         dslci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
         dslci.bindingCount = static_cast<uint32_t>(bindings.size()); dslci.pBindings = bindings.data();
@@ -469,10 +448,7 @@ protected:
         VkPipeline pipeline = VK_NULL_HANDLE;
         ASSERT_EQ(vkCreateComputePipelines(logicalDevice_, VK_NULL_HANDLE, 1, &cpci, nullptr, &pipeline), VK_SUCCESS);
 
-        const std::array<VkDescriptorPoolSize, 2> poolSizes = {{
-            {VK_DESCRIPTOR_TYPE_STORAGE_IMAGE,  2},
-            {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 15},
-        }};
+        const auto poolSizes = PoolSizesFor(marchLayout);
         VkDescriptorPoolCreateInfo dpci{};
         dpci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         dpci.maxSets = 1; dpci.poolSizeCount = static_cast<uint32_t>(poolSizes.size()); dpci.pPoolSizes = poolSizes.data();
@@ -517,7 +493,9 @@ protected:
             w2.descriptorType = t; w2.pBufferInfo = info;
             return w2;
         };
-        const std::array<VkWriteDescriptorSet, 17> writes = {
+        VkDescriptorBufferInfo partDirectory{PartDirectoryFor(scene, pc, w, h), 0, VK_WHOLE_SIZE};
+        const std::array<VkWriteDescriptorSet, 18> writes = {
+            wBuf(MarchBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &partDirectory),
             wImg(MarchBinding::outputImage, &colorInfo),
             wBuf(MarchBinding::ESVOBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
             wBuf(MarchBinding::BrickBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bricksInfo),
@@ -536,7 +514,9 @@ protected:
             wBuf(MarchBinding::InstanceSkipMaskBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &skipMaskInfo),  // Recipe-Live-App-Bucketed-Dispatch Inc4 M1
             wBuf(MarchBinding::BodyInstanceTransformBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &instanceTransformInfo),
         };
-        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(writes.size()), writes.data(), 0, nullptr);
+        const auto declaredWrites = WritesForDeclaredBindings(marchLayout, writes.data(), writes.size());
+        vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(declaredWrites.size()),
+                               declaredWrites.data(), 0, nullptr);
 
         VkCommandBufferAllocateInfo cbai{};
         cbai.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO;
@@ -934,8 +914,8 @@ TEST_F(TierCrossingLodResidencyTest, NonResidentChildNeverCrossesResidentChildDo
         // FIX: this scene is FORMAT_STORED_SDF (SerializeSdf) -- handleLeafHitInstancedSdf
         // reads real color/density data from these, unlike the binary-body sibling test this
         // file's dispatch pattern was copied from.
-        VkBuffer sdfBuf      = buf(C::OCTREE_SDF_BUFFER_Slot::index);
-        VkBuffer lookupBuf   = buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index);
+        VkBuffer sdfBuf      = buf(C::SHELL_DATA_BUFFER_Slot::index);
+        VkBuffer lookupBuf   = buf(C::SHELL_LOOKUP_BUFFER_Slot::index);
         VkBuffer mipBuf      = buf(C::OCTREE_MIPPOOL_BUFFER_Slot::index);
         ASSERT_NE(nodesBuf, VK_NULL_HANDLE); ASSERT_NE(tierRefBuf, VK_NULL_HANDLE);
         ASSERT_NE(sdfBuf, VK_NULL_HANDLE); ASSERT_NE(lookupBuf, VK_NULL_HANDLE);
@@ -962,7 +942,7 @@ TEST_F(TierCrossingLodResidencyTest, NonResidentChildNeverCrossesResidentChildDo
         pc.debugTargetPixel = glm::ivec2(-1, -1);  // (-1,-1) disables (see PushConstants comment)
 
         ASSERT_NO_FATAL_FAILURE(RenderAndReadIterCounts(
-            nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
+            *node, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
             sdfBuf, lookupBuf, mipBuf,
             pc, kW, kH, 1u, iterCounts, rgba, hitRecords));
 
@@ -1074,8 +1054,8 @@ TEST_F(TierCrossingLodResidencyTest, SubPixelFootprintSkipsCrossingEvenWhenChild
     // shade this test's decisive assertion depends on was reading a 256-byte placeholder,
     // so EVERY pixel (fallback or not) read zero -- indistinguishable from "LOD gate
     // correctly produced zero magenta."
-    VkBuffer sdfBuf       = buf(C::OCTREE_SDF_BUFFER_Slot::index);
-    VkBuffer lookupBuf    = buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index);
+    VkBuffer sdfBuf       = buf(C::SHELL_DATA_BUFFER_Slot::index);
+    VkBuffer lookupBuf    = buf(C::SHELL_LOOKUP_BUFFER_Slot::index);
     VkBuffer mipBuf       = buf(C::OCTREE_MIPPOOL_BUFFER_Slot::index);
     ASSERT_NE(nodesBuf, VK_NULL_HANDLE); ASSERT_NE(tierRefBuf, VK_NULL_HANDLE);
     ASSERT_NE(sdfBuf, VK_NULL_HANDLE); ASSERT_NE(lookupBuf, VK_NULL_HANDLE);
@@ -1114,7 +1094,7 @@ TEST_F(TierCrossingLodResidencyTest, SubPixelFootprintSkipsCrossingEvenWhenChild
     std::vector<uint8_t> rgba;
     std::vector<HitRecordCpu> hitRecords;
     ASSERT_NO_FATAL_FAILURE(RenderAndReadIterCounts(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
+        *node, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
         sdfBuf, lookupBuf, mipBuf,
         pc, kW, kH, 1u, iterCounts, rgba, hitRecords));
 
@@ -1244,8 +1224,8 @@ TEST_F(TierCrossingLodResidencyTest, ThirtyAuAddressRendersCloseupFromTierLocalC
     const VkBuffer instanceBuf = buf(C::INSTANCE_BUFFER_Slot::index);
     const VkBuffer instanceTransformBuf = buf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index);
     const VkBuffer tierRefBuf = buf(C::OCTREE_TIERREFTABLE_BUFFER_Slot::index);
-    const VkBuffer sdfBuf = buf(C::OCTREE_SDF_BUFFER_Slot::index);
-    const VkBuffer lookupBuf = buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index);
+    const VkBuffer sdfBuf = buf(C::SHELL_DATA_BUFFER_Slot::index);
+    const VkBuffer lookupBuf = buf(C::SHELL_LOOKUP_BUFFER_Slot::index);
     const VkBuffer mipBuf = buf(C::OCTREE_MIPPOOL_BUFFER_Slot::index);
     ASSERT_NE(nodesBuf, VK_NULL_HANDLE);
     ASSERT_NE(tierRefBuf, VK_NULL_HANDLE);
@@ -1275,7 +1255,7 @@ TEST_F(TierCrossingLodResidencyTest, ThirtyAuAddressRendersCloseupFromTierLocalC
     std::vector<uint8_t> rgba;
     std::vector<HitRecordCpu> hitRecords;
     ASSERT_NO_FATAL_FAILURE(RenderAndReadIterCounts(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
+        *node, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
         sdfBuf, lookupBuf, mipBuf, pc, kWidth, kHeight, 1u,
         iterCounts, rgba, hitRecords));
     ASSERT_EQ(hitRecords.size(), static_cast<size_t>(kWidth) * kHeight);
@@ -1299,7 +1279,7 @@ TEST_F(TierCrossingLodResidencyTest, ThirtyAuAddressRendersCloseupFromTierLocalC
     std::vector<uint8_t> steppedRgba;
     std::vector<HitRecordCpu> steppedHitRecords;
     ASSERT_NO_FATAL_FAILURE(RenderAndReadIterCounts(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
+        *node, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
         sdfBuf, lookupBuf, mipBuf, steppedPc, kWidth, kHeight, 1u,
         steppedIterCounts, steppedRgba, steppedHitRecords));
     const HitRecordCpu& steppedCenterHit = steppedHitRecords[kCenterPixel];
@@ -1347,7 +1327,7 @@ TEST_F(TierCrossingLodResidencyTest, ThirtyAuAddressRendersCloseupFromTierLocalC
     std::vector<uint8_t> lodRgba;
     std::vector<HitRecordCpu> lodRecords;
     ASSERT_NO_FATAL_FAILURE(RenderAndReadIterCounts(
-        nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
+        *node, nodesBuf, bricksBuf, materialsBuf, configBuf, instanceBuf, instanceTransformBuf, tierRefBuf,
         sdfBuf, lookupBuf, mipBuf, lodPc, kWidth, kHeight, 1u,
         lodIterCounts, lodRgba, lodRecords));
     const auto countMagenta = [](const std::vector<HitRecordCpu>& records) {

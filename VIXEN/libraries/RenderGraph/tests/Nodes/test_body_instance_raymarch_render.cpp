@@ -32,6 +32,7 @@
  */
 
 #include "ScopedEnvironment.h"
+#include "PartDirectoryFixture.h"
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 
@@ -478,7 +479,7 @@ protected:
     // time). Stands up the compute pipeline + descriptor set for every binding the
     // shader uses (0,1,2,3,4,5,8,9,10), dispatches, and copies the colour image back.
     // The software (lavapipe) device MUST already be confirmed — asserted before submit.
-    void RenderToRgba(VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
+    void RenderToRgba(VkBuffer partDirectory, VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
                       VkBuffer configBuf, VkBuffer instanceBuf, VkBuffer instanceTransformBuf,
                       VkBuffer sdfBuf, VkBuffer brickLookupBuf,
                       const PushConstants& pc, uint32_t w, uint32_t h,
@@ -558,9 +559,6 @@ protected:
         // test's scenes register a procedural recipe with a derivable grid, so a 256-byte
         // dummy satisfies the pipeline layout (shader gates on gridDim>0 per-recipe before
         // ever reading it).
-        VkBuffer dummyOccGrid = VK_NULL_HANDLE;
-        VkDeviceMemory dummyOccGridMem = VK_NULL_HANDLE;
-        CreateHostBuffer(256, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, dummyOccGrid, dummyOccGridMem, true);
 
         // Instance skip mask (35, Recipe-Live-App-Bucketed-Dispatch Inc4 M1): a 256-byte
         // zeroed placeholder by default (isInstanceSkipped's own length() bounds-check in
@@ -740,7 +738,7 @@ protected:
         VkDescriptorBufferInfo mipInfo{dummyMip, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo iterInfo{dummyIter, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo tierRefInfo{dummyTierRef, 0, VK_WHOLE_SIZE};
-        VkDescriptorBufferInfo occGridInfo{dummyOccGrid, 0, VK_WHOLE_SIZE};
+        VkDescriptorBufferInfo occGridInfo{partDirectory, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo lightingInfo{dummyLighting, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo hitRecordInfo{dummyHitRecord, 0, VK_WHOLE_SIZE};
         VkDescriptorBufferInfo shadowInfo{dummyShadow, 0, VK_WHOLE_SIZE};
@@ -967,7 +965,6 @@ protected:
         vkDestroyBuffer(logicalDevice_, dummyMip, nullptr); vkFreeMemory(logicalDevice_, dummyMipMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyIter, nullptr); vkFreeMemory(logicalDevice_, dummyIterMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyTierRef, nullptr); vkFreeMemory(logicalDevice_, dummyTierRefMem, nullptr);
-        vkDestroyBuffer(logicalDevice_, dummyOccGrid, nullptr); vkFreeMemory(logicalDevice_, dummyOccGridMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyLighting, nullptr);   vkFreeMemory(logicalDevice_, dummyLightingMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyHitRecord, nullptr);  vkFreeMemory(logicalDevice_, dummyHitRecordMem, nullptr);
         vkDestroyBuffer(logicalDevice_, dummyShadow, nullptr);     vkFreeMemory(logicalDevice_, dummyShadowMem, nullptr);
@@ -1131,7 +1128,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderRealShaderNearViewToPng) {
     // material tint) so it stays visually meaningful for inspection.
     std::vector<uint8_t> rgba; double renderMs = 0.0;
     std::vector<HitRecordCpu> hitRecords;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
                                          VK_NULL_HANDLE, VK_NULL_HANDLE,  // binary: dummy SDF/lookup
                                          pc, kW, kH, rgba, renderMs, &hitRecords));
 
@@ -1208,7 +1205,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, DepthDistanceImageMatchesHitRecords) {
     std::vector<uint8_t> rgba; double renderMs = 0.0;
     std::vector<HitRecordCpu> hitRecords;
     std::vector<float> depth;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
                                          VK_NULL_HANDLE, VK_NULL_HANDLE,
                                          pc, kW, kH, rgba, renderMs, &hitRecords,
                                          /*skipMaskWords=*/nullptr, /*preSeedHitRecords=*/nullptr,
@@ -1348,7 +1345,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderMultiKindBodiesProvesStrideFix) {
     // buffer to begin with), but the same three-way hue classification still applies.
     std::vector<uint8_t> rgba; double renderMs = 0.0;
     std::vector<HitRecordCpu> hitRecords;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
                                          VK_NULL_HANDLE, VK_NULL_HANDLE,  // binary: dummy SDF/lookup
                                          pc, kW, kH, rgba, renderMs, &hitRecords));
 
@@ -1459,7 +1456,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, PickSelectionReturnsInstanceForTwoBodiesA
     std::vector<SelectionCandidate> selections;
     double renderMs = 0.0;
     ASSERT_NO_FATAL_FAILURE(RenderToRgba(
-        buffers.nodes, buffers.bricks, buffers.materials, buffers.config, buffers.instance, buffers.transform,
+        PartDirectoryFor(*node, pc, kW, kH), buffers.nodes, buffers.bricks, buffers.materials, buffers.config, buffers.instance, buffers.transform,
         VK_NULL_HANDLE, VK_NULL_HANDLE, pc, kW, kH, rgba, renderMs,
         &hitRecords, nullptr, nullptr, nullptr, &selections));
 
@@ -1571,7 +1568,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
     // stride-fix test's own gate. This is the empty-skip-set no-op case for THIS scene.
     std::vector<uint8_t> rgbaBaseline; double renderMsBaseline = 0.0;
     std::vector<HitRecordCpu> hitRecordsBaseline;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
+    const VkBuffer directory = PartDirectoryFor(*node, pc, kW, kH);
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(directory, b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
                                          VK_NULL_HANDLE, VK_NULL_HANDLE,
                                          pc, kW, kH, rgbaBaseline, renderMsBaseline,
                                          &hitRecordsBaseline, /*skipMaskWords=*/nullptr));
@@ -1587,7 +1585,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
     skipMask[Vixen::RenderGraph::Mirror::kCameraVisibilityMaskWordBase] = 0x2u;
     std::vector<uint8_t> rgbaSkip; double renderMsSkip = 0.0;
     std::vector<HitRecordCpu> hitRecordsSkip;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(directory, b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
                                          VK_NULL_HANDLE, VK_NULL_HANDLE,
                                          pc, kW, kH, rgbaSkip, renderMsSkip,
                                          &hitRecordsSkip, &skipMask));
@@ -1685,7 +1683,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, EmptySkipMaskHitAlwaysOverwritesStaleClos
     // pixels are real body pixels and what their real hitT is.
     std::vector<uint8_t> rgbaBaseline; double msBaseline = 0.0;
     std::vector<HitRecordCpu> baseline;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
+    const VkBuffer directory = PartDirectoryFor(*node, pc, kW, kH);
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(directory, b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
                                          VK_NULL_HANDLE, VK_NULL_HANDLE,
                                          pc, kW, kH, rgbaBaseline, msBaseline, &baseline,
                                          /*skipMaskWords=*/nullptr));
@@ -1718,7 +1717,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, EmptySkipMaskHitAlwaysOverwritesStaleClos
     // regime -- the current frame's real, farther hit must win at every single body pixel.
     std::vector<uint8_t> rgbaResult; double msResult = 0.0;
     std::vector<HitRecordCpu> result;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(directory, b.nodes, b.bricks, b.materials, b.config, b.instance, b.transform,
                                          VK_NULL_HANDLE, VK_NULL_HANDLE,
                                          pc, kW, kH, rgbaResult, msResult, &result,
                                          /*skipMaskWords=*/nullptr, &staleSeed));
@@ -1813,8 +1812,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfBodiesNoHoles) {
     b.bricks      = node->GetOutput(C::OCTREE_BRICKS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     b.materials   = node->GetOutput(C::OCTREE_MATERIALS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     b.config      = node->GetOutput(C::OCTREE_CONFIG_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-    b.sdf         = node->GetOutput(C::OCTREE_SDF_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-    b.brickLookup = node->GetOutput(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+    b.sdf         = node->GetOutput(C::SHELL_DATA_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+    b.brickLookup = node->GetOutput(C::SHELL_LOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     ASSERT_NE(b.config, VK_NULL_HANDLE);
     ASSERT_NE(b.sdf, VK_NULL_HANDLE);
     ASSERT_NE(b.brickLookup, VK_NULL_HANDLE);
@@ -1843,7 +1842,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfBodiesNoHoles) {
         ASSERT_NE(inst, VK_NULL_HANDLE);
         double ms = 0.0;
         std::vector<uint8_t> outRgba;
-        RenderToRgba(b.nodes, b.bricks, b.materials, b.config, inst, transform,
+        RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, inst, transform,
                      b.sdf, b.brickLookup, pc, kW, kH, outRgba, ms, &outHitRecords);
         std::vector<uint8_t> rgb(static_cast<size_t>(kW) * kH * 3);
         int bodyPx = 0;
@@ -1910,7 +1909,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfBodiesNoHoles) {
     std::vector<uint8_t> nonUniformRgba;
     double nonUniformMs = 0.0;
     ASSERT_NO_FATAL_FAILURE(RenderToRgba(
-        b.nodes, b.bricks, b.materials, b.config, nonUniformMaterials, nonUniformTransforms,
+        PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, nonUniformMaterials, nonUniformTransforms,
         b.sdf, b.brickLookup, pc, kW, kH, nonUniformRgba, nonUniformMs, &nonUniformHits));
 
     size_t referenceHits = 0, renderedHits = 0, unionPixels = 0, matchingHits = 0;
@@ -2014,8 +2013,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfMultiChannel) {
     b.bricks      = node->GetOutput(C::OCTREE_BRICKS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     b.materials   = node->GetOutput(C::OCTREE_MATERIALS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     b.config      = node->GetOutput(C::OCTREE_CONFIG_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-    b.sdf         = node->GetOutput(C::OCTREE_SDF_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-    b.brickLookup = node->GetOutput(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+    b.sdf         = node->GetOutput(C::SHELL_DATA_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+    b.brickLookup = node->GetOutput(C::SHELL_LOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     ASSERT_NE(b.config, VK_NULL_HANDLE);
     ASSERT_NE(b.sdf, VK_NULL_HANDLE);
     ASSERT_NE(b.brickLookup, VK_NULL_HANDLE);
@@ -2045,7 +2044,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfMultiChannel) {
     // of lighting washing out/masking the band variation).
     std::vector<uint8_t> rgba; double renderMs = 0.0;
     std::vector<HitRecordCpu> hitRecords;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, inst, transform,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, inst, transform,
                                           b.sdf, b.brickLookup, pc, kW, kH, rgba, renderMs, &hitRecords));
 
     // ------------------------------------------------------------------
@@ -2209,8 +2208,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderRecipeBakedBody) {
     b.bricks      = node->GetOutput(C::OCTREE_BRICKS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     b.materials   = node->GetOutput(C::OCTREE_MATERIALS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     b.config      = node->GetOutput(C::OCTREE_CONFIG_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-    b.sdf         = node->GetOutput(C::OCTREE_SDF_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-    b.brickLookup = node->GetOutput(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+    b.sdf         = node->GetOutput(C::SHELL_DATA_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+    b.brickLookup = node->GetOutput(C::SHELL_LOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
     ASSERT_NE(b.config,      VK_NULL_HANDLE);
     ASSERT_NE(b.sdf,         VK_NULL_HANDLE);
     ASSERT_NE(b.brickLookup, VK_NULL_HANDLE);
@@ -2237,7 +2236,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderRecipeBakedBody) {
     // HitRecordCpu comment. PNG rendered from albedo.
     std::vector<uint8_t> rgba; double ms = 0.0;
     std::vector<HitRecordCpu> hitRecords;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, inst, transform,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, inst, transform,
                                          b.sdf, b.brickLookup, pc, kW, kH, rgba, ms, &hitRecords));
 
     // Write PNG (controller reads this to verify visually).
@@ -2298,7 +2297,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderRecipeBakedBody) {
     std::vector<uint8_t> rotatedRgba;
     double rotatedMs = 0.0;
     ASSERT_NO_FATAL_FAILURE(RenderToRgba(
-        b.nodes, b.bricks, b.materials, b.config, rotatedMaterials, rotatedTransforms,
+        PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, rotatedMaterials, rotatedTransforms,
         b.sdf, b.brickLookup, pc, kW, kH, rotatedRgba, rotatedMs, &rotatedHits));
 
     size_t identityCount = 0, rotatedCount = 0, rotatedIntersection = 0, changedPixels = 0;
@@ -2416,8 +2415,8 @@ TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
         b.bricks      = node->GetOutput(C::OCTREE_BRICKS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
         b.materials   = node->GetOutput(C::OCTREE_MATERIALS_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
         b.config      = node->GetOutput(C::OCTREE_CONFIG_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-        b.sdf         = node->GetOutput(C::OCTREE_SDF_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
-        b.brickLookup = node->GetOutput(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+        b.sdf         = node->GetOutput(C::SHELL_DATA_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
+        b.brickLookup = node->GetOutput(C::SHELL_LOOKUP_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
         VkBuffer inst = node->GetOutput(C::INSTANCE_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
         VkBuffer transform = node->GetOutput(C::INSTANCE_TRANSFORM_BUFFER_Slot::index, 0)->GetHandle<VkBuffer>();
         ASSERT_NE(b.sdf, VK_NULL_HANDLE);
@@ -2428,7 +2427,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
         // HitRecordCpu comment. PNG from albedo.
         std::vector<uint8_t> rgba; double ms = 0.0;
         std::vector<HitRecordCpu> hitRecords;
-        ASSERT_NO_FATAL_FAILURE(RenderToRgba(b.nodes, b.bricks, b.materials, b.config, inst, transform,
+        ASSERT_NO_FATAL_FAILURE(RenderToRgba(PartDirectoryFor(*node, pc, kW, kH), b.nodes, b.bricks, b.materials, b.config, inst, transform,
                                              b.sdf, b.brickLookup, pc, kW, kH, rgba, ms, &hitRecords));
         if (outStableBytes != nullptr) {
             // HitRecordCpu has four std430 padding words. Compare only its defined

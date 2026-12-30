@@ -6,6 +6,7 @@
 #include "Plant.glsl"
 #include "PlanetExit.glsl"
 #include "StoredSdf.glsl"
+#include "MipFallback.glsl"
 
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
 // Worker specializes only these inputs of the actual primary module.
@@ -32,11 +33,43 @@ uint voxelNumber(uvec3 cell) {
     return v.x+8u*v.y+64u*v.z;
 }
 
+// The pools of a stored body are readable only after its complete upload.
+bool storedResident() {
+    return octreeConfig.brickResident!=0u &&
+        (octreeConfig.formatId==FORMAT_BINARY || (octreeConfig._tailPad[0]&3u)==3u);
+}
+
+// The node tree and its mips stay resident while bricks stream. Return the leaf
+// over a brick, or none and the power-of-two extent (in bricks) of the empty node.
+const uint noMipNode=0xffffffffu;
+uint storedMipNode(ivec3 brick, out int level) {
+    uint parent=0u;
+    for (level=findMSB(uint(octreeConfig.bricksPerAxis))-1; level>=0; --level) {
+        uvec2 descriptor=esvoNodes[uint(octreeConfig.nodeArrayBase)+parent];
+        uint valid=getValidMask(descriptor), leaves=getLeafMask(descriptor);
+        ivec3 bit=(brick>>level)&1;
+        int child=bit.x|(bit.y<<1)|(bit.z<<2);
+        if ((valid&(1u<<child))==0u) return noMipNode;
+        if ((leaves&(1u<<child))!=0u) return resolveLeafDescriptorIndex(descriptor,valid,leaves,child);
+        parent=getChildPointer(descriptor)+uint(bitCount(valid & ~leaves & ((1u<<child)-1u)));
+    }
+    level=0;
+    return parent;
+}
+
 float storedStep(vec3 p, vec3 direction, uint sdfBase, out uvec2 address) {
     address=uvec2(0xffffffffu);
     int side=octreeConfig.bricksPerAxis;
     vec3 cellPoint=clamp(p+direction*.0002,vec3(0.),vec3(float(side*8)-.0005));
     ivec3 cell=ivec3(cellPoint);
+    if (!storedResident()) {
+        int level;
+        uint node=storedMipNode(cell/8,level);
+        if (node==noMipNode || !mipHasCoverage(node))
+            return gridExit(cellPoint,direction,float(8<<level))+.0002;
+        address=uvec2(0u); // a mip has no source brick to pick
+        return 0.;
+    }
     uint grid=octreeConfig.brickLookupBase;
     uint slot=brickLookup[grid+_gridToLookupIdx(cell/8,side)];
     if (slot==0xffffffffu) return gridExit(cellPoint,direction,8.)+.0002;
@@ -66,11 +99,14 @@ float storedStep(vec3 p, vec3 direction, uint sdfBase, out uvec2 address) {
     return value;
 }
 
+uint g_partSteps=0u; // field evaluations of the last traced part
+
 // A single forward bracket in world metres. The plant inverse map is
 // affine along a ray, so the directional scale stays constant through
 // the entire march. Every ray sees the same phase and voxel overrides.
 bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool shadow, out vec2 bracket, out uvec2 address) {
     address=uvec2(0u);
+    g_partSteps=0u;
     vec3 lo=brickVector(a)-origin, hi=brickVector(a+4u)-origin;
     vec2 t=forwardSlabs(lo,hi,dir);
     t.x=max(t.x,range.x);
@@ -109,10 +145,9 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
         int side=octreeConfig.bricksPerAxis;
         if (side<=0 || octreeConfig.brickSize!=8) return false;
         if (octreeConfig.formatId==FORMAT_STORED_SDF) {
-            if ((octreeConfig._tailPad[0]&3u)!=3u) return false;
             sdfBase=channelBaseFloats(SEM_SDF);
-            if (sdfBase==0xffffffffu) return false;
-        } else if (octreeConfig.formatId!=FORMAT_BINARY || octreeConfig.brickResident==0u) return false;
+            if (storedResident() && sdfBase==0xffffffffu) return false;
+        } else if (octreeConfig.formatId!=FORMAT_BINARY) return false;
         float width=float(side*8);
         local=(octreeConfig.worldToLocal*vec4(local,1.)).xyz*width;
         velocity=mat3(octreeConfig.worldToLocal)*velocity*width;
@@ -144,6 +179,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     vec3 q0=local+t.x*velocity;
     int limit=stored ? max(1024,octreeConfig.bricksPerAxis*48) : 1024;
     for (int step=0;step<limit;++step) {
+        ++g_partSteps;
         vec3 q=q0+dt*velocity;
         float d;
         if (stored) {

@@ -21,6 +21,7 @@
  */
 
 #include "ScopedEnvironment.h"
+#include "PartDirectoryFixture.h"
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 
@@ -302,7 +303,7 @@ protected:
     }
 
     // Render using the real BodyInstanceRayMarch shader (binding 5 = SSBO, I3.2).
-    void RenderToRgba(VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
+    void RenderToRgba(BodyOctreeSceneNode& scene, VkBuffer nodes, VkBuffer bricks, VkBuffer mats, VkBuffer cfg,
                       VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lookup,
                       const PushConstants& pc, uint32_t w, uint32_t h,
                       std::vector<uint8_t>& rgba, double& ms,
@@ -400,10 +401,11 @@ protected:
             w.dstSet=ds; w.dstBinding=b; w.descriptorCount=1;
             w.descriptorType=VK_DESCRIPTOR_TYPE_STORAGE_BUFFER; w.pBufferInfo=info; return w;
         };
+        VkDescriptorBufferInfo partDirectory{PartDirectoryFor(scene, pc, w, h), 0, VK_WHOLE_SIZE};
         const std::array<VkWriteDescriptorSet,18> writes = {
             // This baked-only fixture has no procedural directory. Bind the zeroed
             // placeholder so an unsupported draw is a miss, not an unbound read.
-            wB(MarchBinding::OccupancyGridBuffer,&tierRefI),
+            wB(MarchBinding::OccupancyGridBuffer,&partDirectory),
             wI(MarchBinding::outputImage,&colImg), wB(MarchBinding::ESVOBuffer,&nodesI), wB(MarchBinding::BrickBuffer,&bricksI), wB(MarchBinding::MaterialBuffer,&matsI), wB(MarchBinding::RayTraceBuffer,&traceI),
             wB(MarchBinding::OctreeConfigsSSBO,&cfgI), wB(MarchBinding::ShaderCountersBuffer,&ctrI), wI(MarchBinding::idOutputImage,&idImgI), wB(MarchBinding::BodyInstanceBuffer,&instI), wB(MarchBinding::ChannelPoolBuffer,&sdfI), wB(MarchBinding::BrickLookupBuffer,&lookupI), wB(MarchBinding::MipPoolBuffer,&mipI),
             wB(MarchBinding::InstanceIterDebugBuffer,&iterI),  // Inc1 M4b: per-instance iteration debug
@@ -583,8 +585,8 @@ TEST_F(RecipePoolRenderTest, FourRecipesAllRender) {
     VkBuffer cfgBuf  = buf(C::OCTREE_CONFIG_BUFFER_Slot::index);
     VkBuffer instBuf = buf(C::INSTANCE_BUFFER_Slot::index);
     VkBuffer instTransformBuf = buf(C::INSTANCE_TRANSFORM_BUFFER_Slot::index);
-    VkBuffer sdfBuf  = buf(C::OCTREE_SDF_BUFFER_Slot::index);
-    VkBuffer lookBuf = buf(C::OCTREE_BRICKLOOKUP_BUFFER_Slot::index);
+    VkBuffer sdfBuf  = buf(C::SHELL_DATA_BUFFER_Slot::index);
+    VkBuffer lookBuf = buf(C::SHELL_LOOKUP_BUFFER_Slot::index);
     ASSERT_NE(nodes, VK_NULL_HANDLE); ASSERT_NE(cfgBuf, VK_NULL_HANDLE);
     ASSERT_NE(instTransformBuf, VK_NULL_HANDLE);
 
@@ -605,7 +607,7 @@ TEST_F(RecipePoolRenderTest, FourRecipesAllRender) {
     // file's HitRecordCpu comment.
     std::vector<uint8_t> rgba; double ms = 0.0;
     std::vector<HitRecordCpu> hitRecords;
-    ASSERT_NO_FATAL_FAILURE(RenderToRgba(nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
+    ASSERT_NO_FATAL_FAILURE(RenderToRgba(*node, nodes, bricks, mats, cfgBuf, instBuf, instTransformBuf,
                                          sdfBuf, lookBuf, pc, kW, kH, rgba, ms, &hitRecords));
 
     // 7) Write PNG, total hit count, AND per-x-band hits (1 band per octreeIndex slot).
