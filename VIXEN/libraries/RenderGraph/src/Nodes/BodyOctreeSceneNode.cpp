@@ -1402,24 +1402,45 @@ BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key ke
     next.pages=RecipeJit::compactPages(next.parts);
     if (placed.size()>WorldTileDispatch::tileCount) throw std::length_error("world tile budget");
     for (auto& p:placed) {
+        if (p.bound.radius>0) next.fields.kinds|=RayBound::sphereMask;
         next.fields.include(p.kind,p.usesRecipe() ? atlas.selectors.at(p.chunk) : 0,p.cut!=0);
         if (p.cut) {
             ++next.altered;
         }
     }
     for(int sign:next.pages) (void)Delta::Get(sign>0);
-    if (reuseWorld && previous->key.sun==key.sun) {
-        next.projection=previous->projection;
-        next.cuts=previous->cuts;
-        next.light=previous->light;
-        next.world=previous->world;
-    } else {
-        next.projection=Sun(placed,key.sun);
-        next.cuts=std::make_shared<SunCuts>(placed,next.projection);
-        next.light=std::make_shared<List>(Bin(placed,next.projection,next.cuts.get()));
-        next.world=std::make_shared<std::vector<Branch>>(WorldTree(placed));
+    // Keep both projections across a value-only edit. A changed bound,
+    // inserted row or different LOD invalidates the affected addresses.
+    const bool sameView=previous && !std::memcmp(&previous->key.view,&key.view,sizeof(key.view));
+    const bool payloadEdit=sameView && (previous->key.instances!=key.instances || previous->key.recipe!=key.recipe);
+    const bool sameBounds=reuseWorld || (payloadEdit && previous->world->matches(placed));
+    if (sameBounds) next.world=previous->world;
+    else {
+        auto tree=std::make_shared<SpatialTree>(placed);
+        next.world=std::move(tree);
     }
-    next.camera=Bin(placed,Camera(key.view));
+    auto projectSun=[&] {
+        if (sameBounds && previous->key.sun==key.sun) {
+            next.projection=previous->projection;
+            next.cuts=previous->cuts;
+            next.light=previous->light;
+        } else {
+            next.projection=Sun(placed,key.sun);
+            next.cuts=std::make_shared<SunCuts>(placed,next.projection);
+            next.light=std::make_shared<List>(Bin(*next.world,next.projection,next.cuts.get()));
+        }
+    };
+    auto projectCamera=[&] {
+        if (sameBounds && sameView) next.camera=previous->camera;
+        else next.camera=Bin(*next.world,Camera(key.view),nullptr,1.f/key.view.tileSize);
+    };
+    // Both lists read the same immutable tree and publish disjoint fields.
+    if (!sameBounds && placed.size()>=2048)
+        oneapi::tbb::parallel_invoke(projectSun,projectCamera);
+    else {
+        projectSun();
+        projectCamera();
+    }
     std::printf("[ASSEMBLE] reused=%d ms=%.4f\n",int(reuseWorld),std::chrono::duration<double,std::milli>(RecipeJit::Clock::now()-start).count());
     return next;
 }
@@ -1600,8 +1621,11 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     std::printf("[FRAME_STORAGE] slot=%u live=%zu capacity=%zu camera=%zu light=%zu\n",
                 frame,words*4,size_t(capacity),prepared.camera.entries.size(),prepared.light->entries.size());
     const bool sameWorld = !grown && version.world.lock() == prepared.world;
+    // Sharing spatial addresses never implies identical material or edit rows.
+    const bool sameParts = sameWorld && version.key.instances == key.instances &&
+        version.key.recipe == key.recipe && version.key.sun == key.sun;
     directory.publish(capacity/sizeof(float), phase,
-        !sameWorld || version.partsAt != directory.parts,
+        !sameParts || version.partsAt != directory.parts,
         !sameWorld || version.nodesAt != directory.nodes, write);
     version.world = prepared.world;
     version.nodesAt = directory.nodes;

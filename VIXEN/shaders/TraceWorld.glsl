@@ -293,7 +293,7 @@ Candidates binCandidates(uint offsets, uint entries, uint cell, float z, float d
 // complete resident stream. They use the same reduction and distance field.
 Candidates residentParts() {
     if (!hasPartDirectory()) return Candidates(0u,0u,0u,0.,0.,0u);
-    return Candidates(0u,brickWord(brickHeader()+15u),0u,0.,0.,0u);
+    return Candidates(0u,brickWord(brickHeader()-7u),0xffffffffu,0.,0.,0u);
 }
 
 Candidates lightCandidates(vec3 origin, vec3 dir, vec3 direction, bool point) {
@@ -321,22 +321,84 @@ Candidates lightCandidates(vec3 origin, vec3 dir, vec3 direction, bool point) {
     return solar;
 }
 
+// Read four independent bounds before following any escape. The packet
+// contains only directory records, never speculative evaluator reads.
+// x = jump target on a cell miss, y = hit key for a terminal.
+uvec2 classifyNode(uint node,vec3 origin,vec3 dir,vec2 range) {
+    uint tag=brickWord(node+7u),link=brickWord(node+3u);
+    bool cell=(tag&0x80000000u)!=0u;
+    vec2 interval=forwardSlabs(brickVector(node)-origin,brickVector(node+4u)-origin,dir);
+    bool overlap=max(interval.x,range.x)<=min(interval.y,range.y);
+    return uvec2(cell && !overlap ? link : 0u,
+                 !cell && overlap ? (link<<16u)|tag : 0xffffffffu);
+}
+
+// A loose octant can overlap its neighbours. Retain the first four
+// intersected terminals by priority in registers. On overflow continue
+// strictly after the last emitted rank, with the new nearest distance.
+// Neither first-blocker requests nor clipped march steps may be reordered.
+uvec4 rankedHits(uint end, vec3 origin, vec3 dir, vec2 range, uint after, uint receiver, uint emitter, out bool more) {
+    uvec4 keys=uvec4(0xffffffffu);
+    more=false;
+    uint base=brickWord(brickHeader()-8u);
+    for (uint i=0u;i<end;) {
+        uint first=i;
+        uvec2 a=classifyNode(base+8u*i,origin,dir,range);
+        uvec2 b=classifyNode(base+8u*min(i+1u,end-1u),origin,dir,range);
+        uvec2 c=classifyNode(base+8u*min(i+2u,end-1u),origin,dir,range);
+        uvec2 d=classifyNode(base+8u*min(i+3u,end-1u),origin,dir,range);
+        // An escape passes every descendant's escape. Ignore descendants
+        // in this packet even when a closed boundary touched their box.
+        uint ab=max(a.x,b.x), abc=max(ab,c.x);
+        uvec4 batch=uvec4(a.y,b.y,c.y,d.y);
+        uvec4 indices=first+uvec4(0,1,2,3);
+        bvec4 live=greaterThanEqual(indices,uvec4(0u,a.x,ab,abc));
+        uint mask=uint(live.x && a.y!=0xffffffffu)
+                 |(uint(live.y && b.y!=0xffffffffu)<<1u)
+                 |(uint(live.z && c.y!=0xffffffffu)<<2u)
+                 |(uint(live.w && d.y!=0xffffffffu)<<3u);
+        mask&=(1u<<min(4u,end-first))-1u;
+        i=max(i+4u,max(abc,d.x));
+        while (mask!=0u) {
+            uint key=batch[findLSB(mask)];
+            mask&=mask-1u;
+            if (key<after) continue;
+            uint p=partAddress(key&65535u);
+            uint body=brickWord(p+7u);
+            if (body==receiver || body==emitter) continue;
+            uint kind=brickWord(p+10u);
+            if ((fieldKinds&6u)!=0u && (kind==1u || kind==2u)) {
+                vec3 local,velocity;
+                vec2 t=range;
+                if (!clipOrgan(p,origin,dir,t,local,velocity)) continue;
+            }
+            more=more || keys.w!=0xffffffffu;
+            keys=min(keys,max(uvec4(0u,keys.xyz),uvec4(key)));
+        }
+    }
+    return keys;
+}
+
 uvec2 targetAddress;
 uint targetPart=0xffffffffu;
 bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool anyHit,
                      uint receiver, uint emitter, bool point, vec3 source, float footprint, out uint owner, out vec2 best) {
+    uvec4 pending=uvec4(0xffffffffu);
+    uint after=0u;
+    bool more=true;
     best = vec2(range.y);
     owner = 0xffffffffu;
     for (uint i=list.first; i<list.end; ++i) {
         uint part = i;
         if (list.entries==0xffffffffu) {
-            uint node=brickWord(brickHeader()-8u)+8u*i;
-            part=brickWord(node+7u);
-            if (part==0xffffffffu) {
-                vec2 interval=forwardSlabs(brickVector(node)-origin,brickVector(node+4u)-origin,dir);
-                if (max(interval.x,range.x)>min(interval.y,best.x)) i=brickWord(node+3u)-1u;
-                continue;
+            if (pending.x==0xffffffffu) {
+                if (!more) break;
+                pending=rankedHits(list.end,origin,dir,vec2(range.x,best.x),after,receiver,emitter,more);
+                if (pending.x==0xffffffffu) break;
             }
+            part=pending.x&65535u;
+            after=pending.x+1u;
+            pending=uvec4(pending.yzw,0xffffffffu);
         } else if (list.entries!=0u) {
             uint entry = list.entries+2u*i;
             float stopZ = list.z+best.x*list.dz;

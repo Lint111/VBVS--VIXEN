@@ -17,7 +17,7 @@ Part Box(float z) {
 TEST(DistanceBins, EyePlaneAndDenseOverlapsRemainOrdered) {
     std::vector<Part> parts{Box(-2.f)};
     for (int i = 511; i >= 0; --i) parts.push_back(Box(i - .5f));
-    auto bins = Bin(parts, camera);
+    auto bins = Bin(SpatialTree(parts), camera);
     ASSERT_EQ(bins.offsets.size(), 5u);
     for (size_t i = 0; i < 4; ++i) {
         ASSERT_EQ(bins.offsets[i+1] - bins.offsets[i], 512u);
@@ -34,7 +34,7 @@ TEST(DistanceBins, JitterCrossesTileBoundaryButNotDistantSubtiles) {
     Part p{};
     p.low = {.04f,.04f,1};
     p.high = {.06f,.06f,1.1f};
-    auto bins = Bin({p}, camera);
+    auto bins = Bin(SpatialTree(std::span(&p,1)), camera);
     ASSERT_EQ(bins.entries.size(), 4u);
     EXPECT_EQ(bins.entries.front().part >> 16, 0x8000u);
     EXPECT_EQ(bins.entries.back().part >> 16, 1u);
@@ -48,8 +48,253 @@ TEST(DistanceBins, AdaptiveSunPartitionsKeepAllSubtiles) {
     const std::vector<Part> parts{Box(-2.f)};
     SunCuts cuts(parts, sun);
     ASSERT_TRUE(cuts.active);
-    auto bins = Bin(parts, sun, &cuts);
+    auto bins = Bin(SpatialTree(parts), sun, &cuts);
     ASSERT_EQ(bins.entries.size(), Side * Side);
     for (auto entry : bins.entries) ASSERT_EQ(entry.part >> 16, 0xffffu);
 }
+
+TEST(SpatialTree, BoundUsesSurfaceAreaAndIntersectionCost) {
+    auto p=Box(0);
+    p.low=glm::vec3(-1);
+    p.high=glm::vec3(1);
+    p.chooseBound({},1);
+    EXPECT_EQ(p.bound.kind(),RayBound::Kind::Sphere);
+    // The sphere has less area but loses once weighted by the test cost.
+    p.chooseBound({},1.38f);
+    EXPECT_EQ(p.bound.kind(),RayBound::Kind::Box);
+    p.high={200,.01f,.01f};
+    p.chooseBound({},101);
+    EXPECT_EQ(p.bound.kind(),RayBound::Kind::Box);
+}
+
+TEST(SpatialTree, EmptySceneHasNoCandidates) {
+    const SpatialTree tree({});
+    EXPECT_TRUE(tree.nodes.empty());
+    const auto list=Bin(tree,camera);
+    EXPECT_TRUE(list.entries.empty());
+    EXPECT_EQ(list.offsets,std::vector<uint32_t>(5,0));
+}
+
+TEST(SpatialTree, AllOctantsAndAncestorStraddlersHaveOneAddress) {
+    std::vector<Part> parts;
+    // A stored body crosses all three planes. Each octant contains a
+    // recipe and a plant part. They share the same address space.
+    parts.push_back({{-4,-4,-4},{},{4,4,4},0,1,7,4});
+    for (uint32_t i=0;i<8;++i) {
+        const glm::vec3 a((i&1)?1.f:-2.f,(i&2)?1.f:-2.f,(i&4)?1.f:-2.f);
+        parts.push_back({a,{},a+.25f,i+1,1,3,0});
+        parts.push_back({a+.5f,{},a+.75f,i+1,1,4,2});
+    }
+    const SpatialTree tree(parts);
+    const auto& nodes=tree.nodes;
+    ASSERT_TRUE(nodes.front().isCell());
+    EXPECT_EQ(nodes.front().childMask(),255u);
+    EXPECT_EQ(nodes.front().level(),0u);
+    EXPECT_EQ(nodes.front().link,nodes.size());
+    ASSERT_FALSE(nodes.at(1).isCell());
+    EXPECT_EQ(nodes.at(1).tag,0u);
+    size_t child=2;
+    for (unsigned i=0;i<8;++i) {
+        ASSERT_TRUE(nodes.at(child).isCell());
+        EXPECT_EQ(nodes[child].level(),1u);
+        child=nodes[child].link;
+    }
+    EXPECT_EQ(child,nodes.size());
+    std::vector<unsigned> hits(parts.size());
+    for (size_t i=0;i<nodes.size();++i) {
+        const auto& node=nodes[i];
+        ASSERT_GT(node.next(uint32_t(i)),i);
+        ASSERT_LE(node.next(uint32_t(i)),nodes.size());
+        if (node.isCell()) continue;
+        EXPECT_LT(node.link,parts.size());
+        ++hits.at(node.tag);
+        EXPECT_EQ(node.low,parts[node.tag].low);
+        EXPECT_EQ(node.high,parts[node.tag].high);
+    }
+    for(auto n:hits) EXPECT_EQ(n,1u);
+}
+
+TEST(SpatialTree, ReuseRequiresSameAddressesAndExtents) {
+    std::vector<Part> parts{Box(2),Box(3),Box(-1)};
+    const SpatialTree tree(parts);
+    parts[0].cut=1;
+    parts[1].chunk=42;
+    EXPECT_TRUE(tree.matches(parts));
+    std::swap(parts[0],parts[1]);
+    EXPECT_FALSE(tree.matches(parts));
+    std::swap(parts[0],parts[1]);
+    parts[2].low.y-=1;
+    EXPECT_FALSE(tree.matches(parts));
+    parts.pop_back();
+    EXPECT_FALSE(tree.matches(parts));
+}
+
+// Small, deliberately independent oracle for the legacy visit order.
+// Sorting each range gives the same median as selection for a total key.
+std::vector<uint32_t> expectedOrder(std::span<const Part> parts) {
+    std::vector<uint32_t> ids;
+    for(uint32_t i=0;i<parts.size();++i) ids.push_back(i);
+    auto order=[&](auto& self, auto first, auto last) -> void {
+        if (last-first<2) return;
+        glm::vec3 lo(FLT_MAX),hi(-FLT_MAX);
+        for(auto i=first;i!=last;++i) {
+            lo=glm::min(lo,parts[*i].low);
+            hi=glm::max(hi,parts[*i].high);
+        }
+        glm::vec3 size=hi-lo;
+        int axis=size.y>=size.x ? 1 : 0;
+        if (size.z>size[axis]) axis=2;
+        std::sort(first,last,[&](unsigned a,unsigned b) {
+            auto key=[&](const Part& p){ return (p.low+p.high)[axis]; };
+            float x=key(parts[a]), y=key(parts[b]);
+            return x<y || (x==y && a<b);
+        });
+        auto mid=first+(last-first)/2;
+        self(self,first,mid);
+        self(self,mid,last);
+    };
+    order(order,ids.begin(),ids.end());
+    return ids;
+}
+
+// Mirror rankedHits for a +Z ray with parallel X/Y axes. Deliberately
+// overflow the four-register window, including equal-centre ties.
+TEST(SpatialTree, LightingResumesInBlockerOrderWithoutDuplicates) {
+    std::vector<Part> parts;
+    for(int i=0;i<311;++i) {
+        auto p=Box(float(i*71%39)-4);
+        p.low.x+=float(i%11)-5.f;
+        p.high.x+=float(i%11)-5.f;
+        parts.push_back(p);
+    }
+    SpatialTree tree(parts);
+    auto order=expectedOrder(parts);
+    for(const auto& node:tree.nodes)
+        if (!node.isCell()) ASSERT_EQ(order.at(node.link),node.tag);
+    for(float x : {-7.f,-2.f,0.f,1.1f,4.f}) {
+        auto hit=[x](const auto& b) {return b.low.x<=x && x<=b.high.x && b.high.z>=0;};
+        std::vector<uint32_t> expected,actual;
+        for (auto id:order) if(hit(parts[id])) expected.push_back(id);
+        uint32_t after=0;
+        bool more=true;
+        while(more) {
+            std::array<uint32_t,4> keys{UINT32_MAX,UINT32_MAX,UINT32_MAX,UINT32_MAX};
+            more=false;
+            for (uint32_t i=0;i<tree.nodes.size();) {
+                uint32_t first=i;
+                // The shader issues all four reads, then applies the
+                // prefix maximum of the earlier escapes to each leaf.
+                uint32_t escape=0;
+                for (uint32_t j=first;j<first+4 && j<tree.nodes.size();++j) {
+                    const auto& node=tree.nodes[j];
+                    if (node.isCell()) {
+                        if (!hit(node)) escape=std::max(escape,node.link);
+                        continue;
+                    }
+                    if (j<escape || !hit(node)) continue;
+                    uint32_t key=(node.link<<16)|node.tag;
+                    if (key<after) continue;
+                    more|=keys.back()!=UINT32_MAX;
+                    for(size_t k=keys.size();k--;)
+                        keys[k]=std::min(keys[k],std::max(k ? keys[k-1] : 0u,key));
+                }
+                i=std::max(first+4,escape);
+            }
+            for (auto key:keys) if (key!=UINT32_MAX) {
+                ASSERT_GE(key,after);
+                actual.push_back(key&65535u);
+                after=key+1;
+            }
+            ASSERT_LE(actual.size(),expected.size());
+        }
+        EXPECT_EQ(actual,expected);
+    }
+}
+
+TEST(SpatialTree, ParallelPartitionsHaveTheSameRanksAsTheSerialOracle) {
+    std::vector<Part> parts;
+    for(int i=0;i<4099;++i) {
+        auto p=Box(float(i%29));
+        p.low.x+=float(i%53);
+        p.high.x+=float(i%53);
+        parts.push_back(p);
+    }
+    const auto order=expectedOrder(parts);
+    const SpatialTree tree(parts);
+    std::vector<unsigned> visits(parts.size());
+    for (const auto& node:tree.nodes) {
+        if (node.isCell()) continue;
+        ASSERT_EQ(order.at(node.link),node.tag);
+        ++visits.at(node.link);
+    }
+    for(auto n:visits) ASSERT_EQ(n,1u);
+}
+
+TEST(SpatialTree, AncestorRejectionKeepsThinAndEyePlanePayloads) {
+    std::vector<Part> parts;
+    for (int z=-10;z<12;++z)
+        for (int x=-10;x<=10;++x) {
+            const glm::vec3 p(.37f*x,.01f*x,z*.4f);
+            parts.push_back({p,{},p+glm::vec3(.0001f,.1f,.02f),uint32_t(parts.size()),1,2});
+        }
+    const auto list=Bin(SpatialTree(parts),camera);
+    for (unsigned i=0;i<parts.size();++i) {
+        const auto single=Bin(SpatialTree(std::span(&parts[i],1)),camera);
+        for (size_t k=0;k+1<list.offsets.size();++k) {
+            unsigned seen=0;
+            for (auto j=list.offsets[k];j<list.offsets[k+1];++j) {
+                const auto& e=list.entries[j];
+                if ((e.part&65535u)!=i) continue;
+                ++seen;
+                ASSERT_LT(single.offsets[k],single.offsets[k+1]);
+                const auto& expected=single.entries[single.offsets[k]];
+                EXPECT_EQ(e.part,expected.part|i);
+                EXPECT_EQ(e.nearDepth,expected.nearDepth);
+            }
+            EXPECT_EQ(seen,single.offsets[k+1]-single.offsets[k]);
+        }
+    }
+}
+}
+
+TEST(SpatialTree, RegistrationCoversStoredRecipeAndDisplacedEarth) {
+    using namespace Vixen::RenderGraph;
+    using namespace Vixen::RenderGraph::DistanceBricks;
+    using namespace Vixen::SVO;
+    BodyInstanceGpu bodies[3]{};
+    for (auto& body:bodies) SetInstanceTranslationScale(body,{4,5,6},1.f);
+    bodies[0].material.providerKind=PROVIDER_STORED;
+    bodies[0].material.octreeIndex=7;
+    bodies[1].material.providerKind=PROVIDER_PROCEDURAL;
+    bodies[1].material.recipeId=1;
+    bodies[1].values={0,3};
+    const float relief[]={6371000.f,-9000.f,.001f};
+    bodies[2].material.providerKind=PROVIDER_PROCEDURAL;
+    bodies[2].material.recipeId=11;
+    RecipeBoundSpheres recipes;
+    recipes[11]={{1,2,3},2};
+    Atlas atlas;
+    atlas.first.emplace(11,0);
+    auto block=std::make_shared<Block>();
+    block->low={-1,0,1};
+    block->high={3,4,5};
+    atlas.blocks.push_back(block);
+    std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
+    View view{};
+    view.callCount=BuildCameraBounds(bodies,recipes,{},rows,relief);
+    std::vector<uint32_t> selection,bands;
+    const auto parts=Place(bodies,recipes,{},atlas,view,rows,selection,bands,relief);
+    ASSERT_EQ(parts.size(),3u);
+    EXPECT_EQ(parts[0].chunk,7u);
+    EXPECT_EQ(parts[0].bound.kind(),RayBound::Kind::Box);
+    EXPECT_EQ(parts[1].bound.kind(),RayBound::Kind::Sphere);
+    EXPECT_GE(parts[1].bound.radius,6380000.f);
+    EXPECT_EQ(parts[1].center,glm::vec3(4,5,6));
+    EXPECT_EQ(parts[2].bound.kind(),RayBound::Kind::Sphere);
+    EXPECT_EQ(parts[2].center,glm::vec3(5,7,9));
+    const SpatialTree tree(parts);
+    std::vector<unsigned> counts(parts.size());
+    for (const auto& node:tree.nodes)
+        if (!node.isCell()) ++counts.at(node.tag);
+    for (auto n:counts) EXPECT_EQ(n,1u);
 }

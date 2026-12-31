@@ -13,15 +13,18 @@ struct Directory {
 
     Directory(const Layout& frame, size_t prefix) : layout(frame) {
         samples = std::bit_ceil(prefix);
-        pageStart = samples + frame.sources->records.size();
+        // Eight-word nodes and the hot bounds prefix of each 24-word
+        // part occupy one aligned 32-byte sector, including after an edit.
+        size_t end = samples + frame.sources->records.size();
+        pageStart = end + ((0u-end-frame.pages.size()*Delta::Words)&7u);
         parts = pageStart + frame.pages.size()*Delta::Words;
         bins = parts + frame.parts.size()*(sizeof(Part)/sizeof(float));
-        refs = bins + frame.light->offsets.size();
+        refs = (bins + frame.light->offsets.size()+1u) & ~size_t(1);
         tiles = refs + 2*frame.light->entries.size();
-        ranks = tiles + frame.camera.offsets.size();
+        ranks = (tiles + frame.camera.offsets.size()+1u) & ~size_t(1);
         fields = ranks + 2*frame.camera.entries.size();
-        nodes = fields + frame.selection.size();
-        words = nodes + 8*frame.world->size() + footer;
+        nodes = (fields + frame.selection.size()+7u) & ~size_t(7);
+        words = nodes + 8*frame.world->nodes.size() + footer;
     }
 
     template<class Write>
@@ -32,7 +35,7 @@ struct Directory {
         const auto& view = key.view;
         const auto& sun = key.sun;
         const auto& projection = layout.projection;
-        const auto& world = *layout.world;
+        const auto& world = layout.world->nodes;
         const auto& source = *layout.sources;
         write(capacity-footer, std::array<float,2>{bits(source.solarPart != UINT32_MAX), bits(0x44524701u)});
         write(capacity-footer+2, std::span(layout.cuts.get(),1));

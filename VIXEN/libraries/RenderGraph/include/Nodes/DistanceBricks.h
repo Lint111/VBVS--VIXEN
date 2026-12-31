@@ -7,6 +7,7 @@
 #include "Look/LookResolver.h"
 #include "Nodes/TileBinViewProjection.h"
 #include <cfloat>
+#include <oneapi/tbb/parallel_invoke.h>
 
 #include <glm/gtc/packing.hpp>
 #include <bit>
@@ -90,9 +91,18 @@ inline Atlas Bake(const Vixen::SVO::RecipeRegistry& registry, const RecipeBoundS
     return result;
 }
 
+// Zero denotes the projected box itself. A positive radius selects a
+// sphere around Part::center without increasing the 24-word stride.
+struct RayBound {
+    enum class Kind { Box, Sphere };
+    static constexpr uint32_t sphereMask=1u<<5; // after the five provider bits
+    float radius=0;
+    Kind kind() const { return radius>0 ? Kind::Sphere : Kind::Box; }
+};
+
 struct Part {
     glm::vec3 low;
-    uint32_t selectionTag;
+    RayBound bound;
     glm::vec3 high;
     uint32_t owner;
     float scale;
@@ -108,6 +118,19 @@ struct Part {
     float cut=0;
     glm::vec3 radii{};
     float cellScale=0;
+
+    void chooseBound(glm::vec3 origin, float radius) {
+        // Isotropic ray hit probability scales with surface area. The
+        // measured sphere / slab cost on the 3060 Laptop was 1.0093.
+        const auto size=glm::dvec3(high)-glm::dvec3(low);
+        const double area=2.*(size.x*size.y+size.x*size.z+size.y*size.z);
+        const double sphere=4.*3.141592653589793*double(radius)*radius;
+        bound={};
+        if (radius>0 && 1.01*sphere<area) {
+            center=origin;
+            bound.radius=radius;
+        }
+    }
 };
 static_assert(sizeof(Part)==24*sizeof(float));
 
@@ -125,8 +148,6 @@ struct Projection {
     bool perspective;
 };
 
-// Both projections use one conservative rectangle, depth ordering, count
-// and scatter. No fixed bin capacity, camera mask or LOD-dependent pruning.
 // A single orthographic bin can otherwise contain the entire mine. Use
 // monotone split planes at center quantiles for multi-scale worlds. This
 // changes indexing only. Solar launch coordinates remain area-uniform.
@@ -154,25 +175,178 @@ struct SunCuts {
     }
 };
 static_assert(sizeof(SunCuts)==519*4);
-inline List Bin(const std::vector<Part>& parts,const Projection& view,const SunCuts* cuts=nullptr) {
+// The same threaded ESVO feeds both projections and the lighting traversal.
+// A cell owns its large payloads first, then its occupied octants in bit
+// order. Each source occurs once. Escape skips the entire subtree. The node
+// index and level also identify where a level-specific summary can be attached.
+struct Branch {
+    glm::vec3 low;
+    uint32_t link; // cell escape or terminal priority
+    glm::vec3 high;
+    uint32_t tag;
+
+    static constexpr uint32_t cell = 1u << 31;
+    bool isCell() const { return (tag & cell) != 0; }
+    uint32_t next(uint32_t i) const { return isCell() ? link : i+1; }
+    uint32_t childMask() const { return tag & 255u; }
+    uint32_t level() const { return (tag & ~cell) >> 8; }
+};
+static_assert(sizeof(Branch) == 8*sizeof(float));
+
+// The terminal link is free (its successor is always the next record).
+// Put the historical first-blocker priority there. Provisional nearest
+// hits also affect march spacing, so the order must include every part.
+// Partition only a temporary permutation. No interior nodes are generated.
+inline void RankTerminals(std::span<Branch> nodes, size_t count) {
+    struct Item {
+        glm::vec3 lo;
+        uint32_t node;
+        glm::vec3 hi;
+        uint32_t part;
+    };
+    std::vector<Item> order;
+    order.reserve(count);
+    for (uint32_t i=0;i<nodes.size();++i)
+        if (!nodes[i].isCell()) order.push_back({nodes[i].low,i,nodes[i].high,nodes[i].tag});
+    auto split=[&](auto& self, size_t begin, size_t end) -> void {
+        if (end-begin<2) return;
+        glm::vec3 lo=order[begin].lo, hi=order[begin].hi;
+        for (size_t i=begin+1;i<end;++i) {
+            lo=glm::min(lo,order[i].lo);
+            hi=glm::max(hi,order[i].hi);
+        }
+        auto d=hi-lo;
+        int axis=d.x>d.y ? 0 : 1;
+        if (d.z>d[axis]) axis=2;
+        auto less=[axis](const Item& a,const Item& b) {
+            float x=a.lo[axis]+a.hi[axis], y=b.lo[axis]+b.hi[axis];
+            return x<y || (x==y && a.part<b.part);
+        };
+        if (end==begin+2) {
+            if (less(order[begin+1],order[begin])) std::swap(order[begin],order[begin+1]);
+            return;
+        }
+        size_t mid=(begin+end)/2;
+        std::nth_element(order.begin()+begin,order.begin()+mid,order.begin()+end,less);
+        if (end-begin>=2048) {
+            oneapi::tbb::parallel_invoke([&]{self(self,begin,mid);},[&]{self(self,mid,end);});
+        } else {
+            self(self,begin,mid);
+            self(self,mid,end);
+        }
+    };
+    split(split,0,order.size());
+    for (uint32_t rank=0;rank<order.size();++rank) nodes[order[rank].node].link=rank;
+}
+
+struct SpatialTree {
+    std::vector<Branch> nodes;
+    size_t count;
+
+    // Changes to the evaluator can leave every placement intact. This
+    // index contains only bounds and stable addresses into the current rows.
+    bool matches(std::span<const Part> parts) const {
+        if (parts.size()!=count) return false;
+        for (const auto& node:nodes) {
+            if (node.isCell()) continue;
+            const auto& p=parts[node.tag];
+            if (node.low!=p.low || node.high!=p.high) return false;
+        }
+        return true;
+    }
+
+    explicit SpatialTree(std::span<const Part> parts) : count(parts.size()) {
+        if (parts.empty()) return;
+        if (count > UINT16_MAX) throw std::length_error("ESVO terminal priority overflow");
+        nodes.reserve(2*count);
+        glm::vec3 low(FLT_MAX), high(-FLT_MAX);
+        std::vector<uint32_t> order(count), scratch(count);
+        std::vector<uint8_t> bucket(count);
+        for (uint32_t i=0; i<count; ++i) {
+            order[i]=i;
+            low=glm::min(low,parts[i].low);
+            high=glm::max(high,parts[i].high);
+        }
+        // Use a cube for addressing and tight occupied bounds for rejection.
+        // A terminal payload may cover a whole subtree. Neither walker needs
+        // to read the source's recipe, pages or finer geometry to select it.
+        auto payload = [&](uint32_t id) {
+            const auto& p=parts[id];
+            nodes.push_back({p.low,0,p.high,id});
+        };
+        auto build = [&](auto& self, size_t begin, size_t end, glm::dvec3 origin,
+                         double side, uint32_t level) -> void {
+            if (end==begin+1) {
+                payload(order[begin]);
+                return;
+            }
+            const double half=side*.5;
+            const glm::dvec3 mid=origin+half;
+            glm::vec3 lo(FLT_MAX), hi(-FLT_MAX);
+            // Bucket zero stays at this level. The others are octant + 1.
+            size_t sizes[9]{};
+            uint32_t mask=0;
+            for (size_t i=begin; i<end; ++i) {
+                const auto& p=parts[order[i]];
+                lo=glm::min(lo,p.low);
+                hi=glm::max(hi,p.high);
+                uint32_t octant=0;
+                // Loose octants: split on the centre, while a large
+                // straddler stays here. Children reject against the full
+                // occupied union, never the nominal half cube.
+                auto size=p.high-p.low;
+                const bool fits=end-begin>3 && level<24 && half>0 && std::max({size.x,size.y,size.z})<=half;
+                for (int axis=0;axis<3;++axis)
+                    if (double(p.low[axis])+p.high[axis]>=2.*mid[axis]) octant|=1u<<axis;
+                if (fits) mask|=1u<<octant;
+                bucket[i]=uint8_t(fits ? octant+1 : 0);
+                ++sizes[bucket[i]];
+            }
+            const size_t root=nodes.size();
+            nodes.push_back({lo,0,hi,Branch::cell | (level<<8) | mask});
+            size_t cursor[9]{begin};
+            for (unsigned b=1;b<9;++b) cursor[b]=cursor[b-1]+sizes[b-1];
+            for (size_t i=begin;i<end;++i) scratch[cursor[bucket[i]]++]=order[i];
+            std::copy_n(scratch.begin()+begin,end-begin,order.begin()+begin);
+            for (size_t i=begin;i<cursor[0];++i) payload(order[i]);
+            for (uint32_t bits=mask;bits;bits&=bits-1) {
+                const auto child=std::countr_zero(bits);
+                auto corner=origin;
+                for (int axis=0;axis<3;++axis)
+                    if (child & (1<<axis)) corner[axis]=mid[axis];
+                self(self,cursor[child],cursor[child+1],corner,half,level+1);
+            }
+            nodes[root].link=uint32_t(nodes.size());
+        };
+        const auto span=glm::dvec3(high)-glm::dvec3(low);
+        build(build,0,count,glm::dvec3(low),std::max({span.x,span.y,span.z}),0);
+        RankTerminals(nodes,count);
+    }
+};
+
+inline List Bin(const SpatialTree& tree,const Projection& view,const SunCuts* cuts=nullptr,float pixel=.125f) {
 
     struct Rect { glm::ivec2 low, high, first, last; List::Entry entry; };
-    const bool masked=parts.size()<=65536;
+    const bool masked=tree.count<=65536;
     std::vector<Rect> boxes;
-    boxes.reserve(parts.size());
-    for (uint32_t i = 0; i < parts.size(); ++i) {
-        auto center = (parts[i].low+parts[i].high)*.5f;
-        auto radius = (parts[i].high-parts[i].low)*.5f;
+    boxes.reserve(tree.count);
+    for (size_t cursor=0;cursor<tree.nodes.size();) {
+        const auto first=cursor;
+        const auto& node=tree.nodes[first];
+        cursor=node.next(uint32_t(first));
+        auto center = (node.low+node.high)*.5f;
+        auto radius = (node.high-node.low)*.5f;
         glm::vec3 p = glm::vec3(glm::dot(center,view.x),glm::dot(center,view.y),
                                 glm::dot(center,view.z)) + view.translate;
         glm::vec3 extent(glm::dot(radius,glm::abs(view.x)),glm::dot(radius,glm::abs(view.y)),
                          glm::dot(radius,glm::abs(view.z)));
+        glm::vec3 error{};
         float nearZ = p.z-extent.z, farZ = p.z+extent.z;
         // Account for cancellation in the center, dot, translation and radius
         // before sorting. Round the whole projected box outwards at large origins.
         if (view.perspective) {
-            auto magnitude = glm::max(glm::abs(parts[i].low),glm::abs(parts[i].high));
-            glm::vec3 error = 16.f * FLT_EPSILON * (glm::abs(view.translate) + glm::vec3(
+            auto magnitude = glm::max(glm::abs(node.low),glm::abs(node.high));
+            error = 16.f * FLT_EPSILON * (glm::abs(view.translate) + glm::vec3(
                 glm::dot(magnitude,glm::abs(view.x)),glm::dot(magnitude,glm::abs(view.y)),
                 glm::dot(magnitude,glm::abs(view.z))) + 1.f);
             extent += error;
@@ -188,8 +362,30 @@ inline List Bin(const std::vector<Part>& parts,const Projection& view,const SunC
             float end = std::max(farZ,z);
             a = glm::min(a/z,a/end);
             b = glm::max(b/z,b/end);
+            if (nearZ > 1.e-8f) {
+                // Preserve the correlation between lateral position and
+                // depth. Independent view-space extrema overfill oblique tiles.
+                const auto dx=radius.x*glm::vec3(view.x.x,view.y.x,view.z.x);
+                const auto dy=radius.y*glm::vec3(view.x.y,view.y.y,view.z.y);
+                const auto dz=radius.z*glm::vec3(view.x.z,view.y.z,view.z.z);
+                glm::vec2 low(FLT_MAX), high(-FLT_MAX);
+                auto corner=[&](glm::vec3 q) {
+                    glm::vec2 uv=glm::vec2(q)/q.z;
+                    low=glm::min(low,uv);
+                    high=glm::max(high,uv);
+                };
+                auto diagonal=[&](glm::vec3 d) { corner(p+d); corner(p-d); };
+                diagonal(dx + dy + dz);
+                diagonal(dx + dy - dz);
+                diagonal(dx - dy + dz);
+                diagonal(dx - dy - dz);
+                // |(x+e)/(z+d)-x/z| <= (|e|+|x/z|*|d|)/nearZ.
+                glm::vec2 margin=(glm::vec2(error)+glm::max(glm::abs(low),glm::abs(high))*error.z)/nearZ;
+                a=glm::max(a,low-margin);
+                b=glm::min(b,high+margin);
+            }
         }
-        glm::vec2 pad(view.perspective ? .125f : .01f);
+        glm::vec2 pad(view.perspective ? pixel : .01f);
         if (cuts && cuts->active) {
             a=cuts->bin(a-1.f);
             b=cuts->bin(b+1.f);
@@ -198,17 +394,44 @@ inline List Bin(const std::vector<Part>& parts,const Projection& view,const SunC
             b = b*view.scale+view.bias+pad;
         }
         if (a.x>=view.size.x || a.y>=view.size.y || b.x<0 || b.y<0) continue;
+        if (node.isCell()) {
+            cursor=first+1;
+            continue;
+        }
         boxes.push_back({glm::ivec2(glm::max(a,glm::vec2(0))),
                          glm::ivec2(glm::min(b,glm::vec2(view.size-1))),
                          glm::ivec2(4.f*glm::max(a,glm::vec2(0))),
-                         glm::ivec2(4.f*glm::min(b,glm::vec2(view.size))),{i,nearZ}});
+                         glm::ivec2(4.f*glm::min(b,glm::vec2(view.size))),{node.tag,nearZ}});
+    }
+    // The first solar blocker also supplies a tile address. Recover
+    // the original input permutation for ties before the depth sort.
+    if (!view.perspective) {
+        std::vector<uint32_t> row(tree.count,UINT32_MAX);
+        for (uint32_t i=0;i<boxes.size();++i) row[boxes[i].entry.part]=i;
+        std::vector<Rect> ordered;
+        ordered.reserve(boxes.size());
+        for (auto i:row) if (i!=UINT32_MAX) ordered.push_back(boxes[i]);
+        boxes.swap(ordered);
     }
     std::sort(boxes.begin(),boxes.end(),[](const Rect& a,const Rect& b) {
         return a.entry.nearDepth < b.entry.nearDepth;
     });
-    auto scatter = [&](auto emit) {
-        for (const auto& box : boxes)
-            for (int y = box.low.y; y <= box.high.y; ++y)
+    List result;
+    result.offsets.resize(size_t(view.size.x)*view.size.y+1);
+    for (const auto& box : boxes)
+        for (int y=box.low.y;y<=box.high.y;++y)
+            for (int x=box.low.x;x<=box.high.x;++x)
+                ++result.offsets[y*view.size.x+x+1];
+    uint64_t count=0;
+    for (auto& offset : result.offsets) {
+        count+=offset;
+        if (count>UINT32_MAX/sizeof(List::Entry)) throw std::length_error("Distance bin overflow");
+        offset=static_cast<uint32_t>(count);
+    }
+    auto cursor=result.offsets;
+    result.entries.resize(count);
+    for (const auto& box : boxes)
+        for (int y=box.low.y;y<=box.high.y;++y) {
             for (int x=box.low.x;x<=box.high.x;++x) {
                 auto entry=box.entry;
                 if (masked) {
@@ -221,21 +444,9 @@ inline List Bin(const std::vector<Part>& parts,const Projection& view,const SunC
                     unsigned rows=(0xffffu<<(4*lo.y))&(0xffffu>>(4*(3-hi.y)));
                     entry.part|=(cuts && cuts->active ? 65535u : columns&rows)<<16;
                 }
-                emit(y*view.size.x+x,entry);
+                result.entries[cursor[y*view.size.x+x]++]=entry;
             }
-    };
-    List result;
-    result.offsets.resize(size_t(view.size.x)*view.size.y+1);
-    scatter([&](unsigned bin, List::Entry) { ++result.offsets[bin+1]; });
-    uint64_t count = 0;
-    for (auto& offset : result.offsets) {
-        count += offset;
-        if (count > UINT32_MAX/sizeof(List::Entry)) throw std::length_error("Distance bin overflow");
-        offset = static_cast<uint32_t>(count);
-    }
-    auto cursor = result.offsets;
-    result.entries.resize(count);
-    scatter([&](unsigned bin, List::Entry entry) { result.entries[cursor[bin]++] = entry; });
+        }
     return result;
 }
 
@@ -252,7 +463,7 @@ struct Key {
 
 struct Layout {
     Key key{};
-    std::shared_ptr<const std::vector<struct Branch>> world;
+    std::shared_ptr<const SpatialTree> world;
     std::shared_ptr<SunCuts> cuts;
     std::vector<int> pages;
     unsigned altered=0;
@@ -278,53 +489,10 @@ struct Slot {
     size_t inputBytesWritten = 0;  // Last publication into this slot, excluding the grid and directory.
     size_t pageStart=0;
     size_t partsAt=0, nodesAt=0;
-    std::weak_ptr<const std::vector<struct Branch>> world;
+    std::weak_ptr<const SpatialTree> world;
     Key key{};
 
 };
-
-// Thread a balanced world hierarchy through the same part indices as the
-// projections. On a miss the shader jumps directly to the next sibling.
-struct Branch {
-    glm::vec3 low;
-    uint32_t escape;
-    glm::vec3 high;
-    uint32_t part;
-};
-static_assert(sizeof(Branch) == 8*sizeof(float));
-
-inline std::vector<Branch> WorldTree(const std::vector<Part>& parts) {
-    std::vector<Branch> result;
-    if (parts.empty()) return result;
-    result.reserve(2*parts.size()-1);
-    std::vector<uint32_t> order(parts.size());
-    for (uint32_t i=0; i<order.size(); ++i) order[i]=i;
-    auto split = [&](auto& self, size_t begin, size_t end) -> void {
-        auto index = result.size();
-        glm::vec3 lo(FLT_MAX),hi(-FLT_MAX);
-        for (size_t i=begin; i<end; ++i) {
-            lo=glm::min(lo,parts[order[i]].low);
-            hi=glm::max(hi,parts[order[i]].high);
-        }
-        result.push_back({lo,0,hi,end==begin+1 ? order[begin] : UINT32_MAX});
-        if (end>begin+1) {
-            auto d=hi-lo;
-            int axis=d.x>d.y ? 0 : 1;
-            if (d.z>d[axis]) axis=2;
-            size_t mid=(begin+end)/2;
-            std::nth_element(order.begin()+begin,order.begin()+mid,order.begin()+end,
-                [&](uint32_t a,uint32_t b) {
-                    auto center=[&](uint32_t i) {return parts[i].low[axis]+parts[i].high[axis];};
-                    return center(a)<center(b) || (center(a)==center(b) && a<b);
-                });
-            self(self,begin,mid);
-            self(self,mid,end);
-        }
-        result[index].escape=static_cast<uint32_t>(result.size());
-    };
-    split(split,0,parts.size());
-    return result;
-}
 
 inline Projection Camera(const View& v) {
     return {{v.viewXx,v.viewXy,v.viewXz},{v.viewYx,v.viewYy,v.viewYz},{v.viewZx,v.viewZy,v.viewZz},
@@ -405,13 +573,19 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
         if (!(scale > 0.f)) throw std::runtime_error("singular field transform");
         auto placeBox = [&](glm::vec3 low,glm::vec3 high,uint32_t chunk,uint32_t kind) {
             glm::vec3 lo(FLT_MAX),hi(-FLT_MAX);
+            const auto center=Vixen::SVO::TransformPoint(m,.5f*(low+high));
+            float radius2=0;
             for (unsigned corner=0; corner<8; ++corner) {
                 auto world=Vixen::SVO::TransformPoint(m,glm::vec3(
                     corner&1 ? high.x : low.x,corner&2 ? high.y : low.y,corner&4 ? high.z : low.z));
+                radius2=std::max(radius2,glm::dot(world-center,world-center));
                 lo=glm::min(lo,world);
                 hi=glm::max(hi,world);
             }
-            parts.push_back({lo,id,hi,i,scale,chunk,kind});
+            parts.push_back({lo,{},hi,i,scale,chunk,kind});
+            // The furthest transformed corner bounds any affine box,
+            // including stored trees with empty cells that can be edited.
+            parts.back().chooseBound(center,std::sqrt(radius2));
         };
         if (stored) {
             // The instance frame encloses the complete octree, including empty
@@ -424,10 +598,18 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
         const auto root=Vixen::SVO::TransformPoint(m,glm::vec3(0));
         if (id<2) {
             auto r=glm::vec3(bounds[i].radius);
-            if (uniform) parts.push_back({root-r,id,root+r,i,scale,0,3});
+            if (uniform) parts.push_back({root-r,{},root+r,i,scale,0,3});
             else {
                 auto local=r/Vixen::SVO::MaximumAxisScale(m);
                 placeBox(-local,local,0,3);
+            }
+            // The instance certificate includes the full displacement
+            // amplitude. Include the shader's distance acceptance band too.
+            const auto args=inst.Inputs(hostValues);
+            if (uniform && !args.empty() && (id==0 || args.size()>=3)) {
+                const float lip=id==1 ? 1.f+std::abs(args[1]*args[2]) : 1.f;
+                const float tolerance=std::min(.55f,.0001f*args[0]*scale);
+                parts.back().chooseBound(root,r.x+tolerance*lip);
             }
             continue;
         }
@@ -453,8 +635,10 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
                 edits+=changed;
                 float page=changed ? std::copysign(1.f,p[5]) : 0.f;
                 reach.x+=.09f*(std::abs(center.y-root.y)+reach.y);
-                parts.push_back({center-reach,id,center+reach,i,scale,first,leaf?2u:1u,p[3],
+                parts.push_back({center-reach,{},center+reach,i,scale,first,leaf?2u:1u,p[3],
                                  center,root.y,axis,page,radii,scale});
+                // A plant already clips to its tighter wind-rest organ
+                // before marching. A second outer sphere saved no steps.
             });
             continue;
         }
@@ -471,11 +655,16 @@ inline std::vector<Part> Place(std::span<const Vixen::SVO::BodyInstanceGpu> inst
                     const auto& row=inst.material;
                     glm::vec3 center(row.recipeBoundCenterX,row.recipeBoundCenterY,row.recipeBoundCenterZ);
                     placeBox(center-row.recipeBoundRadius,center+row.recipeBoundRadius,slot,0);
+                    if (uniform) parts.back().chooseBound(Vixen::SVO::TransformPoint(m,center),
+                                                         row.recipeBoundRadius*scale);
                 } else placeBox(b.low,b.high,slot,0);
                 continue;
             }
-            parts.push_back({Vixen::SVO::TransformPoint(m,b.low),id,
+            parts.push_back({Vixen::SVO::TransformPoint(m,b.low),{},
                              Vixen::SVO::TransformPoint(m,b.high),i,scale,slot});
+            const auto& certificate=entry->second;
+            parts.back().chooseBound(Vixen::SVO::TransformPoint(m,certificate.center),
+                                     certificate.radius*scale);
         }
     }
     std::printf("[FIELDS] parts=%zu edits=%u coarse=%zu\n",parts.size(),edits,coarse);

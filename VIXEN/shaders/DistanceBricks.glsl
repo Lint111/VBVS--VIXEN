@@ -1,6 +1,7 @@
 #ifndef VIXEN_DISTANCE_BRICKS
 #define VIXEN_DISTANCE_BRICKS
 #include "ForwardSlabs.glsl"
+#include "ForwardSphere.glsl"
 
 #include "PartDirectory.glsl"
 #include "Plant.glsl"
@@ -10,11 +11,11 @@
 
 #ifdef VIXEN_PRIMARY_TILE_CANDIDATES
 // Worker specializes only these inputs of the actual primary module.
-layout(constant_id=100) const uint fieldKinds=31u;
+layout(constant_id=100) const uint fieldKinds=63u;
 layout(constant_id=101) const uint fieldChunks=0xffffffffu;
 layout(constant_id=102) const uint fieldEdits=1u;
 #else
-const uint fieldKinds=31u, fieldChunks=0xffffffffu, fieldEdits=1u;
+const uint fieldKinds=63u, fieldChunks=0xffffffffu, fieldEdits=1u;
 #endif
 
 // A stored part uses the same bracket and world distance as a recipe.
@@ -183,14 +184,33 @@ void recordRecipeMarch(uint recipe, vec3 origin, vec3 velocity, uint params, flo
 #endif
 }
 
+// The directional detail interval is independent of the current
+// closest hit. Reject clear organ boxes before sorting secondary work.
+bool clipOrgan(uint a, vec3 origin, vec3 dir, inout vec2 t, out vec3 local, out vec3 velocity) {
+    local=organPos(a,toRest(a,origin));
+    velocity=transpose(organBasis(a))*vec3(dir.x-wind(a)*dir.y,dir.yz)
+             /brickVector(a+20u)*vec3(.71,1.,.71);
+    // RecipeCalls expands each sphere by .0005, then k/4 + .0005.
+    if (occupancyGrid[a+19u]>=0.) {
+        vec3 radius=vec3(.736,1.026,.736);
+        vec2 detail=forwardSlabs(-radius-local,radius-local,velocity);
+        t.x=max(t.x,detail.x);
+        t.y=min(t.y,detail.y);
+    }
+    return t.x<=t.y;
+}
+
 // A single forward bracket in world metres. The plant inverse map is
 // affine along a ray, so the directional scale stays constant through
 // the entire march. Every ray sees the same phase and voxel overrides.
 bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool shadow, out vec2 bracket, out uvec2 address) {
     address=uvec2(0u);
     g_partSteps=0u;
-    vec3 lo=brickVector(a)-origin, hi=brickVector(a+4u)-origin;
-    vec2 t=forwardSlabs(lo,hi,dir);
+    // The unspecialized path admits both shapes. In a box-only
+    // directory the primary compiler can remove the chord entirely.
+    float outer=(fieldKinds&32u)!=0u ? occupancyGrid[a+3u] : 0.;
+    vec2 t=outer>0. ? forwardSphere(brickVector(a+12u)-origin,outer,dir)
+                    : forwardSlabs(brickVector(a)-origin,brickVector(a+4u)-origin,dir);
     t.x=max(t.x,range.x);
     float whole=t.y-t.x;
     t.y=min(t.y,range.y);
@@ -199,21 +219,9 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     uint owner=brickWord(a+7u),kind=brickWord(a+10u);
     vec3 local=origin-instanceTranslation(owner), velocity=dir;
     bool plant=(fieldKinds&6u)!=0u && (kind==1u || kind==2u);
-    vec3 center=vec3(0),radius=vec3(1);
     if (plant) {
-        local=organPos(a,toRest(a,origin));
-        velocity=transpose(organBasis(a))*vec3(dir.x-wind(a)*dir.y,dir.yz)
-                 /brickVector(a+20u)*vec3(.71,1.,.71);
+        if (!clipOrgan(a,origin,dir,t,local,velocity)) return false;
         scale=1./length(velocity);
-        // Both providers refer to the same smooth union certificate.
-        // RecipeCalls expands each sphere by .0005, then k/4 + .0005.
-        radius=vec3(.736,1.026,.736);
-        if (occupancyGrid[a+19u]>=0.) {
-            vec2 detail=forwardSlabs(-radius-local,radius-local,velocity);
-            t.x=max(t.x,detail.x);
-            t.y=min(t.y,detail.y);
-            if (t.x>t.y) return false;
-        }
     } else {
         local=instanceWorldToLocalPoint(owner,origin);
         velocity=instanceWorldToLocalVector(owner,dir);
