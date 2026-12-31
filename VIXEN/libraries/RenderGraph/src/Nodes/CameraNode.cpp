@@ -143,11 +143,7 @@ glm::mat4 ProjectPose(CameraData& camera, glm::vec3 eye, glm::vec3 target,
 } // namespace
 
 std::optional<CameraData> CameraNode::PreviewExternalCamera() {
-    std::optional<Pose> pose;
-    {
-        std::lock_guard lock(viewMutex_);
-        pose = pendingView_;
-    }
+    const auto pose = pendingView_.load(std::memory_order_acquire);
     if (!pose) return {};
     auto camera = currentCameraData;
     ProjectPose(camera, pose->eye, pose->target, glm::normalize(pose->target - pose->eye),
@@ -156,14 +152,14 @@ std::optional<CameraData> CameraNode::PreviewExternalCamera() {
 }
 
 void CameraNode::LatchPose() {
-    std::lock_guard lock(viewMutex_);
-    if (!pendingView_) return;
+    // A concurrent replacement after the exchange belongs to the next sample.
+    const auto pose = pendingView_.exchange(nullptr, std::memory_order_acq_rel);
+    if (!pose) return;
     externalCameraActive_ = true;
-    externalEye_ = pendingView_->eye;
-    externalTarget_ = pendingView_->target;
-    externalUp_ = pendingView_->up;
-    fov = pendingView_->verticalFov;
-    pendingView_.reset();
+    externalEye_ = pose->eye;
+    externalTarget_ = pose->target;
+    externalUp_ = pose->up;
+    fov = pose->verticalFov;
 }
 
 void CameraNode::TypedCompileImpl(TypedCompileContext& ctx) {

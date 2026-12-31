@@ -6,9 +6,9 @@
 #include "Data/Nodes/CameraNodeConfig.h"
 #include "Data/CameraData.h"
 #include <glm/glm.hpp>
+#include <atomic>
 #include <cmath>
 #include <memory>
-#include <mutex>
 #include <optional>
 
 // Forward declarations
@@ -160,8 +160,8 @@ public:
     // Contract renderer seam. Unlike the legacy test helpers this preserves the declared up
     // vector and is intentionally named for a host-fed session camera.
     void SetExternalCamera(glm::vec3 eye, glm::vec3 target, glm::vec3 up, float verticalFov) {
-        std::lock_guard lock(viewMutex_);
-        pendingView_ = Pose{eye, target, up, verticalFov};
+        pendingView_.store(std::make_shared<const Pose>(Pose{eye, target, up, verticalFov}),
+                           std::memory_order_release);
     }
 
     /**
@@ -339,8 +339,7 @@ private:
     // Only complete replaceable poses enter this mailbox. Action edges,
     // instance deltas and recipe serials stay on their ordered paths.
     struct Pose { glm::vec3 eye, target, up; float verticalFov; };
-    std::mutex viewMutex_;
-    std::optional<Pose> pendingView_;
+    std::atomic<std::shared_ptr<const Pose>> pendingView_;
     void LatchPose();
 };
 

@@ -1,4 +1,5 @@
 #include <gtest/gtest.h>
+#include <thread>
 
 #include "Nodes/CameraNode.h"
 #include "IRenderTarget.h"
@@ -198,4 +199,33 @@ TEST(CameraHistory, OnlyTheLatestCompleteExternalPoseEntersHistory) {
     EXPECT_NE(latest, old);
     camera.ExecuteCamera();
     ExpectMatrixEqual(camera.Previous(), latest);
+}
+
+TEST(CameraHistory, ConcurrentReplacementsKeepPoseAndProjectionTogether) {
+    CameraNodeType type;
+    CameraProbe camera(&type);
+    Vixen::Vulkan::Resources::RenderTargetData target;
+    target.extent = {500, 400};
+    auto resource = Resource::Create<Vixen::Vulkan::Resources::IRenderTarget*>(HandleDescriptor{"IRenderTarget*"});
+    resource.SetHandle<Vixen::Vulkan::Resources::IRenderTarget*>(&target);
+    camera.SetInput(CameraNodeConfig::SWAPCHAIN_PUBLIC.index, 0, &resource);
+    camera.CompileCamera();
+    const auto publish = [&](float x) {
+        camera.SetExternalCamera({x, 0, 5}, {x, 0, 0}, {0, 1, 0}, 40 + x);
+    };
+    publish(1);
+    std::jthread writer([&] {
+        for (int i = 0; i < 1024; ++i) publish(1.0f + i % 16);
+    });
+    for (int i = 0; i < 256; ++i) {
+        const auto preview = camera.PreviewExternalCamera();
+        ASSERT_TRUE(preview);
+        EXPECT_FLOAT_EQ(preview->fov, 40 + preview->cameraPos.x);
+        EXPECT_EQ(preview->cameraDir, glm::vec3(0, 0, -1));
+    }
+    writer.join();
+    camera.ExecuteCamera();
+    EXPECT_EQ(camera.GetCameraPositionForTest(), glm::vec3(16, 0, 5));
+    EXPECT_FLOAT_EQ(camera.GetCurrentCameraData().fov, 56);
+    EXPECT_FALSE(camera.PreviewExternalCamera());
 }
