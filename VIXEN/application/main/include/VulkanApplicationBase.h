@@ -160,6 +160,8 @@ protected:
     // so Tick()/Run() live on the base without the base depending on RenderGraph.
     virtual bool IsShutdownRequested() const { return false; }
     virtual bool IsDeviceLostState()   const { return false; }
+    // Choose when to sample the next host step. No simulation input has been read yet.
+    virtual void ScheduleTick() {}
 
     // Test-only: lets an offline stub set the frame limit without going through Run().
     void SetExitAfterFramesForTest(uint64_t n) { exitAfterFrames_ = n; }

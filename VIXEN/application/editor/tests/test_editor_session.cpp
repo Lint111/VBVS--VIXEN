@@ -28,6 +28,7 @@
 #include <future>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <utility>
 
 namespace {
@@ -310,6 +311,8 @@ protected:
         ASSERT_NO_FATAL_FAILURE(Dispatch("FrameAsset", Json::object()));
         ExpectTheBoulderInView(size, "after F");
     }
+
+    void CheckPublicationRollback(bool rebuildReaders);
 
     std::filesystem::path directory_;
     std::unique_ptr<EditorApplication> app_;
@@ -930,7 +933,21 @@ TEST_F(EditorSession, ThePreviousRecipeKeepsItsBoundsAndCameraUntilTheNextIsLive
 }
 
 TEST_F(EditorSession, FailedShaderActivationKeepsThePreviousPictureAndAllowsRetry) {
+    CheckPublicationRollback(true);
+}
+
+TEST_F(EditorSession, FailedLivePublicationKeepsThePreviousPictureAndAllowsRetry) {
+    CheckPublicationRollback(false);
+}
+
+void EditorSession::CheckPublicationRollback(bool rebuildReaders) {
     ASSERT_NO_FATAL_FAILURE(OpenPack());
+    // The original sphere now runs as data. Exercise every reader failure
+    // with a cylinder, which still requires a whole shader replacement.
+    if (rebuildReaders) {
+        ASSERT_NO_FATAL_FAILURE(ReplaceInText("boulder", "Sphere: { center: [32, 32, 32], radius: 14 }",
+                                              "Cylinder: { height: 14, radius: 7 }"));
+    }
     ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
     ASSERT_TRUE(PictureIsLive());
     const auto version = app_->RecipeProgramVersion();
@@ -951,11 +968,14 @@ TEST_F(EditorSession, FailedShaderActivationKeepsThePreviousPictureAndAllowsRetr
                           bundle("shadow_visibility_wave_shader_lib")};
     };
     const auto previous = shaders();
+    const auto builds = app_->RecipeShaderBuildCount();
     for (const auto& reader : previous) ASSERT_NE(reader, nullptr);
 
     ASSERT_NO_FATAL_FAILURE(OpenRecipeBehindTheView("probe:boulder"));
     for (const auto step : {"bake stream", "outline rows", "readers", "emitters",
                             "bounds", "LOD rows", "acceptance", "activation"}) {
+        const std::string_view stage(step);
+        if (!rebuildReaders && (stage == "readers" || stage == "acceptance" || stage == "activation")) continue;
         SCOPED_TRACE(step);
         app_->FailNextRecipePublicationForTest(step);
         if (app_->IsProceduralShaderSwapPending()) {
@@ -975,9 +995,21 @@ TEST_F(EditorSession, FailedShaderActivationKeepsThePreviousPictureAndAllowsRetr
         EXPECT_EQ(BodyRectangle(), shown);
     }
 
+    if (!rebuildReaders) {
+        app_->RecompileProceduralShader();
+        app_->FlushProceduralShaderSwap();
+        ASSERT_TRUE(PictureIsLive());
+        EXPECT_TRUE(app_->RecipePreviewSucceeded(app_->RecipeEditSerial()));
+        EXPECT_GT(app_->RecipeProgramVersion(), version);
+        EXPECT_NE(app_->BodyInstanceEpoch(), epoch);
+        EXPECT_EQ(app_->RecipeShaderBuildCount(), builds);
+        EXPECT_EQ(shaders(), previous);
+        return;
+    }
     ASSERT_NO_FATAL_FAILURE(Dispatch("CreatePrimitiveLayer", {{"primitive", "Sphere"}}));
     ASSERT_TRUE(PictureIsLive());
     EXPECT_GT(app_->RecipeProgramVersion(), version);
+    EXPECT_GT(app_->RecipeShaderBuildCount(), builds);
     const auto current = shaders();
     for (size_t i = 0; i < current.size(); ++i) {
         EXPECT_NE(current[i], nullptr);

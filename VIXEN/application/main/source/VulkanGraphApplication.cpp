@@ -134,9 +134,14 @@ bool VulkanGraphApplication::Render() {
             }
         }
 
-        // Pump the OS event queue only when this graph owns a window. Offscreen graph frames have no
-        // GLFW initialization, surface, or event source.
-        if (presentationTarget_ == PresentationTarget::Window) glfwPollEvents();
+        // The input node feeds both selection and camera. Poll after GPU admission,
+        // then consume one complete pose when the camera publishes its projection.
+        auto* input = static_cast<InputNode*>(renderGraph->GetInstance(inputNode_));
+        const auto sampleInput = [this, input] {
+            VIXEN_FRAME_TRACE_SCOPE("app", "sample-input");
+            if (presentationTarget_ == PresentationTarget::Window) glfwPollEvents();
+            if (input) input->ProcessPendingInput();
+        };
 
         // Render a complete frame via the graph (it internally handles event processing + deferred
         // recompilation, image acquisition, command recording, queue submission with semaphores, present).
@@ -159,7 +164,24 @@ bool VulkanGraphApplication::Render() {
         if (auto* queries = device ? static_cast<GPUQueryManager*>(device->GetQueryManager()) : nullptr)
             queries->SetTraceFrame(frameCounter_, TraceGeneration());
 #endif
-        VkResult result = renderGraph->RenderFrame();
+        // Prepare CPU bins for the latest complete external pose while the
+        // previous GPU frame is running. The tile node validates the full key
+        // after input, including the actual extent, light and instance epoch.
+        auto* camera = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_));
+        auto* scene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode_));
+        if (camera && scene && scene->Sources()) {
+            const auto& last = scene->Sources()->key.view;
+            if (last.centerX > 0 && last.centerY > 0) {
+                if (const auto pose = camera->PreviewExternalCamera()) {
+                    VIXEN_FRAME_TRACE_SCOPE("app", "prepare-bins");
+                    auto view = MakeTileBinView(*pose, static_cast<uint32_t>(2 * last.centerX),
+                        static_cast<uint32_t>(2 * last.centerY), last.instanceCount);
+                    SetCameraCallCount(view, last.callCount);
+                    scene->PrepareDistanceLayout(view);
+                }
+            }
+        }
+        VkResult result = renderGraph->RenderFrame(input, sampleInput);
 #if UNDERSET_NATIVE_BENCHMARK
         if (std::getenv("VIXEN_EDITOR_LATENCY_TRACE")) {
             const auto wallUs = std::chrono::duration_cast<std::chrono::microseconds>(
@@ -189,6 +211,9 @@ bool VulkanGraphApplication::Render() {
             // app merely drives the tick (as it does RecompileDirtyNodes). If the device is genuinely gone
             // the rebuild fails terminally — report it and stop (the host reads GetLastError()).
             VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::Render] GPU device lost — attempting recovery (rebuild on a fresh device)");
+            for (const auto& pending : pendingRecipePreviewFrames_)
+                recipePreviewFence_.Publish(pending.serial, false);
+            pendingRecipePreviewFrames_.clear();
             if (renderGraph->RecoverFromDeviceLoss()) {
                 PublishRecipeCompileFailure();
                 VIXEN_LOG_INFO(mainLogger, "[VulkanGraphApplication::Render] Device recovery succeeded — resuming rendering");
@@ -205,7 +230,7 @@ bool VulkanGraphApplication::Render() {
             return false;
         }
 
-        // Panel documents are mounted one at a time after the graph frame has fully completed.
+        // Panel documents are mounted one at a time after the graph has issued its submissions.
         // Rml::Context::LoadDocument performs synchronous layout work, so this keeps it outside
         // render-node execution and lets the application update run between successful mounts.
         if (auto* ui = GetUiRenderNode()) ui->RealizePendingMountBetweenFrames();
@@ -283,6 +308,11 @@ std::vector<long> ParseHudCaptureFrames(const std::string& spec, Vixen::Log::Log
 }
 }  // namespace
 
+void VulkanGraphApplication::ScheduleTick() {
+    if (isPrepared && renderGraph && !shutdownRequested && !renderGraph->IsDeviceLost())
+        renderGraph->SchedulePreparation();
+}
+
 void VulkanGraphApplication::PreTick() {
     // R859: a settings record applied since the graph was built takes effect here, at the frame
     // boundary, by rebuilding the graph (every settings change rebuilds first; live paths come later).
@@ -297,6 +327,12 @@ void VulkanGraphApplication::PreTick() {
         ResetEngineContextForRetry();
         PrepareWithUpscalerFallback();
         if (!isPrepared) return;
+    }
+    // A version owns all mapped parameters, descriptors, command buffers
+    // and query slots indexed by the flight. Acquire before the first write.
+    if (renderGraph) {
+        auto* sync = dynamic_cast<FrameSyncNode*>(renderGraph->GetInstanceByName("frame_sync"));
+        if (sync && !sync->AcquireNext()) return;
     }
     // Own try/catch (mirrors Update()'s) so a malformed script/env value never throws across the tick.
     try {
@@ -689,11 +725,6 @@ void VulkanGraphApplication::PostTick() {
         counted(Counter::QueueSubmits),         waitLedger.gpuRetireWaitCount,
         waitLedger.framePaceWaitNs > 0 ? 1u : 0u,
         FrameInputHashForPerfCsv(), JitterForPerfCsv().x, JitterForPerfCsv().y};
-    {
-        VIXEN_FRAME_TRACE_SCOPE("post", "perf-csv-frame");
-        perfCsvWriter_.RecordFrame(frameCounter_, TraceGeneration(), cpuFrameTimeMs, passes, bootBytes, steadyBytes,
-                                   windowMetrics, wholesale, frameCounters, tickGap);
-    }
     std::vector<PerfCsvWriter::WindowSample> windowSamples;
     windowSamples.reserve(waitLedger.waitSampleCount);
     for (uint32_t i = 0; i < waitLedger.waitSampleCount; ++i) {
@@ -704,7 +735,20 @@ void VulkanGraphApplication::PostTick() {
             static_cast<double>(w.predictedNs) / 1'000'000.0,
             static_cast<double>(w.actualNs) / 1'000'000.0, w.violation});
     }
-    perfCsvWriter_.RecordWindowSamples(windowSamples);
+    // Freeze the CPU row before advancing the host tick. A pass may have
+    // been replaced by the time its GPU samples arrive.
+    auto publish = [this, frame = frameCounter_, generation = TraceGeneration(),
+                    cpuFrameTimeMs, passes = std::move(passes), bootBytes, steadyBytes,
+                    windowMetrics, wholesale, frameCounters, tickGap,
+                    windowSamples = std::move(windowSamples)] {
+        VIXEN_FRAME_TRACE_SCOPE("post", "perf-csv-frame");
+        perfCsvWriter_.RecordFrame(frame, generation, cpuFrameTimeMs, passes, bootBytes, steadyBytes,
+                                   windowMetrics, wholesale, frameCounters, tickGap);
+        perfCsvWriter_.RecordWindowSamples(windowSamples);
+    };
+    if (auto* sync = dynamic_cast<FrameSyncNode*>(renderGraph->GetInstanceByName("frame_sync")))
+        sync->OnRetired(frameCounter_, std::move(publish));
+    else publish();
     VIXEN_FRAME_TRACE_END(recordTailTrace);
 #endif  // UNDERSET_NATIVE_BENCHMARK
 }
@@ -2688,22 +2732,22 @@ void VulkanGraphApplication::PollRecipePreviewFences() {
             it = pendingRecipePreviewFrames_.erase(it);
             continue;
         }
-        if (!it->device || it->device->device == VK_NULL_HANDLE || it->fence == VK_NULL_HANDLE) {
+        if (!it->device || it->device->device == VK_NULL_HANDLE || it->semaphore == VK_NULL_HANDLE) {
             recipePreviewFence_.Publish(it->serial, false);
             it = pendingRecipePreviewFrames_.erase(it);
             continue;
         }
-        const VkResult status = vkGetFenceStatus(it->device->device, it->fence);
+        uint64_t reached = 0;
+        const auto status = vkGetSemaphoreCounterValue(it->device->device, it->semaphore, &reached);
+        if (status == VK_SUCCESS && reached < it->value) break;
         if (status == VK_SUCCESS) {
             recipePreviewFence_.Publish(it->serial, true);
             const uint64_t oldFrame = recipePreviewFrame_.load(std::memory_order_relaxed);
             if (oldFrame < it->frame) recipePreviewFrame_.store(it->frame, std::memory_order_release);
             it = pendingRecipePreviewFrames_.erase(it);
-        } else if (status == VK_ERROR_DEVICE_LOST) {
+        } else {
             recipePreviewFence_.Publish(it->serial, false);
             it = pendingRecipePreviewFrames_.erase(it);
-        } else {
-            ++it;
         }
     }
 }
@@ -2720,15 +2764,15 @@ void VulkanGraphApplication::StampRecipePreviewFrame() {
     auto* deviceNode = static_cast<DeviceNode*>(
         renderGraph->GetInstanceByName("main_device"));
     VulkanDevice* device = deviceNode ? deviceNode->GetVulkanDevice() : nullptr;
-    const VkFence fence = frameSync ? frameSync->GetCurrentInFlightFence() : VK_NULL_HANDLE;
-    if (!device || fence == VK_NULL_HANDLE) {
+    const auto last = frameSync ? frameSync->LastReader() : FrameSyncNode::Reader{};
+    if (!device || !last.value) {
         // A graph without the ordinary frame-sync owner cannot provide the GPU-fence contract.
         // Complete the serial as failed so an editor waiter still terminates deterministically.
         recipePreviewFence_.Publish(serial, false);
         return;
     }
     pendingRecipePreviewFrames_.push_back(
-        PendingRecipePreviewFrame{device, fence, serial, frameCounter_ + 1});
+        PendingRecipePreviewFrame{device, last.semaphore, last.value, serial, frameCounter_ + 1});
 }
 
 void VulkanGraphApplication::PublishRecipeCompileFailure() {

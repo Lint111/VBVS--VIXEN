@@ -123,14 +123,14 @@ bool IsByteValue(float value) {
            std::floor(value) == value;
 }
 
-constexpr uint32_t kVdc1LegacyVersion = 1u;
-constexpr uint32_t kVdc1ParameterVersion = 2u;
-constexpr uint32_t kVdc1MaterialVersion = 3u;
+[[maybe_unused]] constexpr uint32_t kVdc1LegacyVersion = 1u;
+[[maybe_unused]] constexpr uint32_t kVdc1ParameterVersion = 2u;
+[[maybe_unused]] constexpr uint32_t kVdc1MaterialVersion = 3u;
 constexpr uint32_t kVdc1ReferenceVersion = 4u;
 constexpr uint32_t kVdc1LayerPortVersion = 5u;
 constexpr uint32_t kMaximumReferences = 32u;
 constexpr uint32_t kMaximumWires = 64u;
-constexpr uint32_t kMaximumBindings = 32u;
+[[maybe_unused]] constexpr uint32_t kMaximumBindings = 32u;
 constexpr size_t kReferenceIdBytes = 64u;
 constexpr size_t kPortNameBytes = 32u;
 constexpr size_t kQueryIdBytes = 64u;

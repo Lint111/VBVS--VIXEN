@@ -915,3 +915,140 @@ TEST(UberShaderSplice, ADeclaredDefaultMaterialCanCrossZeroWithoutChangingCode) 
     EXPECT_TRUE(painted.material);
     EXPECT_EQ(std::bit_cast<uint32_t>(painted.words[painted.Metadata(0).operandBase]), 5u);
 }
+
+TEST(UberShaderSplice, EditorLayerChangesUseTheLiveLibraryAndReturnToTheOriginalFamily) {
+    using Op = SdfOpCode;
+    constexpr uint32_t id = 0xe0d17001u;
+    auto compile = [](const std::vector<SdfInstruction>& program, const RecipeFieldCache& previous = {}) {
+        RecipeRegistry registry;
+        RecipeRegistry::RecipeEntry entry{};
+        entry.bytecode = program;
+        entry.defaultMaterialId = 5;
+        entry.boundRadius = 10.f;
+        EXPECT_EQ(registry.Register(id, entry), RecipeRegistry::RegisterResult::Ok);
+        return CompileRecipes(registry, true, previous);
+    };
+    auto transform = combine(Op::Transform);
+    transform.data[0] = 2.f;
+    std::fill_n(transform.data + 7, 5, 1.f);
+    transform.data[11] = .75f;
+    auto box = combine(Op::RoundedBox);
+    std::fill_n(box.data, 3, 1.f);
+    auto join = combine(Op::Union);
+    join.inputMask = 3;
+    auto scalar = combine(Op::PushParam);
+    scalar.data[0] = 1.4f;
+    const std::vector<SdfInstruction> initial{sphere({}, 1), materialRef(7), attach()};
+    auto program = initial;
+    program.insert(program.end(), {transform, box, combine(Op::RestorePos), materialRef(8),
+                                  attach(), scalar, combine(Op::AttachEmission), join});
+    const auto boot = compile(initial);
+    ASSERT_TRUE(boot.Library());
+    const auto live = compile(program, boot.fields);
+    ASSERT_EQ(live.Library(), boot.Library());
+    ASSERT_TRUE(live.SameCode(boot));
+    const Program ops{uint32_t(Op::Sphere), uint32_t(Op::RoundedBox), uint32_t(Op::Union)};
+    const auto edits = live.Edits();
+    ASSERT_EQ(edits.at(id), ops);
+    const auto base = live.Metadata(0).operandBase;
+    ASSERT_EQ(std::bit_cast<uint32_t>(live.words.at(base-2)), id);
+    EXPECT_EQ(std::bit_cast<uint32_t>(live.words.at(base-1)), ops.size());
+    const auto first = base+1;
+    const auto second = first+std::size(box.data);
+    EXPECT_EQ(live.words.at(first+LiveOperands::Emission), 0.f);
+    EXPECT_EQ(live.words.at(first+LiveOperands::Material), 7.f);
+    EXPECT_EQ(live.words.at(second+LiveOperands::Material), 8.f);
+    EXPECT_EQ(live.words.at(second+LiveOperands::Emission), 1.4f);
+    for (size_t i=0; i<12; ++i)
+        EXPECT_EQ(live.words.at(second+LiveOperands::Transform+i), transform.data[i]);
+    program[8].data[0] = 0.f;
+    const auto value = compile(program, live.fields);
+    EXPECT_TRUE(live.SameCode(value));
+    EXPECT_EQ(live.Edits(), value.Edits());
+    EXPECT_EQ(ChangedRecipeWords(live.words, value.words).size(), 1u);
+    program.erase(program.begin()+8, program.begin()+10);
+    const auto dark = compile(program, value.fields);
+    EXPECT_EQ(dark.Edits(), live.Edits());
+    EXPECT_TRUE(ChangedRecipeWords(dark.words, value.words).empty());
+    const auto undo = compile(initial, dark.fields);
+    EXPECT_TRUE(undo.SameCode(boot));
+    EXPECT_TRUE(undo.Edits().empty());
+    EXPECT_TRUE(ChangedRecipeWords(boot.words, undo.words).empty());
+    for (const char* shader : {"BodyInstanceRayMarch.comp", "ShadowVisibilityWave.comp", "ProbeGather.comp"}) {
+        auto raw = ReadFile(std::string(VIXEN_SHADERS_DIR) + "/" + shader);
+        auto result = CompileSource(SpliceProceduralRecipesIntoSource(raw, live));
+        ASSERT_TRUE(result.success) << shader << result.errorMessage;
+    }
+}
+
+TEST(UberShaderSplice, LiveSurfaceRejectsUnrepresentableDataAndRebuildsIncompatibleReaders) {
+    using Op = SdfOpCode;
+    auto unit = sphere({}, 1);
+    auto join = combine(Op::SmoothUnion, .2f);
+    auto reject = [](std::vector<SdfInstruction> rows) {
+        EXPECT_TRUE(PackLive(rows, true).ops.empty());
+    };
+    reject({unit, materialRef(1), attach(), unit, join});
+    reject({combine(Op::Transform), unit, unit, join, combine(Op::RestorePos)});
+    reject({unit, combine(Op::PushParam)});
+    reject({unit, unit, combine(Op::Subtract)});
+    reject(std::vector<SdfInstruction>(OperandDepth+1, unit));
+    join.inputMask = 1;
+    reject({unit, unit, join});
+    unit.paramMask = 1;
+    reject({unit});
+    RecipeRegistry registry;
+    RecipeRegistry::RecipeEntry entry{};
+    entry.bytecode = {sphere({}, 1)};
+    ASSERT_EQ(registry.Register(7, entry), RecipeRegistry::RegisterResult::Ok);
+    const auto neutral = CompileRecipes(registry);
+    const auto channels = CompileRecipes(registry, true, neutral.fields);
+    EXPECT_FALSE(channels.SameCode(neutral));
+    EXPECT_TRUE(neutral.SameCode(CompileRecipes(registry, false, channels.fields)));
+    entry.bytecode = {sphere({}, 1), sphere({}, .5f), combine(Op::Subtract)};
+    ASSERT_EQ(registry.Replace(7, entry), RecipeRegistry::RegisterResult::Ok);
+    const auto fallback = CompileRecipes(registry, true, channels.fields);
+    EXPECT_FALSE(fallback.SameCode(channels));
+    EXPECT_TRUE(fallback.Edits().empty());
+}
+
+TEST(UberShaderSplice, RelightingEditorPanelsKeepsTheBootFamilyAndOnlyUpdatesRetiredSlots) {
+    auto compile = [](int lit, const RecipeFieldCache& previous = {}) {
+        RecipeRegistry registry;
+        RecipeRegistry::RecipeEntry entry{};
+        for (int i=0; i<2; ++i) {
+            entry.bytecode.push_back(sphere({float(i),0,0}, 1));
+            entry.bytecode.push_back(materialRef(7+i));
+            entry.bytecode.push_back(attach());
+            if (i==lit) {
+                auto scalar = combine(SdfOpCode::PushParam);
+                scalar.data[0] = 2.f;
+                entry.bytecode.push_back(scalar);
+                entry.bytecode.push_back(combine(SdfOpCode::AttachEmission));
+            }
+        }
+        entry.bytecode.push_back(combine(SdfOpCode::Union));
+        entry.boundRadius = 3.f;
+        EXPECT_EQ(registry.Register(27, entry), RecipeRegistry::RegisterResult::Ok);
+        return CompileRecipes(registry, true, previous);
+    };
+    const auto left = compile(0);
+    const auto right = compile(1, left.fields);
+    const auto dark = compile(-1, right.fields);
+    EXPECT_TRUE(left.SameCode(right) && right.SameCode(dark));
+    EXPECT_TRUE(right.Edits().empty() && dark.Edits().empty());
+    ASSERT_EQ(left.words.size(), right.words.size());
+    ASSERT_EQ(dark.words.size(), right.words.size());
+    const auto delta = RecipeWordUpdate::Between(7, right.words, dark.words);
+    const auto changed = delta.ForSlot(dark.words, 7, false);
+    ASSERT_EQ(changed.size(), 1u);
+    EXPECT_EQ(changed.front(), 0.f);
+    auto slot = right.words;
+    std::copy(changed.begin(), changed.end(), slot.begin()+delta.first);
+    EXPECT_TRUE(ChangedRecipeWords(slot, dark.words).empty());
+    EXPECT_EQ(delta.ForSlot(dark.words, 6, false).size(), dark.words.size());
+    EXPECT_EQ(delta.ForSlot(dark.words, 7, true).size(), dark.words.size());
+    EXPECT_EQ(RecipeWordUpdate::Between(0, right.words, dark.words).ForSlot(dark.words, 0, false).size(),
+              dark.words.size());
+    EXPECT_TRUE(RecipeWordUpdate::Between(9, dark.words, dark.words).ForSlot(dark.words, 9, false).empty());
+}

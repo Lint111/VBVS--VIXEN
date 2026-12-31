@@ -38,6 +38,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <sstream>
 #include <typeindex>
 
@@ -752,11 +753,21 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
     }
     auto input=std::make_shared<const Vixen::SVO::Recipe::CompiledRecipes>(recipePrograms_.Staged());
     scene->pipelines.submit(recipeRequest_,[input,readers=std::move(readers)] {
-        struct Reset {
-            ~Reset() { BodyOctreeSceneNode::recipeInput=nullptr; }
-        } reset;
-        BodyOctreeSceneNode::recipeInput=input.get();
-        for (auto& compile:readers) compile();
+        // The graph has already resolved each independent reader and its
+        // device caches. Bind the immutable input on each compiler thread.
+        // Join here, off the frame thread, before the next generation runs.
+        std::vector<std::future<void>> builds;
+        builds.reserve(readers.size());
+        for (const auto& compile:readers) {
+            builds.push_back(std::async(std::launch::async, [input,compile] {
+                struct Reset {
+                    ~Reset() { BodyOctreeSceneNode::recipeInput=nullptr; }
+                } reset;
+                BodyOctreeSceneNode::recipeInput=input.get();
+                compile();
+            }));
+        }
+        for (auto& build:builds) build.get();
         std::printf("[STITCH] readers=%zu\n",readers.size());
         return 1;
     });

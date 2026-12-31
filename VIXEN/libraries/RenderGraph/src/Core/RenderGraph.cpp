@@ -1403,7 +1403,64 @@ VkResult RenderGraph::ReleaseAfterIssued(NodeInstance* producer, std::function<v
     return SubmitNodeWork(producer, std::move(marker));
 }
 
+QueueUse RenderGraph::LastSubmittedUse(VkQueue queue) const {
+    const auto where = queueTimelines_.find(queue);
+    if (where == queueTimelines_.end()) return {};
+    return {where->second.semaphore, where->second.lastSignaled};
+}
+
+void RenderGraph::SchedulePreparation() {
+    // Use the earliest native owner deadline. Leave installed filler callbacks
+    // their entire interval. A missed deadline always starts immediately.
+    auto deadline = QueueTimeline::Clock::time_point::max();
+    for (auto& [queue, stream] : queueTimelines_) {
+        if (!stream.native || !stream.predecessor) continue;
+        deadline = std::min(deadline, stream.frames.StartTime());
+    }
+    if (deadline == QueueTimeline::Clock::time_point::max()) return;
+    if (!idleWindowFiller_ && deadline > QueueTimeline::Clock::now()) {
+        VIXEN_FRAME_TRACE_SCOPE("app", "schedule-step");
+        WaitUntil(deadline);
+    }
+    const auto start = QueueTimeline::Clock::now();
+    for (auto& [queue, stream] : queueTimelines_)
+        if (stream.native && stream.predecessor) stream.frames.started = start;
+}
+
+VkResult RenderGraph::OpenFrameGate() {
+    if (framePhase_ == FramePhase::Failed)
+        return deviceLost_ ? VK_ERROR_DEVICE_LOST : frameFault_;
+    if (framePhase_ != FramePhase::Preparing) return VK_SUCCESS;
+
+    VIXEN_FRAME_TRACE_SCOPE("queue", "frame-gate");
+    QueueTimeline::Clock::time_point deadline{};
+    for (auto& [queue, stream] : queueTimelines_) {
+        // Only the owner has a predecessor. Its last signal covers sibling work too.
+        if (!stream.predecessor) continue;
+        if (const auto result = stream.WaitForFrame(); result != VK_SUCCESS) {
+            framePhase_ = FramePhase::Failed;
+            ReportGpuFault("RenderGraph::OpenFrameGate", result, true);
+            return result;
+        }
+        deadline = std::max(deadline, stream.paceDeadline);
+    }
+    // Spend the same window on both obligations. An overrun buys no catch-up frames.
+    if (deadline > QueueTimeline::Clock::now()) {
+        PhaseTiming::ScopedWait paceTimer("frame-pace");
+        PaceFrameUntil(deadline);
+    }
+    framePhase_ = FramePhase::Issuing;
+    return VK_SUCCESS;
+}
+
 VkResult RenderGraph::IssueRecord(SubmitRecord& rec) {
+    // An upload or another early producer can precede the input node. It must cross
+    // the same gate. No producer gets permission to queue frame N+1 behind N.
+    if (const auto gate = OpenFrameGate(); gate != VK_SUCCESS) {
+        if (rec.completion) rec.completion->PublishFailed(gate);
+        if (rec.onRetired) rec.onRetired();
+        return gate;
+    }
     VulkanDevice* const device = rec.device;
     if (!device) {
         if (rec.completion) rec.completion->PublishFailed(VK_ERROR_INITIALIZATION_FAILED);
@@ -1431,6 +1488,7 @@ VkResult RenderGraph::IssueRecord(SubmitRecord& rec) {
             return created;
         }
         timeline.device = device->device;
+        timeline.native = GpuDeviceClassIsNative(GpuDeviceClassName(*device));
     }
 
     VkResult result = VK_SUCCESS;
@@ -1499,13 +1557,35 @@ VkResult RenderGraph::IssueRecord(SubmitRecord& rec) {
                         }, lane});
                 }
             }
+            // A queue timeline signal covers all earlier submissions. Cross
+            // the boundary on the device even when the host already observed
+            // completion. This also orders persistent history and readbacks.
+            if (timeline.predecessor) {
+                VkSemaphoreSubmitInfo wait{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
+                wait.semaphore = timeline.semaphore;
+                wait.value = timeline.predecessor;
+                wait.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                rec.waits.push_back(wait);
+            }
+            const bool inFrame = framePhase_ == FramePhase::Issuing;
+            if (inFrame && !timeline.frameIssued) {
+                timeline.frameIssued = true;
+                if (timeline.native) timeline.frames.issued = QueueTimeline::Clock::now();
+                if (framePacingEnabled_ && timeline.native)
+                    timeline.paceDeadline = QueueTimeline::Clock::now() +
+                        std::chrono::nanoseconds(capacityTracker_.GetConfig().gpuTimeBudgetNs);
+            }
             result = submit2
                 ? rec.Submit([submit2, queue](const VkSubmitInfo2& info, VkFence fence) {
                       return submit2(queue, 1, &info, fence);
-                  }, timeline, sibling ? &*sibling : nullptr)
+                  }, timeline, sibling ? &*sibling : nullptr,
+                  inFrame && timeline.native ? SubmitRecord::Pacing::NativeFrame
+                                             : SubmitRecord::Pacing::Capped)
                 : VK_ERROR_INITIALIZATION_FAILED;
         }
     }
+    if (result == VK_SUCCESS && !rec.present && framePhase_ == FramePhase::Issuing)
+        timeline.predecessor = 0;
     if (rec.completion) {
         if (result == VK_SUCCESS && !rec.present) rec.completion->PublishSubmitted(timeline.lastSignaled);
         else if (result != VK_SUCCESS) rec.completion->PublishFailed(result);
@@ -1720,6 +1800,10 @@ VkResult RenderGraph::ExecuteLoweredFrame() {
 }
 
 VkResult RenderGraph::RenderFrame() {
+    return RenderFrame(nullptr, {});
+}
+
+VkResult RenderGraph::RenderFrame(NodeInstance* input, const std::function<void()>& sampleInput) {
 #if defined(VIXEN_FAIL_SCENARIOS) && VIXEN_FAIL_SCENARIOS
     // Fail-scenario migration of the AR#1 Phase-3 harness: VIXEN_SIMULATE_DEVICE_LOSS=<frame> arms a
     // one-shot FenceWait fault, so the synthetic loss is DETECTED by FrameSyncNode's real fence-wait
@@ -1779,7 +1863,7 @@ VkResult RenderGraph::RenderFrame() {
 
     // Check if rendering should be paused (e.g., during swapchain recreation or window minimization)
     if (renderPaused) {
-        // Continue processing events and updates but skip rendering
+        if (sampleInput) sampleInput();  // keep pumping restore and close events
         return VK_SUCCESS;
     }
 
@@ -1823,6 +1907,44 @@ VkResult RenderGraph::RenderFrame() {
         timeline.idleWindowFiller = &idleWindowFiller_;
     }
     VIXEN_FRAME_TRACE_END(frameStartTrace);
+
+    // Fresh frame: clear any abort latched by last frame's out-of-date acquire (AbortCurrentFrame).
+    frameAborted_ = false;
+    frameFault_ = VK_SUCCESS;
+    BeginExecutionEpoch();
+    framePhase_ = FramePhase::Preparing;
+    // Seal partial frames too, including exception paths after a successful submission.
+    struct FrameScope {
+        RenderGraph& graph;
+        bool Seal() {
+            bool native = false;
+            for (auto& [queue, stream] : graph.queueTimelines_) {
+                if (!stream.frameIssued) continue;
+                stream.frameIssued = false;
+                stream.predecessor = stream.lastSignaled;
+                native |= stream.native;
+            }
+            graph.framePhase_ = FramePhase::Outside;
+            return native;
+        }
+        ~FrameScope() {
+            if (graph.framePhase_ != FramePhase::Outside) Seal();
+        }
+    } scope{*this};
+
+    // On the sequential path all flight-local work ahead of the input dependency can
+    // run against the next slot. A lowered wave may run input on a worker, so latch on
+    // the owner before releasing any waves. The same applies to graphs without input.
+    const bool lowered = UseLoweredGraph();
+    bool sampled = false;
+    const auto latch = [&] {
+        if (OpenFrameGate() != VK_SUCCESS) return false;
+        if (sampleInput) sampleInput();
+        sampled = true;
+        return true;
+    };
+    if (lowered || !input || !offGraphSubmits_.empty()) latch();
+
     // R723 fixed queue-owner phase: requests published by workers or caches are issued before this
     // frame's graph work. Queue order therefore preserves producer-before-consumer semantics while
     // no producer needs a queue mutex or a host wait.
@@ -1849,14 +1971,10 @@ VkResult RenderGraph::RenderFrame() {
     // undefined behaviour across a C# host boundary (UNDERTOW). Frame-end cleanup below still runs.
     VkResult frameResult = VK_SUCCESS;
 
-    // Fresh frame: clear any abort latched by last frame's out-of-date acquire (AbortCurrentFrame).
-    frameAborted_ = false;
-    frameFault_ = VK_SUCCESS;
-    BeginExecutionEpoch();
     // Owner phase, graph thread, before any node runs: release the one-shots the GPU has finished.
     {
         VIXEN_FRAME_TRACE_SCOPE("graph", "retire-completed");
-        RetireCompletedSubmissions();
+        if (!deviceLost_) RetireCompletedSubmissions();
     }
 
     // Lock census (phase 0): wall time of the node-execution span, sampled with the per-family
@@ -1867,8 +1985,8 @@ VkResult RenderGraph::RenderFrame() {
     // The default path remains the comparison oracle; the opt-in path runs the compiled node DAG
     // through KernelDispatch and commits effects in the same graph order below.
     VIXEN_FRAME_TRACE_BEGIN(executeTrace, "graph", "execute-nodes");
-    if (UseLoweredGraph()) {
-        frameResult = ExecuteLoweredFrame();
+    if (lowered) {
+        if (!frameAborted_) frameResult = ExecuteLoweredFrame();
     } else {
         frameWaveStats_ = {};  // sequential path: no waves; rows = nodes executed
         for (NodeInstance* node : executionOrder) {
@@ -1881,6 +1999,7 @@ VkResult RenderGraph::RenderFrame() {
                 break;
             }
 
+            if (!sampled && node == input && !latch()) break;
             if (node->GetState() == NodeState::Ready ||
                 node->GetState() == NodeState::Compiled ||
                 node->GetState() == NodeState::Complete) {  // Execute completed nodes again each frame
@@ -1931,6 +2050,8 @@ VkResult RenderGraph::RenderFrame() {
     }
 
     VIXEN_FRAME_TRACE_END(executeTrace);
+    // An out-of-date acquire can abort before the input node. Keep pumping window events.
+    if (!sampled && !deviceLost_ && framePhase_ != FramePhase::Failed && !isCleanedUp && sampleInput) sampleInput();
 
     // ========================================================================
     // Sprint 4 Phase B: End frame scope and cleanup
@@ -1974,6 +2095,8 @@ VkResult RenderGraph::RenderFrame() {
 
     VIXEN_FRAME_TRACE_END(frameEndTrace);
 
+    const bool nativeFrame = scope.Seal();
+
     // Lock census sample for this frame (no-op unless VIXEN_LOCK_CENSUS). Taken after the frame's
     // own bus dispatch/cleanup so the per-frame deltas include every acquisition the frame caused.
 #if VIXEN_LOCK_CENSUS
@@ -1996,10 +2119,9 @@ VkResult RenderGraph::RenderFrame() {
         return frameFault_;
     }
 
-    // Offscreen, capture, and test graphs share the same existing frame budget as
-    // interactive graphs. Anchor each deadline to this frame, so an overrun never
-    // creates a burst of catch-up submissions. Error/aborted frames remain prompt.
-    if (framePacingEnabled_ && frameResult == VK_SUCCESS && !frameAborted_) {
+    // Native pacing belongs to the next gate so preparation uses the entire GPU window.
+    // CPU-only and translated graphs retain their existing end-of-frame budget.
+    if (!nativeFrame && framePacingEnabled_ && frameResult == VK_SUCCESS && !frameAborted_) {
         const auto frameBudget = std::chrono::nanoseconds(
             capacityTracker_.GetConfig().gpuTimeBudgetNs);
 #if UNDERSET_NATIVE_BENCHMARK

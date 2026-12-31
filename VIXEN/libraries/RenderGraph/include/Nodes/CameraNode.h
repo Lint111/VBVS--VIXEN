@@ -8,6 +8,8 @@
 #include <glm/glm.hpp>
 #include <cmath>
 #include <memory>
+#include <mutex>
+#include <optional>
 
 // Forward declarations
 namespace Vixen::Vulkan::Resources {
@@ -57,6 +59,10 @@ public:
     /// reads node state each tick, no new graph wiring). Empty/default before the first
     /// ExecuteImpl runs (mirrors every other node's pre-Compile state).
     const CameraData& GetCurrentCameraData() const { return currentCameraData; }
+
+    // Owner-thread preview for spatial preparation only. Leave the mailbox and
+    // history untouched so a newer pose can still win at input sampling.
+    std::optional<CameraData> PreviewExternalCamera();
 
     /// Clip planes used to build the camera projection, also needed by temporal upscalers.
     float GetNearPlane() const { return nearPlane; }
@@ -154,11 +160,8 @@ public:
     // Contract renderer seam. Unlike the legacy test helpers this preserves the declared up
     // vector and is intentionally named for a host-fed session camera.
     void SetExternalCamera(glm::vec3 eye, glm::vec3 target, glm::vec3 up, float verticalFov) {
-        externalCameraActive_ = true;
-        externalEye_ = eye;
-        externalTarget_ = target;
-        externalUp_ = up;
-        fov = verticalFov;
+        std::lock_guard lock(viewMutex_);
+        pendingView_ = Pose{eye, target, up, verticalFov};
     }
 
     /**
@@ -332,6 +335,13 @@ private:
     // forces every PRESENT pose param to reapply this SetupImpl regardless of lastApplied — see
     // CameraNodeConfig::PARAM_POSE_SEQ.
     float lastPoseSeq_ = NAN;
+
+    // Only complete replaceable poses enter this mailbox. Action edges,
+    // instance deltas and recipe serials stay on their ordered paths.
+    struct Pose { glm::vec3 eye, target, up; float verticalFov; };
+    std::mutex viewMutex_;
+    std::optional<Pose> pendingView_;
+    void LatchPose();
 };
 
 } // namespace Vixen::RenderGraph

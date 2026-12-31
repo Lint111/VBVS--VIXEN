@@ -151,6 +151,9 @@ public:
     /**
      * @brief Get the query slot handle allocated by this logger
      */
+    // A deferred sample must survive destruction of its producer node.
+    [[nodiscard]] std::shared_ptr<GPUQueryManager> QueryOwner() const { return queryManager_; }
+    [[nodiscard]] const std::string& QueryPass() const { return passName_; }
     GPUQueryManager::QuerySlotHandle GetQuerySlot() const { return querySlot_; }
 
     /// False when no slot was allocated: GetLastDispatchMs() is then always 0 because nothing is measured.

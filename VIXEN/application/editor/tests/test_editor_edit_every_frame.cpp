@@ -96,6 +96,88 @@ TEST(EditorEditEveryFrame, RunsSixtySecondEditEveryFrameSession) {
     }
     ASSERT_TRUE(open) << "editor AppFlow channel did not start";
 
+    if (plan == "structural") {
+        // Benchmark through the normal channel. Readback is answered before
+        // this tick's Render, so the observed time is an upper bound.
+        std::ofstream out(EnvOr("VIXEN_EDIT_BENCH_OUT", "editor.csv"));
+        ASSERT_TRUE(out);
+        out << "edit,action,tick,work_ms,elapsed_ms,revision,frame,program,reader_builds\n";
+        int tick = 0;
+        auto run = [&](int edit, const char* action, Clock::time_point start, Sock socket, Json& reply) {
+            const auto before = Clock::now();
+            ASSERT_EQ(app->Tick(), TickStatus::Running) << app->LastEditorError();
+            const auto after = Clock::now();
+            uint64_t revision = 0, frame = 0;
+            if (socket != kBadSock) {
+                reply = client.Receive(socket);
+                ASSERT_TRUE(reply.contains("result")) << reply.dump();
+                if (reply.at("result").contains("editor")) {
+                    const auto& state = reply.at("result").at("editor");
+                    revision = state.at("previewRevisionRequested").get<uint64_t>();
+                    if (revision == state.at("previewRevisionPresented").get<uint64_t>() &&
+                        revision == state.at("documentRevision").get<uint64_t>())
+                        frame = state.at("previewRevisionFrame").get<uint64_t>();
+                }
+            }
+            out << edit << ',' << action << ',' << tick++ << ','
+                << std::chrono::duration<double,std::milli>(after-before).count() << ','
+                << std::chrono::duration<double,std::milli>(Clock::now()-start).count() << ','
+                << revision << ',' << frame << ',' << app->RecipeProgramVersion() << ','
+                << app->RecipeShaderBuildCount() << '\n';
+        };
+        Json reply;
+        for (int i = 0; i < settleFrames; ++i)
+            ASSERT_NO_FATAL_FAILURE(run(-1,"warm",Clock::now(),kBadSock,reply));
+        auto read = client.Send("appflow.read", Json::object());
+        ASSERT_NE(read, kBadSock);
+        ASSERT_NO_FATAL_FAILURE(run(-1,"initial",Clock::now(),read,reply));
+        auto previous = reply.at("result").at("editor").at("documentRevision").get<uint64_t>();
+        // An enabled-layer change removes an entire branch of the field.
+        // A subsequent numerical edit changes a single primitive in place.
+        const std::vector<Step> steps{
+            {"ToggleLayer", {{"layerIndex",4}}},
+            {"SetNodeArgument", {{"layerIndex",0},{"node",1},{"field","halfExtents"},
+                                 {"x",3.1},{"y",1.6},{"z",1.4},{"w",0.0}}},
+            {"Undo", Json::object()}, {"Undo", Json::object()}
+        };
+        int edit = 0;
+        for (const auto& step : steps) {
+            const auto start = Clock::now();
+            const auto serial = app->RecipeEditSerial();
+            std::printf("[EDITOR_EDIT] begin=%d action=%s\n",edit,step.action.c_str());
+            auto sent = client.Send("appflow.dispatch", {{"actionId",step.action},{"params",step.params}});
+            ASSERT_NE(sent,kBadSock);
+            ASSERT_NO_FATAL_FAILURE(run(edit,step.action.c_str(),start,sent,reply));
+            ASSERT_EQ(reply.at("result").at("dispatchResult").at("name"),"Ok") << reply.dump();
+            for (;;) {
+                const auto requested = app->RecipeEditSerial();
+                if (requested > serial && app->RecipePreviewSerial() >= requested) {
+                    ASSERT_TRUE(app->RecipePreviewSucceeded(requested)) << app->LastEditorError();
+                }
+                auto query = client.Send("appflow.read", Json::object());
+                ASSERT_NE(query,kBadSock);
+                ASSERT_NO_FATAL_FAILURE(run(edit,"await",start,query,reply));
+                const auto& state = reply.at("result").at("editor");
+                const auto revision = state.at("documentRevision").get<uint64_t>();
+                if (revision <= previous || revision != state.at("previewRevisionRequested").get<uint64_t>() ||
+                    revision != state.at("previewRevisionPresented").get<uint64_t>()) continue;
+                ASSERT_GT(app->RecipeEditSerial(),serial);
+                ASSERT_GE(app->RecipePreviewSerial(),app->RecipeEditSerial());
+                ASSERT_TRUE(app->RecipePreviewSucceeded(app->RecipeEditSerial()));
+                ASSERT_GT(state.at("previewRevisionFrame").get<uint64_t>(),0u);
+                previous = revision;
+                break;
+            }
+            std::printf("[EDITOR_EDIT] visible=%d serial=%llu\n",edit,(unsigned long long)app->RecipeEditSerial());
+            out.flush();
+            for (int i = 0; i < (edit == 0 ? 360 : 40); ++i)
+                ASSERT_NO_FATAL_FAILURE(run(edit,"hold",start,kBadSock,reply));
+            ++edit;
+        }
+        app->DeInitialize();
+        return;
+    }
+
     // Per-frame edit script: one edit per frame, cycling; an OrbitCamera is sent every frame too.
     std::vector<Step> script;
     uint64_t frameNo = 0;

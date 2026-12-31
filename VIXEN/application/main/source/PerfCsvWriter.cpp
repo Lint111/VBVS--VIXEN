@@ -9,6 +9,15 @@
 #include <cstdlib>  // std::getenv
 #include <numeric>  // std::accumulate
 
+PerfCsvWriter::PassSource::PassSource(std::string column, const Vixen::RenderGraph::GPUPerformanceLogger* logger)
+    : columnName(std::move(column)) {
+    if (logger) {
+        queries = logger->QueryOwner();
+        pass = logger->QueryPass();
+        slot = logger->GetQuerySlot();
+    }
+}
+
 PerfCsvWriter::PerfCsvWriter() {
     if (const char* env = std::getenv("VIXEN_PERF_CSV")) {
         path_ = env;
@@ -28,16 +37,16 @@ void PerfCsvWriter::RecordFrame(uint64_t frame, uint64_t generation, double cpuF
     row.generation = generation;
     uint64_t first = UINT64_MAX, last = 0;
     float periodNs = 0;
-    for (const auto& [name, logger] : passes) {
+    for (const auto& [name, queries, pass, slot] : passes) {
         if (std::find(passColumns_.begin(), passColumns_.end(), name) == passColumns_.end())
             passColumns_.push_back(name);
-        if (!logger) continue;
-        const auto sample = logger->ReadTrace(frame, generation);
+        if (!queries) continue;
+        const auto sample = queries->ReadTrace(frame, generation, pass, slot);
         if (!sample) continue;
         row.measured.emplace(name, Row::Measurement{sample->slot, sample->elapsedNs / 1'000'000.0});
         first = std::min(first, sample->startTicks);
         last = std::max(last, sample->endTicks);
-        periodNs = logger->GetTimestampPeriodNs();
+        periodNs = queries->GetTimestampPeriod();
         Vixen::FrameTrace::AddGpuRaw(name, sample->frame, sample->generation, sample->slot,
                                      sample->startTicks, sample->endTicks);
     }

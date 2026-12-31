@@ -115,9 +115,11 @@ inline CompiledRecipes CompileRecipes(const RecipeRegistry& registry, bool force
     result.material = forceMaterial || RegistryRequiresMaterialVariant(registry);
     result.slots = ids.size();
     // A structural change outside the supported ABI starts a fresh library.
-    const auto live=previous.empty() || result.material ? nullptr : previous.begin()->second->library;
-    auto boot=live || result.material ? nullptr : std::make_shared<ProgramLibrary>();
+    auto live = previous.empty() ? nullptr : previous.begin()->second->library;
+    if (live && live->channels != result.material) live.reset();
+    auto boot=live ? nullptr : std::make_shared<ProgramLibrary>();
     if (boot) {
+        boot->channels = result.material;
         auto& alias=boot->interpreter.family;
         while (registry.Get(alias)) ++alias;
     }
@@ -159,6 +161,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
 }
 )";
     if (boot) {
+        if (result.material) requirements.emplace("#define YK_RECIPE_NEEDS_SdfCore_Transform 1");
         for (auto name : {"Sphere", "SmoothUnion", "Ellipsoid", "BoxRounded", "Union"})
             requirements.emplace(std::string("#define YK_RECIPE_NEEDS_SdfCore_") + name + " 1");
     }
@@ -177,7 +180,12 @@ bool recipeExcluded(uint i, vec3 p, float best) {
             program.erase(first,program.end());
         const bool declared = RecipeUsesDeclaredPosition(program);
         const bool material = forceMaterial || RecipeRequiresMaterialVariant(&entry);
-        const bool emission = RecipeRequiresEmissionVariant(&entry);
+        bool emission = RecipeRequiresEmissionVariant(&entry);
+        auto packed = entry.pathInstances.empty() ? PackLive(program, result.material) : LiveOperands{};
+        if (packed.painted && (forceMaterial || emission)) {
+            BindEmissionOperands(program);
+            emission = true;
+        }
         // Parameters stored outside the program (default material, animation
         // values, occupancy and bounds) never enter the lowering cache key.
         std::string input = std::to_string(program.size()) + (material ? "M" : "D") + (emission ? "E" : "");
@@ -187,13 +195,18 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         };
         appendBytes(program);
         appendBytes(entry.pathInstances);
-        Program ops;
-        if (!result.material && !emission && entry.pathInstances.empty() && Editable(program))
-            for(const auto& op:program) ops.push_back(op.opCode);
-        const bool route=live && !ops.empty();
+        // A fixed family also fixes the operand layout and output signature.
+        // The unit only fixes its distance ops, independent of light strength.
+        Program shape;
+        if (!packed.ops.empty()) {
+            shape.reserve(program.size()+1);
+            for (const auto& op : program) shape.push_back(op.opCode);
+            shape.push_back(uint32_t(material) | (uint32_t(emission) << 1));
+        }
+        const bool route = live && !packed.ops.empty();
         auto& field = result.fields[id];
         if (auto prior = previous.find(id); prior != previous.end() &&
-            prior->second->library == live && (live || result.material) && prior->second->input == input) {
+            live && prior->second->library == live && prior->second->input == input) {
             field = prior->second;
         } else {
             auto lowered = std::make_shared<CompiledRecipeField>();
@@ -201,8 +214,8 @@ bool recipeExcluded(uint i, vec3 p, float best) {
             lowered->calls = RecipeCalls(program);
             lowered->library=live ? live : boot;
             if (route) {
-                if (!live->fixed.contains(ops)) {
-                    lowered->edit=ops;
+                if (!live->fixed.contains(shape)) {
+                    lowered->edit=std::move(packed.ops);
                     // The interpreter executes the complete expression. Keep
                     // the certified parent for a multi-child hard minimum.
                     if (lowered->calls.size()>1) lowered->calls.clear();
@@ -241,7 +254,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         ProgramLibrary::Binding binding{};
         bool fresh=false;
         if (live) {
-            if (route) binding=field->edit.empty() ? live->fixed.at(ops) : live->interpreter;
+            if (route) binding=field->edit.empty() ? live->fixed.at(shape) : live->interpreter;
             else if (auto hit=live->functions.find(field->function); hit!=live->functions.end())
                 binding=hit->second;
             else return CompileRecipes(registry,forceMaterial);
@@ -255,7 +268,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
             if (fresh) firstSelector.emplace(id,chunk);
             binding={family->second,firstSelector.at(family->second)};
             if (boot) {
-                if(!ops.empty()) boot->fixed.emplace(ops,binding);
+                if(!shape.empty()) boot->fixed.emplace(std::move(shape),binding);
                 boot->functions.emplace(field->function,binding);
             }
             if (fresh) {
@@ -285,7 +298,7 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         }
         row.operandBase = offset();
         result.words.push_back(std::bit_cast<float>(entry.DefaultMaterial()));
-        for (const auto& instruction : program)
+        for (const auto& instruction : field->edit.empty() ? program : packed.rows)
             result.words.insert(result.words.end(), std::begin(instruction.data), std::end(instruction.data));
         // The first operand is unconditional. Store the remaining local
         // certificates beside the parameters, so value edits keep the PSO.
@@ -362,7 +375,10 @@ bool recipeExcluded(uint i, vec3 p, float best) {
         // Extend the switch only after all existing selectors are fixed.
         boot->interpreter.chunk=chunk;
         EmitInterpreter(fields);
-        calls << "    case " << boot->interpreter.family << "u: return editedField(p,selector(row+8u));\n";
+        calls << "    case " << boot->interpreter.family << "u: return editedField(p,selector(row+8u)"
+              << (result.material ? ",materialId,emission" : "") << ");\n";
+        if (result.material)
+            distances << "    case " << boot->interpreter.family << "u: return editedField(p,selector(row+8u));\n";
         chunks << "    case " << chunk++ << "u: return editedField(p,base);\n";
     }
     result.requirements = "#define YK_RECIPE_SPECIALIZED 1\n";

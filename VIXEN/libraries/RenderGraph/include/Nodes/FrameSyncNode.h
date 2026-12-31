@@ -1,8 +1,10 @@
 #pragma once
 
 #include "Core/TypedNodeInstance.h"
+#include "Core/SubmitChannel.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include "VulkanDevice.h"
+#include <functional>
 #include <vector>
 
 namespace Vixen::RenderGraph {
@@ -39,8 +41,7 @@ public:
  *  2. Reset fence
  *  3. Use IMAGE_AVAILABLE_SEMAPHORE for vkAcquireNextImageKHR
  *  4. Use RENDER_COMPLETE_SEMAPHORE for vkQueuePresentKHR
- *  5. Signal the binary fence at its designated submit; FrameSyncNode signals the completion timeline
- *     after all graph submissions at FrameEndEvent
+ *  5. Keep the queue owner’s last signal for the version after all submissions
  *  6. Advance CURRENT_FRAME_INDEX (wraps at MAX_FRAMES_IN_FLIGHT)
  */
 /// @brief Advance a monotonic timeline base by the per-frame stride.
@@ -102,6 +103,15 @@ public:
         return (currentFrameIndex + 1) % FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
     }
 
+    // Acquire before *any* mapped writes, including those made before
+    // Execute. Repeating the acquire without submitting is harmless.
+    [[nodiscard]] bool AcquireNext();
+    void DrainVersions();
+    void OnRetired(uint64_t frame, std::function<void()> publish);
+
+    using Reader = QueueUse;
+    [[nodiscard]] Reader LastReader() const;
+
 protected:
     // Template method pattern - override *Impl() methods
     void TypedSetupImpl(TypedSetupContext& ctx) override;
@@ -116,10 +126,19 @@ private:
     // Per-flight synchronization data (for CPU-GPU sync)
     struct FrameSyncData {
         VkFence inFlightFence = VK_NULL_HANDLE;
+        bool recording = false;
     };
 
     std::vector<FrameSyncData> frameSyncData;    // Size = MAX_FRAMES_IN_FLIGHT (per-flight CPU-GPU fences)
-    std::vector<uint64_t> frameCompletionValues_; // Timeline value guarding each flight's full graph frame
+    struct Version {
+        Reader reader;
+        uint64_t frame = 0;
+        uint64_t generation = 0;
+        std::function<void()> publish;
+    };
+    std::vector<Version> versions_;
+    bool Reclaim(bool drain);
+    bool Check(VkResult result, const char* site);
     std::vector<VkSemaphore> imageAvailableSemaphores;  // Size = MAX_FRAMES_IN_FLIGHT (per-flight acquisition)
     // FR-3: renderComplete semaphores + present fences (per-IMAGE) now owned by SwapChainNode.
     uint32_t currentFrameIndex = 0;              // Current frame-in-flight index

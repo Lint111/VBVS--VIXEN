@@ -1,6 +1,7 @@
 #include "VulkanGraphApplication.h"
 #include "EnvironmentFlags.h"
 #include "Nodes/DeviceNode.h"
+#include "Nodes/FrameSyncNode.h"
 #include "Nodes/StorageBufferNode.h"
 #include "Nodes/PhotonCellParamsConfigNode.h"
 #include "Nodes/PhotonCellTableNode.h"
@@ -39,9 +40,12 @@ void VulkanGraphApplication::DeInitialize() {
         }
     }
 
-    // Inc1 M4 Task 6b: flush the perf CSV before any teardown — RecordFrame already copied
-    // every value it needs out of the nodes each tick, so this has no ordering dependency on
-    // renderGraph/engine_ below; no-op unless VIXEN_PERF_CSV was set.
+    // No future slot acquisition will publish the terminal measurements.
+    if (renderGraph) {
+        if (auto* sync = dynamic_cast<FrameSyncNode*>(renderGraph->GetInstanceByName("frame_sync")))
+            sync->DrainVersions();
+        PollRecipePreviewFences();
+    }
     if (hitAccumEnabled_ && VIXEN_DIAGNOSTIC_ENV("VIXEN_HIT_ACCUM_PROBE_LOG")) {
         RunHitAccumDiagReadback();
     }

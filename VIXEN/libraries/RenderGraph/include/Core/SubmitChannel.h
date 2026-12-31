@@ -21,11 +21,8 @@
 // SCOPE (R715 no-stall, op-vixensubmit): RenderGraph::SubmitNodeWork is the one submission point
 // for every graph node on both executors. The lowered executor publishes into the node's slot; the
 // sequential executor issues at once on the graph thread through the same owner function. Every
-// batch the owner issues signals the queue's QueueTimeline, so R503's outstanding-batch cap waits for
-// the oldest outstanding batch value (polled first) instead of draining the queue with
-// vkQueueWaitIdle, and a one-shot command buffer is released when its value is reached instead of
-// after an immediate submit plus wait idle. VK2 stays only inside the owner's issue (and the
-// off-graph submitters: uploads, AS builds, readbacks) until those ride the frame stream too.
+// batch signals the queue's QueueTimeline. Native frames wait once at the next hand-off (R851.2).
+// Translated drivers retain the tile watchdog. One-shots retire on their own queue signals.
 
 // The one behaviour change beyond lock removal: a deferred submit's result is observed by the OWNER,
 // not by the producing node inline. A failed submit records a fault the drain surfaces (device-loss
@@ -242,11 +239,16 @@ struct FrameCommandTimingLedger {
     }
 };
 
+/// A borrowed timeline point. Valid until owner teardown or device loss.
+/// Zero means the resource has never been submitted.
+struct QueueUse {
+    VkSemaphore semaphore = VK_NULL_HANDLE;
+    uint64_t value = 0;
+};
+
 /// R715 pattern 5: the retirement timeline of one VkQueue, owned by the graph's single submission
-/// point (one owner, one thread). Every batch the owner issues signals the next value. R503 caps the
-/// outstanding batches at SubmitRecord::kOutstandingBatchCap: when the cap is reached the owner first
-/// polls the counter and only waits (bounded) for the OLDEST outstanding batch, never for the whole
-/// queue. A release (a one-shot command buffer, a staging buffer) runs once its value is reached.
+/// point (one owner, one thread). Every issued batch signals the next value. A frame is sealed
+/// with the owner's final value after all sibling work rejoins. Releases keep their own values.
 struct QueueTimeline {
     using Clock = std::chrono::steady_clock;
     using CounterFn = VkResult (*)(VkDevice, VkSemaphore, uint64_t*);
@@ -263,6 +265,12 @@ struct QueueTimeline {
 
     VkDevice device = VK_NULL_HANDLE;
     VkSemaphore semaphore = VK_NULL_HANDLE;
+    // The last use of the previous view. GPU history and shared scratch
+    // cross this edge on the queue, independently of host slot recycling.
+    uint64_t predecessor = 0;
+    Clock::time_point paceDeadline{};
+    bool native = false;
+    bool frameIssued = false;  ///< Only the primary queue seals a joined frame.
     uint64_t lastSignaled = 0;           ///< value of the newest issued batch
     uint64_t completed = 0;              ///< newest value observed reached
     std::deque<uint64_t> outstanding;    ///< issued values not yet observed reached, oldest first
@@ -270,11 +278,14 @@ struct QueueTimeline {
     std::deque<std::pair<uint64_t, std::function<void()>>> releases;  ///< ordered by value
     CounterFn counterFn = nullptr;       ///< vkGetSemaphoreCounterValue when null; injectable for tests
     WaitFn waitFn = nullptr;             ///< bounded vkWaitSemaphores when null; injectable for tests
-    uint64_t blockingWaits = 0;          ///< cap waits that found the oldest batch still running
+    uint64_t blockingWaits = 0;          ///< bounded host waits on this stream
     uint64_t frameIndex = 0;             ///< graph frame associated with the active window
     IdleWindowFiller* idleWindowFiller = nullptr; ///< graph-owned, never copied on the frame path
     FrameWaitLedger* frameLedger = nullptr;       ///< graph-owned rotating row, if configured
     Clock::time_point lastReachedAt_{};   ///< observed reach time used to chain later predictions
+    /// Native joined frames use measured downstream costs excluding the active
+    /// batch and largest tail pass, scaled by the lowest observed actual/raw
+    /// ratio and worst consecutive wait contraction. For capped batches only:
     /// Window derivation (R613: last-frame data only; owner 11-10: the margin is derived, never
     /// tuned). A window is a command's remaining time to retire, bounded by quantities learned
     /// from that command's own recent windows (issue ordinal within the frame is the command key):
@@ -309,13 +320,27 @@ struct QueueTimeline {
     [[nodiscard]] static std::size_t HistorySlot(uint64_t commandKey) {
         return static_cast<std::size_t>(commandKey % kMaxPredictionKeys);
     }
+    // A joined signal covers all passes. Measure from the first issue, independently
+    // of how late the host starts preparing and how many batches Poll has removed.
+    struct FrameHistory {
+        struct Sample { Clock::duration service{}, preparation{}; };
+        std::array<Sample, kPredictionHistory> samples{};
+        size_t next = 0, count = 0;
+        Clock::time_point issued{}, started{};
+        void Observe(Clock::time_point gate, Clock::time_point retired);
+        [[nodiscard]] Clock::time_point StartTime() const;
+    } frames;
+
     /// Forget all learned errors (pipeline or resolution change): the next frames are warm-up.
-    void ResetPredictionHistory() { predictionHistory_ = {}; }
+    void ResetPredictionHistory() { predictionHistory_ = {}; frames = {}; }
 
     /// Refresh `completed` from the counter and drop reached values. Never blocks.
     VkResult Poll();
-    /// Make room for one more batch under the R503 cap: poll, then wait for the oldest value only.
+    /// R851.2: a prediction can size a filler window, never grant admission.
+    [[nodiscard]] VkResult WaitForFrame();
+    /// Wait for the oldest batch only on a capped (translated or standalone) stream.
     VkResult ReserveBatch(uint32_t cap);
+    [[nodiscard]] VkResult WaitForValue(uint64_t value, bool frameGate);
     /// Remaining time until `value` from the chained issue-time mean costs, before any bound.
     [[nodiscard]] uint64_t PredictRetireRawNs(uint64_t value, Clock::time_point now) const;
     /// The window to expose for `value`: 0 while warming up. `windowStarted` is when the window
@@ -405,26 +430,17 @@ struct SubmitRecord {
     // Each primary command buffer is a separate queue submission. Consume waits
     // once, and publish signals/fence only after the final buffer. Queue order and
     // existing entry/exit barriers retain the original graph dependency contract.
-    // R503: at most two submitted batches are outstanding on the queue, so one
-    // batch executes while the next is queued and a pass boundary no longer costs
-    // a host round trip. On native devices a batch is now a whole pass, so this cap
-    // intentionally bounds whole-pass submissions rather than tile-sized work. The
-    // final semaphore/fence remains owned by the final batch. The queue-wide count
-    // lives in the owner's QueueTimeline, shared by both executors, so no record has
-    // to assume a full queue; reaching the cap waits for the oldest outstanding batch
-    // value, not for the queue to drain.
+    // R851.2: preserve device-budget yield boundaries without a CPU round trip between
+    // groups of the same native frame. Standalone submissions have no enclosing frame gate.
     static constexpr uint32_t kOutstandingBatchCap = 2;
-    /// Issue every batch through `issue` (one VkSubmitInfo2 + fence per call), each signalling the
-    /// queue's timeline; the final batch also carries the record's own signals and fence. The cap
-    /// wait happens between calls, so a caller that guards `issue` never holds its guard while it
-    /// waits. Owner-only (the graph's submission point).
+    enum class Pacing { Capped, NativeFrame };
     using IssueFn = std::function<VkResult(const VkSubmitInfo2&, VkFence)>;
     struct Sibling {
         IssueFn issue;
         QueueTimeline& timeline;
     };
     VkResult Submit(const IssueFn& issue, QueueTimeline& timeline,
-                    const Sibling* sibling = nullptr) const;
+                    const Sibling* sibling = nullptr, Pacing pacing = Pacing::Capped) const;
 
     /// Released once the record's final batch completes on the GPU (a one-shot command buffer,
     /// its staging). Run immediately when the submit fails (nothing was left pending).

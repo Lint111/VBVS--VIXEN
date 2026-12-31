@@ -733,14 +733,11 @@ bool UIRenderNode::ReloadDocuments(MountHandle handle, std::vector<UiReloadFileR
 
 void UIRenderNode::PollDocumentReload() {
     if (!context_) return;
-    if (++documentPollTicks_ % 15u != 0u) return;  // low-cadence mtime poll; no watcher thread
-    std::vector<UiReloadFileResult> results;
-    // Primary first, then the mounts. Reloading a mount never adds or removes a mount, so iterating the map
-    // while reloading entries in place is safe.
-    if (document_ && UiDocumentReloader::Changed(primaryWatch_)) ReloadOne(kPrimaryDocument, false, results);
-    for (auto& [handle, mount] : mounts_.Entries()) {
-        if (mount.doc && UiDocumentReloader::Changed(mount.watch)) ReloadOne(handle, false, results);
-    }
+    documentPoll_.Tick(GetOwningGraph()->GetMainCacher().GetTaskExecutor(), document_ ? &primaryWatch_ : nullptr,
+                       mounts_, UiDocumentReloader::Changed, [this](MountHandle handle) {
+        std::vector<UiReloadFileResult> results;
+        ReloadOne(handle, false, results);
+    });
 }
 
 void UIRenderNode::ApplyPendingRestores() {

@@ -73,7 +73,7 @@ namespace {
      * Uses 6-sample gradient computation (standard in graphics):
      * gradient = (sample_neg - sample_pos) for each axis
      */
-    inline glm::vec3 computeSurfaceNormal(
+    [[maybe_unused]] inline glm::vec3 computeSurfaceNormal(
         const LaineKarrasOctree* octree,
         const glm::vec3& hitPos,
         float voxelSize)

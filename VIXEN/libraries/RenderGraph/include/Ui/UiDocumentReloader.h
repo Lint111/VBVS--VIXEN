@@ -6,11 +6,11 @@
 // A document that does not parse (or logs an error, or lays out empty) is discarded: the old document
 // stays, and the result names file:line. The data model is Context-level, so it stays bound.
 //
-// The steady state is a stat of each watched file at a low cadence (UIRenderNode: every 15 ticks) and
-// allocates nothing.
+// UiDocumentPoll reuses watch snapshots and sample storage across submissions.
 #include "Ui/UiTrackingFileInterface.h"
 #include "Ui/VixenRmlSystemInterface.h"
 
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <string>
@@ -35,8 +35,18 @@ struct UiWatchedFile {
     std::filesystem::file_time_type mtime{};
 };
 
+/// Files opened by several documents (e.g. kit fragments) are sampled once per scan.
+/// The path views borrow from the worker's immutable watches until the scan ends.
+struct UiFileSample {
+    std::basic_string_view<std::filesystem::path::value_type> path;
+    std::filesystem::file_time_type mtime;
+    bool valid;
+};
+using UiFileSamples = std::vector<UiFileSample>;
+
 /// The document a watch belongs to and every file RmlUi opened to load it.
 struct UiDocumentWatch {
+    uint64_t revision = 0;   // unique per stamp in the owning reloader, even for identical mtimes
     std::string path;
     std::vector<UiWatchedFile> files;
     bool staysBehind = false;  ///< The host's primary document: the focus does not raise it over the others.
@@ -70,9 +80,9 @@ public:
     Rml::ElementDocument* Load(Rml::Context& context, const std::string& path, UiDocumentWatch& watch,
                                std::vector<std::string>& errors);
 
-    /// True when any watched file's mtime moved. Allocation-free; a file that cannot be stat'ed (mid-save)
-    /// counts as unchanged and is retried at the next poll.
-    [[nodiscard]] static bool Changed(const UiDocumentWatch& watch);
+    /// A missing file (mid-save) is retried next poll. Compare each document's own stamp even
+    /// when sharing a sample. A standalone check needs no storage.
+    [[nodiscard]] static bool Changed(const UiDocumentWatch& watch, UiFileSamples* samples = nullptr);
 
     /// Reloads `doc` from disk. On success: `doc` is the new document in the place of the old one, which is unloaded; `state`
     /// holds what to restore, `results` lists every watched file ok. On failure: `doc` and `watch` are
@@ -88,7 +98,8 @@ public:
     static UiReloadFileResult ParseLocatedError(const std::string& message, const std::string& fallbackFile);
 
 private:
-    static void Stamp(UiDocumentWatch& watch);
+    uint64_t revision_ = 0;
+    void Stamp(UiDocumentWatch& watch);
 
     std::function<void()> prelude_;
     Vixen::Ui::VixenRmlSystemInterface& system_;

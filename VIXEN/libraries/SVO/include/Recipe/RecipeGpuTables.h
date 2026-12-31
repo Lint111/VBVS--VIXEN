@@ -96,6 +96,24 @@ inline std::span<const float> ChangedRecipeWords(std::span<const float> old,
     return next.subspan(first, end - first);
 }
 
+// The changed range applies only to slots which still have the preceding
+// directory. A missed revision, first use or allocation always needs all words.
+struct RecipeWordUpdate {
+    uint64_t previous = 0;
+    size_t first = 0, count = 0;
+
+    static RecipeWordUpdate Between(uint64_t serial, std::span<const float> old,
+                                    std::span<const float> next) {
+        const auto changed = ChangedRecipeWords(old, next);
+        const auto start = changed.empty() ? 0u : size_t(changed.data()-next.data());
+        return {serial, start, changed.size()};
+    }
+
+    std::span<const float> ForSlot(std::span<const float> words, uint64_t serial, bool grown) const {
+        return !grown && previous && previous == serial ? words.subspan(first, count) : words;
+    }
+};
+
 // Only the frame thread stages and publishes. Workers own immutable source and
 // return their results through futures. Abandoned compiles cannot advance Live().
 class RecipePublication {

@@ -12,6 +12,7 @@
 #include <RmlUi/Core/RenderInterface.h>
 
 #include "Text/RmlFontEngine.h"
+#include "Ui/UiDocumentPoll.h"
 #include "Ui/UiDocumentReloader.h"
 #include "Ui/UiKit.h"
 
@@ -23,6 +24,7 @@
 #include <fstream>
 #include <new>
 #include <random>
+#include <semaphore>
 #include <string>
 #include <vector>
 
@@ -145,6 +147,100 @@ TEST_F(UiDocumentReloaderTest, WatchesTheDocumentAndTheStylesheetItLinksFromRmlU
     EXPECT_EQ(watch_.files[0].path.filename(), "t.rml");
     EXPECT_EQ(watch_.files[1].path.filename(), "t.rcss");
     EXPECT_FALSE(UiDocumentReloader::Changed(watch_));
+}
+
+TEST_F(UiDocumentReloaderTest, SharedFilesAreSampledOnceAndComparedWithEachDocumentsOwnStamp) {
+    const auto old = watch_;
+    Write("t.rcss", std::string(kStyle) + ".tag { width: 50px; }");
+    ASSERT_TRUE(Reload());
+    UiFileSamples samples;
+    EXPECT_FALSE(UiDocumentReloader::Changed(watch_, &samples));
+    EXPECT_TRUE(UiDocumentReloader::Changed(old, &samples));
+    EXPECT_EQ(samples.size(), watch_.files.size());
+    samples.clear();
+    Write("t.rcss", kStyle);
+    EXPECT_TRUE(UiDocumentReloader::Changed(watch_, &samples));
+    EXPECT_TRUE(UiDocumentReloader::Changed(old, &samples));
+    EXPECT_EQ(samples.size(), watch_.files.size());
+}
+
+TEST_F(UiDocumentReloaderTest, PollDoesNotWaitOrQueueEveryMissedIntervalAndAppliesARealEditOnce) {
+    Vixen::KernelDispatch::DispatcherProfile profile;
+    profile.blockingIO.workerCount = 1;
+    Vixen::KernelDispatch::TaskExecutor io(profile);
+    UiDocumentMounts mounts(*reloader_);
+    UiDocumentPoll poll;
+    Write("t.rml", Document("<div id=\"added\">new</div>"));
+    std::binary_semaphore gate{0};
+    const auto first = io.SubmitBlocking([&] { return gate.try_acquire_for(std::chrono::seconds(5)); });
+    unsigned reloads = 0;
+    auto tick = [&] {
+        poll.Tick(io, &watch_, mounts, UiDocumentReloader::Changed, [&](auto handle) {
+            EXPECT_EQ(handle, IUiCompositionHost::kPrimaryDocument);
+            ++reloads;
+            EXPECT_TRUE(Reload());
+        });
+    };
+    for (int i = 0; i < 60; ++i) tick();
+    EXPECT_FALSE(first.IsReady());
+    EXPECT_EQ(reloads, 0u);
+    gate.release();
+    io.WaitForBlocking();
+    EXPECT_TRUE(first.Result().Succeeded());
+    tick();
+    EXPECT_EQ(reloads, 1u);
+    EXPECT_NE(doc_->GetElementById("added"), nullptr);
+    const auto last = io.SubmitBlocking([] { return true; });
+    io.WaitForBlocking();
+    EXPECT_EQ(last.SubmissionOrder(), first.SubmissionOrder() + 3);  // initial, one catch-up, marker
+    tick();
+    EXPECT_EQ(reloads, 1u);
+}
+
+TEST_F(UiDocumentReloaderTest, CompletedScanIgnoresForcedReloadAndRemovedMountButKeepsCurrentSibling) {
+    Vixen::KernelDispatch::TaskExecutor io;
+    UiDocumentMounts mounts(*reloader_);
+    UiDocumentPoll poll;
+    for (auto handle : {1u, 2u}) {
+        auto& entry = mounts.Entries()[handle];
+        entry.doc = doc_;
+        entry.watch = watch_;
+    }
+    std::vector<uint32_t> reloads;
+    auto tick = [&] {
+        poll.Tick(io, &watch_, mounts, UiDocumentReloader::Changed,
+                  [&](auto handle) { reloads.push_back(handle); });
+    };
+    Write("t.rcss", std::string(kStyle) + ".tag { width: 50px; }");
+    for (int i = 0; i < 15; ++i) tick();
+    io.WaitForBlocking();
+    mounts.Entries().erase(1);
+    const auto revision = watch_.revision;
+    ASSERT_TRUE(Reload());
+    EXPECT_GT(watch_.revision, revision);
+    tick();
+    EXPECT_EQ(reloads, std::vector<uint32_t>{2});
+}
+
+TEST_F(UiDocumentReloaderTest, FailedReloadConsumesAlreadySampledBrokenEdit) {
+    Vixen::KernelDispatch::TaskExecutor io;
+    UiDocumentMounts mounts(*reloader_);
+    UiDocumentPoll poll;
+    Write("t.rml", "<rml><head></head><body><div><span></div></body></rml>");
+    unsigned reloads = 0;
+    auto tick = [&] {
+        poll.Tick(io, &watch_, mounts, UiDocumentReloader::Changed, [&](auto) { ++reloads; });
+    };
+    for (int i = 0; i < 15; ++i) tick();
+    io.WaitForBlocking();
+    EXPECT_FALSE(Reload());
+    tick();
+    EXPECT_EQ(reloads, 0u);
+    Write("t.rml", Document());
+    for (int i = 0; i < 14; ++i) tick();
+    io.WaitForBlocking();
+    tick();
+    EXPECT_EQ(reloads, 1u);
 }
 
 TEST_F(UiDocumentReloaderTest, ReloadKeepsTheDataModelBoundAndSwapsTheDocument) {

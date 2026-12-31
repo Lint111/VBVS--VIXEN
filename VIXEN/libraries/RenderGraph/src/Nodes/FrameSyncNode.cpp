@@ -68,7 +68,7 @@ void FrameSyncNode::TypedCompileImpl(TypedCompileContext& ctx) {
 
     // Create per-flight fences (CPU-GPU sync)
     frameSyncData.resize(flightCount);
-    frameCompletionValues_.resize(flightCount, 0);
+    versions_.resize(flightCount);
 
     VkFenceCreateInfo fenceInfo{};
     fenceInfo.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO;
@@ -119,7 +119,6 @@ void FrameSyncNode::TypedCompileImpl(TypedCompileContext& ctx) {
         semInfo.pNext = &typeInfo;
 
         VK_CHECK_THROW(vkCreateSemaphore(device->device, &semInfo, nullptr, &timelineSemaphore_), "FrameSyncNode: failed to create per-loop timeline semaphore");
-        std::fill(frameCompletionValues_.begin(), frameCompletionValues_.end(), 0);
         NODE_LOG_INFO("Created per-loop timeline semaphore (auto-sync P5a M1)");
     }
 
@@ -147,40 +146,12 @@ void FrameSyncNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         return;
     }
 
-    // Advance frame index (ring buffer for CPU-GPU sync)
-    currentFrameIndex = (currentFrameIndex + 1) % FrameSyncNodeConfig::MAX_FRAMES_IN_FLIGHT;
-
-    // Advance the monotonic timeline base. The graph groups use offsets below this frame's
-    // completion marker; FrameEndEvent signals the reserved value after all queue submissions.
+    // Some graphs have no application prologue. Guard the same slot
+    // here as well, before publishing its index to dependent nodes.
+    if (!AcquireNext()) return;
+    currentFrameIndex = GetCurrentFrameIndex();
     const uint64_t stride = GetOwningGraph()->GetFrameSyncSchedule().timelineValuesPerFrame;
     frameBase_ = NextFrameBase(frameBase_, stride);
-
-    // Wait for every queue submit from the previous use of this flight before reusing any
-    // frame-indexed command buffer or descriptor set. The binary fence may belong to an
-    // intermediate submit (for example, UI before later compute stages), so it is not a
-    // sufficient guard for the whole graph frame.
-    // R715: the previous frame's end-of-frame retire (HandleFrameEnd) is the single pacing wait, so
-    // this flight's work has normally been reached already: poll first, and wait (bounded) only when
-    // the value is genuinely pending (or the poll itself fails, which the wait then reports).
-    const uint64_t completionValue = frameCompletionValues_[currentFrameIndex];
-    uint64_t reachedValue = 0;
-    const bool reached = completionValue == 0 ||
-        (vkGetSemaphoreCounterValue(device->device, timelineSemaphore_, &reachedValue) == VK_SUCCESS &&
-         reachedValue >= completionValue);
-    if (!reached) {
-        const GpuWaitResult timelineWait = [&] {
-            PhaseTiming::ScopedWait timelineTimer("frame-sync-timeline");
-            return BoundedWaitSemaphore(device->device, timelineSemaphore_, completionValue);
-        }();
-        if (!timelineWait.Ok()) {
-            NODE_LOG_ERROR(std::string(GpuFaultKindName(timelineWait.fault)) +
-                           " while waiting on frame completion timeline (flight " +
-                           std::to_string(currentFrameIndex) + ")");
-            GetOwningGraph()->ReportGpuFault("FrameSyncNode::vkWaitSemaphores",
-                                             timelineWait.result, true);
-            return;
-        }
-    }
 
     // Keep the binary fence wait for existing consumers that use it as a mid-frame
     // synchronization point (for example, optional debug readback).
@@ -209,6 +180,7 @@ void FrameSyncNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         return;
     }
 
+    frameSyncData[currentFrameIndex].recording = true;
     // Note: Fence will be reset by GeometryRenderNode before submission
 
     // Update outputs with current frame's fence
@@ -223,78 +195,109 @@ void FrameSyncNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     ctx.Out(FrameSyncNodeConfig::TIMELINE_FRAME_BASE, frameBase_);
 }
 
+bool FrameSyncNode::Check(VkResult result, const char* site) {
+    if (result == VK_SUCCESS) return true;
+    frameCompletionSubmitFailure_ = result;
+    GetOwningGraph()->ReportGpuFault(site, result, true);
+    return false;
+}
+
+FrameSyncNode::Reader FrameSyncNode::LastReader() const {
+    return currentFrameIndex < versions_.size() ? versions_[currentFrameIndex].reader : Reader{};
+}
+
 void FrameSyncNode::HandleFrameEnd() {
-    if (!frameEndSubscribed_ || timelineSemaphore_ == VK_NULL_HANDLE ||
-        GetDevice() == nullptr || currentFrameIndex >= frameCompletionValues_.size()) {
-        return;
-    }
+    if (!frameEndSubscribed_ || !isCreated || currentFrameIndex >= versions_.size() ||
+        !frameSyncData[currentFrameIndex].recording) return;
+    frameSyncData[currentFrameIndex].recording = false;
 
-    // Earlier nodes consumed the previous snapshot for scheduling. Invalidate it
-    // before submission or retirement can fail, then read this frame only once.
-    auto* queries = static_cast<GPUQueryManager*>(GetDevice()->GetQueryManager());
-    if (queries) queries->InvalidateFrameResults(currentFrameIndex);
-
-    const uint64_t timelineStride = GetOwningGraph()->GetFrameSyncSchedule().timelineValuesPerFrame;
-    // Each scheduled group uses an offset in [0, stride). Signal the next value as a marker
-    // after all node submissions from this frame. Reserve one value even for an empty graph.
-    const uint64_t completionValue = FrameCompletionValue(frameBase_, timelineStride);
-
-    VkSemaphoreSubmitInfo signal{};
-    signal.sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO;
-    signal.semaphore = timelineSemaphore_;
-    signal.value = completionValue;
-    signal.stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
-
-    // R715: the frame completion marker goes through the graph's single submission point too.
-    SubmitRecord marker;
-    marker.signals.push_back(signal);
-
-    VulkanDevice* const vulkanDevice = GetDevice();
-    const VkResult result = GetOwningGraph()->SubmitNodeWork(this, std::move(marker));
-    if (result != VK_SUCCESS) {
-        frameCompletionSubmitFailure_ = result;
-        NODE_LOG_ERROR("FrameSyncNode: failed to submit frame completion timeline marker: " +
-                       std::to_string(result));
-        GetOwningGraph()->ReportGpuFault("FrameSyncNode::FrameEnd vkQueueSubmit2", result);
-        return;
-    }
-
-    frameCompletionValues_[currentFrameIndex] = completionValue;
-    // Preserve monotonicity if the graph schedule changes during recompile.
-    frameBase_ = completionValue;
-
-    // Retire this frame before the host's next PreTick can write parameters.
-    // Keep the allocation ring, but bound outstanding graph work to one frame.
-    // The existing marker covers all submits, including nodes after the binary fence owner.
+    // Sibling submissions rejoin the owner. Use the existing signal on
+    // the final covering submission, even for a graph with no binary fence.
+    const auto last = GetOwningGraph()->LastSubmittedUse(device->queue);
 #if UNDERSET_NATIVE_BENCHMARK
-    const auto waitStarted = std::chrono::steady_clock::now();
-#endif
-    const GpuWaitResult retire = BoundedWaitSemaphore(
-        vulkanDevice->device, timelineSemaphore_, completionValue);
-#if UNDERSET_NATIVE_BENCHMARK
-    if (VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE")) {
-        const auto completed = std::chrono::steady_clock::now();
-        std::fprintf(stderr, "[GPUYIELD_HOST] operation=frame-retire elapsed_ms=%.6f start_ns=%lld end_ns=%lld\n",
-            std::chrono::duration<double, std::milli>(completed - waitStarted).count(),
-            static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(waitStarted.time_since_epoch()).count()),
-            static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(completed.time_since_epoch()).count()));
+    if (last.value && Vixen::FrameTrace::Enabled()) {
+        uint64_t reached = 0;
+        if (vkGetSemaphoreCounterValue(device->device, last.semaphore, &reached) == VK_SUCCESS) {
+            const auto stamp = Vixen::FrameTrace::NowNs();
+            Vixen::FrameTrace::Add("queue", reached >= last.value ? "empty" : "busy", stamp, stamp);
+        }
     }
 #endif
-    if (!retire.Ok()) {
-        frameCompletionSubmitFailure_ = retire.result;
-        NODE_LOG_ERROR("FrameSyncNode: failed to retire frame completion timeline: " +
-                       std::to_string(retire.result));
-        GetOwningGraph()->ReportGpuFault("FrameSyncNode::FrameEnd vkWaitSemaphores", retire.result, true);
+    auto& version = versions_[currentFrameIndex];
+    version.reader = last;
+    if (auto* queries = static_cast<GPUQueryManager*>(device->GetQueryManager())) {
+        queries->InvalidateFrameResults(currentFrameIndex);
+        const auto id = queries->Recording();
+        version.frame = id.frame;
+        version.generation = id.generation;
+    }
+    frameBase_ = FrameCompletionValue(frameBase_,
+        GetOwningGraph()->GetFrameSyncSchedule().timelineValuesPerFrame);
+}
+
+void FrameSyncNode::OnRetired(uint64_t frame, std::function<void()> publish) {
+    // A paused or aborted render can reach PostTick with no new reader.
+    // Never replace the outstanding measurement for the previous frame.
+    if (!LastReader().value || versions_[currentFrameIndex].frame != frame ||
+        versions_[currentFrameIndex].publish) {
+        publish();
         return;
     }
-    if (queries) {
-        VIXEN_FRAME_TRACE_SCOPE("perf", "gpu-timestamp-collect");
-        queries->CollectFrameResults(currentFrameIndex);
+    versions_[currentFrameIndex].publish = std::move(publish);
+}
+
+bool FrameSyncNode::AcquireNext() { return Reclaim(false); }
+
+void FrameSyncNode::DrainVersions() { (void)Reclaim(true); }
+
+bool FrameSyncNode::Reclaim(bool drain) {
+    if (frameCompletionSubmitFailure_ != VK_SUCCESS) return false;
+    if (!isCreated || versions_.empty()) return true;
+    const auto next = GetCurrentFrameIndex();
+    VkSemaphore observed = VK_NULL_HANDLE;
+    uint64_t reached = 0;
+    // Visit in submission order. Only the slot that will be overwritten
+    // can force a wait. Other samples stay attached to their own flight.
+    for (uint32_t offset = 0; offset < versions_.size(); ++offset) {
+        const uint32_t slot = (next + offset) % versions_.size();
+        auto& version = versions_[slot];
+        const auto use = version.reader;
+        if (!use.value) continue;
+        if (use.semaphore != observed) {
+            observed = use.semaphore;
+            if (!Check(vkGetSemaphoreCounterValue(device->device, observed, &reached),
+                       "FrameSyncNode::vkGetSemaphoreCounterValue")) return false;
+        }
+        if (reached < use.value) {
+            if (!drain && slot != next) break;
+            PhaseTiming::ScopedWait timer("frame-sync-timeline");
+            if (!Check(BoundedWaitSemaphore(device->device, observed, use.value).result,
+                       "FrameSyncNode::vkWaitSemaphores")) return false;
+            reached = use.value;
+        }
+#if UNDERSET_NATIVE_BENCHMARK
+        if (slot == currentFrameIndex && Vixen::FrameTrace::Enabled()) {
+            const auto stamp = Vixen::FrameTrace::NowNs();
+            Vixen::FrameTrace::Add("queue", "previous-complete", stamp, stamp);
+        }
+#endif
+        auto retired = std::move(version);
+        version = {};
+        if (auto* queries = static_cast<GPUQueryManager*>(device->GetQueryManager())) {
+            VIXEN_FRAME_TRACE_SCOPE("perf", "gpu-timestamp-collect");
+            queries->Retire(slot, {retired.frame, retired.generation}, retired.publish);
+        } else if (retired.publish) {
+            retired.publish();
+        }
     }
+    return true;
 }
 
 void FrameSyncNode::TypedCleanupImpl(TypedCleanupContext& ctx) {
     if (isCreated && device != nullptr && device->device != VK_NULL_HANDLE) {
+        // Cleanup follows the graph drain. On device loss no query pool
+        // may be touched and none of the old version handles may survive.
+        versions_.clear();
         NODE_LOG_INFO("Destroying frame synchronization primitives");
 
         // Destroy per-flight fences
@@ -331,8 +334,7 @@ void FrameSyncNode::TypedDeviceReleaseImpl(TypedCleanupContext& ctx) {
         device != nullptr && device->device != VK_NULL_HANDLE) {
         vkDestroySemaphore(device->device, timelineSemaphore_, nullptr);
         timelineSemaphore_ = VK_NULL_HANDLE;
-        std::fill(frameCompletionValues_.begin(), frameCompletionValues_.end(), 0);
-        frameCompletionValues_.clear();
+        versions_.clear();
         frameCompletionSubmitFailure_ = VK_SUCCESS;
         NODE_LOG_INFO("Destroyed per-loop timeline semaphore (final teardown)");
     }

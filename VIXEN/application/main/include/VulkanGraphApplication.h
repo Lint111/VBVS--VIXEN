@@ -137,6 +137,7 @@ public:
     // EditorApplication::PreTick's scripted-action injector — this app has no subclass, so the
     // harness attaches here directly). Capture itself happens at the end of Update() (below the
     // dirty_-equivalent point where the frame's render target is guaranteed populated).
+    void ScheduleTick() override;
     void PreTick() override;
     // PostTick joins the retired GPU queries to the host tick that produced them.
     [[nodiscard]] uint64_t TraceGeneration() const noexcept { return recipeEditCoveredSerial_; }
@@ -563,10 +564,11 @@ private:
 
     // Ready-fence state: an edit serial is covered only after analysis and the worker-side shader
     // swap have settled. The serial is then attached to the next submitted frame and published
-    // when that frame's ordinary in-flight fence signals.
+    // when the last reader of that version signals, in edit order.
     struct PendingRecipePreviewFrame {
         VulkanDevice* device = nullptr;
-        VkFence fence = VK_NULL_HANDLE;
+        VkSemaphore semaphore = VK_NULL_HANDLE;
+        uint64_t value = 0;
         uint64_t serial = 0;
         uint64_t frame = 0;
     };

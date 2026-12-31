@@ -729,7 +729,8 @@ void BodyOctreeSceneNode::PublishRecipes(
     RecipeBuffer glyphs{device}, bake{device};
     std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
     RetiredBufferGeneration retired;
-    retired.retiredAtFrame = executeFrameCounter_;
+    retired.lastUse = LastSceneUse();
+    retired.lastReader = lastBoundSlot_;
     {
         // Parameters are part of the current fenced distance frame. The
         // old non-ring descriptor remains immutable during streaming.
@@ -763,6 +764,7 @@ void BodyOctreeSceneNode::PublishRecipes(
     if (!retired.buffers.empty()) pendingRetire_.push_back(std::move(retired));
     glyphs.Commit(glyphOutlineBuffer_, glyphOutlineMemory_);
     bake.Commit(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
+    wordUpdate_ = Vixen::SVO::Recipe::RecipeWordUpdate::Between(distanceSerial_, occupancyGrid_, words);
     occupancyGrid_.swap(words);
     recipeValues_ = std::move(values);
     valueFaultsChanged_ = true;
@@ -788,6 +790,7 @@ void BodyOctreeSceneNode::PublishRecipes(
 }
 
 void BodyOctreeSceneNode::SetOccupancyGrid(std::vector<float> concatenatedGrid) {
+    wordUpdate_ = {};
     occupancyGrid_ = std::move(concatenatedGrid);
     RefreshInstanceStreams();
     ++rtQueryInstanceEpoch_;
@@ -808,7 +811,8 @@ void BodyOctreeSceneNode::RefreshMaterialTableBuffer() {
 
     if (materialsBuffer_ != VK_NULL_HANDLE || materialsMemory_ != VK_NULL_HANDLE) {
         RetiredBufferGeneration retired;
-        retired.retiredAtFrame = executeFrameCounter_;
+        retired.lastUse = LastSceneUse();
+        retired.lastReader = lastBoundSlot_;
         retired.buffers.emplace_back(materialsBuffer_, materialsMemory_);
         pendingRetire_.push_back(std::move(retired));
     }
@@ -831,6 +835,7 @@ void BodyOctreeSceneNode::SetRecipeLodBands(RecipeLodBandTable table) {
         return;
     recipeLodBands_ = std::move(table);
     ++recipeLodBandGeneration_;
+    preparedLayout_.reset();
     distanceLayout_.reset();
     distanceVersions_.clear();
 }
@@ -957,7 +962,7 @@ void BodyOctreeSceneNode::TypedCompileImpl(TypedCompileContext& ctx) {
         shellCache_ = std::move(initial.shell);
         publishedEmitterRootPowers_ = std::move(initial.emitterRootPowers);
         emitterTableDirty_ = true;
-        CreateOctreeBuffers(devicePtr, /*publishingShellGeneration=*/true);
+        CreateOctreeBuffers(devicePtr, initial.metrics);
         published_ = nextPublishedGeneration_++;
         ++shellFullDeriveCount_;
         materializationRequested_ = false;
@@ -1047,15 +1052,19 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         ++rtQueryInstanceEpoch_;
     }
     if (std::exchange(valueFaultsChanged_, false)) ReportValueFaults();
-    // OOC R1: a MONOTONIC per-node Execute counter is the clock for the off-tick retire/reclaim
-    // ledger (Rematerialize + ReclaimRetiredBuffers). It is deliberately NOT CURRENT_FRAME_INDEX,
-    // which FrameSyncNode already reduces mod MAX_FRAMES_IN_FLIGHT (it cycles 0,1,0,1…) and so
-    // cannot measure elapsed frames. Incremented once here, at the top of every Execute.
     const uint64_t executeFrame = ++executeFrameCounter_;
-
-    // OOC R1: destroy any retired octree generation whose frames-in-flight have all completed.
-    // Runs every Execute (cheap scan when empty); never a device-wide wait.
-    ReclaimRetiredBuffers(executeFrame);
+    const uint32_t frameIndex = ctx.In(BodyOctreeSceneNodeConfig::CURRENT_FRAME_INDEX) % kRingSize;
+    // CURRENT_FRAME_INDEX is handed back only after the last reader
+    // signals. Repeating or skipping a slot cannot age out a different one.
+    if (lastBoundSlot_ == frameIndex) lastBoundSlot_.reset();
+    for (auto& gen : pendingRetire_)
+        if (gen.lastReader == frameIndex) gen.lastReader.reset();
+    for (auto& slot : rtQueryTlasSlots_)
+        if (slot.lastReader == frameIndex) slot.lastReader.reset();
+    // The previous view was the last possible consumer. No consumer of
+    // the new view has recorded yet, even in a parallel producer wave.
+    if (rtQueryTlasBuilt_) rtQueryTlasSlots_[rtQueryTlasCurrent_].lastUse = LastSceneUse();
+    ReclaimRetiredBuffers();
 
     // A runtime edit stages its immutable input before Execute. This safe point only
     // requests the producer, polls completion, and publishes a complete generation.
@@ -1101,12 +1110,6 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     // "residency requested" and "brickResident actually visible on GPU" is expected and
     // correct (that's the whole point of not blocking); every frame checks, no frame waits.
     PollBrickUploadCompletion();
-
-    // Per-frame ring index from FrameSyncNode (clamp via modulo for safety).
-    // Per-frame ring index from FrameSyncNode — the WRAPPED CURRENT_FRAME_INDEX (0,1,0,1…),
-    // distinct from executeFrame above (the monotonic retire clock). Used for ring/read-slot math.
-    const uint32_t rawFrame   = ctx.In(BodyOctreeSceneNodeConfig::CURRENT_FRAME_INDEX);
-    const uint32_t frameIndex = rawFrame % kRingSize;
 
     // --- Surface-Shell ESVO generation selection ---
     // The worker only writes its private CPU result. The Execute safe point swaps the
@@ -1237,8 +1240,9 @@ void BodyOctreeSceneNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     if (device) {
         EnsureRtQueryTlasBuilt(device);
         ctx.Out(BodyOctreeSceneNodeConfig::RTQUERY_TLAS, CurrentRtQueryTlas());
-        if (rtQueryTlasBuilt_) rtQueryTlasSlots_[rtQueryTlasCurrent_].lastBoundFrame = executeFrame;
+        if (rtQueryTlasBuilt_) rtQueryTlasSlots_[rtQueryTlasCurrent_].lastReader = frameIndex;
     }
+    lastBoundSlot_ = frameIndex;
 }
 
 
@@ -1313,6 +1317,16 @@ void BodyOctreeSceneNode::Adopt(Layout layout) {
     distanceLayout_=std::make_shared<Layout>(std::move(layout));
 }
 
+void BodyOctreeSceneNode::PrepareDistanceLayout(const DistanceBricks::View& view) {
+    auto key = CurrentKey();
+    key.view = view;
+    if (distanceLayout_ && distanceLayout_->key == key) return;
+    // Speculation produces only CPU data. Keep the live publication, mapped
+    // slot, JIT observation and dispatch sequence unchanged until the latch.
+    preparedLayout_ = std::make_shared<Layout>(Assemble(
+        key, instances_, recipeBoundSpheres_, recipeLodBands_, distanceAtlas_, distanceLayout_, GetHostRecipeValues()));
+}
+
 VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks::View& view) {
     using namespace DistanceBricks;
 
@@ -1324,6 +1338,8 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     requested.view=view;
     if (distanceLayout_ && distanceLayout_->sources->solarPart!=UINT32_MAX)
         requested.sun=distanceLayout_->sources->sun;
+    if (auto preview = std::move(preparedLayout_); preview && preview->key == requested)
+        distanceLayout_ = std::move(preview);
     if (!distanceLayout_ || !(requested==distanceLayout_->key)) {
         requested.sun=KeyDirection(look_);
         Adopt(Assemble(requested,instances_,recipeBoundSpheres_,recipeLodBands_,distanceAtlas_,distanceLayout_,GetHostRecipeValues()));
@@ -1442,7 +1458,8 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         }
     };
     if (grown || moved || version.key.recipe != distanceSerial_) {
-        write(0,occupancyGrid_);
+        const auto changed = wordUpdate_.ForSlot(occupancyGrid_, version.key.recipe, grown || moved);
+        if (!changed.empty()) write(size_t(changed.data()-occupancyGrid_.data()), changed);
     }
     publishValues(data, grown);
     if (grown || version.samplesAt != directory.samples || version.emission!=sources) {
@@ -1865,7 +1882,7 @@ void BodyOctreeSceneNode::EnsureOctreesBuilt() {
 }
 
 void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
-                                               bool publishingShellGeneration) {
+                                               const ShellGenerationMetrics& prepared) {
     if (!materialTableBytes_.empty()) concatenated_.materials = materialTableBytes_;
     // nodes / bricks / materials SSBOs from the concatenated byte buffers.
     // Each buffer must be non-empty for a valid VkBuffer; pad to a minimum if a
@@ -1899,9 +1916,7 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
     // only ever toggled residency BEFORE the first Compile/upload cycle) hit
     // VUID-vkCmdCopyBuffer-dstBuffer-00120 on real hardware with validation on: this buffer was
     // created host-visible/mapped-write-only, with no path for a later GPU-side copy into it.
-    const bool finePayloadReady = publishingShellGeneration || concatenated_.channelPool.empty();
-    const bool populateBricks = residencyRequested_ && finePayloadReady &&
-        !concatenated_.bricks.empty();
+    const bool populateBricks = residencyRequested_ && !concatenated_.bricks.empty();
     CreateHostBuffer(device, bricksSize,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT,
         populateBricks ? concatenated_.bricks.data() : nullptr,
@@ -2026,9 +2041,12 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
         VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
         suppressFineWholesale || concatenated_.brickGridLookup.empty() ? nullptr : concatenated_.brickGridLookup.data(),
         brickLookupBuffer_, brickLookupMemory_, "brick-grid lookup SSBO");
+    // Reuse the exact hashes from this immutable generation for both
+    // residency and diagnostics.
+    const auto poolHash = prepared.poolHash;
+    const auto lookupHash = prepared.lookupHash;
     Vixen::SVO::RetainWholesalePayload(wholesaleAvailability_, Vixen::SVO::WholesalePayloadMask(),
-        concatenated_.channelPool.size(), concatenated_.brickGridLookup.size(),
-        Fnv1a64(concatenated_.channelPool), Fnv1a64(concatenated_.brickGridLookup));
+        concatenated_.channelPool.size(), concatenated_.brickGridLookup.size(), poolHash, lookupHash);
 
     // Sparse-Mip ESVO LOD Inc1 M3: mip pool buffer (binding 13). Pad to 1 byte when empty
     // — a tree that was never mip-baked (ConcatenateSdf's plain, non-mip sibling) leaves
@@ -2131,8 +2149,6 @@ void BodyOctreeSceneNode::CreateOctreeBuffers(VulkanDevice* device,
     // from these same vectors). Unconditional, INFO level — boot-time one-shot, cheap.
     {
         const uint64_t nodesHash  = Fnv1a64(concatenated_.nodes);
-        const uint64_t poolHash   = Fnv1a64(concatenated_.channelPool);
-        const uint64_t lookupHash = Fnv1a64(concatenated_.brickGridLookup);
         const uint64_t configsHash = Fnv1a64(concatenated_.configs);
         char hexBuf[160];
         std::snprintf(hexBuf, sizeof(hexBuf),
@@ -2248,7 +2264,7 @@ void BodyOctreeSceneNode::Rematerialize(
         NODE_LOG_ERROR("[BodyOctreeSceneNode] Rematerialize called with no device");
         return;
     }
-    RetireOctreeBuffers(executeFrame);
+    RetireOctreeBuffers();
     concatenated_ = std::move(pool);
     shellCache_ = std::move(shell);
     publishedEmitterRootPowers_ = std::move(emitterRootPowers);
@@ -2256,9 +2272,9 @@ void BodyOctreeSceneNode::Rematerialize(
     octreesBuilt_ = true;
 
     // CreateOctreeBuffers allocates fresh handles and a config buffer for this exact
-    // compact pool. Retired handles stay alive for kRingSize executes, so an in-flight
+    // compact pool. Retired handles stay alive until completion, so an in-flight
     // frame can keep using the old generation while the new one becomes visible.
-    CreateOctreeBuffers(device, /*publishingShellGeneration=*/true);
+    CreateOctreeBuffers(device, metrics);
     published_ = nextPublishedGeneration_++;
     ++shellFullDeriveCount_;
     const double publishMs = std::chrono::duration<double, std::milli>(
@@ -2298,8 +2314,11 @@ BodyOctreeSceneNode::ShellGenerationPayload BodyOctreeSceneNode::BuildShellGener
         payload.shell.compact.tierRefTable.size() * sizeof(Vixen::SVO::TierRef) +
         payload.shell.compact.configs.size() * sizeof(Vixen::SVO::OctreeConfig);
     const double deriveMs = std::chrono::duration<double, std::milli>(finished - deriveStart).count();
-    const double producerMs = std::chrono::duration<double, std::milli>(finished - workerStart).count();
-    payload.metrics = {bricks, shellBricks, bytes, workerCount, deriveMs, producerMs};
+    const auto poolHash = Fnv1a64(pool.channelPool);
+    const auto lookupHash = Fnv1a64(pool.brickGridLookup);
+    const double producerMs = std::chrono::duration<double, std::milli>(
+        std::chrono::steady_clock::now() - workerStart).count();
+    payload.metrics = {bricks, shellBricks, bytes, workerCount, deriveMs, producerMs, poolHash, lookupHash};
     std::printf("[ShellDerive] bricks=%llu shell_bricks=%llu bytes=%llu ms=%.3f workers=%u\n",
         static_cast<unsigned long long>(bricks),
         static_cast<unsigned long long>(shellBricks),
@@ -2411,9 +2430,10 @@ bool BodyOctreeSceneNode::PollShellGeneration(uint64_t executeFrame) {
 // or waiting on the queue. The members are nulled so CreateOctreeBuffers/DestroyRtQueryTlas's
 // callers build a fresh generation cleanly. This replaces the DestroyOctreeBuffers() +
 // DestroyRtQueryTlas() + vkDeviceWaitIdle triad that Rematerialize used to run inline.
-void BodyOctreeSceneNode::RetireOctreeBuffers(uint64_t retiredAtFrame) {
+void BodyOctreeSceneNode::RetireOctreeBuffers() {
     RetiredBufferGeneration gen;
-    gen.retiredAtFrame = retiredAtFrame;
+    gen.lastUse = LastSceneUse();
+    gen.lastReader = lastBoundSlot_;
 
     const auto retire = [&gen](VkBuffer& buf, VkDeviceMemory& mem) {
         if (buf != VK_NULL_HANDLE || mem != VK_NULL_HANDLE) {
@@ -2469,24 +2489,31 @@ void BodyOctreeSceneNode::DestroyRetired(VulkanDevice* device, RetiredBufferGene
     gen = {};
 }
 
-// OOC R1: destroy retired generations whose retirement is at least kRingSize Execute frames old —
-// every frame-in-flight that could still bind them has completed. Mirrors
-// WholesaleCapacityArena::Reclaim(completedFrame). executeFrame is monotonic (never wraps in a
-// realistic session), so "executeFrame - retiredAtFrame >= kRingSize" is the completion bound.
-void BodyOctreeSceneNode::ReclaimRetiredBuffers(uint64_t executeFrame) {
+QueueUse BodyOctreeSceneNode::LastSceneUse() {
+    auto* device = GetDevice();
+    auto* graph = GetOwningGraph();
+    return device && graph ? graph->LastSubmittedUse(device->queue) : QueueUse{};
+}
+
+bool BodyOctreeSceneNode::ReadersDone(QueueUse use) {
+    if (!use.value) return true;
+    uint64_t reached = 0;
+    const auto result = vkGetSemaphoreCounterValue(GetDevice()->device, use.semaphore, &reached);
+    if (result != VK_SUCCESS) {
+        GetOwningGraph()->ReportGpuFault("BodyOctreeSceneNode::ReadersDone", result);
+        return false;
+    }
+    return reached >= use.value;
+}
+
+void BodyOctreeSceneNode::ReclaimRetiredBuffers() {
     VulkanDevice* device = GetDevice();
     if (!device) return;
 
     for (size_t i = 0; i < pendingRetire_.size();) {
         RetiredBufferGeneration& gen = pendingRetire_[i];
-        // Execute frames elapsed since retirement (monotonic; retirement stamp <= executeFrame).
-        const uint64_t age = executeFrame - gen.retiredAtFrame;
-        if (age < kRingSize) { ++i; continue; }  // some frame that bound it may still be in flight
-
+        if (gen.lastReader || !ReadersDone(gen.lastUse)) { ++i; continue; }
         DestroyRetired(device, gen);
-        NODE_LOG_INFO("[BodyOctreeSceneNode] ReclaimRetiredBuffers: freed retired generation "
-                      "(retiredAtFrame=" + std::to_string(gen.retiredAtFrame) +
-                      " executeFrame=" + std::to_string(executeFrame) + ")");
         pendingRetire_.erase(pendingRetire_.begin() + static_cast<std::ptrdiff_t>(i));
         ++reclaimedBufferGenerationCount_;
     }
@@ -3055,7 +3082,8 @@ bool BodyOctreeSceneNode::RefreshRtQueryBlas(VulkanDevice* device, RtQueryBuildC
 
     // Replaced structures stay alive until the frames that could read them have completed.
     RetiredBufferGeneration retired;
-    retired.retiredAtFrame = executeFrameCounter_;
+    retired.lastUse = LastSceneUse();
+    retired.lastReader = lastBoundSlot_;
     bool changed = false;
     const auto retire = [&](RtQueryBlas& blas) {
         if (blas.handle == VK_NULL_HANDLE) return;
@@ -3158,11 +3186,12 @@ std::vector<VkAccelerationStructureInstanceKHR> BodyOctreeSceneNode::CollectRtQu
 void BodyOctreeSceneNode::BuildRtQueryTlas(
     VulkanDevice* device, RtQueryBuildCommands& commands,
     std::vector<VkAccelerationStructureInstanceKHR> instances) {
-    // A slot is free once every frame that bound it has completed. The current slot is not: the
-    // frame before this one bound it.
+    // Keep the published handle intact until a replacement is built.
     size_t slotIndex = 0;
     while (slotIndex < rtQueryTlasSlots_.size() &&
-           executeFrameCounter_ - rtQueryTlasSlots_[slotIndex].lastBoundFrame < kRingSize) {
+           ((rtQueryTlasBuilt_ && slotIndex == rtQueryTlasCurrent_) ||
+            rtQueryTlasSlots_[slotIndex].lastReader ||
+            !ReadersDone(rtQueryTlasSlots_[slotIndex].lastUse))) {
         ++slotIndex;
     }
     if (slotIndex == rtQueryTlasSlots_.size()) rtQueryTlasSlots_.emplace_back();
@@ -3255,7 +3284,7 @@ void BodyOctreeSceneNode::BuildRtQueryTlas(
     commands.SubmitLast(cmd);
 
     slot.instances = std::move(instances);
-    slot.lastBoundFrame = executeFrameCounter_;
+    slot.lastUse = LastSceneUse();
     rtQueryTlasCurrent_ = slotIndex;
 }
 
@@ -3285,20 +3314,14 @@ void BodyOctreeSceneNode::DestroyRtQueryTlas() {
 }
 
 void BodyOctreeSceneNode::DestroyBuffers() {
-    // OOC R1: final teardown — the device is idle (CleanupImpl(FinalTeardown) is only reached
-    // after the app/test drains the queue), so any octree generations still awaiting reclaim can
-    // be destroyed unconditionally now. Force the age check to pass by reclaiming against a frame
-    // far past every retirement stamp, then free the live buffers as before.
-    if (!pendingRetire_.empty()) {
-        NODE_LOG_INFO("[BodyOctreeSceneNode] DestroyBuffers: flushing " +
-                      std::to_string(pendingRetire_.size()) + " retired octree generation(s)");
-        // executeFrame = max stamp + kRingSize guarantees every pending generation is old enough.
-        uint64_t drainFrame = 0;
-        for (const RetiredBufferGeneration& gen : pendingRetire_) {
-            drainFrame = std::max(drainFrame, gen.retiredAtFrame);
-        }
-        ReclaimRetiredBuffers(drainFrame + kRingSize);
+    // The graph has drained or lost the device. The queue semaphore
+    // itself may already have been released.
+    for (auto& retired : pendingRetire_) {
+        if (GetDevice()) DestroyRetired(GetDevice(), retired);
+        ++reclaimedBufferGenerationCount_;
     }
+    pendingRetire_.clear();
+    lastBoundSlot_.reset();
 
     DestroyOctreeBuffers();
     DestroyRtQueryTlas();  // W-RTQUERY Slice A: no-op when never built (flag off / no capability)
@@ -3309,6 +3332,7 @@ void BodyOctreeSceneNode::DestroyBuffers() {
     motionPerFrame_.Cleanup();
     distanceFrames_.Cleanup();
     distanceVersions_.clear();
+    preparedLayout_.reset();
     distanceLayout_ = {};
     lastReportedBands_.clear();
     materialDirty_.clear();

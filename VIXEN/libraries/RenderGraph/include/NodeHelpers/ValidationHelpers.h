@@ -15,7 +15,7 @@ template <typename NodeConfig, typename NodeType>
 void ValidateAndSetDevice(const typename NodeConfig::ContextType& ctx, NodeType* node) {
     using DevicePtr = typename NodeConfig::VulkanDeviceType;
 
-    DevicePtr devicePtr = ctx.template In(NodeConfig::VULKAN_DEVICE_IN);
+    DevicePtr devicePtr = ctx.In(NodeConfig::VULKAN_DEVICE_IN);
     if (!devicePtr) {
         throw std::runtime_error(
             std::string(typeid(NodeType).name()) + ": Device input is null"

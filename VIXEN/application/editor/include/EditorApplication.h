@@ -313,6 +313,12 @@ private:
     // Texts that another program changed are compiled in the background and then shown, at the same cadence as
     // PollAppFlowFile. FinishTextCompile takes the result; Update shows it, because that can reload the AppFlow
     // runtime and must not happen inside the runtime's own dispatch.
+    struct TextScan {
+        Vixen::Editor::PackRecipeSource source;
+        Vixen::Editor::PackRecipeSource::Compile compile;
+    };
+    std::future<TextScan> textScan_;
+    bool discardTextScan_ = false;
     std::future<Vixen::Editor::PackRecipeSource::Compile> textCompile_;
     std::unordered_set<std::string> changedRecipes_;   // compiled, and not shown yet
     bool showChangedRecipes_ = false;                  // a compile finished since they were last tried
@@ -411,6 +417,11 @@ private:
     // running runtime actually uses (the runtime deep-owns what it needs; the compiled-in tables are the fallback).
     std::optional<Vixen::AppFlow::AppFlowBlobFile> appFlowBlob_;
     std::string uiReloadFailedDocument_;  // the document whose failed reload set the UiReload diagnostic
+    struct FlowStamp {
+        std::filesystem::file_time_type previous, sampled;
+        std::error_code error;
+    };
+    std::future<FlowStamp> flowScan_;
     std::filesystem::file_time_type appFlowMtime_{};
     bool appFlowMtimeInitialized_ = false;
 

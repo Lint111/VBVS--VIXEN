@@ -730,3 +730,34 @@ TEST_F(GPUQueryManagerTest, TraceRequiresTheProducingFrameGenerationPassAndSlot)
     manager.InvalidateFrameResults(0);
     EXPECT_FALSE(manager.ReadTrace(44, 9, "shadow", shadow));
 }
+
+TEST_F(GPUQueryManagerTest, DeferredCollectionPreservesBothEpochs) {
+    GPUQueryManager manager(mockDevice, 2, 1);
+    manager.SetPoolReaderForTesting([](uint32_t) { return true; });
+    manager.SetSlotReaderForTesting([](auto flight, auto, auto& start, auto& end, auto& ns) {
+        start = 10 + flight;
+        end = start + 20;
+        ns = 20;
+    });
+    const auto slot = manager.AllocateQuerySlot("camera");
+    manager.SetTraceFrame(31, 6);
+    const auto previous = manager.Recording();
+    RunTimedNodeFrame(manager, 0, {slot});
+    manager.SetTraceFrame(32, 7);
+    RunTimedNodeFrame(manager, 1, {slot});
+    int callbacks = 0;
+    manager.Retire(0, previous, [&] {
+        ++callbacks;
+        EXPECT_TRUE(manager.ReadTrace(31, 6, "camera", slot));
+        EXPECT_FALSE(manager.ReadTrace(32, 7, "camera", slot));
+    });
+    EXPECT_EQ(callbacks, 1);
+    EXPECT_EQ(manager.Recording().frame, 32u);
+    EXPECT_EQ(manager.Recording().generation, 7u);
+    EXPECT_FALSE(manager.ReadTrace(31, 6, "camera", slot));
+    ASSERT_TRUE(manager.CollectFrameResults(1));
+    const auto next = manager.ReadTrace(32, 7, "camera", slot);
+    ASSERT_TRUE(next);
+    EXPECT_EQ(next->startTicks, 11u);
+    EXPECT_EQ(manager.GetPoolReadCount(), 2u);
+}

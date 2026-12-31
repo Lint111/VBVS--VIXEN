@@ -298,6 +298,8 @@ public:
      * @return VkResult from presentation (VK_SUCCESS, VK_ERROR_OUT_OF_DATE_KHR, etc.)
      */
     VkResult RenderFrame();
+    // The owner folds pending input after the gate and before this node publishes the view.
+    VkResult RenderFrame(NodeInstance* input, const std::function<void()>& sampleInput);
 
     // ====== Query ======
 
@@ -887,12 +889,15 @@ public:
     // ordinal, no lock) and ExecuteLoweredFrame's owner drain (DrainSubmitWave, graph caller thread)
     // issues it after the wave barrier in canonical order, present last. On the sequential executor
     // (nodes run on the graph thread) the same owner function issues it at once. Each issued batch
-    // signals the queue's QueueTimeline; R503's cap waits only for the oldest outstanding batch.
+    // signals the queue's QueueTimeline. The next hand-off waits for the joined frame signal.
     [[nodiscard]] bool SubmitChannelActive() const { return submitChannel_.IsConfigured() && submitChannelDraining_; }
 
     /// Register the interim idle-window seam. The callback is never invoked unless a wait is
     /// actually pending; an empty callback preserves the existing single bounded wait behavior.
     void SetIdleWindowFiller(IdleWindowFiller filler);
+
+    /// Schedule the host step before acquiring its writable flight. Never grants GPU admission.
+    void SchedulePreparation();
 
     /// Telemetry for the frame most recently completed by RenderFrame(). The row is backed by the
     /// preallocated frames-in-flight ledger and is safe to read from the host's PostTick phase.
@@ -915,6 +920,13 @@ public:
     /// (an empty marker batch rides the stream behind them). For a failure path that must free a
     /// pool its earlier one-shots still reference.
     VkResult ReleaseAfterIssued(NodeInstance* producer, std::function<void()> release);
+
+    // Owner-thread operations. A version covers a set of resources bound
+    // together by CURRENT_FRAME_INDEX. The owner joins sibling work before
+    // publishing the last signal, including work after an intermediate fence.
+    // Read only in the owner phase or during a producer wave. The owner
+    // drains submissions after the wave barrier.
+    [[nodiscard]] QueueUse LastSubmittedUse(VkQueue queue) const;
 
     /// Opt-in synchronous retirement (PresentNode's waitForIdle, demo graphs only): a bounded wait
     /// for the newest batch the owner issued on `device`'s queue. Polls first; never takes VK2 and
@@ -1016,7 +1028,7 @@ private:
     SubmitChannel submitChannel_;
     bool submitChannelDraining_ = false;
     std::vector<SubmitRecord> offGraphSubmits_;
-    // R715/R503: the retirement timeline of each queue the owner submits to (graph thread only).
+    // R715/R851.2: the retirement timeline of each queue the owner submits to (graph thread only).
     std::unordered_map<VkQueue, QueueTimeline> queueTimelines_;
     IdleWindowFiller idleWindowFiller_;
     std::array<FrameWaitLedger, FrameWaitLedger::kFlightCount> frameWaitLedgers_{};
@@ -1025,6 +1037,9 @@ private:
     // VIXEN_FRAME_PACING (default on): a MEASUREMENT knob for unpaced timing witnesses (R761), not a
     // product setting. Read once at construction; 0 skips the frame-pace wait and logs a notice.
     bool framePacingEnabled_ = Vixen::Core::Env::EnabledOrDefault("VIXEN_FRAME_PACING", true);
+    enum class FramePhase : uint8_t { Outside, Preparing, Issuing, Failed };
+    FramePhase framePhase_ = FramePhase::Outside;
+    [[nodiscard]] VkResult OpenFrameGate();
     /// The owner's issue of one record (submit or present) on the graph thread.
     VkResult IssueRecord(SubmitRecord& record);
     /// Run the releases whose timeline value is reached. Never blocks.

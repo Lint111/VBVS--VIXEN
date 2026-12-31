@@ -122,7 +122,52 @@ void CameraNode::TypedSetupImpl(TypedSetupContext& ctx) {
     NODE_LOG_INFO("CameraNode using modern polling-based input");
 }
 
+namespace {
+// Preview and final publication must agree bit-for-bit on the tile projection.
+glm::mat4 ProjectPose(CameraData& camera, glm::vec3 eye, glm::vec3 target,
+                      glm::vec3 forward, glm::vec3 up, float fov, float aspect,
+                      float nearPlane, float farPlane) {
+    camera.cameraPos = eye;
+    camera.cameraDir = forward;
+    camera.cameraRight = glm::normalize(glm::cross(forward, up));
+    camera.cameraUp = glm::normalize(glm::cross(camera.cameraRight, forward));
+    camera.fov = fov;
+    camera.aspect = aspect;
+    auto projection = glm::perspective(glm::radians(fov), aspect, nearPlane, farPlane);
+    projection[1][1] *= -1.0f; // Vulkan clip-space Y
+    const auto view = glm::lookAt(eye, target, camera.cameraUp);
+    camera.invProjection = glm::inverse(projection);
+    camera.invView = glm::inverse(view);
+    return projection * view;
+}
+} // namespace
+
+std::optional<CameraData> CameraNode::PreviewExternalCamera() {
+    std::optional<Pose> pose;
+    {
+        std::lock_guard lock(viewMutex_);
+        pose = pendingView_;
+    }
+    if (!pose) return {};
+    auto camera = currentCameraData;
+    ProjectPose(camera, pose->eye, pose->target, glm::normalize(pose->target - pose->eye),
+                pose->up, pose->verticalFov, camera.aspect, nearPlane, farPlane);
+    return camera;
+}
+
+void CameraNode::LatchPose() {
+    std::lock_guard lock(viewMutex_);
+    if (!pendingView_) return;
+    externalCameraActive_ = true;
+    externalEye_ = pendingView_->eye;
+    externalTarget_ = pendingView_->target;
+    externalUp_ = pendingView_->up;
+    fov = pendingView_->verticalFov;
+    pendingView_.reset();
+}
+
 void CameraNode::TypedCompileImpl(TypedCompileContext& ctx) {
+    LatchPose();
     NODE_LOG_INFO("CameraNode compile");
 
     // Validate inputs using helpers
@@ -148,37 +193,11 @@ void CameraNode::TypedCompileImpl(TypedCompileContext& ctx) {
         forward = glm::normalize(forward);
     }
 
-    // An external camera's up is a hint: the basis is re-orthogonalised so the ray generator and
-    // every projection of the camera record (GB1 tile binning) agree for a pitched view.
-    glm::vec3 right = glm::normalize(glm::cross(forward, externalCameraActive_ ? externalUp_ : glm::vec3(0.0f, 1.0f, 0.0f)));
-    glm::vec3 up = glm::normalize(glm::cross(right, forward));
-
-    // Create projection and view matrices
-    glm::mat4 projection = glm::perspective(
-        glm::radians(fov),
-        aspectRatio,
-        nearPlane,
-        farPlane
-    );
-
-    // Vulkan Y-flip: Vulkan's clip space has Y pointing down, unlike OpenGL
-    projection[1][1] *= -1.0f;
-
-    glm::vec3 target = externalCameraActive_ ? externalTarget_ : cameraPosition + forward;
-    glm::mat4 view = glm::lookAt(cameraPosition, target, up);
-
-    // Fill initial camera data
-    // MUST match shader PushConstants layout in VoxelRayMarch.comp!
-    currentCameraData.cameraPos = cameraPosition;
-    currentCameraData.time = 0.0f;  // Will be updated per-frame
-    currentCameraData.cameraDir = forward;
-    currentCameraData.fov = fov;    // Degrees (shader converts to radians)
-    currentCameraData.cameraUp = up;
-    currentCameraData.aspect = aspectRatio;
-    currentCameraData.cameraRight = right;
-    currentCameraData.debugMode = 0;  // Normal rendering mode
-    currentCameraData.invProjection = glm::inverse(projection);
-    currentCameraData.invView = glm::inverse(view);
+    const glm::vec3 target = externalCameraActive_ ? externalTarget_ : cameraPosition + forward;
+    currentCameraData.time = 0.0f;
+    currentCameraData.debugMode = 0;
+    currentViewProj = ProjectPose(currentCameraData, cameraPosition, target, forward,
+        externalCameraActive_ ? externalUp_ : glm::vec3(0, 1, 0), fov, aspectRatio, nearPlane, farPlane);
 
     // Output pointer to the camera data struct
     ctx.Out(CameraNodeConfig::HISTORY_EPOCH, historyEpoch_);
@@ -193,14 +212,13 @@ void CameraNode::TypedCompileImpl(TypedCompileContext& ctx) {
     // recompile (resize) — re-seeding here on each Compile is consistent with
     // AccumulationConfigNode::CompileImpl's own "force first-frame path on next Execute"
     // reset for the same reason (a resize invalidates any prior-frame assumption).
-    prevViewProj = projection * view;
+    prevViewProj = currentViewProj;
     ctx.Out(CameraNodeConfig::PREV_VIEW_PROJ, const_cast<const glm::mat4&>(prevViewProj));
 
     // Recipe Bucketing Inc2 M1: publish THIS (first) frame's view*proj under its own slot too
     // -- same value as prevViewProj above (there is no real distinction on the very first
     // frame), exposed under CURRENT_VIEW_PROJ for consumers that need "this frame's" matrix
     // specifically (e.g. the bucketing pre-pass), not the deliberately-lagged PREV_VIEW_PROJ.
-    currentViewProj = projection * view;
     ctx.Out(CameraNodeConfig::CURRENT_VIEW_PROJ, const_cast<const glm::mat4&>(currentViewProj));
 
     NODE_LOG_INFO("Camera data initialized successfully");
@@ -300,6 +318,9 @@ void CameraNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     ctx.Out(CameraNodeConfig::PREV_VIEW_PROJ, const_cast<const glm::mat4&>(prevViewProj));
 
     // Update this frame's camera without mutating the published previous matrix.
+    // The exact visibility key and projection consume the same pose.
+    // Changes after this point belong to the next unsubmitted view.
+    LatchPose();
     UpdateCameraData(aspectRatio);
 
     // Recipe Bucketing Inc2 M1: publish THIS frame's view*proj, computed fresh inside
@@ -314,18 +335,6 @@ void CameraNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
 }
 
 void CameraNode::UpdateCameraData(float aspectRatio) {
-    // Create projection matrix
-    glm::mat4 projection = glm::perspective(
-        glm::radians(fov),
-        aspectRatio,
-        nearPlane,
-        farPlane
-    );
-
-    // Vulkan Y-flip: Vulkan's clip space has Y pointing down, unlike OpenGL
-    // This flips the projection to match OpenGL conventions used in our shaders
-    projection[1][1] *= -1.0f;
-
     // Bodies-0 root-cause fix: the configured PARAM_CAMERA_* pose (cameraPosition, set in
     // Setup/CompileImpl) is authoritative at rest. Only recompute position from orbit
     // parameters once orbit has actually been engaged this session (EngageOrbit latches
@@ -371,27 +380,9 @@ void CameraNode::UpdateCameraData(float aspectRatio) {
         }
     }
 
-    // External up is a hint (see TypedCompileImpl): the record's basis is always orthonormal.
-    glm::vec3 right = glm::normalize(glm::cross(forward, externalCameraActive_ ? externalUp_ : glm::vec3(0.0f, 1.0f, 0.0f)));
-    glm::vec3 up = glm::normalize(glm::cross(right, forward));
-
-    glm::mat4 view = glm::lookAt(cameraPosition, lookTarget, up);
-
-    // Update camera data struct
-    // MUST match shader PushConstants layout in VoxelRayMarch.comp!
-    currentCameraData.cameraPos = cameraPosition;
-    currentCameraData.time += 1.0f / 60.0f;  // Increment time (approximate)
-    currentCameraData.cameraDir = forward;
-    currentCameraData.fov = fov;    // Degrees (shader converts to radians)
-    currentCameraData.cameraUp = up;
-    currentCameraData.aspect = aspectRatio;
-    currentCameraData.cameraRight = right;
-    // debugMode is set via input (not updated here)
-    currentCameraData.invProjection = glm::inverse(projection);
-    currentCameraData.invView = glm::inverse(view);
-
-    // Execute snapshots this value into prevViewProj before the next update.
-    currentViewProj = projection * view;
+    currentCameraData.time += 1.0f / 60.0f;
+    currentViewProj = ProjectPose(currentCameraData, cameraPosition, lookTarget, forward,
+        externalCameraActive_ ? externalUp_ : glm::vec3(0, 1, 0), fov, aspectRatio, nearPlane, farPlane);
 
     // DEBUG: Log camera state once
     static bool loggedCamera = false;
@@ -399,6 +390,8 @@ void CameraNode::UpdateCameraData(float aspectRatio) {
         NODE_LOG_DEBUG("[CameraNode] Camera params: yaw=" + std::to_string(yaw) + ", pitch=" + std::to_string(pitch));
         NODE_LOG_DEBUG("[CameraNode] Camera position: (" + std::to_string(cameraPosition.x) + ", " + std::to_string(cameraPosition.y) + ", " + std::to_string(cameraPosition.z) + ")");
         NODE_LOG_DEBUG("[CameraNode] forward = (" + std::to_string(forward.x) + ", " + std::to_string(forward.y) + ", " + std::to_string(forward.z) + ")");
+        [[maybe_unused]] const auto& right = currentCameraData.cameraRight;
+        [[maybe_unused]] const auto& up = currentCameraData.cameraUp;
         NODE_LOG_DEBUG("[CameraNode] right = (" + std::to_string(right.x) + ", " + std::to_string(right.y) + ", " + std::to_string(right.z) + ")");
         NODE_LOG_DEBUG("[CameraNode] up = (" + std::to_string(up.x) + ", " + std::to_string(up.y) + ", " + std::to_string(up.z) + ")");
         loggedCamera = true;

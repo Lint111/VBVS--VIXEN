@@ -7,6 +7,7 @@
 #include "Ui/BlobView.h"
 #include "Ui/IView.h"
 #include "Ui/UiDocumentMounts.h"
+#include "Ui/UiDocumentPoll.h"
 #include "Ui/UiDocumentReloader.h"
 #include "Ui/UiElementRect.h"
 #include "Ui/UiKit.h"
@@ -92,9 +93,8 @@ public:
         std::vector<UiReloadFileResult> files;
     };
 
-    /// Live reload of the UI documents (R772, R838.11): polls the mtime of every file each mounted (and the
-    /// primary) document pulled in, at a low cadence and without allocating, and reloads a changed document in
-    /// place. Hosts call this before RenderFrame; no flag, because the steady state is a stat per file per 15 ticks.
+    /// Sample the primary and mounted documents on the blocking lane every 15 ticks.
+    /// Only the UI thread may reload a still-current document before recording.
     void PollDocumentReload();
 
     /// Forces a reload now. `handle` 0 reloads every document, otherwise that mount (kPrimaryDocument = the
@@ -273,7 +273,7 @@ private:
     struct PendingRestore_ { MountHandle handle = 0; UiDocumentState state; };
     std::vector<PendingRestore_> pendingRestores_;   // state to re-apply after the next Context::Update
     std::vector<DocumentReloadReport> reloadReports_;
-    uint32_t documentPollTicks_ = 0;
+    UiDocumentPoll documentPoll_;
     bool ReloadOne(MountHandle handle, bool forced, std::vector<UiReloadFileResult>& results);
     void ApplyPendingRestores();
     void ForwardInput(const InputState& input);

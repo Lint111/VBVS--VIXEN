@@ -2551,10 +2551,19 @@ nlohmann::json UiReloadFileJson(const Vixen::RenderGraph::UiReloadFileResult& fi
 
 void EditorApplication::PollAppFlowFile() {
     constexpr long kPollIntervalTicks = 15;
-    if ((updateTick_ % kPollIntervalTicks) != 0) return;
-
-    std::error_code ec;
-    const auto mtime = std::filesystem::last_write_time(appFlowPath_, ec);
+    if (!flowScan_.valid()) {
+        if (updateTick_ % kPollIntervalTicks == 0) {
+            flowScan_ = std::async(std::launch::async, [path = appFlowPath_, previous = appFlowMtime_] {
+                std::error_code ec;
+                auto stamp = std::filesystem::last_write_time(path, ec);
+                return FlowStamp{previous, stamp, ec};
+            });
+        }
+        return;
+    }
+    if (flowScan_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    const auto [previous, mtime, ec] = flowScan_.get();
+    if (previous != appFlowMtime_) return; // a forced reload already consumed this sample
     if (ec) {
         if (appFlowMtimeInitialized_) {
             VIXEN_LOG_WARNING(logger_, "[EditorApplication] AppFlow watch: cannot stat '" + appFlowPath_ + "'");
@@ -3371,8 +3380,23 @@ void EditorApplication::PollRecipeTexts() {
     FinishTextCompile(/*wait=*/false);
     ShowChangedRecipes();
     constexpr long kPollIntervalTicks = 15;
-    if ((updateTick_ % kPollIntervalTicks) != 0 || textSave_.valid() || textCompile_.valid()) return;
-    auto compile = pack_.Changed();
+    if (!textScan_.valid()) {
+        if (updateTick_ % kPollIntervalTicks == 0 && pack_.Configured() && !textSave_.valid() && !textCompile_.valid()) {
+            discardTextScan_ = false;
+            // Changed also refreshes the picker list. Scan an owned copy and
+            // install it on this thread before scheduling the existing compiler.
+            textScan_ = std::async(std::launch::async, [source = pack_]() mutable {
+                auto compile = source.Changed();
+                return TextScan{std::move(source), std::move(compile)};
+            });
+        }
+        return;
+    }
+    if (textScan_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+    auto scan = textScan_.get();
+    if (discardTextScan_) return;
+    pack_ = std::move(scan.source);
+    auto compile = std::move(scan.compile);
     if (compile.texts.empty()) return;
     TraceEditorLatency("recipe_text", "begin", updateTick_);
     textCompile_ = std::async(std::launch::async, [compile = std::move(compile)]() mutable {
@@ -3382,6 +3406,9 @@ void EditorApplication::PollRecipeTexts() {
 }
 
 void EditorApplication::FinishTextCompile(bool wait) {
+    // Save, open and refresh own the next listing. A read-only scan never
+    // delays them and cannot replace their result after it completes.
+    if (wait) discardTextScan_ = true;
     if (!textCompile_.valid() ||
         (!wait && textCompile_.wait_for(std::chrono::seconds(0)) != std::future_status::ready)) return;
     const auto compile = textCompile_.get();
@@ -3829,6 +3856,7 @@ void EditorApplication::AfterPanelVerb(const char* verb, Vixen::RenderGraph::Doc
 }
 
 bool EditorApplication::ConfigurePack(const std::string& packRoot, const std::string& schemaPath) {
+    discardTextScan_ = true;
     std::string error;
     if (!pack_.Configure(packRoot, schemaPath, Vixen::Editor::PackRecipeSource::InstalledTool(), error)) {
         ReportEditorError(error);

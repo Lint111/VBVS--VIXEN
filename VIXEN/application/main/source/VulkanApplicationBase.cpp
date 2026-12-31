@@ -154,13 +154,15 @@ void VulkanApplicationBase::InitializeVulkanCore() {
 }
 
 TickStatus VulkanApplicationBase::Tick() {
+    ::Vixen::FrameTrace::SetFrame(frameCounter_);
+    ScheduleTick();
 #if UNDERSET_NATIVE_BENCHMARK
     // Phase clock for the perf CSV (sn-tickgap1), on the same steady clock as FrameTrace::NowNs().
     const uint64_t tickStartNs = ::Vixen::FrameTrace::NowNs();
     tickPhases_.tickStart = tickStartNs;
     tickPhases_.betweenTicks = tickPhases_.prevTickEnd != 0 ? tickStartNs - tickPhases_.prevTickEnd : 0;
 #endif
-    ::Vixen::FrameTrace::SetFrame(frameCounter_);
+
 #if UNDERSET_NATIVE_BENCHMARK
     // The interval from the previous tick scope ending to this one starting (frame-count bump, the Run loop,
     // its FrameTimer) has no scope of its own because no block spans it, so record it as an interval.

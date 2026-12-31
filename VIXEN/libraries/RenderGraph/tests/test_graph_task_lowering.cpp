@@ -1381,3 +1381,125 @@ TEST(GpuChunkCost, DeviceClassDecidesWhichDevicesUntile) {
     const GpuChunkCost::WholePass any{3969, 240'000'000};
     EXPECT_EQ(cold.Edge(2'000'000, 63, 7, &any), 7u);  // uncalibrated stays at the cold floor
 }
+
+TEST(QueueTimelineAdmission, NativeFrameWaitsOnceForFinalSignalEvenWithNoCostHistory) {
+    QueueTimeline stream = FakeTimeline();
+    FrameWaitLedger ledger;
+    stream.frameLedger = &ledger;
+    SubmitRecord pass;
+    pass.commandBuffers.resize(4);
+    ASSERT_EQ(stream.WaitForFrame(), VK_SUCCESS);
+    for (int i = 0; i < 2; ++i)
+        ASSERT_EQ(pass.Submit(CaptureIssue, stream, nullptr, SubmitRecord::Pacing::NativeFrame), VK_SUCCESS);
+    EXPECT_EQ(nativeSubmitCalls.size(), 8u);  // cold commands still yield individually
+    EXPECT_EQ(fakeWaitCalls, 0);
+    stream.predecessor = stream.lastSignaled;
+    fakeCounter = stream.predecessor - 1;
+    ASSERT_EQ(stream.WaitForFrame(), VK_SUCCESS);
+    EXPECT_EQ(fakeWaitedValues, std::vector<uint64_t>{8});
+    EXPECT_EQ(stream.completed, stream.lastSignaled);
+    EXPECT_TRUE(stream.outstanding.empty());
+    EXPECT_TRUE(stream.issuedBatches.empty());
+    EXPECT_EQ(ledger.gpuRetireWaitCount, 1u);
+    ASSERT_EQ(stream.WaitForFrame(), VK_SUCCESS);
+    EXPECT_EQ(fakeWaitCalls, 1);
+}
+
+TEST(QueueTimelineAdmission, PredictionCannotAdmitUnfinishedWorkOrDelayReachedWork) {
+    auto stream = FakeTimeline();
+    const auto past = QueueTimeline::Clock::now() - std::chrono::seconds(1);
+    stream.Issued(stream.NextValue(), 500, 300, past);
+    stream.Issued(stream.NextValue(), 500, 100, past);
+    stream.predecessor = stream.lastSignaled;
+    ASSERT_EQ(stream.PredictRetireRawNs(stream.predecessor, QueueTimeline::Clock::now()), 0u);
+    EXPECT_EQ(stream.WaitForFrame(), VK_SUCCESS);
+    EXPECT_EQ(fakeWaitedValues, std::vector<uint64_t>{2});
+    stream.Issued(stream.NextValue(), 100'000'000, 70'000'000);
+    stream.predecessor = fakeCounter = stream.lastSignaled;
+    EXPECT_EQ(stream.WaitForFrame(), VK_SUCCESS);
+    EXPECT_EQ(fakeWaitCalls, 1);
+    EXPECT_EQ(stream.completed, 3u);
+}
+
+TEST(QueueTimelineAdmission, FailedGateDoesNotRetireAnUnfinishedFrame) {
+    auto stream = FakeTimeline();
+    stream.Issued(stream.NextValue());
+    stream.predecessor = stream.lastSignaled;
+    failFakeWait = 1;
+    EXPECT_EQ(stream.WaitForFrame(), VK_ERROR_DEVICE_LOST);
+    EXPECT_EQ(stream.completed, 0u);
+    ASSERT_EQ(stream.outstanding.size(), 1u);
+    EXPECT_EQ(stream.outstanding.front(), stream.predecessor);
+}
+
+TEST_F(GraphTaskLoweringTest, OwnerSamplesOnceBeforeInputAndAfterSequentialPreparation) {
+    for (const char* mode : {"0", "1"}) {
+        ScopedEnvironment lowered("VIXEN_GRAPH_LOWERED", mode);
+        ScopedEnvironment unpaced("VIXEN_FRAME_PACING", "0");
+        NodeTypeRegistry registry;
+        ASSERT_TRUE(registry.RegisterNodeType(
+            std::make_unique<LoweringNodeType>("Cpu", GraphExecutionKind::Cpu)));
+        RenderGraph graph(&registry);
+        auto* prepare = dynamic_cast<LoweringNode*>(graph.GetInstance(graph.AddNode("Cpu", "Prepare")));
+        auto* input = dynamic_cast<LoweringNode*>(graph.GetInstance(graph.AddNode("Cpu", "Input")));
+        ASSERT_NE(prepare, nullptr);
+        ASSERT_NE(input, nullptr);
+        graph.GetTopology().AddEdge({prepare, 0, input, 0});
+        int prepared = 0, sampled = 0, consumed = 0;
+        prepare->SetWork([&] { ++prepared; });
+        input->SetWork([&] {
+            ++consumed;
+            EXPECT_EQ(prepared, consumed);
+            EXPECT_EQ(sampled, consumed);
+        });
+        graph.Compile();
+        const auto owner = std::this_thread::get_id();
+        for (int i = 1; i <= 3; ++i) {
+            ASSERT_EQ(graph.RenderFrame(input, [&] {
+                EXPECT_EQ(owner, std::this_thread::get_id());
+                EXPECT_EQ(prepared, *mode == '0' ? i : i - 1);
+                ++sampled;
+            }), VK_SUCCESS);
+            EXPECT_EQ(consumed, i);
+            EXPECT_EQ(sampled, i);
+        }
+    }
+}
+
+TEST(QueueTimelineAdmission, ScheduleReservesMeasuredPreparationAndContraction) {
+    using Stream = Vixen::RenderGraph::QueueTimeline;
+    using namespace std::chrono_literals;
+    Stream stream;
+    auto& frames = stream.frames;
+    frames.issued = Stream::Clock::now();
+    frames.started = frames.issued + 10ms;
+    EXPECT_EQ(frames.StartTime(), Stream::Clock::time_point{});
+    for (size_t i = 0; i < Stream::kPredictionWarmup; ++i)
+        frames.Observe(frames.started + 2ms, frames.issued + 30ms);
+    EXPECT_EQ(frames.StartTime(), frames.issued + 28ms);
+    frames.Observe(frames.started + 4ms, frames.issued + 24ms);
+    EXPECT_EQ(frames.StartTime(), frames.issued + 14ms);
+    stream.ResetPredictionHistory();
+    EXPECT_EQ(frames.StartTime(), Stream::Clock::time_point{});
+}
+
+TEST(QueueTimelineAdmission, JoinedWindowExcludesInProgressAndDisappearingPass) {
+    using Stream = Vixen::RenderGraph::QueueTimeline;
+    Stream stream;
+    const auto now = Stream::Clock::now();
+    stream.native = true;
+    stream.predecessor = 3;
+    stream.Issued(1, 90, 90, now);
+    stream.Issued(2, 45, 45, now);
+    stream.Issued(3, 10, 10, now);
+    for (size_t i = 0; i < Stream::kPredictionWarmup; ++i)
+        stream.ObservePredictionError(3, false, 145, 145);
+    EXPECT_EQ(stream.PredictRetireNs(3, now), 10u);
+    EXPECT_EQ(stream.PredictRetireNs(3, now + std::chrono::nanoseconds(4), now), 6u);
+    stream.ObservePredictionError(3, false, 290, 145);
+    EXPECT_EQ(stream.PredictRetireNs(3, now), 5u);
+    stream.ObservePredictionError(3, false, 160, 80);
+    EXPECT_EQ(stream.PredictRetireNs(3, now), 2u);
+    stream.issuedBatches.pop_front();
+    EXPECT_EQ(stream.PredictRetireNs(3, now), 0u);
+}

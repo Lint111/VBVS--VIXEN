@@ -27,13 +27,14 @@ public:
 
 // CSV and raw GPU intervals share one read of the just-retired pass queries.
 #include <map>
+#include <memory>
 #include <optional>
 #include <cstdint>
 #include <fstream>
 #include <string>
 #include <vector>
 
-namespace Vixen::RenderGraph { class GPUPerformanceLogger; }
+namespace Vixen::RenderGraph { class GPUPerformanceLogger; class GPUQueryManager; }
 
 class PerfCsvWriter {
 public:
@@ -56,7 +57,10 @@ public:
     // (e.g. {"esvo_traverse_shade_ms", node->GetGPUPerformanceLogger()}).
     struct PassSource {
         std::string columnName;
-        Vixen::RenderGraph::GPUPerformanceLogger* logger = nullptr;  // non-owning; may be nullptr (timing unsupported)
+        std::shared_ptr<Vixen::RenderGraph::GPUQueryManager> queries;
+        std::string pass;
+        uint32_t slot = UINT32_MAX;
+        PassSource(std::string column, const Vixen::RenderGraph::GPUPerformanceLogger* logger = nullptr);
     };
 
     struct WindowMetrics {

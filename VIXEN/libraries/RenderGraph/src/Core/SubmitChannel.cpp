@@ -105,21 +105,61 @@ VkResult QueueTimeline::ReserveBatch(uint32_t cap) {
     if (outstanding.size() < cap) return VK_SUCCESS;
     if (const VkResult polled = Poll(); polled != VK_SUCCESS) return polled;
     if (outstanding.size() < cap) return VK_SUCCESS;
-    // The cap is reached and the oldest batch is still running: expose the predicted window,
-    // then wait only for that batch. With no filler this remains today's single bounded wait.
+    return WaitForValue(outstanding[outstanding.size() - cap], false);
+}
+
+void QueueTimeline::FrameHistory::Observe(Clock::time_point gate, Clock::time_point retired) {
+    if (issued == Clock::time_point{} || started < issued || gate < started || retired < gate) return;
+    samples[next] = {retired - issued, gate - started};
+    count = std::min(count + 1, samples.size());
+    next = (next + 1) % samples.size();
+}
+
+QueueTimeline::Clock::time_point QueueTimeline::FrameHistory::StartTime() const {
+    if (count < kPredictionWarmup || issued == Clock::time_point{}) return {};
+    // Reserve the longest recent preparation and the largest observed one-frame
+    // fall in service time, even below the shortest observation in the ring.
+    auto shortest = Clock::duration::max();
+    Clock::duration preparation{}, fall{}, previous{};
+    for (size_t i = 0; i < count; ++i) {
+        const auto& s = samples[(next + samples.size() - count + i) % samples.size()];
+        shortest = std::min(shortest, s.service);
+        preparation = std::max(preparation, s.preparation);
+        fall = std::max(fall, previous - s.service);
+        previous = s.service;
+    }
+    return issued + std::max(Clock::duration::zero(), shortest - preparation - fall);
+}
+
+VkResult QueueTimeline::WaitForFrame() {
+    if (completed < predecessor) {
+        if (const VkResult polled = Poll(); polled != VK_SUCCESS) return polled;
+    }
+    if (completed >= predecessor) {
+        // Already complete: the service time is censored. Do not train on the
+        // time of a late poll, or keep scheduling from a slower workload.
+        frames = {};
+        return VK_SUCCESS;
+    }
+    const auto gate = Clock::now();
+    const auto result = WaitForValue(predecessor, true);
+    if (result == VK_SUCCESS && native) frames.Observe(gate, Clock::now());
+    return result;
+}
+
+VkResult QueueTimeline::WaitForValue(uint64_t value, bool frameGate) {
 #if UNDERSET_NATIVE_BENCHMARK
     const bool trace = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE") != nullptr;
 #endif
-    const uint64_t oldest = outstanding[outstanding.size() - cap];
     const auto windowStarted = Clock::now();
-    const OpeningPrediction initialPrediction = OpenPrediction(*this, oldest, windowStarted);
+    const OpeningPrediction initialPrediction = OpenPrediction(*this, value, windowStarted);
     const bool hasFiller = idleWindowFiller && static_cast<bool>(*idleWindowFiller);
     if (!hasFiller) {
         const auto started = Clock::now();
-        PhaseTiming::ScopedWait retireTimer("submit-retire-oldest-timeline");
+        PhaseTiming::ScopedWait retireTimer(frameGate ? "frame-gate-retire" : "submit-retire-oldest-timeline");
         ++blockingWaits;
-        const VkResult waited = waitFn ? waitFn(device, semaphore, oldest, GpuWaitBoundNs())
-                                       : BoundedWaitSemaphore(device, semaphore, oldest).result;
+        const VkResult waited = waitFn ? waitFn(device, semaphore, value, GpuWaitBoundNs())
+                                       : BoundedWaitSemaphore(device, semaphore, value).result;
 #if UNDERSET_NATIVE_BENCHMARK
         if (trace) {
             const auto ns = [](Clock::time_point t) {
@@ -127,12 +167,12 @@ VkResult QueueTimeline::ReserveBatch(uint32_t cap) {
                     t.time_since_epoch()).count());
             };
             std::fprintf(stderr, "[GPUYIELD_HOST] operation=chunk-retire value=%llu start_ns=%lld end_ns=%lld result=%d\n",
-                static_cast<unsigned long long>(oldest), ns(started), ns(Clock::now()),
+                static_cast<unsigned long long>(value), ns(started), ns(Clock::now()),
                 static_cast<int>(waited));
         }
 #endif
         if (waited != VK_SUCCESS) return waited;
-        completed = std::max(completed, oldest);
+        completed = std::max(completed, value);
         while (!outstanding.empty() && outstanding.front() <= completed) outstanding.pop_front();
         while (!issuedBatches.empty() && issuedBatches.front().value <= completed) issuedBatches.pop_front();
         lastReachedAt_ = Clock::now();
@@ -142,27 +182,27 @@ VkResult QueueTimeline::ReserveBatch(uint32_t cap) {
 
     for (;;) {
         const auto now = Clock::now();
-        const uint64_t predicted = PredictRetireNs(oldest, now, windowStarted);
+        const uint64_t predicted = PredictRetireNs(value, now, windowStarted);
         std::stop_source closed;
-        const IdleWindow window{IdleWindow::Kind::GpuRetire, frameIndex, predicted, oldest,
+        const IdleWindow window{IdleWindow::Kind::GpuRetire, frameIndex, predicted, value,
                                 closed.get_token()};
         if (predicted > 0) (*idleWindowFiller)(window);
 
         if (const VkResult polled = Poll(); polled != VK_SUCCESS) return polled;
-        if (completed >= oldest) {
+        if (completed >= value) {
             closed.request_stop();
             RecordRetireWait(*this, initialPrediction, windowStarted);
             return VK_SUCCESS;
         }
 
-        const uint64_t boundNs = predicted > 0
+        const uint64_t boundNs = !frameGate && predicted > 0
             ? std::min(predicted, GpuWaitBoundNs())
             : GpuWaitBoundNs();
         const auto started = Clock::now();
-        PhaseTiming::ScopedWait retireTimer("submit-retire-oldest-timeline");
+        PhaseTiming::ScopedWait retireTimer(frameGate ? "frame-gate-retire" : "submit-retire-oldest-timeline");
         ++blockingWaits;
-        const VkResult waited = waitFn ? waitFn(device, semaphore, oldest, boundNs)
-                                       : BoundedWaitSemaphore(device, semaphore, oldest, boundNs).result;
+        const VkResult waited = waitFn ? waitFn(device, semaphore, value, boundNs)
+                                       : BoundedWaitSemaphore(device, semaphore, value, boundNs).result;
 #if UNDERSET_NATIVE_BENCHMARK
         if (trace) {
             const auto ns = [](Clock::time_point t) {
@@ -170,13 +210,13 @@ VkResult QueueTimeline::ReserveBatch(uint32_t cap) {
                     t.time_since_epoch()).count());
             };
             std::fprintf(stderr, "[GPUYIELD_HOST] operation=chunk-retire value=%llu start_ns=%lld end_ns=%lld result=%d\n",
-                static_cast<unsigned long long>(oldest), ns(started), ns(Clock::now()),
+                static_cast<unsigned long long>(value), ns(started), ns(Clock::now()),
                 static_cast<int>(waited));
         }
 #endif
         if (waited != VK_SUCCESS) return waited;
         if (const VkResult polled = Poll(); polled != VK_SUCCESS) return polled;
-        if (completed >= oldest) {
+        if (completed >= value) {
             closed.request_stop();
             RecordRetireWait(*this, initialPrediction, windowStarted);
             return VK_SUCCESS;
@@ -228,12 +268,30 @@ uint64_t QueueTimeline::PredictRetireNs(uint64_t value, Clock::time_point now,
                 static_cast<double>(sample.actualNs) / static_cast<double>(previousActual));
         previousActual = sample.actualNs;
     }
-    // The next q is expected no lower than kPredictionRangeFactor observed ranges below the ring minimum.
-    const double marginBound = static_cast<double>(raw) *
-        std::min(1.0, minQ - kPredictionRangeFactor * (maxQ - minQ));
     const double elapsed = static_cast<double>(ElapsedNs(windowStarted, now));
     const double shrinkBound = static_cast<double>(previousActual) * worstShrink - elapsed;
-    const double window = std::min(marginBound, shrinkBound);
+    double window;
+    if (native && value == predecessor) {
+        // A late counter sample says nothing about how much of the head batch
+        // remains. Count only measured work behind it and allow the single
+        // most expensive remaining pass to disappear at a view transition.
+        uint64_t tail = 0, largest = 0;
+        for (auto it = issuedBatches.begin(); it != target; ++it) {
+            const auto& batch = *std::next(it);
+            if (batch.cold) continue;
+            tail = SaturatingAdd(tail, batch.meanCostNs);
+            largest = std::max(largest, batch.meanCostNs);
+        }
+        // A joined wait can start in a different pass every frame. Discount
+        // the remaining tail by its observed low ratio and worst contraction.
+        // The old batch range multiplier was calibrated at fixed boundaries.
+        const double reserve = static_cast<double>(tail - largest) * std::min(1.0, minQ);
+        window = std::min(shrinkBound, reserve * worstShrink - elapsed);
+    } else {
+        const double marginBound = static_cast<double>(raw) *
+            std::min(1.0, minQ - kPredictionRangeFactor * (maxQ - minQ));
+        window = std::min(marginBound, shrinkBound);
+    }
     return window > 0.0 ? static_cast<uint64_t>(window) : 0;
 }
 
@@ -268,7 +326,7 @@ std::vector<std::function<void()>> QueueTimeline::TakeAll() {
 }
 
 VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline,
-                              const Sibling* sibling) const {
+                              const Sibling* sibling, Pacing pacing) const {
 #if UNDERSET_NATIVE_BENCHMARK
     const bool trace = VIXEN_DIAGNOSTIC_ENV("VIXEN_GPUYIELD_TRACE") != nullptr;
     using Clock = std::chrono::steady_clock;
@@ -308,8 +366,10 @@ VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline,
         // Deterministic least-loaded assignment using the existing timing ledger.
         const bool remote = body && siblingLoad <= ownerLoad;
         auto& lane = remote ? sibling->timeline : timeline;
-        if (const VkResult reserved = lane.ReserveBatch(kOutstandingBatchCap); reserved != VK_SUCCESS)
-            return reserved;
+        if (pacing == Pacing::Capped) {
+            if (const VkResult reserved = lane.ReserveBatch(kOutstandingBatchCap); reserved != VK_SUCCESS)
+                return reserved;
+        }
         const uint64_t value = lane.lastSignaled + 1;
         timelineSignal.semaphore = lane.semaphore;
         VkSubmitInfo2 si{VK_STRUCTURE_TYPE_SUBMIT_INFO_2};

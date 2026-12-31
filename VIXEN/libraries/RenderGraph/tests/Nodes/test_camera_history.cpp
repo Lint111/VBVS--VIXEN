@@ -171,3 +171,31 @@ TEST(CameraHistory, ACameraThatTheHostDrivesDoesNotFollowTheWheel) {
         EXPECT_EQ(camera.GetCurrentViewProj() != before, inputDriven);
     }
 }
+
+TEST(CameraHistory, OnlyTheLatestCompleteExternalPoseEntersHistory) {
+    CameraNodeType type;
+    CameraProbe camera(&type);
+    Vixen::Vulkan::Resources::RenderTargetData target;
+    target.extent = {500, 400};
+    auto resource = Resource::Create<Vixen::Vulkan::Resources::IRenderTarget*>(HandleDescriptor{"IRenderTarget*"});
+    resource.SetHandle<Vixen::Vulkan::Resources::IRenderTarget*>(&target);
+    camera.SetInput(CameraNodeConfig::SWAPCHAIN_PUBLIC.index, 0, &resource);
+    camera.SetExternalCamera({0, 0, 5}, {0, 0, 0}, {0, 1, 0}, 45);
+    camera.CompileCamera();
+    const auto old = camera.GetCurrentViewProj();
+    camera.SetExternalCamera({2, 1, 5}, {0, 0, 1}, {0, 1, 0}, 50);
+    auto preview = camera.PreviewExternalCamera();
+    ASSERT_TRUE(preview);
+    EXPECT_EQ(preview->cameraPos, glm::vec3(2, 1, 5));
+    EXPECT_TRUE(camera.PreviewExternalCamera());
+    camera.SetExternalCamera({3, 0, 7}, {0, 0, 0}, {0, 1, 0}, 60);
+    ExpectMatrixEqual(camera.GetCurrentViewProj(), old);
+    camera.ExecuteCamera();
+    ExpectMatrixEqual(camera.Previous(), old);
+    EXPECT_EQ(camera.GetCameraPositionForTest(), glm::vec3(3, 0, 7));
+    EXPECT_FALSE(camera.PreviewExternalCamera());
+    const auto latest = camera.GetCurrentViewProj();
+    EXPECT_NE(latest, old);
+    camera.ExecuteCamera();
+    ExpectMatrixEqual(camera.Previous(), latest);
+}

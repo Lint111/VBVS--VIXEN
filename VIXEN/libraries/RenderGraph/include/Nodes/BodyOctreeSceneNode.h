@@ -4,6 +4,7 @@
 #include <utility>
 
 #include "Core/TypedNodeInstance.h"
+#include "Core/SubmitChannel.h"
 #include "Core/NodeType.h"
 #include "Core/PerFrameResources.h"
 #include "Data/Nodes/BodyOctreeSceneNodeConfig.h"
@@ -291,6 +292,7 @@ public:
         return key;
     }
     void Adopt(Layout layout);
+    void PrepareDistanceLayout(const DistanceBricks::View& view);
     // Parameters live with the fenced slot. Activation may fail, so no
     // live scene state or mapped bytes change until it returns successfully.
     void PublishRecipes(Vixen::SVO::Recipe::RecipePublication& programs, uint64_t serial,
@@ -436,8 +438,9 @@ private:
     friend struct RecipeSceneProbe;
     // --- Octree build / serialization (octrees + concatenated bytes cached) ---
     void EnsureOctreesBuilt();                                        // build + concatenate once
+    struct ShellGenerationMetrics;
     void CreateOctreeBuffers(Vixen::Vulkan::Resources::VulkanDevice* device,
-                             bool publishingShellGeneration = false);  // complete pool generation
+                             const ShellGenerationMetrics& prepared);
     void RefreshMaterialTableBuffer();                                 // replace the runtime material table only
     static bool EnsureStorageSlot(PerFrameResources& ring, Vixen::Vulkan::Resources::VulkanDevice* device,
                                   uint32_t slot, VkDeviceSize bytes);
@@ -450,23 +453,17 @@ private:
         Vixen::SVO::RecipeValues& values, const Vixen::SVO::BodyInstanceGpu& body, uint32_t row, size_t prefix);
     void DestroyBuffers();
     void DestroyOctreeBuffers();   // P2.3: destroy ONLY the 6 octree/channel buffers (ring untouched)
-    struct ShellGenerationMetrics;
     void Rematerialize(uint64_t executeFrame,
                        Vixen::SVO::ConcatenatedOctrees pool,
                        Vixen::SVO::ShellPool shell,
                        std::vector<float> emitterRootPowers,
                        const ShellGenerationMetrics& metrics);  // publish a completed producer generation
-                                                // (unload(g)+load(g+1); old buffers retire by frame age)
-    // OOC R1 (out-of-core residency, design §4.3 rules 1-3): the anti-stutter retire/reclaim
-    // path that dissolves Rematerialize's vkDeviceWaitIdle. RetireOctreeBuffers moves the
-    // current octree/shell/proxy buffer handles (and the RT AS) into pendingRetire_ stamped
-    // with the frame that last bound them, WITHOUT destroying them or waiting; the members are
-    // nulled so CreateOctreeBuffers builds a fresh back generation into them. ReclaimRetiredBuffers
-    // destroys a retired generation only once kRingSize frames have elapsed since retirement — the
-    // conservative "all frames-in-flight that could reference it have completed" bound the instance
-    // ring already relies on (no fence needed; mirrors WholesaleCapacityArena::Retire/Reclaim).
-    void RetireOctreeBuffers(uint64_t retiredAtFrame);
-    void ReclaimRetiredBuffers(uint64_t executeFrame);
+    // Rematerialization publishes new handles before any consumer can
+    // record with them. Keep the old generation until its last reader exits.
+    QueueUse LastSceneUse();
+    bool ReadersDone(QueueUse use);
+    void RetireOctreeBuffers();
+    void ReclaimRetiredBuffers();
     bool UploadBrickPool();        // T-042: ordered brick+config population (ExecuteImpl-only)
     void PollBrickUploadCompletion();  // Inc1 M4c: non-blocking completion check (replaces WaitAllUploads)
     void PublishWholesaleReuse();
@@ -501,6 +498,8 @@ private:
         uint32_t workers = 0;
         double deriveMs = 0.0;
         double producerMs = 0.0;
+        uint64_t poolHash = 0;
+        uint64_t lookupHash = 0;
     };
     struct ShellGenerationPayload {
         Vixen::SVO::ConcatenatedOctrees pool;
@@ -682,23 +681,11 @@ private:
     VkBuffer       glyphOutlineFlatBuffer_ = VK_NULL_HANDLE;
     VkDeviceMemory glyphOutlineFlatMemory_ = VK_NULL_HANDLE;
 
-    // OOC R1: a MONOTONIC per-node Execute counter — the retire/reclaim clock. It is NOT
-    // CURRENT_FRAME_INDEX: FrameSyncNode's index is already reduced mod MAX_FRAMES_IN_FLIGHT
-    // (it cycles 0,1,0,1…), so it cannot measure elapsed frames. This counter increments once
-    // per ExecuteImpl and never wraps in any realistic session (uint64), so
-    // "executeFrame - retiredAtExecuteFrame >= kRingSize" is an exact "every frame-in-flight
-    // that could still bind the retired buffers has completed" bound.
-    uint64_t executeFrameCounter_ = 0;
+    uint64_t executeFrameCounter_ = 0;  // publication diagnostics only
 
-    // OOC R1: retired-buffer ledger for the off-tick Rematerialize (design §4.3). When a
-    // recipe edit re-materializes the octree, the OLD generation's buffers are moved here
-    // stamped with the executeFrameCounter_ value that last bound them instead of being freed
-    // behind a vkDeviceWaitIdle; ReclaimRetiredBuffers destroys them once kRingSize Execute
-    // frames have elapsed (all in-flight frames that could reference them are done). A retired
-    // generation carries both plain VkBuffer/VkDeviceMemory pairs (octree/shell/proxy pools)
-    // and the RT acceleration-structure handles + their tracked BufferAllocations.
     struct RetiredBufferGeneration {
-        uint64_t retiredAtFrame = 0;   // executeFrameCounter_ value at retirement (monotonic)
+        QueueUse lastUse;
+        std::optional<uint32_t> lastReader;
         std::vector<std::pair<VkBuffer, VkDeviceMemory>> buffers;
         std::vector<VkAccelerationStructureKHR> accelStructures;
         std::vector<ResourceManagement::BufferAllocation> allocations;
@@ -772,7 +759,8 @@ private:
         ResourceManagement::BufferAllocation scratchAllocation{};
         ResourceManagement::BufferAllocation instanceAllocation{};
         uint32_t capacity = 0;         // instances the three buffers are sized for
-        uint64_t lastBoundFrame = 0;   // executeFrameCounter_ value of the last frame that bound it
+        QueueUse lastUse;
+        std::optional<uint32_t> lastReader;
         std::vector<VkAccelerationStructureInstanceKHR> instances;  // what it was built from
     };
     std::vector<RtQueryTlas>     rtQueryTlasSlots_;
@@ -790,8 +778,10 @@ private:
     DistanceBricks::Atlas distanceAtlas_;
     PerFrameResources distanceFrames_;
     std::shared_ptr<Layout> distanceLayout_;
+    std::shared_ptr<Layout> preparedLayout_;
     std::vector<DistanceBricks::Slot> distanceVersions_;
     uint64_t distanceSerial_ = 0;
+    Vixen::SVO::Recipe::RecipeWordUpdate wordUpdate_;
 public:
     std::shared_ptr<RecipeRuntime> runtime_;
     std::shared_ptr<RecipeJit::Observer> observer_;
@@ -805,6 +795,10 @@ public:
     inline static thread_local const Vixen::SVO::Recipe::CompiledRecipes* recipeInput=nullptr;
     bool QuiesceRecipeCompiler();
     std::unique_ptr<Product> staged;
+private:
+    // All readers join the owner stream. Reacquiring the last binding
+    // also covers direct consumers that use the flight's external fence.
+    std::optional<uint32_t> lastBoundSlot_;
 };
 
 } // namespace Vixen::RenderGraph

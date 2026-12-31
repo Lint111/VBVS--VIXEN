@@ -41,6 +41,7 @@ std::vector<Rml::ElementDocument*> DocumentsAbove(Rml::Context& context, const R
 }  // namespace
 
 void UiDocumentReloader::Stamp(UiDocumentWatch& watch) {
+    watch.revision = ++revision_;
     for (auto& file : watch.files) {
         std::error_code ec;
         const auto time = std::filesystem::last_write_time(file.path, ec);
@@ -68,10 +69,19 @@ Rml::ElementDocument* UiDocumentReloader::Load(Rml::Context& context, const std:
     return document;
 }
 
-bool UiDocumentReloader::Changed(const UiDocumentWatch& watch) {
+bool UiDocumentReloader::Changed(const UiDocumentWatch& watch, UiFileSamples* samples) {
     for (const auto& file : watch.files) {
+        if (samples) {
+            const auto seen = std::find_if(samples->begin(), samples->end(),
+                [&](const auto& sample) { return sample.path == file.path.native(); });
+            if (seen != samples->end()) {
+                if (seen->valid && seen->mtime != file.mtime) return true;
+                continue;
+            }
+        }
         std::error_code ec;
         const auto time = std::filesystem::last_write_time(file.path, ec);
+        if (samples) samples->push_back({file.path.native(), time, !ec});
         if (!ec && time != file.mtime) return true;
     }
     return false;
@@ -189,7 +199,7 @@ bool UiDocumentReloader::Reload(Rml::Context& context, Rml::ElementDocument*& do
     }
     state.framesLeft = state.Empty() ? 0 : 3;
     doc = next;
-    watch.files = std::move(fresh.files);
+    watch = std::move(fresh);
     for (const auto& file : watch.files) {
         UiReloadFileResult ok;
         ok.file = file.path.string();

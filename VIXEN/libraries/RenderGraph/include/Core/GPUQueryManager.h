@@ -79,6 +79,9 @@ public:
     // The host ticks independently of the flight ring. Stamp before recording,
     // and only expose the completed pair belonging to this producer and pass.
     void SetTraceFrame(uint64_t frame, uint64_t generation);
+    struct Identity { uint64_t frame, generation; };
+    [[nodiscard]] Identity Recording() const { return {traceFrame_, traceGeneration_}; }
+    void Retire(uint32_t flight, Identity identity, const std::function<void()>& consume);
     [[nodiscard]] std::optional<TraceSample> ReadTrace(uint64_t frame, uint64_t generation,
                                                        std::string_view pass, QuerySlotHandle slot) const;
 

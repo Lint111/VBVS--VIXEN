@@ -381,7 +381,8 @@ bool AtomicWriteFile(
         if (replacement == INVALID_HANDLE_VALUE) {
             lastError = ::GetLastError();
         } else {
-            BOOL renamed = ::FlushFileBuffers(replacement);
+            const BOOL flushed = ::FlushFileBuffers(replacement);
+            BOOL renamed = flushed;
             if (renamed) {
                 renamed = ::SetFileInformationByHandle(
                     replacement,
@@ -391,8 +392,15 @@ bool AtomicWriteFile(
             }
             lastError = renamed ? ERROR_SUCCESS : ::GetLastError();
             ::CloseHandle(replacement);
-            if (renamed) {
-                return true;
+            if (renamed) return true;
+            // The Windows WSL redirector rejects FileRenameInfoEx. Allow
+            // only a same-volume rename of the flushed sibling. Never copy
+            // across volumes or unlink the old entry before publication.
+            if (flushed && (lastError == ERROR_INVALID_PARAMETER || lastError == ERROR_NOT_SUPPORTED ||
+                            lastError == ERROR_INVALID_FUNCTION)) {
+                if (::MoveFileExW(temporary.c_str(), destination.c_str(), MOVEFILE_REPLACE_EXISTING))
+                    return true;
+                lastError = ::GetLastError();
             }
         }
 

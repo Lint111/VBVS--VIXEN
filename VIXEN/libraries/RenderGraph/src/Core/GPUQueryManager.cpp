@@ -258,6 +258,22 @@ std::optional<GPUQueryManager::TraceSample> GPUQueryManager::ReadTrace(
     return sample;
 }
 
+void GPUQueryManager::Retire(uint32_t flight, Identity identity, const std::function<void()>& consume) {
+    // Query readers check both identifiers. Scope them to the producer while
+    // publishing, even if another generation is already recording.
+    const auto current = Recording();
+    SetTraceFrame(identity.frame, identity.generation);
+    try {
+        CollectFrameResults(flight);
+        if (consume) consume();
+    } catch (...) {
+        SetTraceFrame(current.frame, current.generation);
+        throw;
+    }
+    if (current.frame != identity.frame || current.generation != identity.generation)
+        SetTraceFrame(current.frame, current.generation);
+}
+
 bool GPUQueryManager::CollectFrameResults(uint32_t frameIndex) {
     if (frameIndex >= framesInFlight_) return false;
     auto& frame = frameData_[frameIndex];
