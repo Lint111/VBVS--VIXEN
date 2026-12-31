@@ -3,9 +3,9 @@
 // A bare Vulkan compute device for tests that dispatch one shipped shader against hand-made
 // buffers: instance, device, queue, command pool and host-visible buffers.
 //
-// Device selection: a real GPU is preferred, lavapipe or Dozen is the fallback, and having no
-// usable device fails the test.
+// Software Vulkan requires VIXEN_ALLOW_SOFTWARE_VULKAN=1. No device fails the test.
 
+#include "VulkanAdapterPolicy.h"
 #include "TestVkValidation.h"
 #include "VulkanGlobalNames.h"  // VixenSelectWslGpuIcd
 
@@ -45,7 +45,7 @@ protected:
                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool LooksLikeSoftware(const VkPhysicalDeviceProperties& props) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& props) {
         std::string name(props.deviceName);
         for (char& c : name) c = static_cast<char>(::tolower(c));
         const bool isSoftware =
@@ -113,7 +113,7 @@ protected:
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (LooksLikeSoftware(props)) {
+            if (IsFallbackCandidate(props)) {
                 physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
                 deviceConfirmed_ = true; return;
             }
@@ -159,6 +159,7 @@ protected:
             dInfo.ppEnabledExtensionNames = &sync2Extension;
         }
         dInfo.queueCreateInfoCount = 1; dInfo.pQueueCreateInfos = &qInfo;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }

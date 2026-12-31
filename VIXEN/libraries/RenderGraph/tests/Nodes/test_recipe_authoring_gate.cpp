@@ -29,14 +29,13 @@
  *     z=26 face ≈ 10.4 voxels (sqrt(28²-26²)). Rays through the tunnel find no subtract
  *     surface within the baked domain → black pixels.
  *
- * DEVICE SELECTION: identical contract to test_body_instance_raymarch_render.cpp —
- * via VixenSelectWslGpuIcd(), a real discrete/integrated GPU is PREFERRED, with software
- * (lavapipe/llvmpipe) or Dozen used only as a fallback when no real GPU is visible.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * Run: ./test_recipe_authoring_gate
  *   (set VK_ICD_FILENAMES explicitly to force a specific ICD, e.g. for comparison.)
  */
 
+#include "VulkanAdapterPolicy.h"
 #include "ScopedEnvironment.h"
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
@@ -174,18 +173,16 @@ protected:
     VkQueue          queue_          = VK_NULL_HANDLE;
     VkCommandPool    commandPool_    = VK_NULL_HANDLE;
     uint32_t         queueFamily_    = 0;
-    bool             softwareConfirmed_ = false;
+    bool             deviceConfirmed_ = false;
     std::string      selectedDeviceName_;
     std::unique_ptr<VulkanDevice> deviceShell_;
 
-    // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
-    // fallback when no real GPU is visible.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& p) {
         return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool IsSoftware(const VkPhysicalDeviceProperties& p) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& p) {
         std::string n(p.deviceName); for (char& c : n) c = char(::tolower(c));
         const bool isSoftware =
             (n.find("llvmpipe") != std::string::npos ||
@@ -196,12 +193,6 @@ protected:
     }
 
     void SetUp() override {
-        // 0ew: this render-smoke suite intentionally supports lavapipe; make that software path
-        // explicit. The parity precedent remains real-GPU-only via IsRealGpu in
-        // test_recipe_glsl_numerical_parity.cpp.
-#if defined(__linux__)
-        Vixen::Core::Env::Set("VIXEN_ALLOW_SOFTWARE_VULKAN", "1");
-#endif
         VixenSelectWslGpuIcd();
         VkApplicationInfo ai{}; ai.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         ai.pApplicationName = "test_recipe_authoring_gate"; ai.apiVersion = VK_API_VERSION_1_3;
@@ -213,8 +204,8 @@ protected:
         ci.ppEnabledLayerNames = layers.empty() ? nullptr : layers.data();
         ci.enabledExtensionCount = 1; ci.ppEnabledExtensionNames = exts;
         ASSERT_EQ(vkCreateInstance(&ci, nullptr, &instance_), VK_SUCCESS);
-        ASSERT_NO_FATAL_FAILURE(PickSoftwareDevice());
-        ASSERT_TRUE(softwareConfirmed_)
+        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
+        ASSERT_TRUE(deviceConfirmed_)
             << "Refusing to run: no usable Vulkan device found (real GPU, software "
                "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'.";
         ASSERT_NO_FATAL_FAILURE(CreateLogicalDevice());
@@ -230,7 +221,7 @@ protected:
         if (instance_     != VK_NULL_HANDLE) vkDestroyInstance(instance_, nullptr);
     }
 
-    void PickSoftwareDevice() {
+    void PickPhysicalDevice() {
         uint32_t cnt = 0; ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &cnt, nullptr), VK_SUCCESS);
         ASSERT_GT(cnt, 0u) << "No Vulkan devices visible.";
         std::vector<VkPhysicalDevice> devs(cnt);
@@ -239,11 +230,11 @@ protected:
         // when no real GPU is visible.
         for (auto dev : devs) {
             VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (IsRealGpu(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; softwareConfirmed_ = true; return; }
+            if (IsRealGpu(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
         }
         for (auto dev : devs) {
             VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (IsSoftware(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; softwareConfirmed_ = true; return; }
+            if (IsFallbackCandidate(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
         }
         VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(devs[0], &p);
         selectedDeviceName_ = p.deviceName;
@@ -263,6 +254,7 @@ protected:
         VkPhysicalDeviceFeatures feats{}; feats.shaderStorageImageWriteWithoutFormat = VK_TRUE;
         VkDeviceCreateInfo di{}; di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &feats;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &di, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -327,7 +319,7 @@ protected:
                       VkBuffer inst, VkBuffer instTransform, VkBuffer sdf, VkBuffer lookup,
                       const PushConstants& pc, uint32_t w, uint32_t h,
                       std::vector<HitRecordCpu>* outHitRecords = nullptr) {
-        ASSERT_TRUE(softwareConfirmed_);
+        ASSERT_TRUE(deviceConfirmed_);
         // Baked-perf-pipeline M2: RayTraceBuffer (binding 4) is real, non-placeholder -- see
         // test_body_instance_occlusion_reject.cpp's identical fix for the fuller citation.
         constexpr VkDeviceSize kRayTraceBufferSize = 16 /*header*/ + 256 /*slots*/ * (16 + 64 * 48) /*TRACE_RAY_SIZE*/;
@@ -487,7 +479,7 @@ protected:
         ASSERT_EQ(vkEndCommandBuffer(cmd), VK_SUCCESS);
 
         VkSubmitInfo si{}; si.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO; si.commandBufferCount=1; si.pCommandBuffers=&cmd;
-        ASSERT_TRUE(softwareConfirmed_);
+        ASSERT_TRUE(deviceConfirmed_);
         ASSERT_EQ(vkQueueSubmit(queue_,1,&si,VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
@@ -581,7 +573,7 @@ protected:
 // ---------------------------------------------------------------------------
 TEST_F(RecipeAuthoringGateTest, CsgSubtractRendersNonTrivial) {
     std::printf("[ device ] %s\n", selectedDeviceName_.c_str());
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using SdfI  = Vixen::SVO::Recipe::SdfInstruction;
     using SdfOp = Vixen::SVO::Recipe::SdfOpCode;
@@ -762,7 +754,7 @@ TEST_F(RecipeAuthoringGateTest, CsgSubtractRendersNonTrivial) {
 // ---------------------------------------------------------------------------
 TEST_F(RecipeAuthoringGateTest, DefaultSceneRegression) {
     std::printf("[ device ] %s\n", selectedDeviceName_.c_str());
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
     auto nodeBase = nodeType.CreateInstance("default_scene");

@@ -30,6 +30,7 @@
  * Run: ./test_shadow_correctness
  */
 
+#include "VulkanAdapterPolicy.h"
 #include "Headers.h"
 #include "Generated/PrevCameraConfig.g.h"
 #include <gtest/gtest.h>
@@ -337,14 +338,12 @@ protected:
         provider.Cleanup(CleanupReason::FinalTeardown);
     }
 
-    // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
-    // fallback when no real GPU is visible.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
         return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool LooksLikeSoftware(const VkPhysicalDeviceProperties& props) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& props) {
         std::string name(props.deviceName);
         for (char& c : name) c = static_cast<char>(::tolower(c));
         const bool isSoftware =
@@ -359,7 +358,7 @@ protected:
         BeginVulkanTest("test_shadow_correctness");
 
         ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
-        ASSERT_TRUE(softwareConfirmed_)
+        ASSERT_TRUE(deviceConfirmed_)
             << "Refusing to run: no usable Vulkan device found (real GPU, software "
                "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'.";
         std::cout << "[ device ] " << selectedDeviceName_ << "\n";
@@ -459,21 +458,21 @@ protected:
             vkGetPhysicalDeviceProperties(dev, &props);
             if (IsRealGpu(props)) {
                 physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_ = true; return;
+                deviceConfirmed_ = true; return;
             }
         }
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (LooksLikeSoftware(props)) {
+            if (IsFallbackCandidate(props)) {
                 physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_ = true; return;
+                deviceConfirmed_ = true; return;
             }
         }
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(devices[0], &props);
         selectedDeviceName_ = props.deviceName;
-        softwareConfirmed_  = false;
+        deviceConfirmed_  = false;
     }
 
     void CreateLogicalDevice() {
@@ -510,6 +509,7 @@ protected:
         dInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         dInfo.queueCreateInfoCount = 1; dInfo.pQueueCreateInfos = &qInfo;
         dInfo.pEnabledFeatures = &features;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -723,7 +723,7 @@ protected:
                            const std::vector<uint32_t>* selectionPixelIndices = nullptr,
                            std::vector<SelectionCandidate>* outSelections = nullptr,
                            SceneProgram* recipes = nullptr) {
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: no usable device; refusing to submit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: no usable device; refusing to submit.";
         ASSERT_EQ(selectionPixelIndices != nullptr, outSelections != nullptr)
             << "pick readback requires both requested pixel indices and an output vector";
 
@@ -1298,7 +1298,7 @@ protected:
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
 
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: Vulkan device not confirmed; refusing vkQueueSubmit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: Vulkan device not confirmed; refusing vkQueueSubmit.";
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
@@ -1435,7 +1435,7 @@ ShadowConfigCpu MakeShadow(bool enabled) {
 // ---------------------------------------------------------------------------
 // @last-pass: 2026-09-01
 void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     // Light comes from +Y (straight overhead) — an occluder placed directly above the
     // target's north pole casts a shadow onto that exact point, independent of camera
@@ -1756,7 +1756,7 @@ std::array<std::array<uint8_t, 3>, 4> ShadowCorrectnessTest::LitPoint(const yero
 // A star that is near enough to be a point and the same star so far away that it is a direction: where the same light arrives,
 // a body looks the same. The cel shading clamps a light to 1 before anything else, so a strong light must be weakened first.
 TEST_F(ShadowCorrectnessTest, AnInverseSquareLightLooksLikeADirectionWithTheLightThatArrives) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
     const glm::vec3 arriving(0.9f, 0.7f, 0.5f);
     for (const float distance : {0.5f, 3.0f, 40.0f, 900.0f}) {
         const glm::vec3 intensity = arriving * distance * distance;
@@ -1773,7 +1773,7 @@ TEST_F(ShadowCorrectnessTest, AnInverseSquareLightLooksLikeADirectionWithTheLigh
 
 // The shaders and C++ have the falloff from one source: a point light looks like a direction with the strength that C++ computes.
 TEST_F(ShadowCorrectnessTest, ShadersAndCppAgreeOnTheFalloff) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
     using namespace yeroket::render::callables::Vixen::Lighting::LightFalloffCallables;
     EXPECT_FLOAT_EQ(LightRangeFade(1u, 8.0f, 2.0f), 0.5625f);
     EXPECT_EQ(LightRangeFade(1u, 8.0f, 8.0f), 0.0f);
@@ -1792,7 +1792,7 @@ TEST_F(ShadowCorrectnessTest, ShadersAndCppAgreeOnTheFalloff) {
 
 // A light with a range that somebody forgot to set stays dark. Only the light that says so has no end.
 TEST_F(ShadowCorrectnessTest, APointLightWithoutARangeIsDark) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
     for (const auto& shading : LitPoint(MakePointLight(0.0f, 0.0f, 3.0f, 9.0f, 9.0f, 9.0f, 0.0f)))
         EXPECT_EQ(shading, (std::array<uint8_t, 3>{}));
 }
@@ -1800,7 +1800,7 @@ TEST_F(ShadowCorrectnessTest, APointLightWithoutARangeIsDark) {
 // The sphere recipe reads only its first inputs, so the other ones must not change the picture. Input 3 was also
 // read as light strength: an animated part driven by it glowed.
 TEST_F(ShadowCorrectnessTest, ARecipeInputDoesNotLightTheBody) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
     constexpr uint32_t kW = 8, kH = 8;
     const glm::vec3 center(64.0f, 64.0f, 64.0f);
     const LightingConfigCpu lighting = MakePointLighting(center + glm::vec3(0.0f, 30.0f, 0.0f), glm::vec3(1.0f), 100.0f, 0.04f);
@@ -1832,7 +1832,7 @@ TEST_F(ShadowCorrectnessTest, ARecipeInputDoesNotLightTheBody) {
 }
 
 TEST_F(ShadowCorrectnessTest, EmissivePointLightFacesThreeBodiesTowardTheStar) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     const glm::vec3 starCenter(64.0f, 64.0f, 64.0f);
     const glm::vec3 starColor(1.0f, 0.72f, 0.24f);
@@ -1907,7 +1907,7 @@ TEST_F(ShadowCorrectnessTest, EmissivePointLightFacesThreeBodiesTowardTheStar) {
 // Searches the 8x8 output for a pixel whose rendered brightness and production pick identify
 // the same lit planet from this march -> visibility -> shade dispatch and live RG32 pick image.
 TEST_F(ShadowCorrectnessTest, EmissivePointLightPickReturnsTheLitBodyInstance) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     const glm::vec3 starCenter(64.0f, 64.0f, 64.0f);
     const glm::vec3 starColor(1.0f, 0.72f, 0.24f);

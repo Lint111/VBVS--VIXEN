@@ -22,12 +22,10 @@
  *  (c) Edit-generation coherence: a value edit derives a complete candidate off-thread,
  *      then publishes its shell and proxy AABB buffers together after the safe point.
  *
- * DEVICE SELECTION: identical contract to test_body_octree_lifetime.cpp / test_recipe_
- * pool_render.cpp — via VixenSelectWslGpuIcd(), a real discrete/integrated GPU is
- * PREFERRED, with software (lavapipe/llvmpipe) or Dozen used only as a fallback when no
- * real GPU is visible. Some usable device is still hard-asserted before any vkQueueSubmit.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "Nodes/ShellRevalidateNode.h"
@@ -99,8 +97,6 @@ protected:
     Vixen::EventBus::MessageBus submitBus_;
     std::vector<Vixen::Vulkan::Resources::QueueSubmitRequest> pendingSubmits_;
 
-    // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
-    // fallback when no real GPU is visible.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& p) {
         return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
@@ -223,6 +219,7 @@ protected:
         di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         di.queueCreateInfoCount = 1;
         di.pQueueCreateInfos = &qi;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &di, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }

@@ -29,12 +29,12 @@
  * from the REAL config buffer read back off the device — proving the GPU
  * chain matches the CPU mirror end-to-end, not just a hand-typed expectation.
  *
- * DEVICE SELECTION: identical contract to test_body_instance_occlusion_reject.cpp
- * (real GPU preferred, lavapipe/Dozen fallback, some usable device hard-asserted).
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * Run: ./test_b1_occlusion_ab
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 #include "MarchPipelines.h"
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
@@ -186,7 +186,7 @@ protected:
     VkCommandPool    commandPool_    = VK_NULL_HANDLE;
     uint32_t         queueFamily_    = 0;
     std::string      selectedDeviceName_;
-    bool             softwareConfirmed_ = false;
+    bool             deviceConfirmed_ = false;
 
     std::unique_ptr<VulkanDevice> deviceShell_;
 
@@ -195,7 +195,7 @@ protected:
                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool LooksLikeSoftware(const VkPhysicalDeviceProperties& props) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& props) {
         std::string name(props.deviceName);
         for (char& c : name) c = static_cast<char>(::tolower(c));
         const bool isSoftware =
@@ -228,8 +228,8 @@ protected:
         ASSERT_EQ(vkCreateInstance(&instInfo, nullptr, &instance_), VK_SUCCESS)
             << "vkCreateInstance failed — is a Vulkan device available?";
 
-        ASSERT_NO_FATAL_FAILURE(PickSoftwarePhysicalDevice());
-        ASSERT_TRUE(softwareConfirmed_)
+        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
+        ASSERT_TRUE(deviceConfirmed_)
             << "Refusing to run: no usable Vulkan device found (real GPU, software "
                "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'.";
 
@@ -253,7 +253,7 @@ protected:
         if (instance_ != VK_NULL_HANDLE) { vkDestroyInstance(instance_, nullptr); instance_ = VK_NULL_HANDLE; }
     }
 
-    void PickSoftwarePhysicalDevice() {
+    void PickPhysicalDevice() {
         uint32_t count = 0;
         ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &count, nullptr), VK_SUCCESS);
         ASSERT_GT(count, 0u) << "No Vulkan physical devices visible.";
@@ -264,21 +264,21 @@ protected:
             vkGetPhysicalDeviceProperties(dev, &props);
             if (IsRealGpu(props)) {
                 physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_ = true; return;
+                deviceConfirmed_ = true; return;
             }
         }
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (LooksLikeSoftware(props)) {
+            if (IsFallbackCandidate(props)) {
                 physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_ = true; return;
+                deviceConfirmed_ = true; return;
             }
         }
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(devices[0], &props);
         selectedDeviceName_ = props.deviceName;
-        softwareConfirmed_  = false;
+        deviceConfirmed_  = false;
     }
 
     void CreateLogicalDevice() {
@@ -291,7 +291,7 @@ protected:
         for (uint32_t i = 0; i < qfCount; ++i) {
             if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queueFamily_ = i; found = true; break; }
         }
-        ASSERT_TRUE(found) << "No compute queue family on the software device";
+        ASSERT_TRUE(found) << "No compute queue family on the selected device";
 
         float priority = 1.0f;
         VkDeviceQueueCreateInfo qInfo{};
@@ -305,6 +305,7 @@ protected:
         dInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         dInfo.queueCreateInfoCount = 1; dInfo.pQueueCreateInfos = &qInfo;
         dInfo.pEnabledFeatures = &features;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -395,7 +396,7 @@ protected:
 
     // One-shot command-buffer submit-and-wait, shared by every dispatch step below.
     void SubmitAndWait(VkCommandBuffer cmd) {
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: software device not confirmed; refusing vkQueueSubmit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: device not confirmed; refusing vkQueueSubmit.";
         VkSubmitInfo si{};
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
@@ -436,7 +437,7 @@ protected:
               const char* spirvPath = GLSL_RAYMARCH_SPV,
               VkBuffer proxyIntervalBuf = VK_NULL_HANDLE,
               uint32_t proxyAabbCount = 0u) {
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: not the software rasterizer; refusing to submit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: device not confirmed; refusing to submit.";
         const bool b2Enabled = proxyIntervalBuf != VK_NULL_HANDLE;
 
         constexpr VkDeviceSize kRayTraceBufferSize = 16 + 256 * (16 + 64 * 48);
@@ -1160,7 +1161,7 @@ Vixen::SVO::BodyInstanceGpu MakeInstance(float x, float y, float z, float scale,
 TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical) {
     std::cout << "[ b1-ab ] selected physical device: '" << selectedDeviceName_
               << "' (device confirmed)\n";
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");

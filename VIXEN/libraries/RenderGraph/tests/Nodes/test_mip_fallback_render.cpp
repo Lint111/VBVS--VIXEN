@@ -15,16 +15,13 @@
  * march), and an existing binary-shell-octree scene (no mip pool, no residency call —
  * BodyOctreeSceneNode's post-M3 default) must render identically to pre-Inc1.
  *
- * DEVICE SELECTION: prefers a real discrete/integrated GPU; falls back to software
- * (lavapipe/llvmpipe) or Dozen only when no real GPU is present. Per the Windows-side
- * real-GPU test policy, a real GPU is ACCEPTED, not rejected — the earlier
- * software/Dozen-only gate was a lavapipe-era artifact that made this test unable to
- * run at all on real hardware.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * Run: ./test_mip_fallback_render
  *   Output: /tmp/mip_fallback_render.png (mip-only), /tmp/mip_fallback_resident.png (resident).
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 #include "MarchPipelines.h"
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
@@ -183,15 +180,13 @@ protected:
     // the "after grant" render is actually just a re-render of the "before" state.
     std::shared_ptr<ResourceManagement::DeviceBudgetManager> budgetManager_;
 
-    // Real discrete/integrated GPUs are preferred; software (lavapipe/llvmpipe) and
-    // Dozen (WSL2's Vulkan-over-D3D12 shim) are accepted as a fallback when no real
     // GPU is visible, but never preferred over one.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& p) {
         return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool LooksLikeSoftwareOrDozen(const VkPhysicalDeviceProperties& p) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& p) {
         std::string n(p.deviceName); for (char& c : n) c = char(::tolower(c));
         const bool isSoftware =
             (n.find("llvmpipe") != std::string::npos ||
@@ -276,7 +271,7 @@ protected:
         }
         for (auto dev : devs) {
             VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (LooksLikeSoftwareOrDozen(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
+            if (IsFallbackCandidate(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
         }
         VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(devs[0], &p);
         selectedDeviceName_ = p.deviceName;
@@ -321,6 +316,7 @@ protected:
         VkDeviceCreateInfo di{}; di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         di.pNext = &features2;             // feature chain, not pEnabledFeatures, carries the flags
         di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = nullptr;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &di, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }

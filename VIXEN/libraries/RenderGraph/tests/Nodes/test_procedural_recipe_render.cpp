@@ -11,11 +11,7 @@
  *   binding 0 = RWTexture2D (storage image, R8G8B8A8_UNORM)
  *   push constant range 0..76 = cbuffer PC (76 bytes)
  *
- * DEVICE SELECTION (identical contract to test_body_instance_raymarch_render.cpp):
- * uses VixenSelectWslGpuIcd(); a real discrete/integrated GPU is PREFERRED, with
- * software (lavapipe/llvmpipe) or Dozen used only as a fallback when no real GPU is
- * visible — the earlier software/Dozen-only gate was a lavapipe-era artifact. The
- * fixture still hard-asserts it selected some usable device before any vkQueueSubmit.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * Storage-image gotcha (applies to both devices): writes silently no-op unless the
  * device is created with Vulkan 1.3 instance API + shaderStorageImageWriteWithoutFormat
@@ -27,6 +23,7 @@
  * Output: /tmp/glsl_recipe_procedural.png (512x512 RGBA8, procedural peanut sphere-trace).
  */
 
+#include "VulkanAdapterPolicy.h"
 #include "ScopedEnvironment.h"
 #include <gtest/gtest.h>
 
@@ -161,14 +158,12 @@ static Vixen::SVO::Recipe::SdfInstruction makeSubtract() {
 class ProceduralRecipeRenderTest
     : public Vixen::RenderGraph::Tests::RenderGraphHeavyVulkanTest {
 protected:
-    // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
-    // fallback when no real GPU is visible.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
         return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool LooksLikeSoftware(const VkPhysicalDeviceProperties& props) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& props) {
         std::string name(props.deviceName);
         for (char& c : name) c = static_cast<char>(::tolower(c));
         const bool isSoftware =
@@ -180,16 +175,10 @@ protected:
     }
 
     void SetUp() override {
-        // 0ew: this render-smoke suite intentionally supports lavapipe; make that software path
-        // explicit. The parity precedent remains real-GPU-only via IsRealGpu in
-        // test_recipe_glsl_numerical_parity.cpp.
-#if defined(__linux__)
-        Vixen::Core::Env::Set("VIXEN_ALLOW_SOFTWARE_VULKAN", "1");
-#endif
         BeginVulkanTest("test_procedural_recipe_render");
 
-        ASSERT_NO_FATAL_FAILURE(PickSoftwarePhysicalDevice());
-        ASSERT_TRUE(softwareConfirmed_)
+        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
+        ASSERT_TRUE(deviceConfirmed_)
             << "Refusing to run: no usable Vulkan device found (real GPU, software "
                "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'. "
                "Aborting before vkQueueSubmit.";
@@ -200,7 +189,7 @@ protected:
 
     void TearDown() override { EndVulkanTest(); }
 
-    void PickSoftwarePhysicalDevice() {
+    void PickPhysicalDevice() {
         uint32_t count = 0;
         ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &count, nullptr), VK_SUCCESS);
         ASSERT_GT(count, 0u) << "No Vulkan physical devices visible.";
@@ -214,24 +203,24 @@ protected:
             if (IsRealGpu(props)) {
                 physicalDevice_     = dev;
                 selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_  = true;
+                deviceConfirmed_  = true;
                 return;
             }
         }
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (LooksLikeSoftware(props)) {
+            if (IsFallbackCandidate(props)) {
                 physicalDevice_     = dev;
                 selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_  = true;
+                deviceConfirmed_  = true;
                 return;
             }
         }
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(devices[0], &props);
         selectedDeviceName_ = props.deviceName;
-        softwareConfirmed_  = false;
+        deviceConfirmed_  = false;
     }
 
     void CreateLogicalDevice() {
@@ -244,7 +233,7 @@ protected:
         for (uint32_t i = 0; i < qfCount; ++i) {
             if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queueFamily_ = i; found = true; break; }
         }
-        ASSERT_TRUE(found) << "No compute queue family on the software device";
+        ASSERT_TRUE(found) << "No compute queue family on the selected device";
 
         float priority = 1.0f;
         VkDeviceQueueCreateInfo qInfo{};
@@ -263,6 +252,7 @@ protected:
         dInfo.queueCreateInfoCount = 1;
         dInfo.pQueueCreateInfos    = &qInfo;
         dInfo.pEnabledFeatures     = &features;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -351,7 +341,7 @@ protected:
                           const RecipePushConstants& pc,
                           uint32_t w, uint32_t h,
                           std::vector<float>& outRgba32f) {
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: not lavapipe; refusing vkQueueSubmit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: device not confirmed; refusing vkQueueSubmit.";
         ASSERT_FALSE(spirv.empty());
 
         // Use RGBA32F to match glslang's default Rgba32f storage image format for RWTexture2D.
@@ -511,7 +501,7 @@ protected:
         si.pCommandBuffers    = &cmd;
 
         // Final safety gate — abort before submit if not software device.
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: not lavapipe; refusing vkQueueSubmit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: device not confirmed; refusing vkQueueSubmit.";
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
@@ -582,7 +572,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderProceduralRecipe) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe, readback float pixels (RGBA32F).
+    // Step 5: dispatch on the selected device, readback float pixels (RGBA32F).
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -626,7 +616,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderProceduralRecipe) {
 }
 
 // ---------------------------------------------------------------------------
-// P2.4 M2b — Live lavapipe render gate for MirrorX(SmoothUnion(Box, Sphere)).
+// P2.4 M2b — Live render gate for MirrorX(SmoothUnion(Box, Sphere)).
 //
 // Recipe: [MirrorX, Box(halfExtents), Sphere(center, r), SmoothUnion(k), RestorePos]
 // Box (halfExtents 0.6,0.5,0.5) is centred at origin in mirrored space — a slightly
@@ -685,7 +675,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderMirrorCsgRecipe) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe, readback float pixels.
+    // Step 5: dispatch on the selected device, readback float pixels.
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -727,7 +717,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderMirrorCsgRecipe) {
 }
 
 // ---------------------------------------------------------------------------
-// P2.4 M3a — Live lavapipe render gate for Subtract(Box, Sphere).
+// P2.4 M3a — Live render gate for Subtract(Box, Sphere).
 //
 // Recipe: [Box(halfExtents 0.7,0.7,0.7), Sphere(center=(0,0,0.7), r=0.55), Subtract]
 // Sphere centered on the +z box face protrudes through it; Subtract carves a visible
@@ -784,7 +774,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderSubtractBoxSphere) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe, readback float pixels.
+    // Step 5: dispatch on the selected device, readback float pixels.
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -826,7 +816,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderSubtractBoxSphere) {
 }
 
 // ---------------------------------------------------------------------------
-// P2.4 M3b-1 — Live lavapipe render gate for Torus.
+// P2.4 M3b-1 — Live render gate for Torus.
 //
 // Recipe: [Torus(majorRadius=0.6, minorRadius=0.2)]
 // Torus ring in the XZ plane, centred at origin. Camera looking from Z+
@@ -878,7 +868,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderTorus) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe, readback float pixels (RGBA32F).
+    // Step 5: dispatch on the selected device, readback float pixels (RGBA32F).
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -920,7 +910,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderTorus) {
 }
 
 // ---------------------------------------------------------------------------
-// P2.4 M3b-2 — Live lavapipe render gate for Cone (positioned op).
+// P2.4 M3b-2 — Live render gate for Cone (positioned op).
 //
 // Recipe: [Cone(half-angle=30°, height=1.0, offset=(0,0,0))]
 //   sin(30°)=0.5, cos(30°)=0.866. Apex at origin, base circle at y=-1.0,
@@ -975,7 +965,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderCone) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe, readback float pixels (RGBA32F).
+    // Step 5: dispatch on the selected device, readback float pixels (RGBA32F).
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -1017,7 +1007,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderCone) {
 }
 
 // ---------------------------------------------------------------------------
-// P2.4 M3b-3 — Live lavapipe render gate for Pyramid (branchless rewrite).
+// P2.4 M3b-3 — Live render gate for Pyramid (branchless rewrite).
 //
 // Recipe: [Pyramid(height=1.0, offset=(0,0,0))]
 //   Unit pyramid: base 1×1 in XZ at y=0, apex at (0,1,0).
@@ -1067,7 +1057,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderPyramid) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe, readback float pixels (RGBA32F).
+    // Step 5: dispatch on the selected device, readback float pixels (RGBA32F).
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -1109,7 +1099,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderPyramid) {
 }
 
 // ---------------------------------------------------------------------------
-// P2.4 M4a — Live lavapipe render gate for Revolution transform.
+// P2.4 M4a — Live render gate for Revolution transform.
 //
 // Recipe: [Revolution(offset=1.0, center=origin), Sphere(center=origin, r=0.25), RestorePos]
 // The Revolution transform maps p → (length(p.xz)-1.0, p.y, 0)+center.
@@ -1168,7 +1158,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderRevolution) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe.
+    // Step 5: dispatch on the selected device.
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -1210,7 +1200,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderRevolution) {
         << shaderSrc.substr(0, 2000);
 }
 
-// P2.4 M4b — Live lavapipe render gate for Twist transform.
+// P2.4 M4b — Live render gate for Twist transform.
 //
 // Recipe: [Twist(k=1.2), Box(halfExtents=(0.2,1.2,0.2)), RestorePos]
 // A TALL thin box twisted around Y at k=1.2 rad/unit → the top and bottom surfaces
@@ -1302,7 +1292,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderTwist) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe.
+    // Step 5: dispatch on the selected device.
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -1345,7 +1335,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderTwist) {
 }
 
 // ---------------------------------------------------------------------------
-// P2.4 M4c — Live lavapipe render gate for value-math Displacement.
+// P2.4 M4c — Live render gate for value-math Displacement.
 //
 // Recipe: Displacement(Sphere(r=0.8), MathSin(PositionChannel.y * freq) * amp)
 // Equivalently as a flat instruction stream:
@@ -1424,7 +1414,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderDisplacement) {
         W, H
     );
 
-    // Step 5: dispatch on lavapipe.
+    // Step 5: dispatch on the selected device.
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);
@@ -1589,7 +1579,7 @@ TEST_F(ProceduralRecipeRenderTest, RenderComposition) {
         W, H
     );
 
-    // ── Step 5: dispatch full composition on lavapipe ─────────────────────────
+    // ── Step 5: dispatch full composition on the selected device ─────────────────────────
     std::vector<float> rgba32f;
     ASSERT_NO_FATAL_FAILURE(RenderProcedural(compOut.spirv, pc, W, H, rgba32f));
     ASSERT_EQ(rgba32f.size(), static_cast<size_t>(W) * H * 4);

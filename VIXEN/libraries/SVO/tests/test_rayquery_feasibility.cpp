@@ -8,8 +8,7 @@
  *
  * Scene, extensions, and pass structure follow the fixture pattern in
  * test_recipe_nested_invocation.cpp (VixenSelectWslGpuIcd, raw vkCreateInstance @ 1.3,
- * GTEST_SKIP on missing Vulkan / no discrete-or-integrated GPU / missing RT features — this
- * fixture must never FAIL on non-RT hardware or WSL/Dozen, only SKIP).
+ * GTEST_SKIP on missing Vulkan or missing RT features). Check the selected adapter first.
  *
  * Deliberately standalone: no engine octree/SVO dependency for the scene — this slice only
  * proves the raw Vulkan/GLSL mechanism works on this stack, not integration.
@@ -20,6 +19,7 @@
  *     build\libraries\SVO\tests\Debug\test_rayquery_feasibility.exe
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "RepeatedMaximum.h"
@@ -413,11 +413,6 @@ protected:
     PFN_vkCmdBuildAccelerationStructuresKHR        pvkCmdBuildAccelerationStructuresKHR_ = nullptr;
     PFN_vkGetAccelerationStructureDeviceAddressKHR pvkGetAccelerationStructureDeviceAddressKHR_ = nullptr;
 
-    static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
-        return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-    }
-
     void SetUp() override {
         VixenSelectWslGpuIcd();
 
@@ -440,11 +435,13 @@ protected:
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (IsRealGpu(props)) { physicalDevice_ = dev; realGpuConfirmed_ = true; break; }
+            if (VixenHardwareAdapter(props)) { physicalDevice_ = dev; realGpuConfirmed_ = true; break; }
         }
         if (!realGpuConfirmed_) {
-            GTEST_SKIP() << "No REAL (discrete/integrated) GPU found — skipping (WSL/Dozen is CPU-type).";
+            ASSERT_TRUE(VixenCheckAdapter(devices.front()));
+            GTEST_SKIP() << "This hardware-only fixture cannot certify a software debug run.";
         }
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
 
         // --- Capability gate: required device extensions ---
         static const char* kRequiredExtensions[] = {

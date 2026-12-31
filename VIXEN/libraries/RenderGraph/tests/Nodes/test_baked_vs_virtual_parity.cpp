@@ -83,14 +83,13 @@
  * baked's, and the residual mismatch was purely the absolute-y twist-frame issue described
  * above.
  *
- * DEVICE SELECTION / RUN POLICY: same real-GPU-preferred contract as test_mip_fallback_render
- * (IsRealGpu/LooksLikeSoftwareOrDozen). Runs on the real GPU Windows-side per the session's
- * standing policy — this is the milestone's core proof, not a handoff.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * Run: ./test_baked_vs_virtual_parity
  *   Output: /tmp/parity_<recipe>_baked.png, /tmp/parity_<recipe>_virtual.png
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 #include "MarchPipelines.h"
 #include "SdfTraceProbe.h"
@@ -771,7 +770,7 @@ protected:
         return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
-    static bool LooksLikeSoftwareOrDozen(const VkPhysicalDeviceProperties& p) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& p) {
         std::string n(p.deviceName); for (char& c : n) c = char(::tolower(c));
         const bool isSoftware =
             (n.find("llvmpipe") != std::string::npos || n.find("lavapipe") != std::string::npos) &&
@@ -808,7 +807,7 @@ protected:
         }
         for (auto dev : devs) {
             VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (LooksLikeSoftwareOrDozen(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
+            if (IsFallbackCandidate(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
         }
         VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(devs[0], &p);
         selectedDeviceName_ = p.deviceName;
@@ -837,6 +836,7 @@ protected:
         VkPhysicalDeviceFeatures feats{}; feats.shaderStorageImageWriteWithoutFormat = VK_TRUE;
         VkDeviceCreateInfo di{}; di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &feats;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &di, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }

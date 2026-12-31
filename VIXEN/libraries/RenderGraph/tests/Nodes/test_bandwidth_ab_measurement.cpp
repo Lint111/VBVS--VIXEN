@@ -41,6 +41,7 @@
  * gates has a real, measured bandwidth payoff when the trigger says "don't upload."
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "Nodes/BodyOctreeSceneNode.h"
@@ -271,6 +272,7 @@ protected:
         dInfo.queueCreateInfoCount = 1;
         dInfo.pQueueCreateInfos    = &qInfo;
 
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }

@@ -2,6 +2,7 @@
 #include <gtest/gtest.h>
 
 #include "VulkanGlobalNames.h"
+#include "VulkanAdapterPolicy.h"
 
 #include <cstdlib>
 #include <filesystem>
@@ -42,6 +43,8 @@ TEST(VulkanGlobalNamesPolicy, MissingDozenManifestThrowsByDefault) {
     ASSERT_FALSE(std::filesystem::exists(VIXEN_WSL_DZN_ICD));
 
     ScopedEnvironment icd("VK_ICD_FILENAMES");
+    ScopedEnvironment drivers("VK_DRIVER_FILES");
+    drivers.Unset();
     ScopedEnvironment allowSoftware("VIXEN_ALLOW_SOFTWARE_VULKAN");
     icd.Unset();
     allowSoftware.Unset();
@@ -64,6 +67,8 @@ TEST(VulkanGlobalNamesPolicy, SoftwareOptInAllowsMissingDozenManifest) {
     ASSERT_FALSE(std::filesystem::exists(VIXEN_WSL_DZN_ICD));
 
     ScopedEnvironment icd("VK_ICD_FILENAMES");
+    ScopedEnvironment drivers("VK_DRIVER_FILES");
+    drivers.Unset();
     ScopedEnvironment allowSoftware("VIXEN_ALLOW_SOFTWARE_VULKAN");
     icd.Unset();
     allowSoftware.Set("1");
@@ -76,6 +81,8 @@ TEST(VulkanGlobalNamesPolicy, ExplicitIcdIsHonouredWithoutOptIn) {
     ASSERT_TRUE(std::filesystem::exists("/dev/dxg")) << "WSL GPU device is required for this witness";
 
     ScopedEnvironment icd("VK_ICD_FILENAMES");
+    ScopedEnvironment drivers("VK_DRIVER_FILES");
+    drivers.Unset();
     ScopedEnvironment allowSoftware("VIXEN_ALLOW_SOFTWARE_VULKAN");
     icd.Set("/tmp/explicit-vulkan-icd.json");
     allowSoftware.Unset();
@@ -91,3 +98,19 @@ TEST(VulkanGlobalNamesPolicy, WslPolicyIsLinuxOnly) {
     GTEST_SKIP() << "VixenSelectWslGpuIcd is a no-op off Linux/WSL";
 }
 #endif
+
+TEST(VulkanAdapterPolicy, UsesPhysicalPropertiesIncludingOnDozen) {
+    VkPhysicalDeviceProperties props{};
+    props.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    std::snprintf(props.deviceName, sizeof(props.deviceName), "%s", "Microsoft Direct3D12 (NVIDIA GeForce RTX 3060 Laptop GPU)");
+    EXPECT_TRUE(VixenHardwareAdapter(props));
+    props.deviceType = VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    EXPECT_TRUE(VixenHardwareAdapter(props));
+    props.deviceType = VK_PHYSICAL_DEVICE_TYPE_CPU;
+    EXPECT_FALSE(VixenHardwareAdapter(props));
+    props.deviceType = VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
+    for (const char* name : {"LLVMpipe", "Lavapipe", "SwiftShader", "Microsoft Direct3D12 (Microsoft Basic Render Driver)", "WARP"}) {
+        std::snprintf(props.deviceName, sizeof(props.deviceName), "%s", name);
+        EXPECT_FALSE(VixenHardwareAdapter(props)) << name;
+    }
+}

@@ -1,6 +1,6 @@
 // A second Vulkan client for R477: one tiny compute frame per declared period.
 // Build with the same SDK as VIXEN; pass probe SPIR-V, CSV path, seconds and period ns.
-#include <vulkan/vulkan.h>
+#include "../VIXEN/libraries/VulkanResources/include/VulkanAdapterPolicy.h"
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -47,6 +47,7 @@ int main(int argc, char** argv) {
     std::vector<VkPhysicalDevice> devices(count);
     Check(vkEnumeratePhysicalDevices(instance, &count, devices.data()), "enumerate devices");
     const auto gpu = devices.front(); // The witness supplies the same single-device ICD as VIXEN.
+    if (!VixenCheckAdapter(gpu)) return 1;
     VkPhysicalDeviceProperties properties{};
     vkGetPhysicalDeviceProperties(gpu, &properties);
     std::cerr << "device=" << properties.deviceName << " period_ns=" << period.count() << '\n';

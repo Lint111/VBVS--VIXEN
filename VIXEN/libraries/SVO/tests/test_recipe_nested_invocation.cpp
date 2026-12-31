@@ -26,7 +26,7 @@
  *
  *  (3) RecipeNestedInvocationGpuParityTest::GlslMatchesCpuEvalForNestedRecipe (TEST_F, GPU-gated,
  *      same SKIP behavior as test_recipe_glsl_numerical_parity.cpp) — dispatches the compiled
- *      GLSL on a REAL (non-lavapipe, non-Dozen) GPU and compares against evalRecipe's CPU
+ *      GLSL on a hardware GPU and compares against evalRecipe's CPU
  *      values — the mandatory GPU-verified parity check the M1 correctness gate requires.
  *
  *  (4) RecipeNestedInvocationGuard.* (no fixture, no GPU) — RecipeRegistry::Register rejects a
@@ -40,6 +40,7 @@
  *     build\libraries\SVO\tests\Debug\test_recipe_nested_invocation.exe
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "Recipe/RecipeRegistry.h"
@@ -265,11 +266,6 @@ protected:
     uint32_t         queueFamily_    = 0;
     bool             realGpuConfirmed_ = false;
 
-    static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
-        return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-    }
-
     void SetUp() override {
         VixenSelectWslGpuIcd();
 
@@ -291,11 +287,13 @@ protected:
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (IsRealGpu(props)) { physicalDevice_ = dev; realGpuConfirmed_ = true; break; }
+            if (VixenHardwareAdapter(props)) { physicalDevice_ = dev; realGpuConfirmed_ = true; break; }
         }
         if (!realGpuConfirmed_) {
-            GTEST_SKIP() << "No REAL (discrete/integrated) GPU found — skipping GPU dispatch.";
+            ASSERT_TRUE(VixenCheckAdapter(devices.front()));
+            GTEST_SKIP() << "This hardware-only fixture cannot certify a software debug run.";
         }
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         CreateLogicalDevice();
         CreateCommandPool();
     }

@@ -15,6 +15,7 @@
  * Run: ./test_hitrecord_readback
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 #include "merged/BodyInstanceRayMarch-SDI.layout.g.h"
 #include "PartDirectoryFixture.h"
@@ -106,18 +107,16 @@ protected:
     VkCommandPool    commandPool_    = VK_NULL_HANDLE;
     uint32_t         queueFamily_    = 0;
     std::string      selectedDeviceName_;
-    bool             softwareConfirmed_ = false;
+    bool             deviceConfirmed_ = false;
 
     std::unique_ptr<VulkanDevice> deviceShell_;
 
-    // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
-    // fallback when no real GPU is visible.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
         return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool LooksLikeSoftware(const VkPhysicalDeviceProperties& props) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& props) {
         std::string name(props.deviceName);
         for (char& c : name) c = static_cast<char>(::tolower(c));
         const bool isSoftware =
@@ -150,8 +149,8 @@ protected:
         ASSERT_EQ(vkCreateInstance(&instInfo, nullptr, &instance_), VK_SUCCESS)
             << "vkCreateInstance failed — is a Vulkan device available?";
 
-        ASSERT_NO_FATAL_FAILURE(PickSoftwarePhysicalDevice());
-        ASSERT_TRUE(softwareConfirmed_)
+        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
+        ASSERT_TRUE(deviceConfirmed_)
             << "Refusing to run: no usable Vulkan device found (real GPU, software "
                "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'.";
 
@@ -172,7 +171,7 @@ protected:
         if (instance_ != VK_NULL_HANDLE) { vkDestroyInstance(instance_, nullptr); instance_ = VK_NULL_HANDLE; }
     }
 
-    void PickSoftwarePhysicalDevice() {
+    void PickPhysicalDevice() {
         uint32_t count = 0;
         ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &count, nullptr), VK_SUCCESS);
         ASSERT_GT(count, 0u) << "No Vulkan physical devices visible.";
@@ -185,21 +184,21 @@ protected:
             vkGetPhysicalDeviceProperties(dev, &props);
             if (IsRealGpu(props)) {
                 physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_ = true; return;
+                deviceConfirmed_ = true; return;
             }
         }
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (LooksLikeSoftware(props)) {
+            if (IsFallbackCandidate(props)) {
                 physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_ = true; return;
+                deviceConfirmed_ = true; return;
             }
         }
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(devices[0], &props);
         selectedDeviceName_ = props.deviceName;
-        softwareConfirmed_  = false;
+        deviceConfirmed_  = false;
     }
 
     void CreateLogicalDevice() {
@@ -212,7 +211,7 @@ protected:
         for (uint32_t i = 0; i < qfCount; ++i) {
             if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queueFamily_ = i; found = true; break; }
         }
-        ASSERT_TRUE(found) << "No compute queue family on the software device";
+        ASSERT_TRUE(found) << "No compute queue family on the selected device";
 
         float priority = 1.0f;
         VkDeviceQueueCreateInfo qInfo{};
@@ -226,6 +225,7 @@ protected:
         dInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         dInfo.queueCreateInfoCount = 1; dInfo.pQueueCreateInfos = &qInfo;
         dInfo.pEnabledFeatures = &features;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -314,7 +314,7 @@ protected:
                                  std::vector<uint8_t>& outRgba,
                                  std::vector<PickTargetPixelCpu>& outIds,
                                  std::vector<HitRecordCpu>& outHitRecords) {
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: not the software rasterizer; refusing to submit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: device not confirmed; refusing to submit.";
 
         // Baked-perf-pipeline M2: RayTraceBuffer (binding 4) is real, non-placeholder -- see
         // test_body_instance_occlusion_reject.cpp's identical fix for the fuller citation of
@@ -553,7 +553,7 @@ protected:
         si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
         si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
 
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: software device not confirmed; refusing vkQueueSubmit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: device not confirmed; refusing vkQueueSubmit.";
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
@@ -662,9 +662,7 @@ PushConstants MakeCamera(const glm::vec3& eye, const glm::vec3& target,
 // valid: idOutputImage IS still written by this shader (main()'s pickID write).
 // ---------------------------------------------------------------------------
 TEST_F(HitRecordReadbackTest, HitRecordMatchesShaderColorAndIdOutput) {
-    std::cout << "[ lavapipe ] selected physical device: '" << selectedDeviceName_
-              << "' (software rasterizer confirmed)\n";
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");

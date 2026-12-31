@@ -22,15 +22,13 @@
  *      the corpus, so the coverage claim can't silently rot as opcodes are added.
  *
  *  (3) RecipeGlslNumericalParityTest::GlslMatchesCpuEvalAcrossCorpus (TEST_F) — only
- *      runs when a REAL (discrete/integrated, non-software, non-Dozen) Vulkan GPU is
+ *      runs when a hardware (discrete/integrated) Vulkan GPU is
  *      present: CPU-evals the corpus via evalRecipe() (ground truth), emits + compiles
  *      GLSL per program, uploads the fixed sample-point grid, dispatches the compiled
  *      SPIR-V compute shader, reads back GPU-evaluated sdf values, and compares them
- *      to the CPU evalRecipe() values within NearlyEqual's tolerance. On a machine
- *      with no such device (this one — WSL2, no Vulkan ICD, not even lavapipe is
- *      permitted here per project policy) the fixture's SetUp() calls GTEST_SKIP()
- *      and this TEST_F reports SKIPPED rather than FAILED/CRASHED — but (1) and (2)
- *      above still run and still assert, since they aren't part of this fixture. Every
+ *      to the CPU evalRecipe() values within NearlyEqual's tolerance.
+ *      Software-only enumeration fails by default. Missing Vulkan skips GPU dispatch.
+ *      Parts (1) and (2) run independently. Every
  *      corpus program is dispatched with a ZERO-FILLED value buffer (matching evalRecipe()'s
  *      own default-empty-span behavior) — this test proves structural opcode coverage
  *      including ReadParam/ReadParamFloat3's bounds-check-fail-safe path, NOT the
@@ -46,9 +44,9 @@
  *      for — params vary without a shader recompile — which a per-program-fixed-value
  *      corpus sweep cannot exercise on its own. Same GPU-required/SKIP behavior as (3).
  *
- * HANDOFF — run part (2) on Windows-native (never through lavapipe; this harness's
- * IsRealGpu() gate explicitly excludes both llvmpipe/lavapipe AND Dozen (WARP/d3d12
- * software-over-WSL) — this is a REAL-hardware-only proof). From a Windows shell,
+ * HANDOFF — for Windows-native measurements run directly on Windows. Dozen
+ * hardware results are valid for parity but do not establish native performance.
+ * From a Windows shell,
  * after a fresh MSVC build (see repo build docs), run the gtest binary DIRECTLY —
  * per KI-014, do NOT invoke via ctest, which can swallow gtest's own device-gate
  * skip/fail signal:
@@ -73,6 +71,7 @@
  *     a follow-up if this proves too tight (or too loose to catch real bugs).
  */
 
+#include "VulkanAdapterPolicy.h"
 #include "Recipe/GlyphBakeStream.h"
 #include <cstdio>
 #include <gtest/gtest.h>
@@ -431,12 +430,7 @@ void main() {
 }
 
 // ---------------------------------------------------------------------------
-// GPU parity fixture. Device bring-up mirrors test_procedural_recipe_render.cpp's
-// ProceduralRecipeRenderTest, but INVERTS the accept gate: this harness SKIPS
-// (rather than asserting) when no REAL (discrete/integrated, non-software,
-// non-Dozen) GPU is present, since lavapipe execution is forbidden for this task
-// and Dozen-over-WSL is explicitly out of scope for M4's "Windows-native, real
-// hardware" brief.
+// GPU parity requires hardware. A Dozen adapter can expose a GPU or WARP.
 // ---------------------------------------------------------------------------
 class RecipeGlslNumericalParityTest : public ::testing::Test {
 protected:
@@ -449,25 +443,8 @@ protected:
     bool             realGpuConfirmed_ = false;
     std::string      selectedDeviceName_;
 
-    // Strict: only DISCRETE_GPU / INTEGRATED_GPU count as "real" for this harness.
-    // Unlike the M2 precedent test (which explicitly allows Dozen), M4's brief is
-    // "Windows-native — handed off; NOT lavapipe", and Dozen-over-WSL is a grey area
-    // that spec doesn't clear, so this harness excludes it too — CPU/software device
-    // types (lavapipe/llvmpipe, Dozen/WARP reporting as CPU) never pass this gate.
-    static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
-        return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-    }
-
     void SetUp() override {
         VixenSelectWslGpuIcd();
-        const ::testing::TestInfo* currentTest =
-            ::testing::UnitTest::GetInstance()->current_test_info();
-        const bool glyphOutlineParity = currentTest &&
-            std::string(currentTest->name()) == "GlyphOutlineBucketMatchesCpu";
-        const char* icdPath = std::getenv("VK_ICD_FILENAMES");
-        const bool dozenSelected = icdPath && std::string(icdPath).find("dzn") != std::string::npos;
-
         VkApplicationInfo appInfo{};
         appInfo.sType            = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         appInfo.pApplicationName = "test_recipe_glsl_numerical_parity";
@@ -494,7 +471,7 @@ protected:
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (IsRealGpu(props) || (glyphOutlineParity && dozenSelected)) {
+            if (VixenHardwareAdapter(props)) {
                 physicalDevice_     = dev;
                 selectedDeviceName_ = props.deviceName;
                 realGpuConfirmed_   = true;
@@ -503,11 +480,10 @@ protected:
         }
 
         if (!realGpuConfirmed_) {
-            GTEST_SKIP() << "No REAL (discrete/integrated) GPU found — only software "
-                            "(lavapipe/llvmpipe) and/or Dozen devices are visible. Lavapipe "
-                            "execution is forbidden for this task; skipping GPU dispatch. "
-                            "See file header for the Windows-native hand-off command.";
+            ASSERT_TRUE(VixenCheckAdapter(devices.front()));
+            GTEST_SKIP() << "This hardware-only fixture cannot certify a software debug run.";
         }
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
 
         CreateLogicalDevice();
         CreateCommandPool();
@@ -2039,10 +2015,7 @@ TEST(RecipeGlslOpcodeCoverage, CorpusCoversEveryValidOpcode) {
 // handoff JSON's functions on real hardware against the SAME evalRecipe oracle
 // every other gate in this file trusts.
 //
-// Doubly gated: the fixture's SetUp() GTEST_SKIPs on non-real GPUs (this WSL
-// box's Dozen included — Windows-native is where this seals, same hand-off as
-// the header documents), and without VIXEN_S1_EMITTED_GLSL=<handoff.json> it
-// SKIPs loudly too.
+// Requires hardware and VIXEN_S1_EMITTED_GLSL=<handoff.json>.
 //
 // BOTH param tiers per compiled program, same SPIR-V module (the compile-once
 // property inherited from the Task 7 sweep's own precedent): zero params vs

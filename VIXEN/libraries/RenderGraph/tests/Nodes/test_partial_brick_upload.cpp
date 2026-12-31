@@ -33,14 +33,10 @@
  *   performs the actual upload on the NEXT Execute after the request — never synchronously
  *   inside the setter.
  *
- * DEVICE SELECTION: prefers a real discrete/integrated GPU; falls back to software
- * (lavapipe/llvmpipe) or Dozen (WSL2's Vulkan-over-D3D12 shim) only when no real GPU is
- * present. Per the Windows-side real-GPU test policy, a real GPU is ACCEPTED, not rejected
- * — the earlier software/Dozen-only gate was a lavapipe-era artifact that made this test
- * unable to run on real hardware. A device is still required (an environment with none
- * fails loud rather than running unverified).
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "Nodes/BodyOctreeSceneNode.h"
@@ -80,7 +76,7 @@ bool IsRealGpu(const VkPhysicalDeviceProperties& p) {
            p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
 }
 
-bool LooksLikeSoftwareOrDozen(const VkPhysicalDeviceProperties& p) {
+bool IsFallbackCandidate(const VkPhysicalDeviceProperties& p) {
     std::string name(p.deviceName);
     for (char& c : name) c = static_cast<char>(::tolower(c));
     const bool isSoftware =
@@ -217,7 +213,7 @@ protected:
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (LooksLikeSoftwareOrDozen(props)) {
+            if (IsFallbackCandidate(props)) {
                 physicalDevice_     = dev;
                 selectedDeviceName_ = props.deviceName;
                 deviceConfirmed_    = true;
@@ -281,6 +277,7 @@ protected:
         dInfo.queueCreateInfoCount = 1;
         dInfo.pQueueCreateInfos    = &qInfo;
 
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }

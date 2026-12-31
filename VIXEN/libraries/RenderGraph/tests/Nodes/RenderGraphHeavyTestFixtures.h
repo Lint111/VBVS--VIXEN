@@ -24,7 +24,6 @@ protected:
     uint32_t         queueFamily_    = 0;
     std::string      selectedDeviceName_;
     bool             deviceConfirmed_ = false;
-    bool             softwareConfirmed_ = false;
     bool             discreteGpuSelected_ = false;
     std::unique_ptr<::Vixen::Vulkan::Resources::VulkanDevice> deviceShell_;
 

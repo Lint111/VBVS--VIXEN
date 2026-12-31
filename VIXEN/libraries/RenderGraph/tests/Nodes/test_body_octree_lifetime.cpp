@@ -8,20 +8,7 @@
  * object-lifetime errors (destroy-while-bound, double-free, freeing mapped memory,
  * leaked objects at device destroy).
  *
- * DEVICE SELECTION: uses VixenSelectWslGpuIcd() (same call every VIXEN executable makes)
- * so this runs on Mesa-Dozen (the real GPU, via Vulkan-over-D3D12) when available on WSL2,
- * falling back to lavapipe (software) only when no /dev/dxg GPU passthrough exists. Both
- * paths are asserted safe — 2026-07-04: this test (and the 5 render-gate siblings sharing
- * this pattern) was empirically re-run against Dozen after a session hit an unrelated hang
- * from a different bug and questioned the lavapipe restriction; all passed cleanly with no
- * validation errors and no VM instability. The earlier "LAVAPIPE ONLY / dxgkrnl kernel-panics
- * the VM" restriction predated BodyOctreeSceneNode::CleanupImpl's Recompile-persists-buffers
- * guard and the KI-004 DeviceLost fix (both already fix the destroy-while-in-flight race this
- * test exercises) — it was stale, not a live hazard. A real discrete/integrated GPU is now
- * PREFERRED, with software (lavapipe/llvmpipe) or Dozen used only as a fallback when no real
- * GPU is visible — the earlier software/Dozen-only gate was a lavapipe-era artifact that made
- * this test unable to run on real hardware. The picker still refuses to run when NO usable
- * device is visible, so an environment with none fails loud rather than risk it.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * WHAT THIS PROVES vs DEFERS (honest scope):
  *   PROVES (validation catches these on a real driver):
@@ -38,6 +25,7 @@
  *   explicitly to force a specific ICD, e.g. lavapipe for comparison.)
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "Nodes/BodyOctreeSceneNode.h"
@@ -378,15 +366,12 @@ protected:
         });
     }
 
-    // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
-    // fallback when no real GPU is visible.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
         return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    // The software rasterizer (llvmpipe/lavapipe, CPU) or Mesa-Dozen (Vulkan-over-D3D12)
-    // — accepted as a fallback when no real GPU is visible.
+    // Device creation validates fallback candidates against the caller’s debug flag.
     static bool IsAcceptableDevice(const VkPhysicalDeviceProperties& props) {
         std::string name(props.deviceName);
         for (char& c : name) c = static_cast<char>(::tolower(c));
@@ -580,7 +565,7 @@ protected:
                 break;
             }
         }
-        ASSERT_TRUE(found) << "No graphics queue family on the software device";
+        ASSERT_TRUE(found) << "No graphics queue family on the selected device";
 
         float priority = 1.0f;
         VkDeviceQueueCreateInfo qInfo{};
@@ -594,6 +579,7 @@ protected:
         dInfo.queueCreateInfoCount = 1;
         dInfo.pQueueCreateInfos    = &qInfo;
 
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -1763,8 +1749,7 @@ TEST_F(BodyOctreeLifetimeTest, ShellCachePopulatedThroughNodeCompile) {
 
 // ---------------------------------------------------------------------------
 // Ray-query structures: a changed instance list rebuilds only what changed.
-// Runs on a device with ray queries: the real GPU on Windows; on Linux the software driver,
-// because the WSL GPU translation layer has none.
+// Requires ray queries on the selected adapter.
 // ---------------------------------------------------------------------------
 class BodyOctreeRayQueryTest : public BodyOctreeLifetimeTest {
 protected:
@@ -1782,13 +1767,6 @@ protected:
     std::array<VkFence, kFramesInFlight> frameDone_{};
 
     void SetUp() override {
-#if defined(__linux__)
-        const char* software = "/usr/share/vulkan/icd.d/lvp_icd.json";
-        if (std::getenv("VK_ICD_FILENAMES") == nullptr && std::filesystem::exists(software)) {
-            ::setenv("VK_ICD_FILENAMES", software, 1);
-            restoreIcd_ = true;
-        }
-#endif
         ASSERT_NO_FATAL_FAILURE(BodyOctreeLifetimeTest::SetUp());
         ReleaseDeviceShell();
         DestroyDeviceAndCommandPool();
@@ -1870,9 +1848,6 @@ protected:
         DestroyDeviceAndCommandPool();
         ExpectNoValidationErrors("ray-query device destroy");
         BodyOctreeLifetimeTest::TearDown();
-#if defined(__linux__)
-        if (restoreIcd_) ::unsetenv("VK_ICD_FILENAMES");
-#endif
     }
 
     // Like frame sync, a frame starts once the frame that last used its ring slot is done. Without that the node may
@@ -1926,7 +1901,6 @@ protected:
         return {now.blas - before.blas, now.tlas - before.tlas, now.deviceWaits - before.deviceWaits};
     }
 
-    bool restoreIcd_ = false;
 };
 
 TEST_F(BodyOctreeRayQueryTest, AMovedBodyRebuildsNoShapeAndDoesNotWaitForTheDevice) {

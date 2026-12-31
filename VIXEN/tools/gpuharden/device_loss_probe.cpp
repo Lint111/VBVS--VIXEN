@@ -7,7 +7,7 @@
 // Build: g++ -O1 -std=c++20 -pthread -I$SDK/include device_loss_probe.cpp -o device_loss_probe -L$SDK/lib/VulkanLoader/lib -lvulkan -Wl,-rpath,$SDK/lib/VulkanLoader/lib
 // Output is one `[PROBE] key=value ...` line per stage so callers can grep it.
 // Exit code: 0 = completed or recovered, 3 = lost and recovery not attempted, 4 = recovery failed.
-#include <vulkan/vulkan.h>
+#include "../../libraries/VulkanResources/include/VulkanAdapterPolicy.h"
 #include <execinfo.h>
 #include <signal.h>
 #include <unistd.h>
@@ -72,6 +72,7 @@ static VkResult MakeDevice(Ctx& c) {
     VkDeviceCreateInfo dci{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &dq;
+    if (!VixenCheckAdapter(c.phys)) return VK_ERROR_INITIALIZATION_FAILED;
     const VkResult r = vkCreateDevice(c.phys, &dci, nullptr, &c.device);
     if (r == VK_SUCCESS) vkGetDeviceQueue(c.device, c.family, 0, &c.queue);
     return r;

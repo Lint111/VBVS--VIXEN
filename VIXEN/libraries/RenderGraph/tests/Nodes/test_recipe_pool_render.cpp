@@ -10,9 +10,7 @@
  * at runtime via the BodyOctreeSceneNode path. If the SSBO wiring is wrong the
  * shader reads garbage configs and all bodies render blank.
  *
- * DEVICE SELECTION: identical contract to test_body_instance_raymarch_render.cpp —
- * prefers Mesa-Dozen (the real GPU) via VixenSelectWslGpuIcd(), falls back to
- * lavapipe. An unrecognized device is hard-asserted against before any vkQueueSubmit.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * Run: ./test_recipe_pool_render
  *   (set VK_ICD_FILENAMES explicitly to force a specific ICD, e.g. for comparison.)
@@ -20,6 +18,7 @@
  * Output: /tmp/recipe_pool_render.png (512x512 RGBA8, 4-body scene).
  */
 
+#include "VulkanAdapterPolicy.h"
 #include "ScopedEnvironment.h"
 #include "PartDirectoryFixture.h"
 #include <gtest/gtest.h>
@@ -158,18 +157,16 @@ protected:
     VkQueue          queue_          = VK_NULL_HANDLE;
     VkCommandPool    commandPool_    = VK_NULL_HANDLE;
     uint32_t         queueFamily_    = 0;
-    bool             softwareConfirmed_ = false;
+    bool             deviceConfirmed_ = false;
     std::string      selectedDeviceName_;
     std::unique_ptr<VulkanDevice> deviceShell_;
 
-    // Real discrete/integrated GPUs are preferred; software/Dozen is only a fallback
-    // when no real GPU is visible (the software-only gate was a lavapipe-era artifact).
     static bool IsRealGpu(const VkPhysicalDeviceProperties& p) {
         return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    static bool LooksLikeSoftware(const VkPhysicalDeviceProperties& p) {
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& p) {
         std::string n(p.deviceName); for (char& c : n) c = char(::tolower(c));
         const bool isSoftware =
             (n.find("llvmpipe") != std::string::npos ||
@@ -180,12 +177,6 @@ protected:
     }
 
     void SetUp() override {
-        // 0ew: this render-smoke suite intentionally supports lavapipe; make that software path
-        // explicit. The parity precedent remains real-GPU-only via IsRealGpu in
-        // test_recipe_glsl_numerical_parity.cpp.
-#if defined(__linux__)
-        Vixen::Core::Env::Set("VIXEN_ALLOW_SOFTWARE_VULKAN", "1");
-#endif
         VixenSelectWslGpuIcd();
         VkApplicationInfo ai{}; ai.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
         ai.pApplicationName = "test_recipe_pool_render"; ai.apiVersion = VK_API_VERSION_1_3;
@@ -196,8 +187,8 @@ protected:
         ci.enabledLayerCount = uint32_t(layers.size()); ci.ppEnabledLayerNames = layers.empty() ? nullptr : layers.data();
         ci.enabledExtensionCount = 1; ci.ppEnabledExtensionNames = exts;
         ASSERT_EQ(vkCreateInstance(&ci, nullptr, &instance_), VK_SUCCESS);
-        ASSERT_NO_FATAL_FAILURE(PickSoftwareDevice());
-        ASSERT_TRUE(softwareConfirmed_);
+        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
+        ASSERT_TRUE(deviceConfirmed_);
         ASSERT_NO_FATAL_FAILURE(CreateLogicalDevice());
         ASSERT_NO_FATAL_FAILURE(CreateCmdPool());
         deviceShell_ = std::make_unique<VulkanDevice>(&physicalDevice_);
@@ -211,18 +202,18 @@ protected:
         if (instance_     != VK_NULL_HANDLE) vkDestroyInstance(instance_, nullptr);
     }
 
-    void PickSoftwareDevice() {
+    void PickPhysicalDevice() {
         uint32_t cnt = 0; ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &cnt, nullptr), VK_SUCCESS);
         ASSERT_GT(cnt, 0u) << "No Vulkan devices visible.";
         std::vector<VkPhysicalDevice> devs(cnt);
         ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &cnt, devs.data()), VK_SUCCESS);
         for (auto dev : devs) {
             VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (IsRealGpu(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; softwareConfirmed_ = true; return; }
+            if (IsRealGpu(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
         }
         for (auto dev : devs) {
             VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (LooksLikeSoftware(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; softwareConfirmed_ = true; return; }
+            if (IsFallbackCandidate(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
         }
         VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(devs[0], &p);
         selectedDeviceName_ = p.deviceName;
@@ -243,6 +234,7 @@ protected:
         VkPhysicalDeviceFeatures feats{}; feats.shaderStorageImageWriteWithoutFormat = VK_TRUE;
         VkDeviceCreateInfo di{}; di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
         di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &feats;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &di, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -308,7 +300,7 @@ protected:
                       const PushConstants& pc, uint32_t w, uint32_t h,
                       std::vector<uint8_t>& rgba, double& ms,
                       std::vector<HitRecordCpu>* outHitRecords = nullptr) {
-        ASSERT_TRUE(softwareConfirmed_);
+        ASSERT_TRUE(deviceConfirmed_);
         // Baked-perf-pipeline M2: RayTraceBuffer (binding 4) is real, non-placeholder -- see
         // test_body_instance_occlusion_reject.cpp's identical fix for the fuller citation.
         constexpr VkDeviceSize kRayTraceBufferSize = 16 /*header*/ + 256 /*slots*/ * (16 + 64 * 48) /*TRACE_RAY_SIZE*/;
@@ -466,7 +458,7 @@ protected:
         ASSERT_EQ(vkEndCommandBuffer(cmd), VK_SUCCESS);
 
         VkSubmitInfo si{}; si.sType=VK_STRUCTURE_TYPE_SUBMIT_INFO; si.commandBufferCount=1; si.pCommandBuffers=&cmd;
-        ASSERT_TRUE(softwareConfirmed_);
+        ASSERT_TRUE(deviceConfirmed_);
         const auto t0 = std::chrono::steady_clock::now();
         ASSERT_EQ(vkQueueSubmit(queue_,1,&si,VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
@@ -511,8 +503,7 @@ protected:
 // I4.1 — pool render gate: 4 recipes -> pool -> SetRecipePool -> 4 instances
 // ---------------------------------------------------------------------------
 TEST_F(RecipePoolRenderTest, FourRecipesAllRender) {
-    std::printf("[ lavapipe ] %s\n", selectedDeviceName_.c_str());
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     // 1) Build 4 sphere recipes of distinct radii (in 64^3 grid space, center=(32,32,32)).
     using SdfI = Vixen::SVO::Recipe::SdfInstruction;

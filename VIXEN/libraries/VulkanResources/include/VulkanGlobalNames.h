@@ -47,7 +47,8 @@ inline const char* VixenSelectWslGpuIcd() {
 #if defined(__linux__)
     // An explicit loader choice is informed user configuration, including an explicitly empty
     // value; never replace it or turn it into a strict-default failure.
-    if (std::getenv("VK_ICD_FILENAMES") != nullptr || !std::filesystem::exists("/dev/dxg")) {
+    if (std::getenv("VK_ICD_FILENAMES") != nullptr || std::getenv("VK_DRIVER_FILES") != nullptr ||
+        !std::filesystem::exists("/dev/dxg")) {
         return nullptr;
     }
 

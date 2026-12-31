@@ -14,8 +14,7 @@
  *        proves numerically.
  *
  * Device selection/bring-up mirrors test_recipe_glsl_numerical_parity.cpp's
- * RecipeGlslNumericalParityTest fixture (real discrete/integrated GPU required; SKIPs
- * otherwise — no lavapipe/Dozen for this task).
+ * RecipeGlslNumericalParityTest fixture. Hardware is required, including when using Dozen.
  *
  * Run directly (per KI-014, not via ctest):
  *   build\ninja\libraries\SVO\tests\Debug\test_recipe_declared_position_render.exe
@@ -24,6 +23,7 @@
  *   sampling the XY plane at Z=0, world extent [-4,4]^2).
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "Recipe/RecipeParityCorpus.h"
@@ -487,11 +487,6 @@ protected:
             : YK_RECIPE_ANALYSIS_BACKEND_GPU_UNCERTIFIED;
     }
 
-    static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
-        return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-    }
-
     void SetUp() override {
         VixenSelectWslGpuIcd();
 
@@ -517,7 +512,7 @@ protected:
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (IsRealGpu(props)) {
+            if (VixenHardwareAdapter(props)) {
                 physicalDevice_     = dev;
                 selectedDeviceName_ = props.deviceName;
                 realGpuConfirmed_   = true;
@@ -525,8 +520,10 @@ protected:
             }
         }
         if (!realGpuConfirmed_) {
-            GTEST_SKIP() << "No REAL (discrete/integrated) GPU found — skipping live-render gate.";
+            ASSERT_TRUE(VixenCheckAdapter(devices.front()));
+            GTEST_SKIP() << "This hardware-only fixture cannot certify a software debug run.";
         }
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
 
         CreateLogicalDevice();
         CreateCommandPool();

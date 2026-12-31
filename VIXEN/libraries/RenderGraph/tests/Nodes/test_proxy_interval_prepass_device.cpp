@@ -4,6 +4,7 @@
  * proxy AABBs, then byte-compare both 32-byte records with the CPU mirror.
  */
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include "Headers.h"
@@ -153,6 +154,7 @@ protected:
         deviceInfo.queueCreateInfoCount = 1u;
         deviceInfo.pQueueCreateInfos = &queueInfo;
         deviceInfo.pEnabledFeatures = &enabled;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &deviceInfo, nullptr, &device_), VK_SUCCESS);
         vkGetDeviceQueue(device_, queueFamily_, 0u, &queue_);
 

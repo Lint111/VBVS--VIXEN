@@ -1,3 +1,4 @@
+#include "VulkanAdapterPolicy.h"
 #include "RenderGraphHeavyTestFixtures.h"
 
 #include "TestVkValidation.h"
@@ -74,6 +75,7 @@ void RenderGraphHeavyVulkanTest::CreateTestLogicalDevice(
     deviceInfo.enabledExtensionCount = enableSynchronization2 ? 1u : 0u;
     deviceInfo.ppEnabledExtensionNames = enableSynchronization2 ? extensions : nullptr;
 
+    ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
     ASSERT_EQ(vkCreateDevice(physicalDevice_, &deviceInfo, nullptr, &logicalDevice_), VK_SUCCESS);
     vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
 }

@@ -10,17 +10,7 @@
  * directly comparable: does the shipped renderer crack the same way, or render clean?
  *
  * ===========================================================================
- *  DEVICE SELECTION (identical contract to test_body_octree_lifetime.cpp)
- * ===========================================================================
- * Uses VixenSelectWslGpuIcd() so this runs on Mesa-Dozen (the real GPU) when
- * provisioned on WSL2, falling back to lavapipe otherwise — see
- * test_body_octree_lifetime.cpp's file header for the 2026-07-04 re-verification
- * that both paths are safe. A real discrete/integrated GPU is now PREFERRED, with
- * software (lavapipe/llvmpipe) or Dozen used only as a fallback when no real GPU is
- * visible — the earlier software/Dozen-only gate was a lavapipe-era artifact that
- * made this test unable to run on real hardware. Either way the picker still
- * hard-asserts it selected some usable device before ANY vkQueueSubmit; an
- * environment with none fails the test loud rather than risk it.
+ * Hardware GPU required. Software debugging requires VIXEN_ALLOW_SOFTWARE_VULKAN=1.
  *
  * Run: ./test_body_instance_raymarch_render
  *   (set VK_ICD_FILENAMES explicitly to force a specific ICD, e.g. for comparison.)
@@ -31,6 +21,7 @@
  * passed in via the GLSL_RAYMARCH_SPV compile definition.
  */
 
+#include "VulkanAdapterPolicy.h"
 #include "ScopedEnvironment.h"
 #include "PartDirectoryFixture.h"
 #include <gtest/gtest.h>
@@ -174,21 +165,18 @@ protected:
     VkCommandPool    commandPool_    = VK_NULL_HANDLE;
     uint32_t         queueFamily_    = 0;
     std::string      selectedDeviceName_;
-    bool             softwareConfirmed_ = false;
+    bool             deviceConfirmed_ = false;
 
     std::unique_ptr<VulkanDevice> deviceShell_;
     std::unique_ptr<TestQueueOwner> submitOwner_;
 
-    // Real discrete/integrated GPUs are now PREFERRED; software/Dozen is only a
-    // fallback when no real GPU is visible.
     static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
         return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
                props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
     }
 
-    // The software rasterizer (llvmpipe/lavapipe, CPU) or Mesa-Dozen (Vulkan-over-D3D12)
-    // — accepted as a fallback when no real GPU is visible.
-    static bool LooksLikeSoftware(const VkPhysicalDeviceProperties& props) {
+    // Device creation validates fallback candidates against the caller’s debug flag.
+    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& props) {
         std::string name(props.deviceName);
         for (char& c : name) c = static_cast<char>(::tolower(c));
         const bool isSoftware =
@@ -228,7 +216,7 @@ protected:
             << "vkCreateInstance failed — is a Vulkan device available?";
 
         ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
-        ASSERT_TRUE(softwareConfirmed_)
+        ASSERT_TRUE(deviceConfirmed_)
             << "Refusing to run: no usable Vulkan device found (real GPU, software "
                "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'. "
                "Aborting before any vkQueueSubmit.";
@@ -275,24 +263,24 @@ protected:
             if (IsRealGpu(props)) {
                 physicalDevice_     = dev;
                 selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_  = true;
+                deviceConfirmed_  = true;
                 return;
             }
         }
         for (VkPhysicalDevice dev : devices) {
             VkPhysicalDeviceProperties props{};
             vkGetPhysicalDeviceProperties(dev, &props);
-            if (LooksLikeSoftware(props)) {
+            if (IsFallbackCandidate(props)) {
                 physicalDevice_     = dev;
                 selectedDeviceName_ = props.deviceName;
-                softwareConfirmed_  = true;
+                deviceConfirmed_  = true;
                 return;
             }
         }
         VkPhysicalDeviceProperties props{};
         vkGetPhysicalDeviceProperties(devices[0], &props);
         selectedDeviceName_ = props.deviceName;
-        softwareConfirmed_  = false;
+        deviceConfirmed_  = false;
     }
 
     void CreateLogicalDevice() {
@@ -305,7 +293,7 @@ protected:
         for (uint32_t i = 0; i < qfCount; ++i) {
             if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queueFamily_ = i; found = true; break; }
         }
-        ASSERT_TRUE(found) << "No compute queue family on the software device";
+        ASSERT_TRUE(found) << "No compute queue family on the selected device";
 
         float priority = 1.0f;
         VkDeviceQueueCreateInfo qInfo{};
@@ -326,6 +314,7 @@ protected:
         dInfo.queueCreateInfoCount = 1;
         dInfo.pQueueCreateInfos    = &qInfo;
         dInfo.pEnabledFeatures     = &features;
+        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
         ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
         vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
     }
@@ -483,7 +472,7 @@ protected:
     // given push constants, at w*h, and return the rendered RGBA8 bytes (+ render
     // time). Stands up the compute pipeline + descriptor set for every binding the
     // shader uses (0,1,2,3,4,5,8,9,10), dispatches, and copies the colour image back.
-    // The software (lavapipe) device MUST already be confirmed — asserted before submit.
+    // The selected device must already be confirmed — asserted before submit.
     void RenderToRgba(VkBuffer partDirectory, VkBuffer nodesBuf, VkBuffer bricksBuf, VkBuffer materialsBuf,
                       VkBuffer configBuf, VkBuffer instanceBuf, VkBuffer instanceTransformBuf,
                       VkBuffer sdfBuf, VkBuffer brickLookupBuf,
@@ -504,7 +493,7 @@ protected:
                       // unmistakable in assertions.
                       std::vector<float>* outDepthDistances = nullptr,
                       std::vector<SelectionCandidate>* outSelections = nullptr) {
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: no usable Vulkan device; refusing to submit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: no usable Vulkan device; refusing to submit.";
         const std::vector<uint32_t> spirv = ReadSpirv(GLSL_RAYMARCH_SPV);
         ASSERT_FALSE(spirv.empty()) << "Failed to read compiled SPIR-V at " << GLSL_RAYMARCH_SPV;
 
@@ -864,7 +853,7 @@ protected:
         si.commandBufferCount = 1; si.pCommandBuffers = &cmd;
 
         // FINAL SAFETY GATE before the only vkQueueSubmit.
-        ASSERT_TRUE(softwareConfirmed_) << "ABORT: Vulkan device not confirmed; refusing vkQueueSubmit.";
+        ASSERT_TRUE(deviceConfirmed_) << "ABORT: Vulkan device not confirmed; refusing vkQueueSubmit.";
         const auto t0 = std::chrono::steady_clock::now();
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
@@ -1046,7 +1035,7 @@ struct NodeBuffers {
 // Single-kind (octree 0) crack render — the decisive CPU-vs-GPU comparison image.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderRealShaderNearViewToPng) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -1132,7 +1121,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderRealShaderNearViewToPng) {
 // ~|eye-centre| - R (hollow shell, camera looking at the centre).
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, DepthDistanceImageMatchesHitRecords) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -1236,7 +1225,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, DepthDistanceImageMatchesHitRecords) {
 // kind-1 AND kind-2 count is the fix proof. Saves /tmp/glsl_shader_multikind.png.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderMultiKindBodiesProvesStrideFix) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -1364,7 +1353,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderMultiKindBodiesProvesStrideFix) {
 // RG32_UINT image. The packed voxel address remains the SelectionId payload, and a miss
 // must yield no instance optional.
 TEST_F(BodyInstanceRayMarchRenderTest, PickSelectionReturnsInstanceForTwoBodiesAndNoneForBackground) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -1462,7 +1451,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, PickSelectionReturnsInstanceForTwoBodiesA
 // proving this is a per-instance exclusion, not a global regression.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -1592,7 +1581,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, SkipMaskExcludesOnlyTargetedInstance) {
 // hitT — the pre-fix code would have kept the stale (closer) record at every one of these pixels.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, EmptySkipMaskHitAlwaysOverwritesStaleCloserRecord) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -1728,7 +1717,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, EmptySkipMaskHitAlwaysOverwritesStaleClos
 // Saves /tmp/glsl_sdf_smooth_near.png + /tmp/glsl_sdf_displaced_near.png for inspection.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfBodiesNoHoles) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -1937,7 +1926,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfBodiesNoHoles) {
 //   (c) PNG written to /tmp/glsl_sdf_multichannel.png for visual inspection.
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfMultiChannel) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -2105,7 +2094,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderStoredSdfMultiChannel) {
 // PNG: /tmp/glsl_sdf_recipe_peanut.png (controller reads it).
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RenderRecipeBakedBody) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
 
     using C = BodyOctreeSceneNodeConfig;
     BodyOctreeSceneNodeType nodeType("BodyOctreeScene");
@@ -2301,7 +2290,7 @@ TEST_F(BodyInstanceRayMarchRenderTest, RenderRecipeBakedBody) {
 // PNGs: /tmp/glsl_sdf_remat_A.png (sphere), /tmp/glsl_sdf_remat_B.png (peanut).
 // ---------------------------------------------------------------------------
 TEST_F(BodyInstanceRayMarchRenderTest, RematerializeEditLoop) {
-    ASSERT_TRUE(softwareConfirmed_);
+    ASSERT_TRUE(deviceConfirmed_);
     using C = BodyOctreeSceneNodeConfig;
 
     CashSystem::MainCacher mainCacher;

@@ -1,4 +1,5 @@
 #include "VulkanDevice.h"
+#include "VulkanAdapterPolicy.h"
 #include "MessageBus.h"
 #include "EnvironmentFlags.h"
 
@@ -281,6 +282,9 @@ VulkanStatus VulkanDevice::CreateDevice(std::vector<const char*>& layers,
     deviceInfo.pEnabledFeatures = nullptr;  // Must be NULL when using VkPhysicalDeviceFeatures2
 
     computeSibling_ = VK_NULL_HANDLE;
+    if (!VixenCheckAdapter(*gpu)) {
+        VK_CHECK(VK_ERROR_INITIALIZATION_FAILED, "Vulkan adapter rejected");
+    }
     VkResult created = vkCreateDevice(*gpu, &deviceInfo, nullptr, &device);
     if (created != VK_SUCCESS && sibling && created != VK_ERROR_DEVICE_LOST) {
         queueInfo.queueCount = 1;

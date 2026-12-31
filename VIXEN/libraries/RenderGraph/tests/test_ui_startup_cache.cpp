@@ -9,6 +9,7 @@
 //
 // Needs a Vulkan device. Timing under Dozen is correctness-only.
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include <RmlUi/Core.h>
@@ -94,6 +95,7 @@ TEST(UiStartupCache, FirstFrame) {
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     VkDevice device = VK_NULL_HANDLE;
+    ASSERT_TRUE(VixenCheckAdapter(gpu));
     VK_OK(vkCreateDevice(gpu, &dci, nullptr, &device));
     VkQueue queue = VK_NULL_HANDLE;
     vkGetDeviceQueue(device, family, 0, &queue);

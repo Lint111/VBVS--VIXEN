@@ -11,6 +11,7 @@
 //
 // Needs a Vulkan device. Counts are device independent; timing is not measured.
 
+#include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
 
 #include <RmlUi/Core.h>
@@ -101,6 +102,7 @@ TEST(UiAllocSteady, SteadyHudFramesAllocateNothing) {
     dci.queueCreateInfoCount = 1;
     dci.pQueueCreateInfos = &qci;
     VkDevice device = VK_NULL_HANDLE;
+    ASSERT_TRUE(VixenCheckAdapter(gpu));
     VK_OK(vkCreateDevice(gpu, &dci, nullptr, &device));
     VkQueue queue = VK_NULL_HANDLE;
     vkGetDeviceQueue(device, family, 0, &queue);
