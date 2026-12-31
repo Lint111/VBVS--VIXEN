@@ -317,13 +317,13 @@ void analyticVisibility() {
             lightArriving(light, distanceToLight, attenuation);
             if (dot(worldNormal,lightDir)<=0. || attenuation<=0.) continue;
             float footprint = PayloadPrimaryFootprint(hitRecords[slot]);
-            float bias = storedSdfShadowOriginBias(PAYLOAD_INSTANCE_INDEX(hitRecords[slot]),
+            float bias = surfaceClearance(hitRecords[slot]._pad1[0],
                 shadowConfig.biasEpsilon, worldNormal, lightDir, footprint);
             bool point = light.kind == 1u;
             float limit = point ? min(distanceToLight,shadowConfig.maxShadowDistance)
                                 : shadowConfig.maxShadowDistance;
             bool occluded=brickShadow(worldPos + worldNormal*bias, lightDir, 0., limit,
-                point, light.direction_or_position, PAYLOAD_INSTANCE_INDEX(hitRecords[slot]), footprint);
+                point, light.direction_or_position, footprint);
             recordCompositionShadowWave(1u,1u,uint(occluded));
             if (occluded) {
                 requestTile(targetPart,OCCLUDER);

@@ -1,33 +1,33 @@
 // Conditional reservoir at each split. The reciprocal of the product
 // of the branch probabilities accounts for sampling a single source.
-void sampleSource(uint part,uint owner,vec3 p,vec3 n,float coverage,uint seed) {
+void sampleSource(uint part,vec3 p,vec3 n,float footprint,float coverage,uint seed) {
     uint h=brickHeader(),base=brickWord(h-19u),node=brickWord(h-20u);
     if (node==0u) return;
     float probability=coverage, scale=1.,energy=1.;
     vec3 translation=vec3(0.),tint=vec3(1.);
-    uint sourceOwner=0xffffffffu;
     for (;;) {
         uint a=base+node;
         vec3 delta=translation+scale*brickVector(a)-p;
         float d2=dot(delta,delta),radius=scale*occupancyGrid[a+7u];
         uint count=brickWord(a+16u);
         uint first=brickWord(a+11u);
-        if (count==1u) sourceOwner=brickWord(a+17u);
         // Keep the angular extent down to a 1:16 radius/distance ratio.
         // Draw one surface cluster and keep its full selection PDF.
         if (count==0u || d2>256.*radius*radius) {
-            if (owner==sourceOwner || d2<1e-10) return;
+            if (d2<1e-10) return;
             vec3 dir=delta*inversesqrt(d2),axis=brickVector(a+4u);
             float facing=max(0.,dot(-dir,axis))+.25*max(0.,1.-length(axis));
             float incidence=max(0.,dot(dir,n));
             if (incidence*facing<=0.) return;
             float distance=sqrt(d2);
-            float reach=max(0.,distance-(sourceOwner==0xffffffffu ? radius : .0005));
             Candidates list=Candidates(0u,brickWord(h-7u),0xffffffffu,0.,0.,0u);
             vec2 interval;
             uint blocker;
-            vec3 origin=p+n*(.0004*instanceMinimumAxisScale(owner));
-            if (traceCandidates(list,origin,dir,vec2(0.,reach),true,owner,sourceOwner,false,
+            // The cluster is a stand-in for a surface within its radius.
+            // Test all geometry up to there, the emitter's own included.
+            vec3 origin=p+n*surfaceClearance(part,0.,n,dir,footprint);
+            float reach=max(0.,distance-max(radius,.0005));
+            if (traceCandidates(list,origin,dir,vec2(0.,reach),true,false,
                 vec3(0.),0.,blocker,interval)) {
                 requestTile(targetPart,OCCLUDER);
                 return;

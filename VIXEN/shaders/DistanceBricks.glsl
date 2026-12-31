@@ -152,6 +152,9 @@ bool enterTier(uint tier, inout vec3 grid, inout vec3 ray, out uint sdfBase) {
     return true;
 }
 
+// Set for a ray that passes through a sheet. It starts inside the solid
+// and walks to the far wall before any surface can stop it.
+bool g_startsInside=false;
 uint g_partSteps=0u; // field evaluations of the last traced part
 
 // Only the recipe census and the trace probe variants compile this record. A ray may
@@ -275,6 +278,7 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
     }
     float coarse=floorStep, finest=.00001*scale, gap=3.402823e38, closest=0.;
     bool nested=stored && tierRefTable.length()>0;
+    bool leaving=g_startsInside && t.x<=range.x;
     int hops=0;
     StoredHit parked=StoredHit(-1,noMipNode,vec3(0.),vec3(0.));
     float parkedT=0.;
@@ -360,6 +364,15 @@ bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool 
             return false;
 #endif
             if (fieldEdits!=0u && plant) d=composeDelta(a,toRest(a,origin+dir*(t.x+dt)),d,level);
+        }
+        if (leaving) {
+            if (d<=epsilon) {
+                vec3 ray=velocity*scale;
+                dt+=max(floorStep,stored ? gridExit(q+ray*.0002,ray,1.)*scale : -d);
+                if (dt>=span) return false;
+                continue;
+            }
+            leaving=false;
         }
         if (exact) {
             float pixel=.25*(max(0.,footprint)+max(0.,t.x+dt)*max(0.,VIXEN_QUERY_RAY_SIZE_COEF));

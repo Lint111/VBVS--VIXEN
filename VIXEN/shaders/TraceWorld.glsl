@@ -337,7 +337,7 @@ uvec2 classifyNode(uint node,vec3 origin,vec3 dir,vec2 range) {
 // intersected terminals by priority in registers. On overflow continue
 // strictly after the last emitted rank, with the new nearest distance.
 // Neither first-blocker requests nor clipped march steps may be reordered.
-uvec4 rankedHits(uint end, vec3 origin, vec3 dir, vec2 range, uint after, uint receiver, uint emitter, out bool more) {
+uvec4 rankedHits(uint end, vec3 origin, vec3 dir, vec2 range, uint after, out bool more) {
     uvec4 keys=uvec4(0xffffffffu);
     more=false;
     uint base=brickWord(brickHeader()-8u);
@@ -364,8 +364,6 @@ uvec4 rankedHits(uint end, vec3 origin, vec3 dir, vec2 range, uint after, uint r
             mask&=mask-1u;
             if (key<after) continue;
             uint p=partAddress(key&65535u);
-            uint body=brickWord(p+7u);
-            if (body==receiver || body==emitter) continue;
             uint kind=brickWord(p+10u);
             if ((fieldKinds&6u)!=0u && (kind==1u || kind==2u)) {
                 vec3 local,velocity;
@@ -381,8 +379,10 @@ uvec4 rankedHits(uint end, vec3 origin, vec3 dir, vec2 range, uint after, uint r
 
 uvec2 targetAddress;
 uint targetPart=0xffffffffu;
+// Every ray tests every part, including the object it left. The caller
+// starts it clear of that surface with surfaceClearance.
 bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool anyHit,
-                     uint receiver, uint emitter, bool point, vec3 source, float footprint, out uint owner, out vec2 best) {
+                     bool point, vec3 source, float footprint, out uint owner, out vec2 best) {
     uvec4 pending=uvec4(0xffffffffu);
     uint after=0u;
     bool more=true;
@@ -393,7 +393,7 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
         if (list.entries==0xffffffffu) {
             if (pending.x==0xffffffffu) {
                 if (!more) break;
-                pending=rankedHits(list.end,origin,dir,vec2(range.x,best.x),after,receiver,emitter,more);
+                pending=rankedHits(list.end,origin,dir,vec2(range.x,best.x),after,more);
                 if (pending.x==0xffffffffu) break;
             }
             part=pending.x&65535u;
@@ -411,7 +411,6 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
         }
         uint a = partAddress(part);
         uint body = brickWord(a+7u);
-        if (body==receiver || body==emitter) continue;
 #if defined(VIXEN_PRIMARY_TILE_CANDIDATES) || defined(VIXEN_TEST_DISABLE_PRIMARY_TILE_CANDIDATES)
         // Only camera rays consult the previous frame's visibility mask.
         if (!anyHit && isInstanceSkippedForPrimary(int(body))) continue;
@@ -472,7 +471,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
 #endif
     uint owner;
     vec2 best;
-    bool found = traceCandidates(list,origin,dir,vec2(tmin,tmax),false,0xffffffffu,0xffffffffu,false,vec3(0.),pc.raySizeBias,owner,best);
+    bool found = traceCandidates(list,origin,dir,vec2(tmin,tmax),false,false,vec3(0.),pc.raySizeBias,owner,best);
     hit.color = vec3(0.);
     hit.normal = vec3(0.,1.,0.);
     hit.t = best.x;
@@ -501,20 +500,33 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
     return found;
 }
 
-bool brickShadow(vec3 origin, vec3 dir, float tmin, float tmax, bool point, vec3 source, uint receiver,float footprint) {
+// Distance along the normal that clears the march tolerance of the surface
+// a ray leaves. It depends on numerical precision only.
+float surfaceClearance(uint part, float configured, vec3 n, vec3 wi, float footprint) {
+    uint a=partAddress(part), owner=brickWord(a+7u);
+    float base=max(configured,.0004*instanceMinimumAxisScale(owner));
+    if ((fieldKinds&8u)!=0u && brickWord(a+10u)==3u) {
+        vec3 shape=sphereArguments(bodyInstances[owner].parameterStart);
+        float scale=1./length(instanceWorldToLocalVector(owner,n));
+        base=max(base,2.*min(.55,.0001*shape.x*scale)*recipeLipschitzBound(bodyInstances[owner].recipeId,shape));
+    }
+    return storedSdfShadowOriginBias(owner,base,n,wi,footprint);
+}
+
+bool brickShadow(vec3 origin, vec3 dir, float tmin, float tmax, bool point, vec3 source, float footprint) {
     uint owner;
     vec2 best;
     bool blocked = traceCandidates(lightCandidates(origin,dir,source,point),origin,dir,
-        vec2(tmin,tmax),true,receiver,0xffffffffu,point,source,footprint,owner,best);
+        vec2(tmin,tmax),true,point,source,footprint,owner,best);
     g_lastShadowCompositionRegime = 1u;
     g_lastShadowCompositionSourceMask = uint(blocked);
     return blocked;
 }
 
 bool TraceWorldShadow(vec3 origin, vec3 dir, float tmin, float tmax) {
-    return brickShadow(origin,dir,tmin,tmax,false,dir,0xffffffffu,0.);
+    return brickShadow(origin,dir,tmin,tmax,false,dir,0.);
 }
 bool TraceWorldShadowToPoint(vec3 origin, vec3 dir, float tmin, float tmax, vec3 source) {
-    return brickShadow(origin,dir,tmin,tmax,true,source,0xffffffffu,0.);
+    return brickShadow(origin,dir,tmin,tmax,true,source,0.);
 }
 #endif

@@ -104,7 +104,8 @@ void sampleReceiver(uint index,uint rays,bool localSource) {
     if (owner==0xffffffffu) return;
     vec3 normal=PAYLOAD_NORMAL(hitRecords[slot]);
     if (localSource) {
-        sampleSource(hitRecords[slot]._pad1[0],owner,PAYLOAD_POSITION(hitRecords[slot]),normal,
+        sampleSource(hitRecords[slot]._pad1[0],PAYLOAD_POSITION(hitRecords[slot]),normal,
+            PayloadPrimaryFootprint(hitRecords[slot]),
             float(rays)/float(grid.x*grid.y),scramble(tick^scramble(slot)));
         return;
     }
@@ -113,11 +114,12 @@ void sampleReceiver(uint index,uint rays,bool localSource) {
     uvec2 phase=uvec2(scramble(cell),scramble(cell^0x9e3779b9u));
     phase+=tick*uvec2(0xc13fa9a9u,0x91e10da5u);
     vec3 dir=cosineDirection(normal,vec2(phase>>8u)*(1./16777216.));
-    vec3 origin=PAYLOAD_POSITION(hitRecords[slot])+normal*(.0004*instanceMinimumAxisScale(owner));
+    vec3 origin=PAYLOAD_POSITION(hitRecords[slot])+normal*surfaceClearance(hitRecords[slot]._pad1[0],0.,normal,dir,
+        PayloadPrimaryFootprint(hitRecords[slot]));
     Candidates resident=Candidates(0u,brickWord(brickHeader()-7u),0xffffffffu,0.,0.,0u);
     uint blocker;
     vec2 interval;
-    bool blocked=traceCandidates(resident,origin,dir,vec2(0.,1e30),true,owner,0xffffffffu,false,vec3(0.),0.,blocker,interval);
+    bool blocked=traceCandidates(resident,origin,dir,vec2(0.,1e30),true,false,vec3(0.),0.,blocker,interval);
     if (blocked) requestTile(targetPart,OCCLUDER);
     uint result=blocked ? 0u : skyEscaped | (uint(round((dir.y+1.)*31.5))<<24u);
     hitRecords[slot].color._pad0[0]=(tick&tickMask)|skySampled|result;
@@ -238,7 +240,9 @@ bool scatterPath(inout Path path,uint depth,uint last) {
     path.flux*=clamp(loadAlbedo(id),0.,1.)*ray.weight;
     bool transmitted=IsSheetRay(ray);
     path.dir=transmitted ? path.dir : (IsMirrorRay(ray) ? reflect(path.dir,n) : diffuse);
-    path.p+=(transmitted ? -n : n)*(.0004*instanceMinimumAxisScale(owner));
+    path.p+=transmitted ? -n*(.0004*instanceMinimumAxisScale(owner)) :
+        n*surfaceClearance(id,0.,n,path.dir,0.);
+    g_startsInside=transmitted;
     return indirectRole(path.flux)!=0u;
 }
 
@@ -253,7 +257,6 @@ void transportPath(uint index,uint count,uint depth) {
     uvec2 cell=uvec2(index%columns,index/columns);
     Path path;
     bool live;
-    uint previous=0xffffffffu;
     Candidates list=Candidates(0u,brickWord(h-7u),0xffffffffu,0.,0.,0u);
     if (depth==0u) {
         vec3 axis=brickVector(h+12u);
@@ -288,7 +291,6 @@ void transportPath(uint index,uint count,uint depth) {
                     packUnorm4x8(vec4(path.pilot,float(path.reached)/float(maxDepth+1u),path.survival,1.));
             return;
         }
-        if (live) previous=brickWord(partAddress(path.tile)+7u);
         if (depth>floorDepth) {
             if (gl_LocalInvocationIndex==0u) remainingSlots=quota[cohort];
             barrier();
@@ -307,7 +309,7 @@ void transportPath(uint index,uint count,uint depth) {
     if (live) {
         uint owner;
         vec2 bracket;
-        if (traceCandidates(list,path.p,path.dir,vec2(0.,1e30),false,previous,0xffffffffu,false,
+        if (traceCandidates(list,path.p,path.dir,vec2(0.,1e30),false,false,
             vec3(0.),0.,owner,bracket)) {
             path.tile=targetPart;
             path.p+=path.dir*bracket.x;
