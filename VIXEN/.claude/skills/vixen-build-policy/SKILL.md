@@ -5,6 +5,11 @@ description: Use before dispatching a VIXEN build (build.bat, cmake --build) on 
 
 # VIXEN Build Policy
 
+> **Federation lanes (2026-12-31):** this file covers native Windows builds started by hand. Lanes, from WSL or
+> otherwise, run VIXEN builds and GPU tests through box-queue (`with-test-lock.sh`, `--resource build` or `gpu`) as
+> `~/scripts/codex-briefs/_lane-rules.md` says, and pass no width pin. Where the two differ, the lane rules win,
+> including over the statement below that a WSL build runs directly with no wrapper.
+
 ## Overview
 
 VIXEN builds on Windows go through `build.bat` at the active worktree's root, which drives
