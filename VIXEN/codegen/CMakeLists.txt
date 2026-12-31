@@ -327,10 +327,17 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
     # execute a Linux ELF at a UNC path. Bridge through wsl.exe only for that explicit WSL
     # launcher. A provisioned native Windows dotnet runs directly on C:/ paths, even when the
     # pinned source repository itself is visible through a WSL UNC share.
+    # Kernel tool restores use only the configured package sources. A machine-wide NuGet
+    # fallback folder (the Visual Studio installer writes one, and can leave it behind without
+    # the folder) otherwise fails every fresh restore with NU1301. The override names an empty
+    # folder owned by this build tree: NuGet reads "clear" from the command line as a path.
     set(_codegen_need_wsl_bridge FALSE)
     if(WIN32 AND (VIXEN_DOTNET MATCHES "wsl" OR VIXEN_DOTNET MATCHES "^/"))
         set(_codegen_need_wsl_bridge TRUE)
     endif()
+    set(_codegen_fallback_folder "${CMAKE_CURRENT_BINARY_DIR}/nuget-no-fallback")
+    file(MAKE_DIRECTORY "${_codegen_fallback_folder}")
+    set(_codegen_restore_args "-p:RestoreFallbackFolders=${_codegen_fallback_folder}")
     set(_frame_targets_campaign_lineage_run "${_frame_targets_campaign_lineage}")
     set(_frame_targets_pending_migrations_run "${_frame_targets_pending_migrations}")
 
@@ -419,6 +426,8 @@ if(EXISTS "${_yk_tool}/CodegenTool.csproj")
             set_property(GLOBAL PROPERTY "_vixen_codegen_native_path_${_path_key}" "${_native_path}")
             set(${out_var} "${_translated}" PARENT_SCOPE)
         endfunction()
+        _codegen_to_wsl_path("${_codegen_fallback_folder}" _codegen_fallback_folder_run)
+        set(_codegen_restore_args "-p:RestoreFallbackFolders=${_codegen_fallback_folder_run}")
         _codegen_to_wsl_path("${_yk_tool}" _yk_tool_run)
         _codegen_to_wsl_path("${_channel_kinds}" _channel_kinds_run)
         _codegen_to_wsl_path("${_cg}/config-schemas" _schema_config_run)
@@ -851,7 +860,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
     # NETSDK1188 is the SDK complaining that Microsoft.CodeAnalysis 4.8.0 ships
     # resource folders with locales .NET does not recognise (26 warnings per pin
     # materialization, T-4740). Only that code is silenced; project warnings stay.
-    list(APPEND _tool_build_command -c Release -m:1 -nodeReuse:false
+    list(APPEND _tool_build_command -c Release -m:1 -nodeReuse:false ${_codegen_restore_args}
         -p:InvariantGlobalization=true -nowarn:NETSDK1188 --artifacts-path "${_tool_artifacts_run}"
         --output "${_tool_cached_bin_run}/")
     # The trailing '/' is load-bearing: project files that build "$(OutDir)Name.dll" by
@@ -910,7 +919,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             set(_glyph_bake_build "${VIXEN_DOTNET}" build "${_glyph_bake_project}")
         endif()
         add_custom_command(OUTPUT "${_glyph_bake_dll}"
-            COMMAND ${_glyph_bake_build} -c Release -m:1 -nodeReuse:false -nologo -v q
+            COMMAND ${_glyph_bake_build} -c Release -m:1 -nodeReuse:false -nologo -v q ${_codegen_restore_args}
                 --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/glyph-bake-artifacts"
                 --output "${_glyph_bake_bin}/"
             COMMENT "[glyph-bake] building the kernel font import tool"
@@ -980,7 +989,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
             set(_recipe_tool_build "${VIXEN_DOTNET}" build "${_recipe_tool_project}")
         endif()
         add_custom_command(OUTPUT "${_recipe_tool_built}"
-            COMMAND ${_recipe_tool_build} -c Release -m:1 -nodeReuse:false -nologo -v q
+            COMMAND ${_recipe_tool_build} -c Release -m:1 -nodeReuse:false -nologo -v q ${_codegen_restore_args}
                 --artifacts-path "${CMAKE_CURRENT_BINARY_DIR}/recipe-tool-artifacts"
                 --output "${VIXEN_RECIPE_TOOL_DIR}/"
             COMMAND "${CMAKE_COMMAND}" -E touch "${_recipe_tool_built}"
