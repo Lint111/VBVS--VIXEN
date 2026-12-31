@@ -232,3 +232,24 @@ TEST(LookResolver, LightSetClipsToCapacityAndDefaultsMissingScales) {
     EXPECT_FLOAT_EQ(set.lights[2].spill_purpose, 1.0f);
     EXPECT_FLOAT_EQ(set.lights[4].spill_purpose, 1.0f);
 }
+
+TEST(LookResolver, AtmosphereDefaultsOffAndBlendsInWorldUnits) {
+    LookResolver resolver;
+    EXPECT_EQ(resolver.Resolve().hazeDensity, 0.0f);
+    PartialLook scene;
+    scene.hazeColor = std::array<float, 3>{0.1f, 0.2f, 0.3f};
+    scene.hazeCenter = std::array<float, 3>{0.0f, -10.0f, 0.0f};
+    scene.hazeDensity = 0.2f;
+    scene.hazeRadius = 16.0f;
+    resolver.Add(Contribute(LookLayer::Scene, scene));
+    PartialLook volume;
+    volume.hazeDensity = 0.0f;
+    volume.hazeColor = std::array<float, 3>{0.5f, 0.4f, 0.3f};
+    resolver.Add(Contribute(LookLayer::Volume, volume, 0.5f));
+    const auto resolved = resolver.Resolve();
+    EXPECT_FLOAT_EQ(resolved.hazeDensity, 0.1f);
+    EXPECT_FLOAT_EQ(resolved.hazeColor[0], 0.3f);
+    EXPECT_FLOAT_EQ(resolved.hazeColor[1], 0.3f);
+    EXPECT_EQ(resolved.hazeCenter[1], -10.0f);
+    EXPECT_EQ(resolved.hazeRadius, 16.0f);
+}

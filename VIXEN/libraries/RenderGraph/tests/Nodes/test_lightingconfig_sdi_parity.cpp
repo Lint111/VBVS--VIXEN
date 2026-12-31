@@ -93,15 +93,12 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
         std::cout << "    ." << m.name << " offset=" << m.offset << "\n";
     }
 
-    // LightingConfig is the exposure/sky row only; light and cel data have
-    // independent schema-derived rows in the same upload. The generated
-    // defaultRenderSystem field occupies bytes 76..79, so reflection reports
-    // an 80-byte row and the next CelProfile row begins at byte 80.
+    // The generated exposure and environment row precedes the cel and light rows.
     const std::size_t reflectedExtent = lightingConfig->type.sizeInBytes;
     const std::size_t cppAlignment = alignof(LightingConfig);
     const std::size_t roundedExtent =
         (reflectedExtent + cppAlignment - 1u) / cppAlignment * cppAlignment;
-    EXPECT_EQ(reflectedExtent, 80u);
+    EXPECT_EQ(reflectedExtent, 112u);
     EXPECT_EQ(cppAlignment, 16u);
     EXPECT_EQ(roundedExtent, sizeof(LightingConfig));
 
@@ -126,6 +123,10 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
         {"lookSaturation", offsetof(LightingConfig, lookSaturation)},
         {"frameSeed", offsetof(LightingConfig, frameSeed)},
         {"defaultRenderSystem", offsetof(LightingConfig, defaultRenderSystem)},
+        {"hazeColor", offsetof(LightingConfig, hazeColorX)},
+        {"hazeDensity", offsetof(LightingConfig, hazeDensity)},
+        {"hazeCenter", offsetof(LightingConfig, hazeCenterX)},
+        {"hazeRadius", offsetof(LightingConfig, hazeRadius)},
     };
     for (const auto& f : configFields) {
         const SpirvStructMember* sm = FindSubMember(*lightingConfig, f.name);
@@ -136,11 +137,11 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
     const SpirvStructMember* cel = FindMember(*refl, "celProfile");
     ASSERT_NE(cel, nullptr) << "generated CelProfile row is missing";
     EXPECT_EQ(cel->type.sizeInBytes, sizeof(CelProfile));
-    EXPECT_EQ(cel->offset, 80u);
+    EXPECT_EQ(cel->offset, 112u);
 
     const SpirvStructMember* lights = FindMember(*refl, "lights");
     ASSERT_NE(lights, nullptr) << "generated Light array row is missing";
-    EXPECT_EQ(lights->offset, 128u);
+    EXPECT_EQ(lights->offset, 160u);
     ASSERT_FALSE(lights->members.empty())
         << "SpirvReflector did not recurse into the generated Light struct";
     EXPECT_EQ(static_cast<std::size_t>(lights->arrayStride), sizeof(LightGpuFacet))
@@ -162,7 +163,7 @@ TEST(LightingConfigSdiParity, ReflectedLayoutMatchesCppStruct) {
 
     const SpirvStructMember* spillPurposes = FindMember(*refl, "lightSpillPurpose");
     ASSERT_NE(spillPurposes, nullptr) << "CPU-authored spill-purpose sidecar is missing";
-    EXPECT_EQ(spillPurposes->offset, 288u);
+    EXPECT_EQ(spillPurposes->offset, 320u);
     EXPECT_EQ(spillPurposes->arrayStride, sizeof(float));
     const SpirvStructMember* uv = FindMember(*refl, "lightUv");
     ASSERT_NE(uv, nullptr) << "generated Uv support row is missing";

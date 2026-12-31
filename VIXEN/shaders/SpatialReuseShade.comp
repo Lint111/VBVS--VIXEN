@@ -674,7 +674,7 @@ vec3 indirectLight;
 vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
                                    uint visBits, ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 shadowColor = celHueShiftRgb(color, celProfile.shadow_hue_shift);
-    float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
+    vec3 ambientIntensity = lights[0].kind == 2u ? max(lights[0].radiance, vec3(0.0)) : vec3(0.0);
     vec3 Lo = ambientIntensity * shadowColor;
     if (useTransport) Lo = indirectLight;
     uint bandCount = celBandCountAtDistance(celProfile, length(worldPos - pc.cameraPos));
@@ -726,7 +726,7 @@ vec3 computeLambertGgxLightingWithShadows(vec3 color, float roughness, vec3 norm
                                           vec3 worldPos, vec3 rayDir, uint visBits,
                                           ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 viewDir = normalize(-rayDir);
-    float ambientIntensity = lights[0].kind == 2u ? lights[0].radiance.r : 0.0;
+    vec3 ambientIntensity = lights[0].kind == 2u ? max(lights[0].radiance, vec3(0.0)) : vec3(0.0);
     vec3 Lo = ambientIntensity * color;
     if (useTransport) Lo = indirectLight;
 
@@ -769,6 +769,27 @@ vec2 encodeSkyDirection(vec3 direction) {
                                      p.y < 0.0 ? -1.0 : 1.0);
     }
     return p * 0.5 + 0.5;
+}
+
+// Integrate density * (1 - r^2 / R^2) analytically on the portion of the
+// camera ray inside the atmosphere, stopping at the first opaque hit. Work
+// in radius units about closest approach to keep grazing chords stable.
+vec3 throughAtmosphere(vec3 radiance, vec3 direction, bool hit, float distanceToHit) {
+    float radius = lightingConfig.hazeRadius;
+    float density = lightingConfig.hazeDensity;
+    if (density <= 0.0 || radius <= 0.0) return radiance;
+    vec3 offset = (pc.cameraPos - lightingConfig.hazeCenter) / radius;
+    float closest = -dot(offset, direction);
+    vec3 impact = offset + direction * closest;
+    float halfChordSquared = 1.0 - dot(impact, impact);
+    if (halfChordSquared <= 0.0) return radiance;
+    float halfChord = sqrt(halfChordSquared);
+    float a = max(-closest, -halfChord);
+    float b = hit ? min(distanceToHit / radius - closest, halfChord) : halfChord;
+    if (a >= b) return radiance;
+    float mean = halfChordSquared - (a*a + a*b + b*b) / 3.0;
+    float opticalDepth = density * radius * (b - a) * max(0.0, mean);
+    return mix(lightingConfig.hazeColor, radiance, exp(-opticalDepth));
 }
 
 void main() {
@@ -990,6 +1011,8 @@ void main() {
             atomicMax(ddgiLeakGateDebugShade.shadeM5IndirectLumaBits, floatBitsToUint(luma));
         }
     }
+
+    outColor = throughAtmosphere(outColor, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 
     uint budgetView=(recReadback.position._pad0[0]>>2u)&3u;
     if (budgetView!=0u) {

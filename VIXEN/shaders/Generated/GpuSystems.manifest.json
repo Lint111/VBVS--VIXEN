@@ -275,7 +275,7 @@
           "access": "in",
           "binding": 3,
           "descriptor": "VK_DESCRIPTOR_TYPE_STORAGE_BUFFER",
-          "stride": 80,
+          "stride": 112,
           "singleton": false,
           "accessKind": "ComputeStorageRead"
         },

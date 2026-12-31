@@ -22,8 +22,16 @@ struct alignas(16) LightingConfig {
     float lookSaturation;
     uint32_t frameSeed;
     uint32_t defaultRenderSystem;
+    float hazeColorX;
+    float hazeColorY;
+    float hazeColorZ;
+    float hazeDensity;
+    float hazeCenterX;
+    float hazeCenterY;
+    float hazeCenterZ;
+    float hazeRadius;
 };
-static_assert(sizeof(LightingConfig) == 80, "LightingConfig std430 size");
+static_assert(sizeof(LightingConfig) == 112, "LightingConfig std430 size");
 static_assert(offsetof(LightingConfig, exposureCompensationEV) == 0, "exposureCompensationEV@0");
 static_assert(offsetof(LightingConfig, skyColorX) == 16, "skyColorX@16");
 static_assert(offsetof(LightingConfig, skyMode) == 28, "skyMode@28");
@@ -39,4 +47,8 @@ static_assert(offsetof(LightingConfig, exposureDeltaSeconds) == 64, "exposureDel
 static_assert(offsetof(LightingConfig, lookSaturation) == 68, "lookSaturation@68");
 static_assert(offsetof(LightingConfig, frameSeed) == 72, "frameSeed@72");
 static_assert(offsetof(LightingConfig, defaultRenderSystem) == 76, "defaultRenderSystem@76");
+static_assert(offsetof(LightingConfig, hazeColorX) == 80, "hazeColorX@80");
+static_assert(offsetof(LightingConfig, hazeDensity) == 92, "hazeDensity@92");
+static_assert(offsetof(LightingConfig, hazeCenterX) == 96, "hazeCenterX@96");
+static_assert(offsetof(LightingConfig, hazeRadius) == 108, "hazeRadius@108");
 } // namespace Vixen::Gpu

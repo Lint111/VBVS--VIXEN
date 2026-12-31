@@ -17,5 +17,9 @@ struct LightingConfig {
     float lookSaturation;
     uint frameSeed;
     uint defaultRenderSystem;
+    vec3 hazeColor;
+    float hazeDensity;
+    vec3 hazeCenter;
+    float hazeRadius;
 };
 #endif // LIGHTINGCONFIG_GLSL

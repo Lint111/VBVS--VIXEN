@@ -20,6 +20,11 @@ struct EnvironmentDeclaration {
     Background background = Background::Gradient;
     float color[3] = {0.02f, 0.02f, 0.06f};
     float gradientSlope = 0.4f;     // Gradient only: colour * (1 - screenUvY * slope)
+    // Linear in-scattered radiance and peak extinction in a world-space sphere.
+    std::array<float, 3> hazeColor{};
+    float hazeDensity = 0.0f;
+    std::array<float, 3> hazeCenter{};
+    float hazeRadius = 0.0f;
     bool starfield = false;
     uint32_t starfieldSeed = 0x5a17f13du;
     float starfieldBrightness = 0.45f;
@@ -91,6 +96,10 @@ inline Vixen::RenderGraph::PartialLook SceneLookPartial(const SceneLook& look) {
     partial.skyColor = std::array<float, 3>{look.environment.color[0], look.environment.color[1],
                                             look.environment.color[2]};
     partial.skyGradientSlope = look.environment.gradientSlope;
+    partial.hazeColor = look.environment.hazeColor;
+    partial.hazeDensity = look.environment.hazeDensity;
+    partial.hazeCenter = look.environment.hazeCenter;
+    partial.hazeRadius = look.environment.hazeRadius;
     partial.celShadowThreshold = look.cel.shadow_threshold;
     partial.celLitThreshold = look.cel.lit_threshold;
     partial.celRampSoftness = look.cel.ramp_softness;

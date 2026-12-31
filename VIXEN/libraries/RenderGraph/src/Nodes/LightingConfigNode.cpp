@@ -223,6 +223,14 @@ void LightingConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     cfg.skyColorX = ClampFinite(look.skyColor[0], LightingConfigNodeConfig::DEFAULT_SKY_COLOR_R, 0.0f, 1000.0f);
     cfg.skyColorY = ClampFinite(look.skyColor[1], LightingConfigNodeConfig::DEFAULT_SKY_COLOR_G, 0.0f, 1000.0f);
     cfg.skyColorZ = ClampFinite(look.skyColor[2], LightingConfigNodeConfig::DEFAULT_SKY_COLOR_B, 0.0f, 1000.0f);
+    cfg.hazeColorX = ClampFinite(look.hazeColor[0], 0.0f, 0.0f, 1000.0f);
+    cfg.hazeColorY = ClampFinite(look.hazeColor[1], 0.0f, 0.0f, 1000.0f);
+    cfg.hazeColorZ = ClampFinite(look.hazeColor[2], 0.0f, 0.0f, 1000.0f);
+    cfg.hazeCenterX = FiniteOr(look.hazeCenter[0], 0.0f);
+    cfg.hazeCenterY = FiniteOr(look.hazeCenter[1], 0.0f);
+    cfg.hazeCenterZ = FiniteOr(look.hazeCenter[2], 0.0f);
+    cfg.hazeDensity = std::max(0.0f, FiniteOr(look.hazeDensity, 0.0f));
+    cfg.hazeRadius = std::max(0.0f, FiniteOr(look.hazeRadius, 0.0f));
     cfg.skyGradientSlope = ClampFinite(
         look.skyGradientSlope, LightingConfigNodeConfig::DEFAULT_SKY_GRADIENT_SLOPE, 0.0f, 1.0f);
 

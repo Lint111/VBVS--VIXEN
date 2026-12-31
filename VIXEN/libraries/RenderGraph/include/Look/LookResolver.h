@@ -101,6 +101,9 @@ struct ResolvedLook {
     uint32_t skyMode = 0;
     std::array<float, 3> skyColor{0.02f, 0.02f, 0.06f};
     float skyGradientSlope = 0.4f;
+    std::array<float, 3> hazeColor{}, hazeCenter{};
+    float hazeDensity = 0.0f;
+    float hazeRadius = 0.0f;
     std::optional<LookLightSet> lights;   // unset: the node's default light
 };
 
@@ -110,7 +113,8 @@ struct PartialLook {
         exposureHighPercent, exposureSpeedUp, exposureSpeedDown, exposureCompensationEV, saturation,
         celShadowThreshold, celLitThreshold, celRampSoftness, dimBandFloor, skyGradientSlope;
     std::optional<uint32_t> presentationMode, skyMode;
-    std::optional<std::array<float, 3>> skyColor;
+    std::optional<std::array<float, 3>> skyColor, hazeColor, hazeCenter;
+    std::optional<float> hazeDensity, hazeRadius;
     std::optional<LookLightSet> lights;
 };
 
@@ -231,12 +235,16 @@ private:
         Linear(out.celRampSoftness, p.celRampSoftness, w, rel);
         Linear(out.dimBandFloor, p.dimBandFloor, w, rel);
         Linear(out.skyGradientSlope, p.skyGradientSlope, w, rel);
-        if (p.skyColor) {
-            for (size_t i = 0; i < 3; ++i) {
-                const std::optional<float> channel = (*p.skyColor)[i];
-                Linear(out.skyColor[i], channel, w, rel);
+        Linear(out.hazeDensity, p.hazeDensity, w, rel);
+        Linear(out.hazeRadius, p.hazeRadius, w, rel);
+        auto blendVector = [&](auto& result, const auto& value) {
+            if (value) {
+                for (size_t i = 0; i < result.size(); ++i) Linear(result[i], (*value)[i], w, rel);
             }
-        }
+        };
+        blendVector(out.skyColor, p.skyColor);
+        blendVector(out.hazeColor, p.hazeColor);
+        blendVector(out.hazeCenter, p.hazeCenter);
         Discrete(out.skyMode, p.skyMode, w);
         if (p.lights && w >= 0.5f) out.lights = p.lights;
     }

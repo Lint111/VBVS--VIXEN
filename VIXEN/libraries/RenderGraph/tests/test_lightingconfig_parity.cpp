@@ -16,7 +16,7 @@ using yeroket::render::Light;
 using yeroket::render::LightGpuFacet;
 
 TEST(LightingConfigParity, ExposureSkyLayout) {
-    EXPECT_EQ(sizeof(LightingConfig), 80u);
+    EXPECT_EQ(sizeof(LightingConfig), 112u);
     EXPECT_EQ(offsetof(LightingConfig, exposureCompensationEV), 0u);
     EXPECT_EQ(offsetof(LightingConfig, skyColorX), 16u);
     EXPECT_EQ(offsetof(LightingConfig, skyMode), 28u);
@@ -31,6 +31,11 @@ TEST(LightingConfigParity, ExposureSkyLayout) {
     EXPECT_EQ(offsetof(LightingConfig, exposureDeltaSeconds), 64u);
     EXPECT_EQ(offsetof(LightingConfig, lookSaturation), 68u);
     EXPECT_EQ(offsetof(LightingConfig, frameSeed), 72u);
+    EXPECT_EQ(offsetof(LightingConfig, defaultRenderSystem), 76u);
+    EXPECT_EQ(offsetof(LightingConfig, hazeColorX), 80u);
+    EXPECT_EQ(offsetof(LightingConfig, hazeDensity), 92u);
+    EXPECT_EQ(offsetof(LightingConfig, hazeCenterX), 96u);
+    EXPECT_EQ(offsetof(LightingConfig, hazeRadius), 108u);
 }
 
 TEST(LightingConfigParity, RenderLightIsSchemaDerivedAndArrayReady) {

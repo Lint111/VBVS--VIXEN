@@ -42,4 +42,11 @@ public struct LightingConfig
 
     // The selected legacy shade mode shares the config's remaining tail padding.
     public uint defaultRenderSystem;
+
+    // Local atmosphere. Extinction per world unit falls to zero at the radius.
+    // Zero density or radius leaves radiance unchanged.
+    public Float3 hazeColor;
+    public float hazeDensity;
+    public Float3 hazeCenter;
+    public float hazeRadius;
 }
