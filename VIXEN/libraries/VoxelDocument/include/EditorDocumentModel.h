@@ -199,7 +199,7 @@ struct LayerSetState {
 
 struct DocumentBakeSnapshot {
     uint64_t revision = 0;
-    std::array<float, 6> parameterValues{};
+    std::vector<float> parameterValues{};
 };
 
 // Loads one VoxelDocument and owns the enabled-layer state used by flatten/save operations.
@@ -209,7 +209,6 @@ class EditorDocumentModel {
 public:
     static constexpr uint32_t kMaximumLayerCount = 32;
     static constexpr size_t kMaximumLayerNameBytes = 31;
-    static constexpr uint32_t kMaximumParameterCount = 6;
     static constexpr size_t kMaximumParameterNameBytes = 31;
 
     // Production uses the pinned process services. Tests and headless callers may supply an
@@ -244,7 +243,7 @@ public:
     float ParameterDefault(uint32_t index) const;
     float ParameterMin(uint32_t index) const;
     float ParameterMax(uint32_t index) const;
-    std::array<float, 6> EffectiveParameterValues() const;
+    std::vector<float> EffectiveParameterValues() const;
     DocumentBakeSnapshot CaptureBakeSnapshot() const;
 
     // VDC1 v3 document-level material regions. A zero triple means no material assignment;

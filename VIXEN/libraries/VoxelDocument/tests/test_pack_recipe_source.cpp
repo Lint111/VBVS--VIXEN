@@ -120,6 +120,12 @@ TEST(PackRecipeSource, ASavedTextReopensWithItsLayersEditsAndComments) {
     const float edited = model.ParameterMax(0);
     ASSERT_TRUE(model.SetLayerEnabled(layerCount - 1u, false, diagnostic)) << diagnostic.message;
     ASSERT_TRUE(model.SetParameterValue(0, edited, diagnostic)) << diagnostic.message;
+    for (uint32_t i = model.ParameterCount(); i < 8u; ++i) {
+        Vixen::Editor::DocumentParameter input;
+        ASSERT_TRUE(model.MakeParameter("radius" + std::to_string(i), input, diagnostic)) << diagnostic.message;
+        ASSERT_TRUE(model.InsertParameter(i, input, diagnostic)) << diagnostic.message;
+    }
+    ASSERT_TRUE(model.SetParameterValue(7u, 2.75f, diagnostic)) << diagnostic.message;
     std::vector<uint8_t> bytes;
     ASSERT_TRUE(model.Serialize(bytes, diagnostic)) << diagnostic.message;
     ASSERT_TRUE(PackRecipeSource::SaveText(RECIPE_TOOL_PATH, *recipe, bytes, error)) << error;
@@ -135,6 +141,8 @@ TEST(PackRecipeSource, ASavedTextReopensWithItsLayersEditsAndComments) {
     EXPECT_EQ(reopened.LayerCount(), layerCount);
     EXPECT_EQ(reopened.EnabledMask(), model.EnabledMask());
     EXPECT_EQ(reopened.ParameterValue(0), edited);
+    EXPECT_EQ(reopened.EffectiveParameterValues(), model.EffectiveParameterValues());
+    EXPECT_FLOAT_EQ(reopened.ParameterValue(7u), 2.75f);
     for (uint32_t i = 0; i < layerCount; ++i) EXPECT_EQ(reopened.LayerName(i), model.LayerName(i));
 
     // The pack holds texts only: no compiled document and no flattened container.

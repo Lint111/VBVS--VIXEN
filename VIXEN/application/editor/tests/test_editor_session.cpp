@@ -670,6 +670,27 @@ TEST_F(EditorSession, OneInputDrivesTwoLayersAndItsValueCompilesNothingWhileEdit
     EXPECT_FALSE(app_->DocumentModel().HasUnsavedChanges());
 }
 
+TEST_F(EditorSession, EighthDocumentInputReachesThePreviewAndTheBake) {
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    constexpr uint32_t index = 7u;
+    for (uint32_t i = 1; i <= index; ++i)
+        ASSERT_NO_FATAL_FAILURE(Dispatch("CreateParameter", {{"name", "input" + std::to_string(i)}}));
+    ASSERT_EQ(app_->DocumentModel().ParameterCount(), index + 1u) << app_->LastEditorError();
+    ASSERT_NO_FATAL_FAILURE(Dispatch("GrowNodeByInput", {{"layerIndex", 0}, {"afterNode", 0}, {"parameterIndex", index}}));
+    ASSERT_NO_FATAL_FAILURE(Dispatch("SetParameter", {{"parameterIndex", index}, {"value", 2.5}}));
+    ASSERT_TRUE(TicksUntil([&] { return !app_->IsRecipePicturePending(); }, ShaderBuilds())) << app_->LastEditorError();
+    ASSERT_EQ(Ticks(2), TickStatus::Running);
+    const auto& preview = app_->LastPreviewParameterValues();
+    ASSERT_EQ(preview.size(), index + 1u);
+    EXPECT_FLOAT_EQ(preview[index], 2.5f);
+    EXPECT_EQ(preview, app_->LastBakeSnapshot().parameterValues);
+    auto* scene = static_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+        app_->GetRenderGraph()->GetInstanceByName("body_octree_scene"));
+    ASSERT_NE(scene, nullptr);
+    EXPECT_FALSE(std::ranges::search(scene->GetHostRecipeValues(), preview).empty());
+}
+
 TEST_F(EditorSession, InputValuesGoLiveTogetherWithTheProgramThatReadsThem) {
     using namespace Vixen::SVO::Recipe;
     constexpr uint32_t recipe = 0x50425546u;

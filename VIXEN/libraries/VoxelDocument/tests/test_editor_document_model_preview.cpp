@@ -831,11 +831,9 @@ TEST(EditorDocumentModelParameters, AnInputThatWouldBreakTheDocumentIsRefused) {
     EXPECT_NE(diagnostic.message.find("'bulge'"), std::string::npos) << diagnostic.message;
     EXPECT_EQ(model.Revision(), revision);
 
-    for (uint32_t i = 1u; i < EditorDocumentModel::kMaximumParameterCount; ++i) {
-        ASSERT_TRUE(model.MakeParameter("input " + std::to_string(i), input, diagnostic)) << diagnostic.message;
-        ASSERT_TRUE(model.InsertParameter(i, input, diagnostic)) << diagnostic.message;
-    }
-    EXPECT_FALSE(model.MakeParameter("one more", input, diagnostic));
+    ASSERT_TRUE(model.MakeParameter("out of range", input, diagnostic));
+    input.header.slot = Yeroket::Sdf::Generated::VoxelDocParameterSlotLimit;
+    EXPECT_FALSE(model.InsertParameter(1u, input, diagnostic));
     EXPECT_EQ(diagnostic.code, DocumentDiagnosticCode::TooManyParameters);
 }
 
@@ -856,7 +854,7 @@ TEST(EditorDocumentModelParameters, SnapshotValuesAndMetadataSurviveSaveAndRejec
     EXPECT_FLOAT_EQ(original.parameterValues[0], 0.6f);
     Vixen::SVO::RecipeRegistry::RecipeEntry originalEntry;
     ASSERT_TRUE(model.FlattenToRecipeEntry(originalEntry, original, diagnostic)) << diagnostic.message;
-    ASSERT_EQ(originalEntry.parameterValues.size(), 6u);
+    ASSERT_EQ(originalEntry.parameterValues.size(), model.ParameterSlot(0u) + 1u);
     EXPECT_FLOAT_EQ(originalEntry.parameterValues[0], original.parameterValues[0]);
 
     ASSERT_TRUE(model.SetParameterValue(0u, 0.9f, diagnostic)) << diagnostic.message;
@@ -2421,6 +2419,43 @@ uint32_t AddBarePrimitive(EditorDocumentModel& model,
     const uint32_t index = model.LayerCount();
     EXPECT_TRUE(model.InsertLayer(index, layer, diagnostic)) << diagnostic.message;
     return index;
+}
+
+TEST(EditorDocumentModelParameters, SparseEighthInputSurvivesSaveReopenAndExport) {
+    using Vixen::SVO::Recipe::SdfOpCode;
+    EditorDocumentModel model;
+    DocumentDiagnostic diagnostic;
+    ASSERT_TRUE(model.Load(VXD_GOLDEN_PATH, diagnostic)) << diagnostic.message;
+    Vixen::Editor::DocumentParameter input;
+    constexpr uint32_t index = 7u;
+    constexpr uint32_t slot = 32u;  // Previously aliased slot zero in the generated reader's mask.
+    for (uint32_t i = 1u; i <= index; ++i) {
+        ASSERT_TRUE(model.MakeParameter("input" + std::to_string(i), input, diagnostic)) << diagnostic.message;
+        if (i == index) input.header.slot = slot;
+        ASSERT_TRUE(model.InsertParameter(i, input, diagnostic)) << diagnostic.message;
+    }
+    const auto layer = AddBarePrimitive(model, SdfOpCode::Sphere, "tank", diagnostic);
+    std::vector<Vixen::SVO::Recipe::SdfInstruction> grown;
+    ASSERT_TRUE(model.MakeGrownProgram(layer, 0u, index, grown, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetLayerProgram(layer, grown, diagnostic)) << diagnostic.message;
+    ASSERT_TRUE(model.SetParameterValue(index, 4.25f, diagnostic)) << diagnostic.message;
+    auto saved = MakeTempDocumentPath("sparse-parameter");
+    ASSERT_TRUE(model.Save(saved.path, diagnostic)) << diagnostic.message;
+    EditorDocumentModel reopened;
+    ASSERT_TRUE(reopened.Load(saved.path, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(reopened.ParameterSlot(index), slot);
+    auto snapshot = reopened.CaptureBakeSnapshot();
+    ASSERT_EQ(snapshot.parameterValues.size(), slot + 1u);
+    EXPECT_FLOAT_EQ(snapshot.parameterValues[0], 0.6f);
+    EXPECT_FLOAT_EQ(snapshot.parameterValues[index], 0.f);
+    EXPECT_FLOAT_EQ(snapshot.parameterValues[slot], 4.25f);
+    Vixen::SVO::RecipeRegistry::RecipeEntry entry;
+    ASSERT_TRUE(reopened.FlattenToRecipeEntry(entry, snapshot, diagnostic)) << diagnostic.message;
+    EXPECT_EQ(entry.parameterValues, snapshot.parameterValues);
+    ASSERT_TRUE(Vixen::Editor::WriteOutParameterReads(entry, diagnostic)) << diagnostic.message;
+    EXPECT_TRUE(std::any_of(entry.bytecode.begin(), entry.bytecode.end(), [](const auto& op) {
+        return op.opCode == static_cast<uint8_t>(SdfOpCode::PushParam) && op.data[0] == 4.25f;
+    }));
 }
 
 // Two spheres of radius 0 that grow by one input: one value edit makes both as large, and no instruction changes, so

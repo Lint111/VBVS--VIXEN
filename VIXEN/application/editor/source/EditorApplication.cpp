@@ -277,7 +277,7 @@ struct MateriallessLayerCoverageInput {
 
 std::shared_ptr<const EditorMaterialCoverageSnapshot> MeasureMaterialCoverage(
     const Vixen::SVO::BakedRecipeOutputSet& output,
-    const std::array<float, 6>& parameters,
+    std::span<const float> parameters,
     const std::vector<MateriallessLayerCoverageInput>& materiallessLayers,
     const std::unordered_map<uint32_t, std::string>& authoredMaterialLayers,
     uint32_t defaultMaterial,
@@ -322,7 +322,7 @@ std::shared_ptr<const EditorMaterialCoverageSnapshot> MeasureMaterialCoverage(
                         if (layer.program.empty()) continue;
                         const float layerDistance = Vixen::SVO::Recipe::evalRecipe(
                             layer.program.data(), static_cast<uint32_t>(layer.program.size()), point,
-                            std::span<const float>(parameters.data(), parameters.size()));
+                            parameters);
                         if (!std::isfinite(layerDistance)) continue;
                         const float absolute = std::abs(layerDistance);
                         if (absolute < bestDistance) {
@@ -3030,9 +3030,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     auto bakeRegistry = std::make_shared<Vixen::SVO::RecipeRegistry>(std::move(reg));
     TraceEditorLatency("publish", "begin", updateTick_);
     lastBakeSnapshot_ = snapshot;
-    for (size_t i = 0; i < lastPreviewParameterValues_.size(); ++i) {
-        lastPreviewParameterValues_[i] = snapshot.parameterValues[i];
-    }
+    lastPreviewParameterValues_ = entry.parameterValues;
 
     // The request token only discards older worker results; the published snapshot's revision is
     // the document revision captured by the bake, which is what the panel and AppFlow read expose.
@@ -3149,7 +3147,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     // while the layer rows retain their located "no surface" state.
     if (pictureChanges && IsRecipePicturePending() && !heldView_) heldView_.emplace();
     if (hasDrawableProgram) {
-        ShowBody({{inst}, {snapshot.parameterValues.begin(), snapshot.parameterValues.end()}, entry.boundCenter,
+        ShowBody({{inst}, snapshot.parameterValues, entry.boundCenter,
                   entry.boundRadius});
     } else {
         ShowBody({});
@@ -3158,9 +3156,7 @@ bool EditorApplication::ApplyDocumentToScene(bool reframeCamera) {
     previewRevisionRequested_ = snapshot.revision;
     TraceEditorLatency("publish", "end", updateTick_);
 
-    if (entry.parameterValues.size() != snapshot.parameterValues.size() ||
-         !std::equal(snapshot.parameterValues.begin(), snapshot.parameterValues.end(),
-                     entry.parameterValues.begin())) {
+    if (entry.parameterValues != snapshot.parameterValues) {
         ReportEditorError("CPU bake and virtual preview parameter snapshots diverged");
         return false;
     }
@@ -3510,8 +3506,7 @@ bool EditorApplication::ReopenSavedDocument() {
         return false;
     }
     const bool programMatch = SameProgram(canonical.bytecode, lastSavedProgram_);
-    const bool parametersMatch = std::equal(snapshot.parameterValues.begin(), snapshot.parameterValues.end(),
-                                            lastSavedParameters_.begin());
+    const bool parametersMatch = snapshot.parameterValues == lastSavedParameters_;
     const bool maskMatch = candidate.EnabledMask() == lastSavedMask_;
     const bool defaultMaterialMatch = candidate.DocumentDefaultMaterial() == lastSavedDefaultMaterial_;
     if (!programMatch || !parametersMatch || !maskMatch || !defaultMaterialMatch) {

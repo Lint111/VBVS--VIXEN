@@ -498,11 +498,6 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
     constexpr uint32_t kDefaultBakeResolution = 64u;
     center = {0.0f, 0.0f, 0.0f};
     radius = static_cast<float>(kDefaultBakeResolution) * 0.86602540378f;
-    std::array<float, 6> maxima{};
-    for (uint32_t i = 0; i < ParameterCount(); ++i) {
-        const uint32_t slot = ParameterSlot(i);
-        if (slot < maxima.size()) maxima[slot] = ParameterMax(i);
-    }
     // MaterialRef + Attach are a typed output suffix, not geometry. Strip those generated
     // channel instructions before asking the bounds transfer to classify the shape; otherwise
     // a material-bearing document falls back to the full 64-voxel bake cube while its neutral
@@ -515,10 +510,9 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
         geometryProgram.push_back(instruction);
     }
 
-    const auto parameters = EffectiveParameterValues();
     Vixen::SVO::RecipeRegistry::RecipeEntry analysisEntry;
     analysisEntry.bytecode = geometryProgram;
-    analysisEntry.parameterValues.assign(parameters.begin(), parameters.end());
+    analysisEntry.parameterValues = EffectiveParameterValues();
     Vixen::SVO::Recipe::RecipeRegistrationOptions analysisOptions;
     analysisOptions.occupancy = false;
     analysisOptions.shells = false;
@@ -531,6 +525,8 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
         return;
     }
 
+    std::vector<float> maxima(analysisEntry.parameterValues.size());
+    for (uint32_t i = 0; i < ParameterCount(); ++i) maxima[ParameterSlot(i)] = ParameterMax(i);
     const auto derived = Vixen::SVO::Recipe::DeriveConservativeBounds(
         geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), maxima);
     if (derived.ok && std::isfinite(derived.radius) && derived.radius > 0.0f) {
@@ -542,7 +538,7 @@ void EditorDocumentModel::DeriveBoundsOf(const Vixen::SVO::RecipeRegistry::Recip
     const uint32_t bakeResolution = entry.bakeResolution != 0u
         ? entry.bakeResolution : kDefaultBakeResolution;
     const auto sampled = Vixen::SVO::Recipe::DeriveSampledBounds(
-        geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), parameters, bakeResolution);
+        geometryProgram.data(), static_cast<uint32_t>(geometryProgram.size()), analysisEntry.parameterValues, bakeResolution);
     if (sampled.ok && std::isfinite(sampled.radius) && sampled.radius > 0.0f) {
         center = {sampled.center.x, sampled.center.y, sampled.center.z};
         radius = sampled.radius;
@@ -1149,11 +1145,15 @@ float EditorDocumentModel::ParameterMax(uint32_t index) const {
     return index < ParameterCount() ? view_.parameters[index].maxValue : 0.0f;
 }
 
-std::array<float, 6> EditorDocumentModel::EffectiveParameterValues() const {
-    std::array<float, 6> values{};
+std::vector<float> EditorDocumentModel::EffectiveParameterValues() const {
+    // Deleting an input leaves the other ReadParam offsets unchanged.
+    size_t words = 0;
+    for (uint32_t i = 0; i < ParameterCount(); ++i)
+        words = std::max(words, size_t(ParameterSlot(i)) + 1);
+    std::vector<float> values(words);
     for (uint32_t i = 0; i < ParameterCount(); ++i) {
         const auto& parameter = view_.parameters[i];
-        if (parameter.slot < values.size()) values[parameter.slot] = parameter.value;
+        values[parameter.slot] = parameter.value;
     }
     return values;
 }
@@ -2436,12 +2436,11 @@ bool EditorDocumentModel::MakeParameter(const std::string& name, DocumentParamet
     if (!SetParameterName(out, name, diagnostic)) return false;
     out.header.defaultValue = out.header.value = 1.0f;
     out.header.maxValue = 32.0f;
-    const auto taken = [&](uint32_t slot) {
-        for (uint32_t i = 0; i < ParameterCount(); ++i)
-            if (ParameterSlot(i) == slot) return true;
-        return false;
-    };
-    while (out.header.slot < kMaximumParameterCount && taken(out.header.slot)) ++out.header.slot;
+    // With N occupied slots at least one of the first N+1 is free.
+    std::vector<bool> taken(ParameterCount() + 1u);
+    for (uint32_t i = 0; i < ParameterCount(); ++i)
+        if (ParameterSlot(i) < taken.size()) taken[ParameterSlot(i)] = true;
+    while (taken[out.header.slot]) ++out.header.slot;
     return CanHoldParameter(out, std::nullopt, diagnostic);
 }
 
@@ -2471,9 +2470,9 @@ bool EditorDocumentModel::CanHoldParameter(const DocumentParameter& parameter, s
     const auto& header = parameter.header;
     const std::string name = DecodeFixedText(header.nameBytes);
     if (!CheckParameterName(name, diagnostic)) return false;
-    if (!replaced && ParameterCount() >= kMaximumParameterCount) {
+    if (header.slot >= Yeroket::Sdf::Generated::VoxelDocParameterSlotLimit) {
         diagnostic = {DocumentDiagnosticCode::TooManyParameters,
-                      "a document has at most " + std::to_string(kMaximumParameterCount) + " inputs"};
+                      "input slot " + std::to_string(header.slot) + " exceeds the recipe input range"};
         return false;
     }
     for (uint32_t i = 0; i < ParameterCount(); ++i) {
@@ -3578,8 +3577,7 @@ bool EditorDocumentModel::FlattenToRecipeEntry(
         outEntry.planLayerOp = view_.layers[planConsumerLayer].header->op;
         outEntry.planBlendRadius = view_.layers[planConsumerLayer].header->blendRadius;
     }
-    outEntry.parameterValues.assign(snapshot.parameterValues.begin(),
-                                    snapshot.parameterValues.end());
+    outEntry.parameterValues = snapshot.parameterValues;
     outEntry.defaultMaterialId = documentDefaultMaterial;
     outEntry.bakeResolution = 64u;
     outEntry.bandVoxels = 2.5f;

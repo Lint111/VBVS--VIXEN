@@ -5,7 +5,7 @@
 // whole graph (window, body-octree scene, UI composite HUD) unmodified; BuildRenderGraph
 // calls the base implementation (which mounts the editor's declared panels, R766), and the one
 // default body instance is replaced by a procedural instance using the document's registered
-// bytecode and the same six-value snapshot consumed by the CPU bake.
+// bytecode and the same input snapshot consumed by the CPU bake.
 //
 // Inc-4 reframe (design D10/D15, R5): the editor is a PURE CONSUMER of the AppFlow registry
 // -- it names zero triggers/actions in code. It registers one self-contained handler per
@@ -125,7 +125,7 @@ public:
     bool ApplyDocumentToScene(bool reframeCamera = false);
 
     const Vixen::Editor::DocumentBakeSnapshot& LastBakeSnapshot() const { return lastBakeSnapshot_; }
-    const std::array<float, 6>& LastPreviewParameterValues() const { return lastPreviewParameterValues_; }
+    const std::vector<float>& LastPreviewParameterValues() const { return lastPreviewParameterValues_; }
 
     // Editor Brick-Residency Fix (2026-07): the editor's one document body is the object being
     // directly edited and is always in view — it must render the fine SDF march (where the layer
@@ -328,11 +328,11 @@ private:
     std::optional<std::pair<std::string, uint64_t>> discardWarning_;   // the refused action, and the revision it would lose
     std::string lastSavedPath_;
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastSavedProgram_;
-    std::array<float, 6> lastSavedParameters_{};
+    std::vector<float> lastSavedParameters_{};
     uint32_t lastSavedMask_ = 0;
     std::string lastSavedDefaultMaterial_;
     Vixen::Editor::DocumentBakeSnapshot lastBakeSnapshot_{};
-    std::array<float, 6> lastPreviewParameterValues_{};
+    std::vector<float> lastPreviewParameterValues_{};
     std::vector<Yeroket::Sdf::Generated::SdfInstruction> lastProceduralProgram_;
     uint32_t lastProceduralMaterialDefault_ = 0;
     bool proceduralPreviewRegistered_ = false;
