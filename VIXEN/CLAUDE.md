@@ -14,7 +14,6 @@
     Before EVERY response, load rules from the `project-rules` skill.
     Global rules (communication, engineering) come from `~/.claude/skills/project-rules/rules/`.
     VIXEN-specific rules come from `.claude/skills/project-rules/rules/`.
-    Display loaded rules at START of response in code block.
   </instruction>
 
   <skill-reference>
@@ -26,7 +25,6 @@
     <always description="Load every response">
       <file source="global">rules/communication.md</file>
       <file source="global">rules/engineering.md</file>
-      <file source="local">rules/obsidian-first.md</file>
       <file source="local">rules/logging.md</file>
     </always>
     <task-relevant description="Load when task matches">
@@ -47,19 +45,7 @@
     <step order="1">Identify task type</step>
     <step order="2">Read ALWAYS rule files</step>
     <step order="3">Read task-relevant rule files</step>
-    <step order="4">Display summary at response start</step>
   </loading-protocol>
-
-  <display-format>
-```rules
-[ACTIVE RULES]
-- communication: {from rules/communication.md}
-- engineering: {from rules/engineering.md}
-- obsidian-first: {from rules/obsidian-first.md}
-- logging: {from rules/logging.md}
-- [task-relevant]: {from loaded files}
-```
-  </display-format>
 
   <self-reference>
     This meta-rule applies to EVERY response.
@@ -71,7 +57,7 @@
 ---
 
 <quick-reference>
-  <build>cmake --build build --config Debug --parallel 16</build>
+  <build>cmake --build build --config Debug</build>
   <test>./build/libraries/SVO/tests/Debug/test_*.exe --gtest_brief=1</test>
   <docs>Vixen-Docs/ (Obsidian vault - search here first)</docs>
   <context>memory-bank/ (session state)</context>
