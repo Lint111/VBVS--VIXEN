@@ -2744,7 +2744,9 @@ void VulkanGraphApplication::PollRecipePreviewFences() {
             recipePreviewFence_.Publish(it->serial, true);
             const uint64_t oldFrame = recipePreviewFrame_.load(std::memory_order_relaxed);
             if (oldFrame < it->frame) recipePreviewFrame_.store(it->frame, std::memory_order_release);
+            const RecipePreviewReceipt receipt{it->serial, it->frame, it->semaphore, it->value, reached};
             it = pendingRecipePreviewFrames_.erase(it);
+            OnRecipePreviewReady(receipt);
         } else {
             recipePreviewFence_.Publish(it->serial, false);
             it = pendingRecipePreviewFrames_.erase(it);

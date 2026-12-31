@@ -274,6 +274,15 @@ public:
     virtual bool MayCloseWindow() { return true; }
 
 protected:
+    // The frame thread can retire multiple edits in one poll. Preserve each exact
+    // reader observation for hosts that measure edit-to-picture latency.
+    struct RecipePreviewReceipt {
+        uint64_t serial, frame;
+        VkSemaphore semaphore;
+        uint64_t signal, observed;
+    };
+    virtual void OnRecipePreviewReady(const RecipePreviewReceipt&) noexcept {}
+
     /**
      * @brief Record the native provider as the compiled upscaler for a graph that builds no
      *        upscaler module (the isolated demo graphs), so Prepare()'s post-compile
