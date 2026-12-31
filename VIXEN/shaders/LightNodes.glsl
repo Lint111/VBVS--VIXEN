@@ -1,0 +1,106 @@
+#ifndef VIXEN_LIGHT_NODES
+#define VIXEN_LIGHT_NODES
+// Light stored on world surfaces. A node is one cell of a part's own grid on
+// one side of the surface. Its size follows the pixel size where it is seen,
+// so near nodes are fine and far nodes coarse. Every sample adds to its node
+// and to three wider parents. Direct light at camera hits is not in here.
+// Declare the buffer with LIGHT_NODE_MEMBERS after LightNodeLayout.glsl.
+const uint nodeLevels=4u, nodeProbes=6u;
+const float nodePixels=3., nodeScale=4096., nodeError=.05;
+const vec3 luminanceWeights=vec3(.2126,.7152,.0722);
+
+#include "PartDirectory.glsl"
+uint stir(uint x) {
+    x^=x>>16u; x*=0x7feb352du; x^=x>>15u; x*=0x846ca68bu;
+    return x^(x>>16u);
+}
+float pixelWidth(vec3 p,float rows) {
+    return max(1e-6,2.*distance(p,pc.cameraPos)*tan(radians(pc.fov*.5))/rows);
+}
+int nodeLevel(float width) { return int(ceil(log2(nodePixels*width))); }
+struct NodeKey { uint home,key; };
+NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
+    uint a=partAddress(part);
+    ivec3 c=ivec3(floor((p-brickVector(a))*exp2(-float(level))));
+    vec3 d=abs(n);
+    uint axis=d.x>=max(d.y,d.z) ? 0u : (d.y>=d.z ? 1u : 2u);
+    uint side=2u*axis+uint(n[axis]<0.);
+    uint h=stir(part^stir(brickWord(a+9u)^0x51u));
+    h=stir(h^uint(level+64)^(side<<8u));
+    h=stir(h^uint(c.x)); h=stir(h^uint(c.y)); h=stir(h^uint(c.z));
+    return NodeKey(h&(lightNodeCount-1u),stir(h^0x9e3779b9u^uint(c.x*31+c.y*17+c.z))|2u);
+}
+const uint noNode=0xffffffffu;
+uint findNode(NodeKey at) {
+    for (uint k=0u;k<nodeProbes;++k) {
+        uint j=(at.home+k)&(lightNodeCount-1u);
+        uint old=nodes[j].history.x;
+        if (old==at.key) return j;
+        if (old==0u) return noNode;
+    }
+    return noNode;
+}
+// One level, blended between its four neighbours along the surface.
+vec4 blendLevel(uint part,vec3 p,vec3 n,int level) {
+    float size=exp2(float(level));
+    vec3 f=fract((p-brickVector(partAddress(part)))/size-.5),d=abs(n);
+    int axis=d.x>=max(d.y,d.z) ? 0 : (d.y>=d.z ? 1 : 2),u=(axis+1)%3,v=(axis+2)%3;
+    vec4 sum=vec4(0.);
+    float total=0.;
+    for (int k=0;k<4;++k) {
+        float a=(k&1)!=0 ? 1.-f[u] : -f[u],b=(k>>1)!=0 ? 1.-f[v] : -f[v];
+        vec3 q=p;
+        q[u]+=a*size;
+        q[v]+=b*size;
+        q[axis]-=(n[u]*a+n[v]*b)*size/n[axis];
+        uint j=findNode(nodeAt(part,q,n,level));
+        if (j==noNode) continue;
+        uvec4 e=nodes[j].flux;
+        if (e.w==0u || e.w>0x7fffffffu) continue;
+        float w=(1.-abs(a))*(1.-abs(b)),rays=float(e.w);
+        sum+=w*vec4(vec3(e.xyz)/(nodeScale*rays),rays);
+        total+=w;
+    }
+    return total>.01 ? sum/total : vec4(0.);
+}
+// Mean light and the number of samples behind it. A node with few samples
+// leans on its parents, so new surface starts from a coarse answer.
+vec3 readNode(uint part,vec3 p,vec3 n,float width,out float rays) {
+    vec3 light=vec3(0.);
+    float left=1.,spread=1e9;
+    vec4 last=vec4(0.);
+    rays=0.;
+    int level=nodeLevel(width);
+    for (uint k=0u;k<nodeLevels;++k) {
+        vec4 now;
+        if (k==0u) {
+            uint j=findNode(nodeAt(part,p,n,level));
+            if (j==noNode) continue;
+            uvec4 e=nodes[j].flux;
+            if (e.w==0u || e.w>0x7fffffffu) continue;
+            now=vec4(vec3(e.xyz)/(nodeScale*float(e.w)),float(e.w));
+            float mean=dot(now.rgb,luminanceWeights)+.004;
+            spread=max(0.,float(nodes[j].history.z)/(256.*now.w)-mean*mean)/(mean*mean);
+        } else {
+            now=blendLevel(part,p,n,level+int(k));
+            if (now.w==0.) continue;
+        }
+        last=now;
+        // Enough samples for this relative error at the variance seen. Even
+        // light settles in a few samples, rare light keeps its parents.
+        float enough=clamp((min(spread,64.)+4./(last.w+1.))/(nodeError*nodeError),8.,4096.);
+        float w=k+1u==nodeLevels ? 1. : min(1.,last.w/enough);
+        light+=left*w*last.rgb;
+        rays+=left*last.w;
+        left*=1.-w;
+        if (left<=.02) break;
+    }
+    // Whatever is missing takes the coarsest answer found.
+    return last.w>0. ? light+left*last.rgb : vec3(0.);
+}
+
+// One lookup per 4x4 pixels, made once in its own pass. All pixels around it
+// share the answer. The surface it belongs to is the camera hit there.
+uvec2 spotGrid(uvec2 size) { return (size+3u)/4u; }
+uvec2 spotPixel(uvec2 spot,uvec2 size) { return min(4u*spot+2u,size-1u); }
+#endif

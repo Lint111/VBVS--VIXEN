@@ -2,7 +2,7 @@
 
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/RecipePipelines.h"
-#include "Nodes/WorldTileDispatch.h"
+#include "Nodes/LightNodeCache.h"
 #include "Nodes/PartDirectory.h"
 #include "Nodes/Delta.h"
 #include "Nodes/SignedPalette.h"
@@ -1400,7 +1400,7 @@ BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key ke
         reuseWorld=false;
     }
     next.pages=RecipeJit::compactPages(next.parts);
-    if (placed.size()>WorldTileDispatch::tileCount) throw std::length_error("world tile budget");
+    if (placed.size()>LightNodeCache::partCount) throw std::length_error("light cache part budget");
     for (auto& p:placed) {
         if (p.bound.radius>0) next.fields.kinds|=RayBound::sphereMask;
         next.fields.include(p.kind,p.usesRecipe() ? atlas.selectors.at(p.chunk) : 0,p.cut!=0);
@@ -1510,27 +1510,24 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         }
     }
     if (gi.transport_enabled) {
-        if (gi.bounce_max<gi.bounce_min)
-            throw std::invalid_argument("bounce_max below bounce_min");
-        uint64_t pixels=uint64_t(view.centerX*2.f)*uint64_t(view.centerY*2.f);
+        const auto width=uint32_t(view.centerX*2.f),height=uint32_t(view.centerY*2.f);
+        const uint64_t pixels=uint64_t(width)*height;
         // Reserve one primary plus one visibility ray per active source
-        // and the reservoir. Pilots reuse exact primaries and cost no rays.
+        // and the reservoir.
         uint64_t reserve=pixels*(1u+std::max(direct,1u)+uint32_t(settings.shading_sampling_settings.enabled!=0));
         if (reserve>=gi.frame_ray_cap) throw std::invalid_argument("frame_ray_cap below primary and direct reserve");
         spare=static_cast<uint32_t>(gi.frame_ray_cap-reserve);
-        uint32_t fixed=64*(1+gi.bounce_min);
-        // At least one ticket per supported optional wave in every cohort.
-        uint32_t groups=std::min({uint32_t(pixels/64),uint32_t(double(spare)*gi.launch_share/fixed),
-                                  spare/(fixed+gi.bounce_max-gi.bounce_min)});
-        if (!groups) throw std::invalid_argument("insufficient continuation budget");
-        groups=std::min(groups,WorldTileDispatch::pathCount/64);
-        launches=groups*64;
-        spare-=groups*fixed;
+        // Each surface of a walk costs up to three rays: onward, to a direct
+        // source and to a lamp. The onward ray of the last one is not traced.
+        const uint32_t worst=3*gi.bounce_max;
+        launches=std::min(LightNodeCache::Walks(width,height),spare/worst);
+        if (!launches) throw std::invalid_argument("frame_ray_cap leaves no light walks");
+        spare-=launches*worst;
     }
     const std::array<float,10> policy{
         bits(launches),bits(spare),bits(gi.bounce_min),bits(gi.bounce_max),gi.global_share,
         gi.detail_weight,gi.enclosure_weight,gi.light_weight,gi.tail_floor,
-        bits(gi.transport_enabled ? (1u | (gi.transport_history<<1u) | (gi.budget_view<<2u)) : 0u)};
+        bits(gi.transport_enabled ? 1u : 0u)};
     // Geometry and the binned sun can stay unchanged when a point
     // switches on. Reserve visibility again even on a cached frame.
     auto publishTransport = [&](float* words) {

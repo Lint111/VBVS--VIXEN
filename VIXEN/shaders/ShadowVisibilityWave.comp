@@ -86,14 +86,9 @@ layout(std430, binding = VXB_HitRecordBuffer) buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
 };
 
-#include "TileStorage.glsl"
-layout(std430, binding = VXB_WorldPhotonTiles) buffer WorldPhotonTiles {
-    uint tileStats[32];
-    uint quota[512];
-    ActiveTile tiles[tileLimit];
-    Path paths[pathLimit];
-    Irradiance irradiance[];
-};
+#include "Generated/LightNodeLayout.glsl"
+layout(std430, binding = VXB_LightNodeCache) buffer LightNodeCache { LIGHT_NODE_MEMBERS };
+#include "LightNodes.glsl"
 #include "Generated/ShadowConfig.glsl"
 
 layout(std430, binding = VXB_ShadowConfigSSBO) readonly buffer ShadowConfigSSBO {
@@ -212,11 +207,11 @@ void main() {
 
 
 
-#include "LightTransport.glsl"
+#include "LightGather.glsl"
 // Keep adjacent sun rays together in 8 x 8 receiver tiles. The flat
 // dispatch still owns exactly one slot per pixel on partial grids.
 uint receiverSlot(uint index) {
-    uvec2 size=transportExtent();
+    uvec2 size=lightExtent();
     if (index>=hitRecords.length() || ((size.x|size.y)&7u)!=0u || size.x==0u)
         return index;
     uint tile=index/64u, lane=index%64u, columns=size.x/8u;
@@ -227,13 +222,6 @@ void analyticVisibility() {
     uint slot = receiverSlot(waveSlot());
     if (slot == 0xFFFFFFFFu) return;
     if (slot >= hitRecords.length()) return;
-    // Exactly one request per contiguous row run, including thin details.
-    uint part=hitRecords[slot]._pad1[0];
-    if (part!=0xffffffffu && (slot==0u || hitRecords[slot-1u]._pad1[0]!=part))
-    {
-        requestTile(part,CAMERA);
-        atomicMax(tiles[part].cameraSlot,slot+1u);
-    }
 
 #ifdef VIXEN_POLICY_STENCIL_TILES
     // E11-T1 evaluator-skip. KNOWN GAP (see perf/e11-t1-stencil-perf-report.md
@@ -325,10 +313,7 @@ void analyticVisibility() {
             bool occluded=brickShadow(worldPos + worldNormal*bias, lightDir, 0., limit,
                 point, light.direction_or_position, footprint);
             recordCompositionShadowWave(1u,1u,uint(occluded));
-            if (occluded) {
-                requestTile(targetPart,OCCLUDER);
-                visBits &= ~(1u << (i-1u));
-            }
+            if (occluded) visBits &= ~(1u << (i-1u));
         }
         if (g_recipeTraceExhaustedRays != 0u)
             PAYLOAD_FLAGS(hitRecords[slot]) = flags | HITRECORD_FLAG_SHADOW_TRACE_EXHAUSTED;
@@ -357,23 +342,11 @@ void main() {
     uint count=brickWord(brickHeader()-18u);
     uint index=waveSlot();
     uint passId=gl_WorkGroupID.z;
-    if (passId==17u) { publishTile(gl_WorkGroupID.x); return; }
-    if (passId!=0u) {
-        uint depth=(passId-1u)/3u;
-        uint stage=(passId-1u)%3u;
-        uint last=brickWord(brickHeader()-15u);
-        if (count==0u) return;
-        if (stage==0u && index<count && depth<=last+1u) transportPath(index,count,depth);
-        if (stage==1u && index<count && depth<=last) binPath(index);
-        if (stage==2u && index<brickWord(brickHeader()+15u) && depth<=last) compileTile(index,depth);
-        return;
-    }
-    analyticVisibility();
-    if (count>0u && (brickWord(brickHeader()-9u)>>2u)==0u) {
-        uvec2 rays=receiverBudget(count);
-        if (index<rays.x) sampleReceiver(index,rays.x,true);
-        if (index<rays.y) sampleReceiver(index,rays.y,false);
-    }
+    // LightNodeCache::Record dispatches passes 1 to 3 after this stage.
+    if (passId==0u) analyticVisibility();
+    else if (count!=0u && passId==1u) trackPart(index,brickWord(brickHeader()-1u));
+    else if (count!=0u && passId==2u) walkLight(index,count);
+    else if (count!=0u && passId==3u) storeSpot(index);
 }
 
 #endif  // VIXEN_WAVE_RESERVOIR_PHASE

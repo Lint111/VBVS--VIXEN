@@ -52,7 +52,7 @@
 #include "Generated/LightingConfig.g.h"
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/PartDirectory.h"
-#include "Nodes/WorldTileDispatch.h"
+#include "Nodes/LightNodeCache.h"
 #include "Nodes/InstanceBoundDerivation.h"
 #include "Generated/RenderSystems.g.h"
 #include "Recipe/UberShaderSplice.h"
@@ -815,7 +815,7 @@ protected:
         directory.publish(words.size(),std::bit_cast<float>(1u),true,true,write);
         VkBuffer photonTiles{}, recipeWords{};
         VkDeviceMemory tileMemory{}, recipeWordsMem{};
-        CreateHostBuffer(WorldTileDispatch::directoryBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
+        CreateHostBuffer(LightNodeCache::Bytes(w,h), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
                          photonTiles,tileMemory,true);
         const auto wordBytes=words.size()*sizeof(float);
         CreateHostBuffer(wordBytes, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, recipeWords,recipeWordsMem,false);
@@ -1117,7 +1117,7 @@ protected:
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(marchDeclared.size()), marchDeclared.data(), 0, nullptr);
 
         const std::array<VkWriteDescriptorSet, 30> shadeWrites = {
-            wBuf(shadeDescSet, ShadeBinding::WorldPhotonTiles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &tilesInfo),
+            wBuf(shadeDescSet, ShadeBinding::LightNodeCache, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &tilesInfo),
             wBuf(shadeDescSet, ShadeBinding::OccupancyGridBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &wordsInfo),
             wImg(shadeDescSet, ShadeBinding::sceneRadianceImage, &colorInfo),
             wBuf(shadeDescSet, ShadeBinding::ESVOBuffer, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
@@ -1152,7 +1152,7 @@ protected:
         vkUpdateDescriptorSets(logicalDevice_, static_cast<uint32_t>(shadeDeclared.size()), shadeDeclared.data(), 0, nullptr);
 
         const std::array<VkWriteDescriptorSet, 18> waveWrites = {
-            wBuf(waveDescSet, WaveBinding::WorldPhotonTiles, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &tilesInfo),
+            wBuf(waveDescSet, WaveBinding::LightNodeCache, VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &tilesInfo),
             wBuf(waveDescSet, WaveBinding::ESVOBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &nodesInfo),
             wBuf(waveDescSet, WaveBinding::BrickBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &bricksInfo),
             wBuf(waveDescSet, WaveBinding::MaterialBuffer,  VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, &matsInfo),

@@ -1,9 +1,9 @@
 // Conditional reservoir at each split. The reciprocal of the product
 // of the branch probabilities accounts for sampling a single source.
-void sampleSource(uint part,vec3 p,vec3 n,float footprint,float coverage,uint seed) {
+vec3 sampleSource(uint part,vec3 p,vec3 n,float footprint,uint seed) {
     uint h=brickHeader(),base=brickWord(h-19u),node=brickWord(h-20u);
-    if (node==0u) return;
-    float probability=coverage, scale=1.,energy=1.;
+    if (node==0u) return vec3(0.);
+    float probability=1., scale=1.,energy=1.;
     vec3 translation=vec3(0.),tint=vec3(1.);
     for (;;) {
         uint a=base+node;
@@ -14,11 +14,11 @@ void sampleSource(uint part,vec3 p,vec3 n,float footprint,float coverage,uint se
         // Keep the angular extent down to a 1:16 radius/distance ratio.
         // Draw one surface cluster and keep its full selection PDF.
         if (count==0u || d2>256.*radius*radius) {
-            if (d2<1e-10) return;
+            if (d2<1e-10) return vec3(0.);
             vec3 dir=delta*inversesqrt(d2),axis=brickVector(a+4u);
             float facing=max(0.,dot(-dir,axis))+.25*max(0.,1.-length(axis));
             float incidence=max(0.,dot(dir,n));
-            if (incidence*facing<=0.) return;
+            if (incidence*facing<=0.) return vec3(0.);
             float distance=sqrt(d2);
             Candidates list=Candidates(0u,brickWord(h-7u),0xffffffffu,0.,0.,0u);
             vec2 interval;
@@ -28,17 +28,10 @@ void sampleSource(uint part,vec3 p,vec3 n,float footprint,float coverage,uint se
             vec3 origin=p+n*surfaceClearance(part,0.,n,dir,footprint);
             float reach=max(0.,distance-max(radius,.0005));
             if (traceCandidates(list,origin,dir,vec2(0.,reach),true,false,
-                vec3(0.),0.,blocker,interval)) {
-                requestTile(targetPart,OCCLUDER);
-                return;
-            }
+                vec3(0.),0.,blocker,interval)) return vec3(0.);
             vec3 flux=tint*brickVector(a+8u)*energy*occupancyGrid[a+3u];
             float density=facing*incidence/(3.14159265*max(d2,radius*radius)*probability);
-            float z=dot(p-pc.cameraPos,pc.cameraDir);
-            float width=z*2.*tan(radians(pc.fov*.5))/float(transportExtent().y);
-            float area=64.*width*width/max(.1,dot(n,(pc.cameraPos-p)/max(.0001,z)));
-            depositWorld(part,p,n,flux*(area*density));
-            return;
+            return flux*(density/3.14159265);
         }
         if (count==1u) {
             scale=occupancyGrid[a+15u];
@@ -64,7 +57,7 @@ void sampleSource(uint part,vec3 p,vec3 n,float footprint,float coverage,uint se
             total+=w;
             if (draw(seed)*total<w) { chosen=w; node=b-base; }
         }
-        if (chosen<=0.) return;
+        if (chosen<=0.) return vec3(0.);
         probability*=chosen/total;
     }
 }

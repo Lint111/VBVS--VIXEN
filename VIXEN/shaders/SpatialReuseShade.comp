@@ -632,16 +632,9 @@ float celBandValue(float NdotL, float pixelFootprint, uint bandCount, CelProfile
 }
 
 #include "BodySun.glsl"
-#include "TileStorage.glsl"
-layout(std430, binding = VXB_WorldPhotonTiles) readonly buffer WorldPhotonTiles {
-    uint tileStats[32];
-    uint quota[512];
-    ActiveTile tiles[tileLimit];
-    Path paths[pathLimit];
-    Irradiance irradiance[];
-};
-#include "Incident.glsl"
-#include "TransportHistory.glsl"
+#include "Generated/LightNodeLayout.glsl"
+layout(std430, binding = VXB_LightNodeCache) readonly buffer LightNodeCache { LIGHT_NODE_MEMBERS };
+#include "NodeShade.glsl"
 // Approximate the solar penumbra with a small percentage-closer filter
 // over the completed visibility wave. Only opposing answers need a sheet
 // check. Never borrow visibility from another part or behind a crease.
@@ -828,14 +821,8 @@ void main() {
 
     vec3 outColor;
     if (anyHitRT) {
-        uint policy=recReadback.position._pad0[0]&15u;
-        useTransport=(policy&1u)!=0u;
-        if (useTransport) {
-            float skyMass;
-            vec4 incoming=incidentPower(recReadback,pixelCoords,imgSize,skyMass);
-            bool history=(policy&14u)==2u && accumulationConfig.reprojectionEnabled==0u;
-            indirectLight=accumulateTransport(recReadback,pixelCoords,imgSize,incoming,skyMass,history);
-        }
+        useTransport=(recReadback.position._pad0[0]&1u)!=0u;
+        if (useTransport) indirectLight=bestColor*storedLight(recReadback,pixelCoords,imgSize);
         outColor = computeLegacyShade(bestColor, bestNormal, bestWorldPos, rayDir,
                                       bestRoughness, PAYLOAD_SHADOW_VISIBILITY(recReadback),
                                       pixelCoords, imgSize);
@@ -855,8 +842,6 @@ void main() {
         float emission = PAYLOAD_EMISSION(recReadback);
         outColor += bestColor * emission;
     } else {
-        if ((recReadback.position._pad0[0]&14u)==2u && accumulationConfig.reprojectionEnabled==0u)
-            imageStore(worldPosHistoryOutput,pixelCoords,vec4(0.));
         // Keep the existing assignment as the exact disabled path. An opt-in image marks valid
         // texels with alpha=1 and contributes only to ray misses, behind every scene body.
         outColor = skyColor;
@@ -1014,15 +999,6 @@ void main() {
 
     outColor = throughAtmosphere(outColor, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 
-    uint budgetView=(recReadback.position._pad0[0]>>2u)&3u;
-    if (budgetView!=0u) {
-        uint side=recReadback._pad2[0];
-        uvec2 start=uvec2(pixelCoords)/side*side;
-        vec4 stats=unpackUnorm4x8(hitRecords[start.y*uint(imgSize.x)+start.x].color._pad0[0]);
-        float heat=stats[budgetView-1u];
-        outColor=stats.w==0. ? vec3(0.) : mix(vec3(.01,.05,.55),
-            mix(vec3(.02,1.,.9),vec3(1.,.07,.005),smoothstep(.4,1.,heat)),smoothstep(0.,.5,heat));
-    }
     // Debug visualisation modes.
     if (pc.debugMode > 0 && anyHitRT) {
         switch (pc.debugMode) {

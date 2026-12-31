@@ -2134,7 +2134,7 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         JOB_POOL msbuild
         VERBATIM)
 
-    # The shared tile record and continuation requests are part of the shader contract.
+    # The light cache layout and continuation requests are part of the shader contract.
     set(_material_rays_args "${_yk_dll_run}" --callable-glsl --schema "${_schema_transport_run}"
         --out-glsl "${_out_material_rays_run}")
     vixen_add_codegen_check(material_rays_check ALL
@@ -2142,24 +2142,24 @@ exec \"${VIXEN_DOTNET}\" exec --runtimeconfig \"${_codegen_dotnet_cli_runtimecon
         COMMENT "[codegen] check material ray callables" VERBATIM)
     add_custom_target(material_rays_regen
         COMMAND ${_CODEGEN_RUNNER} ${_material_rays_args} JOB_POOL msbuild VERBATIM)
-    vixen_add_checked_target(tile_programs_check ALL
-        DEPENDS "${_cg}/TilePrograms.cmake" "${_cg}/TilePolicy.glsl.in"
+    vixen_add_checked_target(light_nodes_check ALL
+        DEPENDS "${_cg}/LightNodes.cmake" "${_cg}/LightNodeLayout.glsl.in"
             "${VIXEN_ROOT}/shaders/Generated/RenderSystems.g.json"
-            "${VIXEN_ROOT}/shaders/Generated/TilePolicy.glsl"
-            "${VIXEN_ROOT}/shaders/Generated/TilePrograms.glsl"
-            "${VIXEN_ROOT}/libraries/RenderGraph/include/Nodes/WorldTileDispatch.h"
-        COMMAND "${CMAKE_COMMAND}" -DCHECK=ON -P "${_cg}/TilePrograms.cmake"
-        COMMENT "[codegen] check world tile shaders against material channels" VERBATIM)
-    add_custom_target(tile_programs_regen
-        COMMAND "${CMAKE_COMMAND}" -P "${_cg}/TilePrograms.cmake" VERBATIM)
+            "${VIXEN_ROOT}/shaders/Generated/LightNodeLayout.glsl"
+            "${VIXEN_ROOT}/shaders/Generated/MaterialDefaults.glsl"
+            "${VIXEN_ROOT}/libraries/RenderGraph/include/Nodes/LightNodeCache.h"
+        COMMAND "${CMAKE_COMMAND}" -DCHECK=ON -P "${_cg}/LightNodes.cmake"
+        COMMENT "[codegen] check light cache sizes and material defaults" VERBATIM)
+    add_custom_target(light_nodes_regen
+        COMMAND "${CMAKE_COMMAND}" -P "${_cg}/LightNodes.cmake" VERBATIM)
     add_dependencies(material_rays_regen engine_codegen_tool)
     if(TARGET render_systems_check)
-        add_dependencies(tile_programs_check render_systems_check)
-        add_dependencies(tile_programs_regen render_systems_regen)
+        add_dependencies(light_nodes_check render_systems_check)
+        add_dependencies(light_nodes_regen render_systems_regen)
     endif()
     foreach(_refresh frame_targets_sdi_regen frame_targets_refresh)
         if(TARGET ${_refresh})
-            add_dependencies(${_refresh} material_rays_regen tile_programs_regen)
+            add_dependencies(${_refresh} material_rays_regen light_nodes_regen)
         endif()
     endforeach()
 

@@ -155,7 +155,6 @@ layout(std430, binding = VXB_LightingConfigSSBO) readonly buffer LightingConfigS
 // subsequent waves are stored. Reserved padding has no defined contents.
 #include "Generated/RenderSystemTypes.glsl"
 #include "FrameHitPayloadAccess.glsl"
-#include "ReceiverSky.glsl"
 
 layout(std430, binding = VXB_HitRecordBuffer) writeonly buffer HitRecordBuffer {
     FrameHitPayload hitRecords[];
@@ -375,7 +374,6 @@ void main() {
     hitRecords[slot]._pad1[1] = 0u;
     hitRecords[slot]._pad1[2] = 0u;
     uint h=brickHeader();
-    hitRecords[slot].color._pad0[0]=brickWord(h-1u)&tickMask;
     hitRecords[slot].position._pad0[0]=((brickWord(h-3u) ^ (brickWord(h-2u)*0x85ebca6bu))<<4u)
                                      | brickWord(h-9u);
     vec3 previous=position;
@@ -391,15 +389,6 @@ void main() {
     hitRecords[slot]._pad2[0]=floatBitsToUint(previous.x);
     hitRecords[slot]._pad2[1]=floatBitsToUint(previous.y);
     hitRecords[slot]._pad2[2]=floatBitsToUint(previous.z);
-    if ((brickWord(h-9u)>>2u)!=0u) {
-        uint count=brickWord(h-18u);
-        if (count == 0u) return;
-        uint side=uint(ceil(sqrt(float(hitRecords.length())/float(count))));
-        uvec2 size=uvec2(imgSize);
-        while (((size.x+side-1u)/side)*((size.y+side-1u)/side)>count) side++;
-        hitRecords[slot]._pad2[0]=side;
-        hitRecords[slot].color._pad0[0]=0u;
-    }
     PAYLOAD_SHADOW_VISIBILITY(hitRecords[slot]) = policyStencilWord;
 
 #ifdef VIXEN_POLICY_STENCIL

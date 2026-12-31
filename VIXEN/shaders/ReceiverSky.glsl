@@ -1,12 +1,14 @@
-// Normal transport mode shares the primary tick with the sky query.
-// Diagnostic mode owns the entire word. A wrapped tick resets history.
-const uint tickMask = 0x00ffffffu;
-const uint skySampled = 0x80000000u;
-const uint skyEscaped = 0x40000000u;
-
-// Lambert integral of the linear sky gradient. A cosine-weighted draw
-// has mean direction 2N/3. Use the same sky for missing support and rays.
+// Sky light along one direction is skySource() times skyGradient(up).
 float skyGradient(float vertical) {
     return lightingConfig.skyMode == 1u ? 1. :
         max(0., 1. - lightingConfig.skyGradientSlope * (.5 - .5 * vertical));
+}
+
+vec3 skySource() {
+    // The background may be much darker than the scene's declared fill.
+    // Lift luminance to the declared ambient level. The rays that reach the
+    // sky carry the entire source, including the neutral part.
+    vec3 color=lightingConfig.skyColor;
+    float fill=lights[0].kind==2u ? lights[0].radiance.r : 0.;
+    return color+max(0.,fill-dot(color,vec3(.2126,.7152,.0722)));
 }

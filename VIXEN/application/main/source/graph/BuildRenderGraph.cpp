@@ -11,7 +11,7 @@
 // LaineKarrasOctree -> ISVOStructure), whose std::hash<> specialisations must be visible before
 // RmlUi's bundled robin_hood.h wraps them.
 #include "VulkanGraphApplication.h"
-#include "Nodes/WorldTileDispatch.h"
+#include "Nodes/LightNodeCache.h"
 #include "ConfiguredOptionalPath.h"
 #include "Settings/RenderSettings.h"
 #include "Core/ShaderSourceDir.h"
@@ -739,9 +739,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // (not the raw swapchain) so this buffer's extent always matches outputImage's actual
     // imgSize (imageSize(outputImage) in the shader) even under render-scale (<1.0) — the same
     // extent-follow cascade RenderTargetNode itself rides.
-    NodeHandle activeTiles = renderGraph->AddNode<StorageBufferNodeType>("active_world_tiles");
-    static_cast<StorageBufferNode*>(renderGraph->GetInstance(activeTiles))
-        ->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES, WorldTileDispatch::bytes);
+    // World-keyed light. The wave writes it, the shade reads it. Sized with the wave below.
+    NodeHandle lightNodeCache = renderGraph->AddNode<StorageBufferNodeType>("light_node_cache");
     NodeHandle hitRecordBufferNode = renderGraph->AddNode<StorageBufferNodeType>("hit_record_buffer");
 
     // Sampled Lighting Inc3 M1 (KI-018): DirectLightingNode — the shading pass split out of
@@ -2699,11 +2698,14 @@ void VulkanGraphApplication::BuildRenderGraph() {
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, waveDispatchX);
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, waveDispatchY);
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-        shadowVisibilityWave->SetContinuationRecorder([scene,previous=0u](VkCommandBuffer cmd) mutable {
+        shadowVisibilityWave->SetContinuationRecorder([scene,previous=0u,renderExtent](VkCommandBuffer cmd) mutable {
             auto current=uint32_t(scene->QueryCount());
-            WorldTileDispatch::Record(cmd,current,previous);
+            LightNodeCache::Record(cmd,current,previous,renderExtent.width,renderExtent.height);
             previous=current;
         });
+        static_cast<StorageBufferNode*>(renderGraph->GetInstance(lightNodeCache))
+            ->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
+                           uint32_t(LightNodeCache::Bytes(renderExtent.width,renderExtent.height)));
 
         // B2 (batch-26, gated OFF by default batch-27): the table-wide clear —
         // 1D over kHitAccumTableCapacity (65536/64 = 1024 workgroups; the
@@ -4021,7 +4023,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
     sceneProviders.Provide("LightingConfigSSBO", lightingConfigNode,
                            LightingConfigNodeConfig::LIGHTING_CONFIG_BUFFER, kSceneRoles);
-    sceneProviders.Provide("WorldPhotonTiles", activeTiles,
+    sceneProviders.Provide("LightNodeCache", lightNodeCache,
                            StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
     sceneProviders.Provide("HitRecordBuffer", hitRecordBufferNode,
                            StorageBufferNodeConfig::STORAGE_BUFFER, kSceneRoles);
@@ -5053,10 +5055,10 @@ void VulkanGraphApplication::BuildRenderGraph() {
                   spatialReuseReadGatherer, hitAccumResolveEnabled ? 3u : 1u,
                   SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                  activeTiles, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
-    batch.Connect(activeTiles, StorageBufferNodeConfig::STORAGE_BUFFER,
+                  lightNodeCache, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
+    batch.Connect(lightNodeCache, StorageBufferNodeConfig::STORAGE_BUFFER,
                   shadowVisibilityWaveWriteGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-    batch.Connect(activeTiles, StorageBufferNodeConfig::STORAGE_BUFFER,
+    batch.Connect(lightNodeCache, StorageBufferNodeConfig::STORAGE_BUFFER,
                   spatialReuseReadGatherer, hitAccumResolveEnabled ? 4u : 2u,
                   SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(spatialReuseReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
@@ -5860,8 +5862,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                        ResolveAccumulationEnabled());
     static_cast<WorldPosHistoryNode*>(renderGraph->GetInstance(worldPosHistoryNode))
         ->SetParameter(WorldPosHistoryNodeConfig::PARAM_EXTENT_ENABLED,
-                       ResolveAccumulationReprojectionEnabled() ||
-                       (transport.transport_enabled && transport.transport_history));
+                       ResolveAccumulationReprojectionEnabled());
 
     FinalizeLightingShadowDispatches(directLightingNode, probeGatherNode,
                                      shadowRayTraceNode, probeApplyNode);
