@@ -3,6 +3,7 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <bit>
 #include <map>
 #include <optional>
 #include <random>
@@ -583,6 +584,34 @@ TEST(RecipeValues, TheSameSubmissionAgainUploadsNothing) {
     for (uint32_t slot = 0; slot < kSlots; ++slot) {
         EXPECT_EQ(slots.Upload(values, slot), 0u) << "slot " << slot;
         EXPECT_TRUE(slots.Holds(values, slot)) << "slot " << slot;
+    }
+}
+
+TEST(RecipeValues, OnlyASlotThatPublishedTheShrinkRestoresTheReboundBlock) {
+    RecipeValues values(kSlots);
+    ASSERT_FALSE(values.SetRecipe(7u, 8u, Numbers(8, 70.f)));
+    const auto host = Numbers(8, 1.f);
+    constexpr size_t prefix = 16u;
+    Slots slots;
+    values.Submit(host, 1u);
+    const auto block = values.Bind(0u, 7u, {0u, 3u});
+    ASSERT_TRUE(block);
+    for (uint32_t slot = 0; slot < kSlots; ++slot) slots.Upload(values, slot);
+
+    values.Submit(host, 1u);
+    ASSERT_TRUE(values.Bind(0u, 7u, {0u, 8u}));
+    EXPECT_EQ(slots.Upload(values, 0u), 0u);
+    // Directory samples move from word 64 to word 32 in this slot only.
+    const size_t sample = std::bit_ceil(prefix + values.Values().size()) - prefix;
+    ASSERT_EQ(sample, *block);
+    slots.data[0].at(sample) = -123.f;
+
+    // A row edit rebinds the short range without submitting the host list again.
+    ASSERT_EQ(values.Bind(0u, 7u, {0u, 3u}), block);
+    for (uint32_t slot = 0; slot < kSlots; ++slot) {
+        EXPECT_EQ(slots.Upload(values, slot), slot == 0u ? 8u : 0u);
+        EXPECT_TRUE(slots.Holds(values, slot)) << "slot " << slot;
+        EXPECT_EQ(slots.Upload(values, slot), 0u);
     }
 }
 

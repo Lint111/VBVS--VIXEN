@@ -273,8 +273,6 @@ public:
         std::vector<Span> merged;
         const uint32_t size = static_cast<uint32_t>(values_.size());
         for (Span span : spans) {
-            // The slot lacks everything past the end too, for when the list grows over that part.
-            if (span.second > size) dirty_[slot].push_back({std::max(span.first, size), span.second});
             span.second = std::min(span.second, size);
             if (span.first >= span.second) continue;
             if (!merged.empty() && span.first <= merged.back().second)
@@ -282,6 +280,9 @@ public:
             else
                 merged.push_back(span);
         }
+        // The directory can overwrite any word beyond this slot's published list.
+        // Retain one invalid tail even if the released words were previously clean.
+        dirty_[slot].push_back({size, kEverything.second});
         return merged;
     }
 
