@@ -590,6 +590,19 @@ bool BodyOctreeSceneNode::EditSourceBrickSdf(uint32_t brickId,
 // The old allocation remains owned by the scene until Commit. In particular a
 // failed second glyph allocation must release the first one, even on map failure.
 namespace {
+// EnsureStorageSlot rounds the whole directory up to a power of two. Comparing
+// in words against the usable capacity avoids overflowing the byte count.
+void CheckDistanceStorage(VulkanDevice* device, size_t words) {
+    uint32_t limit = device->gpuProperties.limits.maxStorageBufferRange;
+    if (!limit) {
+        VkPhysicalDeviceProperties properties{};
+        vkGetPhysicalDeviceProperties(*device->gpu, &properties);
+        limit = properties.limits.maxStorageBufferRange;
+    }
+    if (words > std::bit_floor(limit) / sizeof(float))
+        throw std::length_error("Distance frame exceeds storage buffer range");
+}
+
 struct RecipeBuffer {
     explicit RecipeBuffer(VulkanDevice* owner) : device(owner) {}
     RecipeBuffer(const RecipeBuffer&) = delete;
@@ -687,6 +700,28 @@ void BodyOctreeSceneNode::PublishRecipes(
     materials.reserve(instances_.size());
     for (uint32_t row = 0; row < instances_.size(); ++row)
         materials.push_back(BoundMaterial(values, instances_[row], row, words.size()));
+
+    // Validate the same layout we will publish. A row edit or camera change
+    // during compilation can invalidate the worker's directory.
+    const size_t prefix = words.size() + values.Values().size();
+    if (distanceLayout_) {
+        auto key = CurrentKey();
+        key.recipe = serial;
+        if (tables.layout && tables.layout->sources->solarPart != UINT32_MAX)
+            key.sun = tables.layout->sources->sun;
+        if (!tables.layout || !(tables.layout->key == key)) {
+            key.sun = DistanceBricks::KeyDirection(look_);
+            tables.layout = std::make_shared<Layout>(Assemble(key, instances_, tables.bounds,
+                tables.bands, tables.atlas, distanceLayout_, values.HostValues()));
+        }
+    }
+    if (device) {
+        // Before the first camera frame only the aligned prefix and footer
+        // are known. DistanceFrame checks the actual view on every rebuild.
+        using DistanceBricks::Directory;
+        CheckDistanceStorage(device, tables.layout ? Directory(*tables.layout, prefix).words
+                                                   : std::bit_ceil(prefix) + Directory::footer);
+    }
     if (tables.bake.empty()) tables.bake.push_back(0u);
     const bool newGlyphs = !same(tables.glyphs, glyphOutlineInstances_) || tables.bake != glyphOutlineFlatWords_;
     const bool newBands = tables.bands.slotByRecipe != recipeLodBands_.slotByRecipe ||
@@ -735,6 +770,7 @@ void BodyOctreeSceneNode::PublishRecipes(
         instanceMaterials_.swap(materials);
         std::fill(materialDirty_.begin(), materialDirty_.end(), true);
     }
+    distanceLayout_ = std::move(tables.layout);
     distanceAtlas_ = std::move(tables.atlas);
     distanceSerial_ = serial;
     glyphOutlineInstances_.swap(tables.glyphs);
@@ -1394,10 +1430,7 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     const size_t words = directory.words;
     const size_t pageStart = directory.pageStart;
     auto* device = GetDevice();
-    VkPhysicalDeviceProperties properties{};
-    vkGetPhysicalDeviceProperties(*device->gpu, &properties);
-    if (std::bit_ceil(words*sizeof(float)) > properties.limits.maxStorageBufferRange)
-        throw std::length_error("Distance frame exceeds storage buffer range");
+    CheckDistanceStorage(device, words);
     bool grown = EnsureStorageSlot(distanceFrames_, device, frame, words*sizeof(float));
     auto* data = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
     if (!data) throw std::runtime_error("Cannot publish distance frame");

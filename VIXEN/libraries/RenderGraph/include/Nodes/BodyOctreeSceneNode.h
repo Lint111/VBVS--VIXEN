@@ -256,6 +256,7 @@ public:
     struct RecipeTables {
         Vixen::SVO::RecipeValues values = BuiltinValues();
         DistanceBricks::Atlas atlas;
+        std::shared_ptr<DistanceBricks::Layout> layout;
         std::vector<Yeroket::Sdf::Kernels::GlyphOutlineInstance> glyphs;
         std::vector<uint32_t> bake;
         Vixen::SVO::RecipeEmitterShapes emitters;
@@ -270,7 +271,6 @@ public:
         Vixen::SVO::Recipe::CompiledRecipes code;
         std::shared_ptr<Vixen::SVO::RecipeRegistry> registry;
         RecipeTables tables;
-        Layout layout;
     };
     static RecipeTables PrepareTables(const Vixen::SVO::RecipeRegistry& registry,
         const Vixen::SVO::Recipe::CompiledRecipes& code, float tolerance,

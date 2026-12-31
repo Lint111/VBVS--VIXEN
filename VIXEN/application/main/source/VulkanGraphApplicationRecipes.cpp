@@ -844,7 +844,8 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
                 next.code=Vixen::SVO::Recipe::CompileRecipes(*registry,material,cache);
                 auto& t=next.tables;
                 t=BodyOctreeSceneNode::PrepareTables(*registry,next.code,tolerance,atlas);
-                if (sources) next.layout=BodyOctreeSceneNode::Assemble(key,rows,t.bounds,t.bands,t.atlas,std::move(sources),inputs);
+                if (sources) t.layout = std::make_shared<BodyOctreeSceneNode::Layout>(
+                    BodyOctreeSceneNode::Assemble(key, rows, t.bounds, t.bands, t.atlas, std::move(sources), inputs));
                 std::printf("[ASSEMBLE_EDIT] ms=%.4f\n",std::chrono::duration<double,std::milli>(
                     std::chrono::steady_clock::now()-start).count());
                 return next;
@@ -882,7 +883,6 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
         }
         CommitProceduralRecipes();
         auto result=std::move(scene->staged);
-        if (result->layout.sources) scene->Adopt(std::move(result->layout));
         proceduralRecipes_=std::move(*result->registry);
         pendingRecipeAnalyses_.clear();
         pendingRecipeRegistry_.reset();

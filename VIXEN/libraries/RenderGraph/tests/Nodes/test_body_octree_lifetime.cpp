@@ -878,7 +878,7 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     RecipePublication programs;
     uint64_t request = 0;
     uint32_t shader = 0;
-    const auto publish = [&](uint32_t value, size_t words, std::string_view fault = {}) {
+    const auto publish = [&](uint32_t value, size_t words, std::string_view fault = {}, uint32_t inputs = 8u) {
         CompiledRecipes code;
         code.functions = std::to_string(value);
         code.words.assign(words, float(value));
@@ -888,8 +888,8 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
         code.fields[7] = field;
         programs.Stage(++request, std::move(code));
         BodyOctreeSceneNode::RecipeTables tables;
-        const std::vector<float> defaults(8u, 100.f + value);
-        ASSERT_FALSE(tables.values.SetRecipe(7, 8u, defaults));
+        const std::vector<float> defaults(inputs, 100.f + value);
+        ASSERT_FALSE(tables.values.SetRecipe(7, inputs, defaults));
         tables.bounds[7].field = programs.Staged().fields.at(7);
         tables.atlas.first.emplace(7,0);
         for (const auto& call : field->calls) {
@@ -928,6 +928,21 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     };
     checkFrames(2);
     const auto stable = RecipeSceneProbe::Handles(scene);
+    // The old frame fits. The new input list fits by itself, but the aligned
+    // prefix plus the directory needs the next allocation size.
+    const auto capacity = static_cast<uint32_t>(RecipeSceneProbe::CapacityWords(scene, 0));
+    auto& limit = deviceShell_->gpuProperties.limits.maxStorageBufferRange;
+    const auto originalLimit = limit;
+    limit = 2u * capacity * sizeof(float) - 1u;
+    EXPECT_THROW(publish(3, 2, {}, capacity / 2u), std::length_error);
+    programs.Discard();
+    EXPECT_EQ(shader, 2u);
+    EXPECT_EQ(programs.Version(), 2u);
+    EXPECT_EQ(programs.Live().functions, "2");
+    EXPECT_EQ(RecipeSceneProbe::Handles(scene), stable);
+    RecipeSceneProbe::Check(scene, logicalDevice_, 2, 2);
+    checkFrames(2);
+    limit = originalLimit;
     // Cover both the in-place range update and an allocation for a larger directory.
     for (const auto words : {2u, 4u}) {
         for (const auto fault : {"values", "parameters", "glyphs", "bake",
