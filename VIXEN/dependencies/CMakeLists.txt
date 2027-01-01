@@ -351,12 +351,14 @@ message(STATUS "SheenBidi configured for Unicode bidirectional runs (Apache-2.0 
 # libunibreak has no CMake project. Fetch its tagged source with FetchContent's
 # explicit-population form and build the same source list as upstream's
 # Makefile.gcc; the boundary owns the language class and this provides UAX #14/#29.
-# The explicit-population form clones into this directory's binary dir, not FETCHCONTENT_BASE_DIR.
-vixen_trust_wsl_git_directory("${CMAKE_CURRENT_BINARY_DIR}" CHILDREN)
-FetchContent_Populate(libunibreak
+# SOURCE_SUBDIR names no directory, so MakeAvailable only populates; unlike the explicit-population form it
+# goes through the shared source store.
+FetchContent_Declare(libunibreak
     GIT_REPOSITORY https://github.com/adah1972/libunibreak.git
     GIT_TAG        libunibreak_5_1
-    GIT_SHALLOW    TRUE)
+    GIT_SHALLOW    TRUE
+    SOURCE_SUBDIR  sources-only)
+FetchContent_MakeAvailable(libunibreak)
 # Read CFILES from the pinned upstream manifest so a tag bump cannot silently drop or add a file.
 file(READ ${libunibreak_SOURCE_DIR}/src/Makefile.gcc _unibreak_makefile)
 string(REPLACE "\\\n" " " _unibreak_makefile "${_unibreak_makefile}")

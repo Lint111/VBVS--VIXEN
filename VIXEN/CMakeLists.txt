@@ -525,6 +525,21 @@ endif()
 # VERSION is the single source of truth for VIXEN's version (AR#13): it populates
 # PROJECT_VERSION*, which feeds both the generated <VixenVersion.h> (cmake/VixenVersion.h.in)
 # and the find_package(VIXEN) package-version file (cmake/VixenInstall.cmake).
+# One read-only copy of every third-party source per node. The store installs its own CMake provider
+# (undertow: `toolstack native-sources install`); without a store, dependencies are fetched as before.
+if(DEFINED ENV{UNDERSET_SOURCE_STORE})
+    set(_vixen_source_store "$ENV{UNDERSET_SOURCE_STORE}")
+elseif(CMAKE_HOST_WIN32)
+    set(_vixen_source_store "$ENV{SystemDrive}/vixen-sources")
+elseif(DEFINED ENV{XDG_CACHE_HOME})
+    set(_vixen_source_store "$ENV{XDG_CACHE_HOME}/underset/native-sources")
+else()
+    set(_vixen_source_store "$ENV{HOME}/.cache/underset/native-sources")
+endif()
+if(EXISTS "${_vixen_source_store}/SharedSources.cmake")
+    list(APPEND CMAKE_PROJECT_TOP_LEVEL_INCLUDES "${_vixen_source_store}/SharedSources.cmake")
+endif()
+
 project(${Recipe_Name} VERSION 0.1.0)
 
 # Keep the language mode consistent for every target, including small tools and tests that do not
