@@ -1016,7 +1016,7 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     // Supersede both that job and the queued edit before releasing it.
     std::latch entered{1}, release{1};
     std::exception_ptr error;
-    const auto obsolete = ++request;
+    const auto obsolete = ++scene.changeJob;
     scene.changes.submit(obsolete, [&] {
         entered.count_down();
         release.wait();
@@ -1025,13 +1025,13 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     entered.wait();
     EXPECT_FALSE(scene.changes.take(obsolete, false, error));
     checkFrames(3);
-    scene.changes.submit(++request, [&] {
+    scene.changes.submit(++scene.changeJob, [&] {
         ADD_FAILURE() << "superseded queued edit ran";
         return makeProduct(5, 4, 8);
     });
     const auto submit = [&](uint32_t value) {
         ++request;
-        scene.changes.submit(request, [&, value, upload = scene.PrepareUpload(request)] {
+        scene.changes.submit(++scene.changeJob, [&, value, upload = scene.PrepareUpload(request)] {
             auto next = makeProduct(value, 4, 8);
             if (!upload(next)) next.error = "upload failed";
             return next;
@@ -1040,7 +1040,7 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     submit(6);
     release.count_down();
     const auto collect = [&] {
-        scene.staged = scene.changes.take(request, true, error);
+        scene.staged = scene.changes.take(scene.changeJob, true, error);
         ASSERT_FALSE(error);
         ASSERT_TRUE(scene.staged);
         ASSERT_TRUE(scene.staged->error.empty());
@@ -1050,6 +1050,18 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     EXPECT_FALSE(scene.changes.take(obsolete, false, error));
     EXPECT_EQ(programs.Staged().functions, "6");
     checkFrames(3);
+    scene.SetInstances(instances);
+    ASSERT_TRUE(scene.RefreshStagedView(request));
+    EXPECT_FALSE(scene.staged);
+    checkFrames(3);
+    scene.staged = scene.changes.take(scene.changeJob, true, error);
+    ASSERT_FALSE(error);
+    ASSERT_TRUE(scene.staged);
+    ASSERT_TRUE(scene.staged->error.empty());
+    EXPECT_EQ(scene.staged->tables.boundEpoch, scene.GetInstanceEpoch());
+    ASSERT_TRUE(scene.staged->tables.layout);
+    EXPECT_EQ(scene.staged->tables.layout->key.instances, scene.GetInstanceEpoch());
+    EXPECT_FALSE(scene.RefreshStagedView(request));
     scene.PublishRecipes(programs, request, std::move(scene.staged->tables), [&] { shader = 6; });
     scene.staged.reset();
     EXPECT_EQ(programs.Version(), request);

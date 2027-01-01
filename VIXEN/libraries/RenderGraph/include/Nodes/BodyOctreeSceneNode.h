@@ -278,11 +278,13 @@ public:
         std::shared_ptr<Readers> readers;
         std::string error;
         bool built = false;
+        bool refreshed = false;
         Vixen::SVO::Recipe::CompiledRecipes code;
         std::shared_ptr<Vixen::SVO::RecipeRegistry> registry;
         RecipeTables tables;
     };
     std::function<bool(Product&)> PrepareUpload(uint64_t serial);
+    bool RefreshStagedView(uint64_t serial);
     static void BindRecipeRows(RecipeTables& tables, const Bodies& bodies, std::span<const float> inputs,
                                uint64_t epoch, size_t wordCount);
     static RecipeTables PrepareTables(const Vixen::SVO::RecipeRegistry& registry,
@@ -803,6 +805,7 @@ public:
     std::map<uint32_t,double> predictions_;
 
     class ShaderLibraryNode* recipeSource=nullptr;
+    uint64_t changeJob = 0;
     RecipeJit::FrameBuilder<Product> changes;
     RecipeJit::FrameBuilder<int> pipelines;
     // ShaderLibrary builder callbacks already take both version arguments.

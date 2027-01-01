@@ -704,7 +704,7 @@ void BodyOctreeSceneNode::BindRecipeRows(RecipeTables& tables, const Bodies& bod
 }
 
 std::function<bool(BodyOctreeSceneNode::Product&)> BodyOctreeSceneNode::PrepareUpload(uint64_t serial) {
-    auto upload = std::exchange(spareUpload_, {});
+    auto upload = staged ? staged->upload : std::exchange(spareUpload_, {});
     if (!upload) upload = std::make_shared<Upload>();
     auto key = CurrentKey();
     key.recipe = serial;
@@ -715,19 +715,21 @@ std::function<bool(BodyOctreeSceneNode::Product&)> BodyOctreeSceneNode::PrepareU
             bakeSlot = GetOutput(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER.index)](Product& product) {
         if (!device) return false;
         auto& tables = product.tables;
-        BindRecipeRows(tables, bodies, inputs, key.instances, product.code.words.size());
+        const bool refresh = product.upload != nullptr;
+        const std::span<const float> words = refresh ? upload->words : product.code.words;
+        BindRecipeRows(tables, bodies, inputs, key.instances, words.size());
         if (previous) tables.layout = std::make_shared<Layout>(Assemble(
             key, bodies, tables.bounds, tables.bands, tables.atlas, previous, inputs));
-        if (tables.bake.empty()) tables.bake.push_back(0u);
-        upload->glyphs = std::make_unique<RecipeBuffer>(device);
-        upload->bake = std::make_unique<RecipeBuffer>(device);
-        if (tables.bake != flat || outlines.size() != tables.glyphs.size() ||
-            (!outlines.empty() && std::memcmp(outlines.data(), tables.glyphs.data(), std::span(outlines).size_bytes()))) {
-            upload->glyphs->Prepare(glyphSlot, tables.glyphs, "glyph outlines");
-            upload->bake->Prepare(bakeSlot, tables.bake, "glyph bake");
+        if (!refresh) {
+            if (tables.bake.empty()) tables.bake.push_back(0u);
+            upload->glyphs = std::make_unique<RecipeBuffer>(device);
+            upload->bake = std::make_unique<RecipeBuffer>(device);
+            if (tables.bake != flat || outlines.size() != tables.glyphs.size() ||
+                (!outlines.empty() && std::memcmp(outlines.data(), tables.glyphs.data(), std::span(outlines).size_bytes()))) {
+                upload->glyphs->Prepare(glyphSlot, tables.glyphs, "glyph outlines");
+                upload->bake->Prepare(bakeSlot, tables.bake, "glyph bake");
+            }
         }
-
-        const std::span<const float> words = product.code.words;
         const size_t prefix = words.size() + tables.values.Values().size();
         using DistanceBricks::Directory;
         const auto size = tables.layout ? Directory(*tables.layout, prefix).words
@@ -747,10 +749,33 @@ std::function<bool(BodyOctreeSceneNode::Product&)> BodyOctreeSceneNode::PrepareU
             }
             upload->slots[i].prefixUploaded = true;
         }
-        upload->words.assign(words.begin(), words.end());
+        if (!refresh) upload->words.assign(words.begin(), words.end());
         product.upload = upload;
         return true;
     };
+}
+
+// Compilation can outlive the host snapshot. Refresh once with the latest
+// pose using the same worker and private ring. Further motion belongs to
+// the normal per-draw view latch, so a moving camera cannot starve an edit.
+bool BodyOctreeSceneNode::RefreshStagedView(uint64_t serial) {
+    if (!staged || staged->refreshed || !staged->upload) return false;
+    const auto& tables = staged->tables;
+    auto key = CurrentKey();
+    key.recipe = serial;
+    if (tables.layout && tables.layout->sources->solarPart != UINT32_MAX)
+        key.sun = tables.layout->sources->sun;
+    if (tables.boundEpoch == key.instances &&
+        (!distanceLayout_ || (tables.layout && tables.layout->key == key))) return false;
+
+    auto prepare = PrepareUpload(serial);
+    auto candidate = std::shared_ptr<Product>(std::move(staged));
+    changes.submit(++changeJob, [candidate, prepare = std::move(prepare)] {
+        candidate->refreshed = true;
+        if (!prepare(*candidate)) candidate->error = "recipe view refresh failed";
+        return std::move(*candidate);
+    });
+    return true;
 }
 
 void BodyOctreeSceneNode::PublishRecipes(
@@ -777,7 +802,7 @@ void BodyOctreeSceneNode::PublishRecipes(
     // Validate the same layout we will publish. A row edit or camera change
     // during compilation can invalidate the worker's directory.
     const size_t prefix = words.size() + values.Values().size();
-    if (distanceLayout_) {
+    if (!upload && distanceLayout_) {
         auto key = CurrentKey();
         key.recipe = serial;
         if (tables.layout && tables.layout->sources->solarPart != UINT32_MAX)
