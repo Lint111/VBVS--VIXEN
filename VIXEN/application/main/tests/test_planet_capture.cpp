@@ -1,3 +1,4 @@
+#include "CapturePicture.h"
 #include "ScopedEnvironment.h"
 #include "VulkanGraphApplication.h"
 #include "graph/PlanetSceneDefinition.h"
@@ -9,6 +10,7 @@
 #include "Nodes/ComputeStageNode.h"
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/ReservoirConfigNode.h"
+#include "Nodes/UIRenderNode.h"
 #include "Data/Nodes/CameraNodeConfig.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
 #include <glm/glm.hpp>
@@ -132,6 +134,8 @@ public:
         }
 
         VulkanGraphApplication::BuildRenderGraph();
+        // The picture check needs a scene without interface panels; Release ignores the variable itself.
+        if (auto* ui = GetUiRenderNode()) ui->SetHudSuppressedForCapture(true);
         auto* graph = GetRenderGraph();
         camera_ = graph ? dynamic_cast<Vixen::RenderGraph::CameraNode*>(
             graph->GetInstanceByName("raymarch_camera")) : nullptr;
@@ -444,6 +448,8 @@ TEST(PlanetCapture, RendersStateDeterministically) {
     const auto path = outputDir / (state->name + ".png");
     ASSERT_TRUE(std::filesystem::exists(path) && std::filesystem::file_size(path, ec) > 0)
         << "capture file was not written: " << path.string();
+    std::string pictureError;
+    ASSERT_TRUE(Vixen::App::Test::ShowsPicture(path, pictureError)) << pictureError;
 
 #if UNDERSET_NATIVE_BENCHMARK
     // R536: every capture reports process wall time and its runtime budget. Per-frame values cover

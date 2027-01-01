@@ -7,7 +7,7 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
         ${CMAKE_CURRENT_LIST_DIR}/test_planet_capture.cpp)
     vixen_whole_archive_link_vixen_app(vixen_planet_capture PRIVATE)
     target_sources(vixen_planet_capture PRIVATE ${CMAKE_CURRENT_LIST_DIR}/render_settings_gtest_main.cpp)
-    target_link_libraries(vixen_planet_capture PRIVATE GTest::gtest)
+    target_link_libraries(vixen_planet_capture PRIVATE GTest::gtest stb)
     set_target_properties(vixen_planet_capture PROPERTIES FOLDER "Tests/Application")
     set(_planet_test_environment
         ${VIXEN_CTEST_GPU_ENVIRONMENT}

@@ -51,7 +51,7 @@
 #include "RuntimeMaterialTable.h"
 
 #include <gtest/gtest.h>
-#include <stb_image.h>
+#include "CapturePicture.h"
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
@@ -3549,6 +3549,10 @@ private:
     VkDeviceSize snapshotSize_ = 0;
 };
 
+using Vixen::App::Test::DecodedPng;
+using Vixen::App::Test::DecodePng;
+using Vixen::App::Test::ShowsPicture;
+
 bool CaptureSequence(const std::filesystem::path& outputDir,
                      const std::vector<CaptureScenario>& scenarios,
                      uint32_t framesPerScenario,
@@ -3620,6 +3624,7 @@ bool CaptureSequence(const std::filesystem::path& outputDir,
             error = "capture file was not written: " + path.string();
             return false;
         }
+        if (!ShowsPicture(path, error)) return false;
     }
     return true;
 }
@@ -3702,22 +3707,6 @@ TEST(LookdevCapture, UnknownRecipeIdFailsWithR796) {
 }
 
 namespace {
-
-struct DecodedPng {
-    int width = 0;
-    int height = 0;
-    std::vector<uint8_t> rgba;
-};
-
-DecodedPng DecodePng(const std::filesystem::path& path) {
-    DecodedPng image;
-    int channels = 0;
-    stbi_uc* pixels = stbi_load(path.string().c_str(), &image.width, &image.height, &channels, 4);
-    if (!pixels) return image;
-    image.rgba.assign(pixels, pixels + static_cast<size_t>(image.width) * image.height * 4u);
-    stbi_image_free(pixels);
-    return image;
-}
 
 struct GlyphTextEdgeStats {
     std::size_t edgePixels = 0;
@@ -4014,6 +4003,15 @@ TEST(LookdevCaptureGeometryEdges, UniformFrameHasNoEdgesAndSphereDoes) {
         }
     }
     EXPECT_GT(CountGeometryEdgePixels(frame), 200u) << "a lit sphere silhouette is a perimeter of edges";
+}
+
+TEST(LookdevCaptureGeometryEdges, BlackAndFlatFramesAreNotPictures) {
+    DecodedPng frame{128, 128, std::vector<uint8_t>(128u * 128u * 4u, 0)};
+    EXPECT_EQ(Vixen::App::Test::CountPicturePixels(frame), 0u) << "a black frame";
+    frame.rgba.assign(frame.rgba.size(), 90);
+    EXPECT_EQ(Vixen::App::Test::CountPicturePixels(frame), 0u) << "a flat frame";
+    for (std::size_t i = 0; i < 400u; ++i) frame.rgba[i * 4u] = 200;
+    EXPECT_EQ(Vixen::App::Test::CountPicturePixels(frame), 400u) << "the pixels that stand out";
 }
 
 TEST(LookdevCapture, RendersGlyphSdfLocalizedSign) {
