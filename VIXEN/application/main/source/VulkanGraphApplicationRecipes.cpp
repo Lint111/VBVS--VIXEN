@@ -920,8 +920,8 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
             if (!scene->staged->refreshed) {
                 pendingRecipeRegistry_ = scene->staged->registry;
                 // The worker only touches its candidate. Populate the content cache on the frame thread.
-                for (const auto& dirty : pendingRecipeAnalyses_) {
-                    if (const auto* keys = pendingRecipeRegistry_->ShellVariants(dirty.first))
+                for (auto id : recipeEdits_.ActiveIds()) {
+                    if (const auto* keys = pendingRecipeRegistry_->ShellVariants(id))
                         for (auto key : *keys)
                             if (!proceduralRecipes_.Get(key))
                                 RegisterRecipeContent(key, *pendingRecipeRegistry_->Get(key));

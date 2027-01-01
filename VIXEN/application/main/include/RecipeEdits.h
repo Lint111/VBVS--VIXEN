@@ -136,5 +136,6 @@ public:
         isolate = false;
     }
 
+    const std::vector<uint32_t>& ActiveIds() const { return active; }
     bool empty() const { return pending.empty(); }
 };
