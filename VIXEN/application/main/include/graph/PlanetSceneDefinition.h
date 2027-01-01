@@ -383,6 +383,13 @@ inline float FootprintBias(double range, float verticalFovDegrees, uint32_t heig
     return static_cast<float>(std::max(1.25 * footprint, 0.01));
 }
 
+inline constexpr double kC2Tilt = 30.0 * kDegrees;
+
+// Angle at the planet centre between the station's nadir and the ground it sees at this tilt from nadir.
+inline double GroundArc(double tilt) {
+    return std::asin(kStationOrbitRadius / kPlanetRadius * std::sin(tilt)) - tilt;
+}
+
 inline std::optional<ResolvedState> ResolveState(const std::string& name) {
     ResolvedState s;
     s.name = name;
@@ -402,9 +409,11 @@ inline std::optional<ResolvedState> ResolveState(const std::string& name) {
 
     if (name == "C2" || name == "C2-term") {
         stationPresent = true;
-        // Sun elevation -4 deg at nadir, on the dawn side: the station moves toward the day, so
-        // "forward" looks toward the terminator and the lit hemisphere.
-        stationPhase = 2.0 * kPi - std::acos(std::sin(-4.0 * kDegrees));
+        // On the dawn side: the station moves toward the day, so "forward" looks toward the terminator and
+        // the lit hemisphere. C2 puts the terminator under the centre of its view. The reference photo has
+        // the sun at -4 deg at nadir, where C2 sees only ground in the dark: this scene has no air to light it.
+        const double nadirSunElevation = name == "C2" ? -GroundArc(kC2Tilt) : -4.0 * kDegrees;
+        stationPhase = 2.0 * kPi - std::acos(std::sin(nadirSunElevation));
     } else if (name == "C4a" || name == "C4b" || name == "C4c") {
         stationPresent = true;
         stationPhase = edgePsi;
@@ -502,7 +511,7 @@ inline std::optional<ResolvedState> ResolveState(const std::string& name) {
     } else if (name == "C2" || name == "C2-term") {
         const glm::dvec3 stationPos = s.bodies[3].position;
         s.camera = stationPos;
-        const double tilt = name == "C2" ? 30.0 * kDegrees : 47.0 * kDegrees;    // from nadir toward the velocity; 47 deg centres the terminator
+        const double tilt = name == "C2" ? kC2Tilt : 47.0 * kDegrees;    // from nadir toward the velocity; both centre the terminator
         s.forward = Unit(std::cos(tilt) * -s.stationUp + std::sin(tilt) * s.stationVelocity);
         s.verticalFovDegrees = 17.0f;
         s.shadowBias = FootprintBias(kStationAltitude / std::cos(tilt), s.verticalFovDegrees, s.height);
