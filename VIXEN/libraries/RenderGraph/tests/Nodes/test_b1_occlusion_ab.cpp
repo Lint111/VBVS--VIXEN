@@ -1201,7 +1201,12 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
     // the angle between lineDir and controlRayDir is 5deg here, so
     // tanHalfFov = 2*tan(5deg) => fov ~= 19.85deg; aspect=1, imgSize=(2,1) so ndc.y
     // stays 0 for both pixels, meaning cameraUp's own choice is irrelevant here).
-    const glm::vec3 lineDir = glm::normalize(glm::vec3(0.3f, 0.25f, 1.0f));
+    // With tile candidates disabled, rankedHits visits terminals in RankTerminals
+    // order. Each split puts smaller centres first along its longest axis.
+    // Decrease all three coordinates with distance so every split visits the
+    // stack back to front. Otherwise a nearer hit can prune the hidden bodies
+    // even with HiZ off, leaving no traversal work for pass B to eliminate.
+    const glm::vec3 lineDir = glm::normalize(glm::vec3(-0.3f, -0.25f, -1.0f));
     const float scale = kBaseRadiusAu * 4.0f;
     const float R = 0.5f * kWorldGridSize * scale;  // ShaderBodyRadius: the ACTUAL rendered radius
     auto placeOnLine = [&](float t, float r, float g, float b) {
@@ -1242,29 +1247,7 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
     const float tanHalfFov = 2.0f * std::tan(halfAngleBetween);
     const float fovDeg = glm::degrees(2.0f * std::atan(tanHalfFov));
 
-    // Deliberately BACK-TO-FRONT array order (the exact reverse of production's own
-    // front-to-back sort -- SortInstancesFrontToBack is skipped here on purpose).
-    // TraceWorld.glsl's per-ray instance loop processes array ORDER; once ANY
-    // instance's traversal legitimately WINS the pixel (isCloserHit), it tightens
-    // bestT, and every LATER-processed instance whose AABB entry point is farther
-    // than that new bestT gets `instanceIterCount[instIdx]=0` BEFORE its own ESVO
-    // traversal ever runs (shaders/TraceWorld.glsl's `entryTWorld > bestT` reject) --
-    // a real, already-shipped optimization. A front-to-back (or even a partial,
-    // occluder-processed-early) order would let EACH occluded body's own hit reject
-    // every FARTHER body processed after it in a chain, so pass A would already show
-    // most of them at iterCount=0 for a reason totally unrelated to this test's HiZ
-    // cull (verified live: front-to-back zeroed everything; "occ1-3 first, occluder
-    // last" still let occ1's own hit chain-reject occ2, which chain-rejected occ3).
-    // STRICT back-to-front (farthest instance processed FIRST, nearest LAST) is the
-    // one order where this can never happen: each successively-nearer instance's own
-    // entryTWorld is by construction <= whatever bestT the farther ones already set,
-    // so nothing is ever entry-rejected -- every instance's ESVO traversal genuinely
-    // runs in pass A (nonzero iterCount for all 5), and the occluder, processed LAST,
-    // still legitimately wins the final hit/colour via isCloserHit. Pass B's
-    // skip-mask check (isInstanceSkipped, checked at the TOP of the same loop,
-    // unconditionally, before even the AABB test) then zeroes occ1-3 regardless of
-    // this processing order -- isolating the HiZ cull's own, measurable contribution
-    // from the pre-existing per-ray reject.
+    // Keep the mask indices in stack order. Spatial rank determines visit order.
     std::vector<Vixen::SVO::BodyInstanceGpu> instances = {
         unsorted[3], unsorted[2], unsorted[1],  // occ3, occ2, occ1 -- farthest processed FIRST
         unsorted[0],                            // occluder -- nearest, processed LAST, wins the hit
@@ -1452,6 +1435,9 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
                                   maskBuf, maskBufSize, depthImg, depthView, /*clearDepth=*/true,
                                   pc, kW, kH, maxInstances, iterA, hitRecordsA));
     ASSERT_EQ(iterA.size(), 5u);
+    ASSERT_EQ(hitRecordsA.size(), 2u);
+    EXPECT_NE(hitRecordsA[0].flags & kHitRecordFlagHit, 0u) << "stack ray missed the occluder";
+    EXPECT_NE(hitRecordsA[1].flags & kHitRecordFlagHit, 0u) << "control ray missed its target";
     // Race-free re-measurement of instanceIterCount (see measureSinglePixelIterCounts's
     // own comment above) — pass A's skip mask is all-zero, same maskBuf both dispatches.
     iterA.assign(maxInstances, 0u);
@@ -1461,6 +1447,9 @@ TEST_F(B1OcclusionAbTest, OccludedInstancesDropIterationsAndPixelsStayIdentical)
     std::printf("[b1-ab] pass A iterCounts: occluder=%u occ1=%u occ2=%u occ3=%u control=%u\n",
                 iterA[idxOccluder], iterA[idxOcc1], iterA[idxOcc2], iterA[idxOcc3], iterA[idxControl]);
     EXPECT_GT(iterA[idxOccluder], 0u) << "occluder itself must still traverse in pass A";
+    for (uint32_t idx : {idxOcc1, idxOcc2, idxOcc3}) {
+        EXPECT_GT(iterA[idx], 0u) << "pass A pruned instance " << idx << " before HiZ could be measured";
+    }
     EXPECT_GT(iterA[idxControl], 0u) << "control must traverse in pass A (never occluded)";
 
     // --- HiZ downsample: depthImg -> tileImg. ---
