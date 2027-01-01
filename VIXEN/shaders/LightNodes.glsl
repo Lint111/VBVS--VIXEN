@@ -20,6 +20,10 @@ float pixelWidth(vec3 p,float rows) {
 }
 int nodeLevel(float width) { return int(ceil(log2(nodePixels*width))); }
 struct NodeKey { uint home,key; };
+uint partRevision(uint part) {
+    uint s=summaryAddress(treeTerminal(part));
+    return stir(brickWord(s+11u)^stir(brickWord(s+12u)));
+}
 NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
     uint a=partAddress(part);
     ivec3 c=ivec3(floor((p-brickVector(a))*exp2(-float(level))));
@@ -34,7 +38,7 @@ NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
         key=stir(key^brickWord(s+11u)^stir(brickWord(s+12u)));
         return NodeKey(key&(lightNodeCount-1u),stir(key^uint(level))|2u);
     }
-    uint h=stir(part^stir(brickWord(a+9u)^0x51u));
+    uint h=stir(part^stir(partRevision(part)^0x51u));
     h=stir(h^uint(level+64)^(side<<8u));
     h=stir(h^uint(c.x)); h=stir(h^uint(c.y)); h=stir(h^uint(c.z));
     return NodeKey(h&(lightNodeCount-1u),stir(h^0x9e3779b9u^uint(c.x*31+c.y*17+c.z))|2u);

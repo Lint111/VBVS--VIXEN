@@ -159,6 +159,31 @@ TEST(SpatialTree, WindBlownFoliageHasValidSummariesWithoutSolidInteriors) {
     EXPECT_EQ(summaries->rows.front()[0],0u);
 }
 
+TEST(SpatialTree, ReloadInvalidatesLightRevisionsEvenWithIdenticalBounds) {
+    using namespace Vixen::SVO;
+    BodyInstanceGpu body{};
+    SetInstanceTranslationScale(body,{0,0,0},1.f);
+    Layout live{};
+    live.key.recipe=7;
+    live.selection={1};
+    live.parts={{{-1,-1,-1},{},{1,1,1},0,1,0}};
+    live.world=std::make_shared<SpatialTree>(live.parts);
+    auto build=[&](const Layout& frame) {
+        return Summarize(frame,std::span(&body,1),{},{},{},live.summaries ? &live : nullptr);
+    };
+    live.summaries=build(live);
+    auto candidate=live;
+    candidate.key.view.centerX+=10;
+    EXPECT_EQ(build(candidate)->rows,live.summaries->rows);
+    candidate.key.recipe+=1ull<<32;
+    const auto changed=build(candidate);
+    for (size_t i=0;i<changed->rows.size();++i) {
+        EXPECT_NE(changed->rows[i][11],live.summaries->rows[i][11]);
+        EXPECT_NE(changed->rows[i][12],live.summaries->rows[i][12]);
+    }
+    EXPECT_EQ(build(live)->rows,live.summaries->rows);
+}
+
 TEST(SpatialTree, GridSurvivesRootGrowthAndCameraRebasing) {
     std::vector<Part> parts;
     for (uint32_t i=0;i<9;++i) {

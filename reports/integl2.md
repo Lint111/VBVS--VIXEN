@@ -14,3 +14,7 @@ The automatic-width build exited 0 on kernel 8e0c03a85339eb2bdf02ead563647042753
 
 Job 91eea9105290465ead9db3243822d51b reproduced a one-ray target instead of 2000 when a visibility cost arrived without a frame period. Require both inputs before replacing the adapter estimate.
 Job 18b0412b00ec453baced330c52ff80f9 rebuilt core and passed all six ray and upload budget tests.
+
+## Publication
+
+Job e4cf783f56304099ac4c6255d786ce40 showed unchanged shape and look revisions (1 vs 1) after a reader serial change with identical bounds. Include the full recipe serial in terminal recipe signatures. Parent revisions propagate and both light lookup and movement tracking consume the terminal revisions instead of the chunk index. Camera-only changes leave them intact. Job a3b345b8fdaa48019563c263bb71cf37 passed 15 spatial, two recipe lifetime (including rollback), and ten shadow cases.

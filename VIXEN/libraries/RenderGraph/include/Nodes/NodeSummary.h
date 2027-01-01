@@ -110,6 +110,12 @@ inline std::shared_ptr<Summaries> Summarize(const Layout& layout,
             const bool fixed=PositiveUniformFrame(body) && !material.recipeFrame &&
                 !bands.SlotOf(material.recipeId) && part.cut==0;
             mix(shape,id);
+            // A reader replacement can change both surfaces and shading
+            // without changing any instance, operand or bound.
+            if (part.usesRecipe()) {
+                mix(shape,layout.key.recipe);
+                mix(look,layout.key.recipe);
+            }
             mix(shape,part.kind);
             mix(shape,material.recipeFrame);
             mix(shape,std::bit_cast<uint32_t>(part.cut));

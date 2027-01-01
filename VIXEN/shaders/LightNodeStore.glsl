@@ -45,7 +45,7 @@ void trackPart(uint id,uint tick) {
         uint a=partAddress(id);
         low=brickVector(a);
         high=brickVector(a+4u);
-        version=brickWord(a+9u);
+        version=partRevision(id);
     }
     vec3 oldLow=uintBitsToFloat(old.flux.xyz),oldHigh=uintBitsToFloat(old.history.xyz);
     if (old.history.w!=0u && (!here || oldLow!=low || oldHigh!=high || old.flux.w!=version)) {
