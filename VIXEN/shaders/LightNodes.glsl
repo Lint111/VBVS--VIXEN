@@ -40,6 +40,17 @@ uint findNode(NodeKey at) {
     }
     return noNode;
 }
+// Variance of a node's samples relative to its squared mean.
+float nodeSpread(uint j,vec4 mean) {
+    float m=dot(mean.rgb,luminanceWeights)+.004;
+    return max(0.,float(nodes[j].history.z)/(256.*mean.w)-m*m)/(m*m);
+}
+vec4 nodeMean(uint j) {
+    if (j==noNode) return vec4(0.);
+    uvec4 e=nodes[j].flux;
+    if (e.w==0u || e.w>0x7fffffffu) return vec4(0.);
+    return vec4(vec3(e.xyz)/(nodeScale*float(e.w)),float(e.w));
+}
 // One level, blended between its four neighbours along the surface.
 vec4 blendLevel(uint part,vec3 p,vec3 n,int level) {
     float size=exp2(float(level));
@@ -75,12 +86,15 @@ vec3 readNode(uint part,vec3 p,vec3 n,float width,out float rays) {
         vec4 now;
         if (k==0u) {
             uint j=findNode(nodeAt(part,p,n,level));
-            if (j==noNode) continue;
-            uvec4 e=nodes[j].flux;
-            if (e.w==0u || e.w>0x7fffffffu) continue;
-            now=vec4(vec3(e.xyz)/(nodeScale*float(e.w)),float(e.w));
-            float mean=dot(now.rgb,luminanceWeights)+.004;
-            spread=max(0.,float(nodes[j].history.z)/(256.*now.w)-mean*mean)/(mean*mean);
+            now=nodeMean(j);
+            if (now.w==0.) continue;
+            // The first samples of a node can all miss a small bright place.
+            // They then agree and are all too dark. The widest parent has seen
+            // that place, so its spread counts until the node has its own.
+            spread=nodeSpread(j,now);
+            uint wide=findNode(nodeAt(part,p,n,level+int(nodeLevels)-1));
+            vec4 all=nodeMean(wide);
+            if (all.w>now.w) spread=max(spread,mix(nodeSpread(wide,all),spread,now.w/(now.w+64.)));
         } else {
             now=blendLevel(part,p,n,level+int(k));
             if (now.w==0.) continue;
