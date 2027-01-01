@@ -1511,23 +1511,16 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     }
     if (gi.transport_enabled) {
         const auto width=uint32_t(view.centerX*2.f),height=uint32_t(view.centerY*2.f);
-        const uint64_t pixels=uint64_t(width)*height;
-        // Reserve one primary plus one visibility ray per active source
-        // and the reservoir.
-        uint64_t reserve=pixels*(1u+std::max(direct,1u)+uint32_t(settings.shading_sampling_settings.enabled!=0));
-        if (reserve>=gi.frame_ray_cap) throw std::invalid_argument("frame_ray_cap below primary and direct reserve");
-        spare=static_cast<uint32_t>(gi.frame_ray_cap-reserve);
-        // Each surface of a walk costs up to three rays: onward, to a direct
-        // source and to a lamp. The onward ray of the last one is not traced.
-        const uint32_t worst=3*gi.bounce_max;
-        launches=std::min(LightNodeCache::Walks(width,height),spare/worst);
-        if (!launches) throw std::invalid_argument("frame_ray_cap leaves no light walks");
-        spare-=launches*worst;
+        const auto budget=LightNodeCache::Budget(width,height,direct,
+            settings.shading_sampling_settings.enabled!=0,gi.frame_ray_cap,gi.bounce_max);
+        launches=budget.launches;
+        spare=budget.spare;
     }
     const std::array<float,10> policy{
         bits(launches),bits(spare),bits(gi.bounce_min),bits(gi.bounce_max),gi.global_share,
         gi.detail_weight,gi.enclosure_weight,gi.light_weight,gi.tail_floor,
-        bits(gi.transport_enabled ? 1u : 0u)};
+        // ShadowVisibilityWave skips all cache writes with zero launches.
+        bits(launches ? 1u : 0u)};
     // Geometry and the binned sun can stay unchanged when a point
     // switches on. Reserve visibility again even on a cached frame.
     auto publishTransport = [&](float* words) {

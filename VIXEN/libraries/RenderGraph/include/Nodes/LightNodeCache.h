@@ -11,6 +11,23 @@ constexpr uint32_t nodeBytes=32, spotBytes=8, walksPerCell=4;
 constexpr VkDeviceSize fixedBytes=VkDeviceSize(nodeCount+partCount+movedTicks*(movedMax+1))*nodeBytes;
 constexpr uint32_t Spots(uint32_t width,uint32_t height) { return ((width+3)/4)*((height+3)/4); }
 constexpr uint32_t Walks(uint32_t width,uint32_t height) { return ((width+7)/8)*((height+7)/8)*walksPerCell; }
+struct WalkBudget {
+    uint32_t launches, spare;
+};
+
+// Primary and direct visibility remain mandatory even when they alone
+// exceed the frame target. Only whole indirect walks use the remainder.
+constexpr WalkBudget Budget(uint32_t width, uint32_t height, uint32_t direct,
+                            bool reservoir, uint32_t cap, uint32_t bounceMax) {
+    const uint64_t pixels = uint64_t(width) * height;
+    const uint64_t perPixel = 1ull + std::max(direct, 1u) + reservoir;
+    if (pixels > cap / perPixel) return {};
+    const auto available = cap - uint32_t(pixels * perPixel);
+    // Each surface can trace onward, to a direct source and to a lamp.
+    const uint32_t cost = 3u * bounceMax; // schema range 1..4
+    const auto launches = std::min(Walks(width, height), available / cost);
+    return {launches, available - launches * cost};
+}
 constexpr VkDeviceSize Bytes(uint32_t width,uint32_t height) {
     return fixedBytes+VkDeviceSize(Spots(width,height))*spotBytes;
 }

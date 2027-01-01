@@ -29,7 +29,7 @@ static const FieldDesc k_photon_gi_settings_fields[] = {
     {"detail_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, detail_weight)), 1, 0, 4, 0.35, nullptr, 0, -1},
     {"enabled", FieldType::Bool, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, enabled)), 1, 0, 1, 0, nullptr, 0, -1},
     {"enclosure_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, enclosure_weight)), 1, 0, 4, 2, nullptr, 0, -1},
-    {"frame_ray_cap", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, frame_ray_cap)), 1, 1, 100000000, 4200000, nullptr, 0, -1},
+    {"frame_ray_cap", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, frame_ray_cap)), 1, 1, 100000000, 6000000, nullptr, 0, -1},
     {"global_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, global_share)), 1, 0.0625, 1, 0.25, nullptr, 0, -1},
     {"launch_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, launch_share)), 1, 0.01, 1, 0.5, nullptr, 0, -1},
     {"light_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, light_weight)), 1, 0, 4, 0.4, nullptr, 0, -1},

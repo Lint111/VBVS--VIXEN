@@ -11,7 +11,7 @@ public static class PhotonGiSettingsKinds
     public static readonly KindSchema PhotonGiSettings = Simple(
         F<Bool>("enabled").Default(0),
         F<Bool>("transport_enabled").Default(0),
-        F<UInt>("frame_ray_cap").Range(1, 100000000).Default(4200000),
+        F<UInt>("frame_ray_cap").Range(1, 100000000).Default(6000000),
         F<Float>("launch_share").Range(0.01, 1).Default(0.5),
         F<Float>("global_share").Range(0.0625, 1).Default(0.25),
         F<UInt>("bounce_min").Range(1, 4).Default(1),

@@ -32,7 +32,7 @@
   "photon_gi_settings": { "codegen": { "introducedInVersion": 0, "attach": "render_quality" }, "fields": [
     { "name": "enabled", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
     { "name": "transport_enabled", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
-    { "name": "frame_ray_cap", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 100000000, "rangeDeclared": true, "default": 4200000 } },
+    { "name": "frame_ray_cap", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 100000000, "rangeDeclared": true, "default": 6000000 } },
     { "name": "launch_share", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.5 } },
     { "name": "global_share", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.0625, "max": 1, "rangeDeclared": true, "default": 0.25 } },
     { "name": "bounce_min", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 4, "rangeDeclared": true, "default": 1 } },
@@ -82,7 +82,7 @@
     { "name": "photon_gi", "required": false, "detail": "optional values for attached photon_gi_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "photon_gi_settings", "kindRefCatalog": "photon-gi-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.PhotonGiSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityPhotonGi", "block": [
       { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
       { "name": "transport_enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
-      { "name": "frame_ray_cap", "required": false, "detail": "", "authoringDefault": "4200000", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 100000000, "rangeDeclared": true, "default": 4200000 } },
+      { "name": "frame_ray_cap", "required": false, "detail": "", "authoringDefault": "6000000", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 100000000, "rangeDeclared": true, "default": 6000000 } },
       { "name": "launch_share", "required": false, "detail": "", "authoringDefault": "0.5", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.5 } },
       { "name": "global_share", "required": false, "detail": "", "authoringDefault": "0.25", "value": { "kind": "scalar", "scalar": "float", "min": 0.0625, "max": 1, "rangeDeclared": true, "default": 0.25 } },
       { "name": "bounce_min", "required": false, "detail": "", "authoringDefault": "1", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 4, "rangeDeclared": true, "default": 1 } },

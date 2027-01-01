@@ -1,8 +1,28 @@
 #include <gtest/gtest.h>
 
 #include "Nodes/DistanceBricks.h"
+#include "Nodes/LightNodeCache.h"
 
 namespace {
+TEST(LightNodeBudget, MandatoryRaysCanExhaustTheFrame) {
+    using LightNodeCache::Budget;
+    EXPECT_EQ(Budget(1920,1080,1,false,6000000,4).launches, 129600u);
+    EXPECT_EQ(Budget(1920,1080,2,false,6000000,4).launches, 0u);
+    EXPECT_EQ(Budget(1920,1080,3,false,6000000,4).spare, 0u);
+    EXPECT_EQ(Budget(1920,1080,1,true,6000000,4).launches, 0u);
+    EXPECT_EQ(Budget(3840,2160,1,false,6000000,4).launches, 0u);
+    EXPECT_EQ(Budget(3840,2160,2,true,6000000,4).spare, 0u);
+}
+
+TEST(LightNodeBudget, OnlyCompleteWalksAreLaunched) {
+    using LightNodeCache::Budget;
+    constexpr uint32_t reserve = 1920 * 1080 * 3;
+    EXPECT_EQ(Budget(1920,1080,2,false,reserve,4).launches, 0u);
+    EXPECT_EQ(Budget(1920,1080,2,false,reserve+11,4).launches, 0u);
+    EXPECT_EQ(Budget(1920,1080,2,false,reserve+12,4).launches, 1u);
+    EXPECT_EQ(Budget(1920,1080,2,false,reserve+13,4).spare, 1u);
+}
+
 using namespace Vixen::RenderGraph::DistanceBricks;
 
 constexpr Projection camera{{1,0,0}, {0,1,0}, {0,0,1}, {}, {1,1}, {1,1}, {2,2}, true};
