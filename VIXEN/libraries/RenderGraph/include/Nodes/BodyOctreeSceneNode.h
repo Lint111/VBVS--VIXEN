@@ -1,5 +1,6 @@
 #pragma once
 #include <span>
+#include <atomic>
 #include "FrameBuilder.h"
 #include <utility>
 
@@ -135,6 +136,8 @@ public:
     struct RecipeRuntime;
     VkPipeline SelectRecipePipeline(VkPipeline pipeline, VkPipelineLayout layout, uint32_t frame);
     size_t QueryCount() const { return distanceLayout_->parts.size(); }
+    void ObserveVisibilityGroup(double ns) { visibilityGroupNs_.store(ns); }
+    uint32_t WalkLaunches() const { return walkLaunches_.load(); }
     VkBuffer DistanceFrame(uint32_t frame, const DistanceBricks::View& view);
     // Rows hold ranges in the submitted list. The return value counts rows using
     // fallback values or waiting for a recipe. Only a rendered frame reports them.
@@ -800,6 +803,10 @@ private:
     glm::dvec3 worldOrigin_{};
     std::shared_ptr<Layout> preparedLayout_;
     std::vector<DistanceBricks::Slot> distanceVersions_;
+    std::atomic<double> visibilityGroupNs_{0};
+    std::atomic<uint32_t> walkLaunches_{0};
+    uint32_t previousRayTarget_ = 0;
+    uint64_t previousDemand_ = 0;
     uint64_t distanceSerial_ = 0;
     Vixen::SVO::Recipe::RecipeWordUpdate wordUpdate_;
 public:

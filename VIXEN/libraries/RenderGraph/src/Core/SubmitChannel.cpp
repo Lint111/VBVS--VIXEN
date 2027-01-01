@@ -367,7 +367,14 @@ VkResult SubmitRecord::Submit(const IssueFn& issue, QueueTimeline& timeline,
         const bool remote = body && siblingLoad <= ownerLoad;
         auto& lane = remote ? sibling->timeline : timeline;
         if (pacing == Pacing::Capped) {
-            if (const VkResult reserved = lane.ReserveBatch(kOutstandingBatchCap); reserved != VK_SUCCESS)
+            // R503 permits at most two submissions. An indivisible tile can
+            // exceed its window. Check the newest outstanding batch too,
+            // including one issued by another record on this same queue.
+            const auto previous = lane.issuedBatches.empty() ? 0 : lane.issuedBatches.back().upperBoundNs;
+            const auto window = std::max<uint64_t>(1, submissionBudgetNs);
+            const auto pair = SaturatingAdd(previous ? previous : window, upperCost ? upperCost : window);
+            const auto depth = pair > SaturatingAdd(window, window) ? 1u : kOutstandingBatchCap;
+            if (const VkResult reserved = lane.ReserveBatch(depth); reserved != VK_SUCCESS)
                 return reserved;
         }
         const uint64_t value = lane.lastSignaled + 1;

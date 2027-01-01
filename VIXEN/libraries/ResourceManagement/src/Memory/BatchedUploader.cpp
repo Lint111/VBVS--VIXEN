@@ -1,6 +1,7 @@
 #include "Memory/BatchedUploader.h"
 #include "Memory/DeviceBudgetManager.h"
 #include <algorithm>
+#include <bit>
 #include <cassert>
 #include <cstring>
 
@@ -27,15 +28,14 @@ BatchedUploader::BatchedUploader(
     assert(queue_ != VK_NULL_HANDLE && "BatchedUploader requires valid VkQueue");
     assert(budgetManager_ != nullptr && "BatchedUploader requires DeviceBudgetManager");
 
-    // Create staging buffer pool. minBufferSize must reach maxBufferSize within
-    // StagingBufferPool::NumBuckets (12) doublings, or requests above the last
-    // bucket's cap silently bypass pooling (see StagingBufferPool's ctor
-    // assert) -- 64 KB << 11 = 128 MB comfortably covers the 64 MB max below.
+    // Size all pool buckets from the same quota enforced on acquisition.
+    const auto quota = std::max<uint64_t>(1,budgetManager_->GetStats().stagingQuotaMax);
+    const auto largest = std::bit_floor(quota);
     StagingBufferPool::Config poolConfig{
-        .minBufferSize = 64 * 1024,          // 64 KB min
-        .maxBufferSize = 64 * 1024 * 1024,   // 64 MB max
-        .maxPooledBuffersPerBucket = 8,
-        .maxTotalPooledBytes = 256 * 1024 * 1024,  // 256 MB pool
+        .minBufferSize = std::max<uint64_t>(1,largest >> (StagingBufferPool::NumBuckets-1)),
+        .maxBufferSize = largest,
+        .maxPooledBuffersPerBucket = config_.maxBatchCommandBuffers,
+        .maxTotalPooledBytes = quota,
         .persistentMapping = true
     };
     stagingPool_ = std::make_unique<StagingBufferPool>(budgetManager_, poolConfig);
@@ -86,7 +86,8 @@ UploadHandle BatchedUploader::UploadOrdered(const std::vector<UploadRequest>& re
     // Stage every request before publishing any of them to pendingUploads_. This gives callers
     // an all-or-nothing brick-plus-config admission when the staging quota is exhausted.
     for (const UploadRequest& request : requests) {
-        if (!request.srcData || request.size == 0 || request.dstBuffer == VK_NULL_HANDLE) {
+        if (!request.srcData || request.size == 0 || request.size > stagingPool_->GetConfig().maxBufferSize ||
+            request.dstBuffer == VK_NULL_HANDLE) {
             for (const PendingUpload& upload : uploads) {
                 stagingPool_->ReleaseBuffer(upload.stagingHandle);
             }
@@ -512,21 +513,11 @@ void BatchedUploader::PreWarm(const VkDeviceSize* sizes, size_t count) {
 }
 
 void BatchedUploader::PreWarmDefaults() {
-    // Default sizes for typical VIXEN upload patterns:
-    // - Small (64 KB): Constant buffers, uniform updates, small textures
-    // - Medium (1 MB): Texture mipmaps, mesh vertex/index data
-    // - Large (16 MB): Large textures, acceleration structure instance buffers
-    constexpr VkDeviceSize defaultSizes[] = {
-        64 * 1024,          // 64 KB x 4
-        64 * 1024,
-        64 * 1024,
-        64 * 1024,
-        1024 * 1024,        // 1 MB x 2
-        1024 * 1024,
-        16 * 1024 * 1024,   // 16 MB x 2
-        16 * 1024 * 1024
-    };
-    PreWarm(defaultSizes, sizeof(defaultSizes) / sizeof(defaultSizes[0]));
+    const auto& pool = stagingPool_->GetConfig();
+    const VkDeviceSize batch = std::min(pool.maxBufferSize,config_.maxPendingBytes);
+    const VkDeviceSize typical = batch / std::max(1u,config_.maxPendingUploads);
+    const VkDeviceSize sizes[] = {pool.minBufferSize, typical, batch};
+    PreWarm(sizes, std::size(sizes));
 }
 
 } // namespace ResourceManagement

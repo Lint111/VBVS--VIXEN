@@ -4,6 +4,7 @@
 #include "Nodes/ProbeGridConfigNode.h"
 #include "Core/NodeRegistration.h"
 #include "Settings/RenderSettings.h"
+#include "EnvironmentFlags.h"
 #include "Core/RenderGraph.h"
 #include "Core/NodeLogging.h"
 #include "Data/Nodes/FrameSyncNodeConfig.h"
@@ -32,7 +33,10 @@ uint32_t ResolveDdgiAmortizationFactor() {
 // Baked-Perf M4 Task 4.3: single-source-of-truth accessor for the probe grid switch, read by
 // MakeDefaultProbeGridConfig below and by BuildRenderGraph.cpp's CPU-side dispatch-skip guard.
 bool ResolveProbeGridEnabled() {
-    return ActiveRenderSettings().probe_gi_settings.enabled != 0u;
+    // Preserve the diagnostic atlas for the leak and edit-loop witnesses.
+    // A legacy settings row alone must never dispatch a second GI estimator.
+    return Vixen::Core::Env::Enabled("VIXEN_DDGI_LEAK_GATE_DEMO") ||
+           Vixen::Core::Env::Enabled("VIXEN_DDGI_EDIT_LOOP_DEMO");
 }
 
 namespace {
@@ -46,24 +50,24 @@ namespace {
 // spacing is a generous-but-bounded starting grid; M6's real-GPU probe-ray-budget
 // bench is the design's own flagged pass-2 open question for finalizing this density,
 // not a guess made here.
-Vixen::Gpu::ProbeGridConfig MakeDefaultProbeGridConfig() {
+Vixen::Gpu::ProbeGridConfig MakeDefaultProbeGridConfig(ProbeLayout grid) {
     Vixen::Gpu::ProbeGridConfig cfg{};
     // R859: every option comes from the render settings (probe_gi_settings); origin and spacing are
     // scene fields and stay here.
     const auto& probe = ActiveRenderSettings().probe_gi_settings;
-    cfg.probeGridEnabled = probe.enabled;
+    cfg.probeGridEnabled = ResolveProbeGridEnabled();
     cfg.originX          = 0.0f;    // grid corner -- covers [0,32) on each axis at 4-unit spacing
     cfg.originY          = 0.0f;
     cfg.originZ          = 0.0f;
     cfg.spacingX         = 4.0f;    // world units between adjacent probes
     cfg.spacingY         = 4.0f;
     cfg.spacingZ         = 4.0f;
-    cfg.countX           = probe.count_x;
-    cfg.countY           = probe.count_y;
-    cfg.countZ           = probe.count_z;
+    cfg.countX           = grid.x;
+    cfg.countY           = grid.y;
+    cfg.countZ           = grid.z;
     cfg.raysPerProbe     = probe.rays_per_probe;
     cfg.hysteresisRate   = probe.hysteresis_rate;
-    cfg.amortizationFactor = probe.amortization_factor;
+    cfg.amortizationFactor = grid.rotation;
     return cfg;
 }
 
@@ -77,6 +81,8 @@ Vixen::Gpu::ProbeGridConfig MakeDefaultProbeGridConfig() {
 ProbeGridConfigNode::ProbeGridConfigNode(const std::string& n, NodeType* t)
     : TypedNode<ProbeGridConfigNodeConfig>(n, t)
 {
+    const auto& p = ActiveRenderSettings().probe_gi_settings;
+    layout_ = ProbeLayout::Fit(p.count_x, p.count_y, p.count_z, ResolveDdgiAmortizationFactor());
 }
 
 void ProbeGridConfigNode::TypedSetupImpl(TypedSetupContext& ctx) {
@@ -120,7 +126,7 @@ void ProbeGridConfigNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
     // Static default content (no UI/authoring this milestone). Re-uploaded every
     // frame anyway: 56 B is negligible and this keeps the node ready for a future
     // SetProbeGridConfig() with no rewiring.
-    Vixen::Gpu::ProbeGridConfig cfg = MakeDefaultProbeGridConfig();
+    Vixen::Gpu::ProbeGridConfig cfg = MakeDefaultProbeGridConfig(layout_);
 
     // Inc5 M1: monotonic per-Execute counter driving amortizationFactor's
     // round-robin subset selection in ProbeUpdate.comp -- increments

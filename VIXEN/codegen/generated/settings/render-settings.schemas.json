@@ -21,6 +21,11 @@
     { "name": "max_frames", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 4096, "rangeDeclared": true, "default": 256 } },
     { "name": "reset_on_motion", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 1 } }
   ] },
+  "device_budgets": { "codegen": { "introducedInVersion": 0, "attach": "render_quality" }, "fields": [
+    { "name": "staging_share", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.001, "max": 0.25, "rangeDeclared": true, "default": 0.0625 } },
+    { "name": "lighting_share", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.5 } },
+    { "name": "upload_share", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.25 } }
+  ] },
   "hit_accumulation_settings": { "codegen": { "introducedInVersion": 0, "attach": "render_quality" }, "fields": [
     { "name": "enabled", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
     { "name": "resolve", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
@@ -32,7 +37,7 @@
   "photon_gi_settings": { "codegen": { "introducedInVersion": 0, "attach": "render_quality" }, "fields": [
     { "name": "enabled", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
     { "name": "transport_enabled", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
-    { "name": "frame_ray_cap", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 100000000, "rangeDeclared": true, "default": 6000000 } },
+    { "name": "frame_ray_cap", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 0, "max": 100000000, "rangeDeclared": true, "default": 0 } },
     { "name": "launch_share", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.5 } },
     { "name": "global_share", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "float", "min": 0.0625, "max": 1, "rangeDeclared": true, "default": 0.25 } },
     { "name": "bounce_min", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 4, "rangeDeclared": true, "default": 1 } },
@@ -71,6 +76,11 @@
       { "name": "max_frames", "required": false, "detail": "", "authoringDefault": "256", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 4096, "rangeDeclared": true, "default": 256 } },
       { "name": "reset_on_motion", "required": false, "detail": "", "authoringDefault": "true", "value": { "kind": "scalar", "scalar": "bool", "default": 1 } }
     ] } },
+    { "name": "device_budgets", "required": false, "detail": "optional values for attached device_budgets settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "device_budgets", "kindRefCatalog": "device-budgets-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.DeviceBudgetsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityDeviceBudgets", "block": [
+      { "name": "staging_share", "required": false, "detail": "", "authoringDefault": "0.0625", "value": { "kind": "scalar", "scalar": "float", "min": 0.001, "max": 0.25, "rangeDeclared": true, "default": 0.0625 } },
+      { "name": "lighting_share", "required": false, "detail": "", "authoringDefault": "0.5", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.5 } },
+      { "name": "upload_share", "required": false, "detail": "", "authoringDefault": "0.25", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.25 } }
+    ] } },
     { "name": "hit_accumulation", "required": false, "detail": "optional values for attached hit_accumulation_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "hit_accumulation_settings", "kindRefCatalog": "hit-accumulation-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.HitAccumulationSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityHitAccumulation", "block": [
       { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
       { "name": "resolve", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
@@ -82,7 +92,7 @@
     { "name": "photon_gi", "required": false, "detail": "optional values for attached photon_gi_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "photon_gi_settings", "kindRefCatalog": "photon-gi-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.PhotonGiSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityPhotonGi", "block": [
       { "name": "enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
       { "name": "transport_enabled", "required": false, "detail": "", "authoringDefault": "false", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
-      { "name": "frame_ray_cap", "required": false, "detail": "", "authoringDefault": "6000000", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 100000000, "rangeDeclared": true, "default": 6000000 } },
+      { "name": "frame_ray_cap", "required": false, "detail": "", "authoringDefault": "0", "value": { "kind": "scalar", "scalar": "uint", "min": 0, "max": 100000000, "rangeDeclared": true, "default": 0 } },
       { "name": "launch_share", "required": false, "detail": "", "authoringDefault": "0.5", "value": { "kind": "scalar", "scalar": "float", "min": 0.01, "max": 1, "rangeDeclared": true, "default": 0.5 } },
       { "name": "global_share", "required": false, "detail": "", "authoringDefault": "0.25", "value": { "kind": "scalar", "scalar": "float", "min": 0.0625, "max": 1, "rangeDeclared": true, "default": 0.25 } },
       { "name": "bounce_min", "required": false, "detail": "", "authoringDefault": "1", "value": { "kind": "scalar", "scalar": "uint", "min": 1, "max": 4, "rangeDeclared": true, "default": 1 } },
@@ -123,7 +133,7 @@
     { "name": "traversal", "required": false, "detail": "optional values for attached traversal_settings settings", "value": { "kind": "scalar", "scalar": "id", "refKind": "traversal_settings", "kindRefCatalog": "traversal-settings-ids", "kindRefCarrier": "global::Undertow.Content.Gaia.TraversalSettingsRef" }, "authoringValue": { "kind": "block", "schemaType": "RenderQualityTraversal", "block": [
       { "name": "secondary_ray_size_coef", "required": false, "detail": "", "authoringDefault": "0.05", "value": { "kind": "scalar", "scalar": "float", "min": 0, "max": 1, "rangeDeclared": true, "default": 0.05 } }
     ] } }
-  ], "members": [{ "kind": "accumulation_settings" }, { "kind": "hit_accumulation_settings" }, { "kind": "photon_gi_settings" }, { "kind": "probe_gi_settings" }, { "kind": "shading_sampling_settings" }, { "kind": "shadow_settings" }, { "kind": "traversal_settings" }] },
+  ], "members": [{ "kind": "accumulation_settings" }, { "kind": "device_budgets" }, { "kind": "hit_accumulation_settings" }, { "kind": "photon_gi_settings" }, { "kind": "probe_gi_settings" }, { "kind": "shading_sampling_settings" }, { "kind": "shadow_settings" }, { "kind": "traversal_settings" }] },
   "shading_sampling_settings": { "codegen": { "introducedInVersion": 0, "attach": "render_quality" }, "fields": [
     { "name": "enabled", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "bool", "default": 0 } },
     { "name": "spatial_count", "required": true, "detail": "", "value": { "kind": "scalar", "scalar": "uint", "min": 0, "max": 16, "rangeDeclared": true, "default": 4 } },

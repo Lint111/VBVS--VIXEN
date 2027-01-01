@@ -347,42 +347,6 @@ set_target_properties(test_reservoir_mirror PROPERTIES FOLDER "Tests/SVO Tests")
 vixen_gtest_discover_tests(SVO test_reservoir_mirror)
 
 # ===========================================================================
-# Hit-Accumulation Mirror Tests  (Wavefront W3a — CPU mirror of the
-# (recipeId, cell@mip) hierarchical accumulation math: mip selection, cell
-# keying, fixed-point average-sums with EXACT associative merge, Toksvig
-# widen. Red-green BEFORE the W3b GPU pass exists — HitAccumulation.h is the
-# specification and the future GLSL's sync-contract source.)
-# ===========================================================================
-add_executable(test_hit_accumulation_mirror test_hit_accumulation_mirror.cpp)
-if(TARGET SVO)
-    target_link_libraries(test_hit_accumulation_mirror PRIVATE
-        GTest::gtest_main SVO)
-else()
-    target_link_libraries(test_hit_accumulation_mirror PRIVATE GTest::gtest_main)
-endif()
-set_target_properties(test_hit_accumulation_mirror PROPERTIES FOLDER "Tests/SVO Tests")
-vixen_gtest_discover_tests(SVO test_hit_accumulation_mirror)
-
-# ===========================================================================
-# Photon world-cell cache witness (C0/C1) — headless mirror of the
-# world-anchored key, fixed-point deposit/fold, and epoch reset contract.
-# ===========================================================================
-add_executable(test_photon_cells_mirror test_photon_cells_mirror.cpp)
-# PhotonCells.h is a header-only CPU twin.  Keep this witness independent of
-# the heavy SVO archive so generated recipe/SIMD implementation failures in an
-# unrelated target cannot make the cache arithmetic gate vacuous.
-target_link_libraries(test_photon_cells_mirror PRIVATE GTest::gtest_main)
-target_compile_features(test_photon_cells_mirror PRIVATE cxx_std_23)
-target_include_directories(test_photon_cells_mirror PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}/../include)
-if(TARGET glm::glm)
-    target_link_libraries(test_photon_cells_mirror PRIVATE glm::glm)
-endif()
-enable_recipe_strict_fp(test_photon_cells_mirror)
-set_target_properties(test_photon_cells_mirror PROPERTIES FOLDER "Tests/SVO Tests")
-vixen_gtest_discover_tests(SVO test_photon_cells_mirror)
-
-# ===========================================================================
 # Resolvable-Level Formula Tests  (Sparse-Mip ESVO LOD Inc1 M4a Task 10 part 1
 # — pure math, no octree/GPU needed: minResolvableLevel(distance, fovRadians,
 # screenHeightPx, leafSize_m, pxThreshold), both distance- and FOV-driven axes)

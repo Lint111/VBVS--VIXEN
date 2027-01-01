@@ -1,8 +1,7 @@
 // Copyright (C) 2025 Lior Yanai (eLiorg). Licensed under the MIT License.
 // R859 (QC2): the render AppFlow settings in effect. One process-wide store, filled from the per-variant
-// settings record (--render-settings <file>) and read by the config nodes and the graph builder. With no
-// record every field is its declared default, which is the renderer as it was before settings existed
-// (the `off` preset). Settings are AppFlow state, never world state (R859.16).
+// settings record (--render-settings <file>) and read by the config nodes and the graph builder.
+// Only the explicit off profile disables sampled lighting. Settings are AppFlow state (R859.16).
 #pragma once
 
 #include "Generated/RenderSettings.g.h"
@@ -24,7 +23,7 @@ struct RenderSettingsLoadResult {
 /// The effective settings. Read at graph build and by the config nodes at compile; never changes mid-frame.
 const RenderSettingsStore& ActiveRenderSettings() noexcept;
 
-/// Every declared default (the `off` preset).
+/// File-free defaults with sampled indirect lighting enabled.
 RenderSettingsStore DefaultRenderSettings() noexcept;
 
 /// Resolve `record` over the declared defaults and make it active. Strict (captures): a record that names an
@@ -37,10 +36,10 @@ RenderSettingsLoadResult ApplyRenderSettingsFile(const std::filesystem::path& fi
 /// `--render-settings <file>` or `--render-settings=<file>` from argv and applies the file. Captures pass
 /// `strict` so a record they cannot fully resolve fails the run instead of silently rendering something
 /// else. Returns false and fills `error` on a refused or unreadable record. With no flag nothing changes
-/// (the declared defaults stay in effect).
+/// (the current session settings stay in effect).
 bool ConsumeRenderSettingsArgument(int& argc, char** argv, bool strict, std::string& error);
 
-/// Back to the declared defaults.
+/// Back to the file-free session defaults.
 void ResetRenderSettings() noexcept;
 
 /// Bumps on every apply or override, so a host can tell at a frame boundary that a graph rebuild is due.

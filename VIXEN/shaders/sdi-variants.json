@@ -6,7 +6,7 @@
     ".",
     "../libraries/SVO/shaders"
   ],
-  "bindingLiteralRatchet": 40,
+  "bindingLiteralRatchet": 35,
   "programs": [
     {
       "name": "ReconstructionHistory",
@@ -170,27 +170,11 @@
           "VIXEN_GPU_TRACE_HOOKS"
         ],
         [
-          "VIXEN_SRS_CELL_RESOLVE"
-        ],
-        [
-          "VIXEN_GPU_TRACE_HOOKS",
-          "VIXEN_SRS_CELL_RESOLVE"
-        ],
-        [
           "VIXEN_MINING_BEAM"
         ],
         [
           "VIXEN_GPU_TRACE_HOOKS",
           "VIXEN_MINING_BEAM"
-        ],
-        [
-          "VIXEN_MINING_BEAM",
-          "VIXEN_SRS_CELL_RESOLVE"
-        ],
-        [
-          "VIXEN_GPU_TRACE_HOOKS",
-          "VIXEN_MINING_BEAM",
-          "VIXEN_SRS_CELL_RESOLVE"
         ],
         [
           "VIXEN_UBER_RECIPE_MATERIAL"
@@ -254,20 +238,6 @@
       ]
     },
     {
-      "name": "HitAccumulate",
-      "source": "HitAccumulate.comp",
-      "variants": [
-        []
-      ]
-    },
-    {
-      "name": "HitAccumClear",
-      "source": "HitAccumClear.comp",
-      "variants": [
-        []
-      ]
-    },
-    {
       "name": "SpatialReuseGather",
       "source": "SpatialReuseGather.comp",
       "variants": [
@@ -311,19 +281,6 @@
     {
       "name": "ShadowRayTrace",
       "source": "ShadowRayTrace.comp",
-      "variants": [
-        [],
-        [
-          "VIXEN_GPU_TRACE_HOOKS"
-        ],
-        [
-          "VIXEN_UBER_RECIPE_MATERIAL"
-        ]
-      ]
-    },
-    {
-      "name": "HitAccumCellShade",
-      "source": "HitAccumCellShade.comp",
       "variants": [
         [],
         [

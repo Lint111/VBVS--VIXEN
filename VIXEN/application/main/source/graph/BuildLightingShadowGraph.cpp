@@ -14,25 +14,19 @@ void VulkanGraphApplication::ConfigureLightingShadowDispatches(
     NodeHandle shadowRayRequestBuffer,
     NodeHandle shadowRayResultBuffer,
     NodeHandle probeRayPayloadBuffer,
-    uint32_t shadowRaySlotCount,
+    Vixen::RenderGraph::ProbeLayout grid,
     uint32_t shadowRayRequestStrideBytes,
     uint32_t shadowRayResultStrideBytes,
     uint32_t probeRayPayloadStrideBytes) {
     using namespace Vixen::RenderGraph;
 
-    constexpr uint32_t kProbeGridDefaultCountX = 8u;
-    constexpr uint32_t kProbeGridDefaultCountY = 8u;
-    constexpr uint32_t kProbeGridDefaultCountZ = 8u;
-    constexpr uint32_t kProbeUpdateDefaultProbeCount =
-        kProbeGridDefaultCountX * kProbeGridDefaultCountY * kProbeGridDefaultCountZ;
-    const uint32_t amortizationFactor = ResolveDdgiAmortizationFactor();
-    const uint32_t probeUpdateDispatchX =
-        (kProbeUpdateDefaultProbeCount + amortizationFactor - 1u) / amortizationFactor;
-    const uint32_t shadowRayTraceDispatchX = shadowRaySlotCount / 64u;
+    const auto shadowRaySlotCount = grid.slots();
+    const auto probeUpdateDispatchX = grid.groups();
+    const auto shadowRayTraceDispatchX = shadowRaySlotCount / ProbeLayout::waveWidth;
 
     VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] ProbeGather/Apply sparse dispatch (Inc6 M1 shape): probeCount=" +
-                     std::to_string(kProbeUpdateDefaultProbeCount) + " amortizationFactor=" +
-                     std::to_string(amortizationFactor) + " -> dispatchX=" +
+                     std::to_string(grid.count()) + " amortizationFactor=" +
+                     std::to_string(grid.rotation) + " -> dispatchX=" +
                      std::to_string(probeUpdateDispatchX) + "; ShadowRayTrace waveDispatchX=" +
                      std::to_string(shadowRayTraceDispatchX) + " (slots=" +
                      std::to_string(shadowRaySlotCount) + ")");

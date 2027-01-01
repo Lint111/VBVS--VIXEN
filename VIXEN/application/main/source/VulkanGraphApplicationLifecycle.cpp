@@ -11,8 +11,6 @@
 #include "FrameCapture.h"
 #include "Nodes/DeviceNode.h"
 #include "Nodes/StorageBufferNode.h"
-#include "Nodes/PhotonCellParamsConfigNode.h"
-#include "Nodes/PhotonCellTableNode.h"
 #include "RunDataPaths.h"
 
 #define GLFW_INCLUDE_NONE

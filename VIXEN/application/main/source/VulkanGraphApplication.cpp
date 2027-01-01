@@ -42,9 +42,6 @@
 #include "Nodes/DeviceNode.h"                 // View Contract Inc-2 Task 5: VulkanDevice* for CaptureHudFrameToPng
 #include <sstream>                            // View Contract Inc-2 Task 5: VIXEN_HUD_SCRIPT/_CAPTURE_FRAMES parsing
 #include "Nodes/StorageBufferNode.h"          // Sampled Lighting Inc3 M4: reservoirRecordsA/B readback for the ReSTIR gate
-#include "Nodes/HitAccumParamsConfigNode.h"   // B2 (batch-23): ring-buffered hit_accum_params_buffer, MapCurrentForWrite
-#include "Nodes/PhotonCellParamsConfigNode.h" // C0/C1: node-owned photon params/generation
-#include "Nodes/PhotonCellTableNode.h"         // C0/C1: node-owned photon table/readback
 #include "Nodes/FrameSyncNode.h"              // B2 (batch-23): GetCurrentFrameIndex() for the params ring's PreTick write
 #include "graph/UpscalerModules.h"
 #include "Nodes/ReservoirConfigNode.h"        // Sampled Lighting Inc3 M4: GetLastFrameParity() for the readback's buffer selector
@@ -431,79 +428,6 @@ void VulkanGraphApplication::PreTick() {
             }
         }
 
-        // W-SPLIT: the accumulate pass's per-frame params — ONE host-written
-        // 48-byte block (epoch, PRIMARY cone, detail, camera). NEVER push
-        // constants (record-time bake per ring slot — the W3b finding).
-        // primaryCoef is the same pixel cone the camera rays use, bias = 0 (pinhole).
-        if (hitAccumEnabled_) {
-            if (auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_))) {
-                if (auto* paramsNode = static_cast<HitAccumParamsConfigNode*>(renderGraph->GetInstance(hitAccumParamsBuffer_))) {
-                    // B2 (batch-23): the buffer is now ring-buffered (was a single
-                    // un-ringed StorageBufferNode — batch-22 root cause). PreTick
-                    // runs BEFORE this frame's graph Execute pass, so it must write
-                    // into the SAME ring slot ExecuteImpl will emit this frame.
-                    // B2 ring-lag fix (batch-28): FrameSyncNode::ExecuteImpl
-                    // advances currentFrameIndex at ITS OWN top, before this
-                    // frame's Execute pass runs — GetCurrentFrameIndex() now
-                    // predicts that advance so PreTick targets the same slot
-                    // Execute/the descriptor set/the dispatch will read (the
-                    // un-advanced value was one ring slot behind, every frame).
-                    auto* frameSyncInst = static_cast<FrameSyncNode*>(renderGraph->GetInstanceByName("frame_sync"));
-                    if (void* pm = frameSyncInst ? paramsNode->MapCurrentForWrite(frameSyncInst->GetCurrentFrameIndex()) : nullptr) {
-                        const CameraData& haCam = cameraInst->GetCurrentCameraData();
-                        struct HitAccumParamsCpu {
-                            uint32_t frameEpoch;
-                            float primaryCoef, primaryBias, detailSize0;
-                            glm::vec4 camPos, camForward;
-                        };
-                        static_assert(sizeof(HitAccumParamsCpu) == 48, "must match the shader's HitAccumParams");
-                        auto* p = reinterpret_cast<HitAccumParamsCpu*>(pm);
-                        p->frameEpoch = ++hitAccumFrameEpoch_;
-                        // B2 epoch pinning (batch-24): PreTick for frame N assigns
-                        // epoch value to frame N (frameCounter_ is still N-1 here,
-                        // pre-increment happens after Tick()'s PostTick -- so the
-                        // target frame's PreTick is when frameCounter_+1 ==
-                        // hitAccumDiagFrame_). Capture the epoch actually stamped
-                        // on that exact frame, not whatever the counter races to
-                        // later.
-                        if (hitAccumDiagFrame_ > 0 && frameCounter_ + 1 == hitAccumDiagFrame_) {
-                            diagSampledEpoch_ = hitAccumFrameEpoch_;
-                        }
-                        p->primaryCoef = RaySizeCoefNode::PixelCone(haCam.fov, height);
-                        p->primaryBias = 0.0f;
-                        p->detailSize0 = hitAccumDetailSize0_;
-                        // W3c-3: camPos.w carries the temporal-absorption EMA
-                        // alpha (spare pad reused — the bandwidth ruling);
-                        // 1.0 = no history.
-                        p->camPos = glm::vec4(haCam.cameraPos, hitAccumTemporalAlpha_);
-                        // W-LEAN L1: camForward.w carries the lean switch
-                        // (the last spare pad; > 0 = skip per-pixel traces
-                        // for fully cell-resolved pixels).
-                        p->camForward = glm::vec4(haCam.cameraDir, hitAccumLeanEnabled_ ? 1.0f : 0.0f);
-                        paramsNode->UnmapCurrentForWrite();
-                    }
-                }
-            }
-        }
-
-        // C0/C1: the node owns generation/config emission; the application
-        // supplies only the frame slot, camera-derived primary cone, and frame
-        // number needed by the optional witness hook.
-        if (photonCellParamsBuffer_.IsValid()) {
-            auto* paramsNode = static_cast<PhotonCellParamsConfigNode*>(
-                renderGraph->GetInstance(photonCellParamsBuffer_));
-            if (paramsNode) {
-                auto* frameSyncInst = static_cast<FrameSyncNode*>(
-                    renderGraph->GetInstanceByName("frame_sync"));
-                auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_));
-                if (frameSyncInst && cameraInst) {
-                    const float primaryCoef = RaySizeCoefNode::PixelCone(cameraInst->GetCurrentCameraData().fov, height);
-                    paramsNode->PrepareFrame(frameSyncInst->GetCurrentFrameIndex(),
-                                             primaryCoef, frameCounter_ + 1);
-                }
-            }
-        }
-
         // Raster-proxy B1 M4: one-frame-delayed camera feed for the occlusion cull.
         if (b1OcclusionCullEnabled_) {
             RunB1OcclusionCullPreTick();
@@ -552,36 +476,6 @@ void VulkanGraphApplication::PostTick() {
     }
     if (VIXEN_DIAGNOSTIC_ENV("VIXEN_HDR_METER_DEBUG")) {
         RunHdrMeterDebugReadback();
-    }
-    // B2 determinism slice (VIXEN_HIT_ACCUM_DIAG_FRAME=<n>): sample the hit-accum
-    // table at a FIXED frame instead of shutdown, so repeat boots compare the
-    // exact same accumulation window. Checked ahead of the perf-CSV early-return
-    // below (unconditional on VIXEN_PERF_CSV) — frameCounter_ is post-increment
-    // (Tick(): ...; PostTick(); ++frameCounter_;), so it still reads N-1 here;
-    // ask for n+1 to land exactly on frame n's completed state.
-    // B2 epoch pinning (batch-24, REVERTED batch-25): the MAX_FRAMES_IN_FLIGHT
-    // deferral scanned epoch(sampled) AFTER several epochs of shader-side slot
-    // reclaim had already overwritten it (HitAccumulate.comp's ClaimAccumSlot
-    // reclaims slots across epochs by design) -- fire at the sampled frame
-    // itself. B2 (batch-26, gated OFF by default batch-27): HitAccumClear.comp
-    // (VIXEN_HIT_ACCUM_CLEAR, off by default) is an UNCONDITIONAL every-frame
-    // zero of every table slot -- it carries no epoch filter, so with it on it
-    // wipes the sampled frame's own rows too (a later in-flight frame's clear
-    // can beat this deferred readback). The readback below does not depend on
-    // any clear: it scans the table for rows stamped with diagSampledEpoch_
-    // (captured at PreTick, the single epoch the shader actually stamped for
-    // the sampled frame) and ignores every other epoch -- ClaimAccumSlot's
-    // lazy per-slot reclaim is the only reclaim mechanism in the default path.
-    if (hitAccumEnabled_ && hitAccumDiagFrame_ > 0 && !hitAccumDiagFrameFired_ &&
-        frameCounter_ + 1 >= hitAccumDiagFrame_) {
-        hitAccumDiagFrameFired_ = true;
-        RunHitAccumDiagReadback(hitAccumDiagFrame_);
-    }
-    if (auto* photonParams = static_cast<PhotonCellParamsConfigNode*>(
-            renderGraph ? renderGraph->GetInstance(photonCellParamsBuffer_) : nullptr);
-        photonParams && photonParams->DiagnosticDue(frameCounter_ + 1)) {
-        photonParams->MarkDiagnosticFired();
-        RunPhotonCellDiagReadback(photonParams->Configuration().diagnosticFrame);
     }
 
 #if UNDERSET_NATIVE_BENCHMARK
@@ -636,13 +530,9 @@ void VulkanGraphApplication::PostTick() {
         auto* node = static_cast<ComputeStageNode*>(renderGraph->GetInstance(metric.node));
         passes.push_back({metric.columnName, node ? node->GetGPUPerformanceLogger() : nullptr});
     }
-    // Each name below is a ComputeStageNode that exists only under its own feature flag (hit
-    // accumulation, photon cells, the shadow wave, reservoir reuse, HDR exposure); absent nodes
-    // add no column. A new graph-named timed pass is one more entry here, not one more block.
     // Order is the CSV column order.
     addNamedComputeStagePasses({
-        "hit_accum_cell_shade", "probe_gather", "hit_accum_accumulate",
-        "photon_cell_deposit", "photon_cell_fold", "shadow_visibility_wave",
+        "probe_gather", "shadow_visibility_wave",
         "spatial_reuse_gather", "shadow_visibility_wave_reservoir", "shadow_ray_trace",
         "probe_apply", "exposure_meter", "exposure_reduce", "exposure_tonemap"});
     for (const auto& generated : generatedSystems_.Stages()) {

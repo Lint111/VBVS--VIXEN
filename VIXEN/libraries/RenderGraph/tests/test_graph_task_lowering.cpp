@@ -552,6 +552,21 @@ TEST(SubmitRecord, TimelineKeepsTwoBatchesOutstandingAcrossRecords) {
     EXPECT_EQ(timeline.outstanding.size(), 2u);              // the queue is never drained to zero
 }
 
+TEST(SubmitRecord, ExpensiveBatchConsumesTheQueueWindowAcrossRecords) {
+    auto timeline = FakeTimeline();
+    SubmitRecord record;
+    VkCommandBufferSubmitInfo cmd{VK_STRUCTURE_TYPE_COMMAND_BUFFER_SUBMIT_INFO};
+    cmd.commandBuffer = reinterpret_cast<VkCommandBuffer>(uintptr_t(1));
+    record.commandBuffers.push_back(cmd);
+    record.submissionBudgetNs = 100;
+    for (uint64_t ns : {100,101,100,100}) {
+        record.commandCostUpperBoundsNs = {ns};
+        ASSERT_EQ(record.Submit(CaptureIssue,timeline),VK_SUCCESS);
+    }
+    EXPECT_EQ(fakeWaitedValues,(std::vector<uint64_t>{1,2}));
+    EXPECT_EQ(timeline.outstanding.size(),2u);
+}
+
 TEST(SubmitRecord, ReachedOldestBatchIsPolledNotWaited) {
     // R715 pattern 5: when the GPU keeps up, reaching the cap costs one counter read and no wait.
     SubmitRecord record;

@@ -165,7 +165,8 @@ void MultiDispatchNode::TypedSetupImpl(TypedSetupContext& ctx) {
     // Note: Using uint32_t as parameter system doesn't support uint64_t
     // Max value ~4.29s is sufficient for frame budgets
     uint32_t frameBudgetNs = GetParameterValue<uint32_t>(
-        MultiDispatchNodeConfig::FRAME_BUDGET_NS, 16'666'666u);
+        MultiDispatchNodeConfig::FRAME_BUDGET_NS, static_cast<uint32_t>(std::min<uint64_t>(
+            UINT32_MAX, GetOwningGraph()->GetCapacityTracker().GetConfig().gpuTimeBudgetNs)));
     std::string overflowModeStr = GetParameterValue<std::string>(
         MultiDispatchNodeConfig::BUDGET_OVERFLOW_MODE, "strict");
 
@@ -419,6 +420,7 @@ void MultiDispatchNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
         // R715: the graph's single submission point (published on the lowered executor, issued by
         // the owner at once on the sequential one).
         auto record = SubmitRecord::FromSubmitInfo2(si, VK_NULL_HANDLE);
+        record.submissionBudgetNs = GetOwningGraph()->GetCapacityTracker().GetConfig().gpuSubmissionBudgetNs;
         for (std::size_t command = 0; command < record.commandBuffers.size(); ++command) {
             const uint32_t flight = slot % FrameCommandTimingLedger::kFlightCount;
             const uint64_t lastFrame = frameCommandTimings_.Last(flight, command, command + 1);

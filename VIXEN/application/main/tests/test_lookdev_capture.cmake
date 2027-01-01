@@ -162,6 +162,42 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
         COMMAND "$<TARGET_FILE:vixen_lookdev_capture>" "--gtest_filter=LookdevCaptureGeometryEdges.*")
     set_tests_properties(Application.LookdevCapture.GeometryEdgeMeasure PROPERTIES LABELS "Application" TIMEOUT 120)
 
+    # Exercise file-free startup. The other capture fixtures explicitly select off.
+    vixen_capture_command(_walk_command REBASE VIXEN_LOOKDEV_CAPTURE_DIR
+        COMMAND "$<TARGET_FILE:vixen_lookdev_capture>" "--gtest_filter=LookdevCapture.DefaultSessionLaunchesWalks")
+    add_test(NAME Application.LookdevCapture.DefaultSessionLaunchesWalks COMMAND ${_walk_command})
+    set_tests_properties(Application.LookdevCapture.DefaultSessionLaunchesWalks PROPERTIES
+        LABELS "Application"
+        ENVIRONMENT "${_lookdev_test_environment};VIXEN_LOOKDEV_READBACK=1;VIXEN_LOOKDEV_CAPTURE_STATE=midday;VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_WINDOW_WIDTH=640;VIXEN_WINDOW_HEIGHT=360;VIXEN_LOOKDEV_CAPTURE_DIR=${VIXEN_CAPTURE_DEFAULT_ROOT}/default-walks"
+        ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
+    vixen_lock_gpu_tests(TESTS Application.LookdevCapture.DefaultSessionLaunchesWalks)
+
+    vixen_capture_command(_growth_command REBASE VIXEN_LOOKDEV_CAPTURE_DIR
+        COMMAND "$<TARGET_FILE:vixen_lookdev_capture>" "--gtest_filter=LookdevCapture.LightCacheFollowsGrowthAfterGraphConstruction")
+    add_test(NAME Application.LookdevCapture.LightCacheGrowth COMMAND ${_growth_command})
+    set_tests_properties(Application.LookdevCapture.LightCacheGrowth PROPERTIES
+        LABELS "Application"
+        ENVIRONMENT "${_lookdev_test_environment};VIXEN_LOOKDEV_READBACK=1;VIXEN_LOOKDEV_CAPTURE_STATE=midday;VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_WINDOW_WIDTH=320;VIXEN_WINDOW_HEIGHT=180;VIXEN_LOOKDEV_CAPTURE_DIR=${VIXEN_CAPTURE_DEFAULT_ROOT}/cache-growth"
+        ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
+    vixen_lock_gpu_tests(TESTS Application.LookdevCapture.LightCacheGrowth)
+
+    _vixen_lookdev_add_exe_test(Application.LookdevCapture.SecondarySurfaces
+        "--gtest_filter=LookdevCapture.SecondarySurfacesReturnDirectAndCachedLight"
+        "--render-settings=${CMAKE_CURRENT_LIST_DIR}/render-settings/secondary-surfaces.json")
+    set_tests_properties(Application.LookdevCapture.SecondarySurfaces PROPERTIES
+        LABELS "Application"
+        ENVIRONMENT "${_lookdev_test_environment};VIXEN_LOOKDEV_READBACK=1;VIXEN_LOOKDEV_CAPTURE_STATE=midday;VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_WINDOW_WIDTH=320;VIXEN_WINDOW_HEIGHT=180;VIXEN_LOOKDEV_CAPTURE_DIR=${VIXEN_CAPTURE_DEFAULT_ROOT}/secondary-surfaces"
+        ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
+    vixen_lock_gpu_tests(TESTS Application.LookdevCapture.SecondarySurfaces)
+
+    _vixen_lookdev_add_exe_test(Application.LookdevCapture.CelShadowHue
+        "--gtest_filter=LookdevCapture.TransportPreservesCelShadowHue"
+        "--render-settings=${CMAKE_CURRENT_LIST_DIR}/render-settings/cel-shadow-hue.json")
+    set_tests_properties(Application.LookdevCapture.CelShadowHue PROPERTIES
+        LABELS "Application"
+        ENVIRONMENT "${_lookdev_test_environment};VIXEN_HDR_EXPOSURE_FIXED=1;VIXEN_LOOKDEV_READBACK=1;VIXEN_LOOKDEV_CAPTURE_STATE=midday;VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_WINDOW_WIDTH=640;VIXEN_WINDOW_HEIGHT=360;VIXEN_LOOKDEV_CAPTURE_DIR=${VIXEN_CAPTURE_DEFAULT_ROOT}/cel-shadow-hue"
+        ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
+    vixen_lock_gpu_tests(TESTS Application.LookdevCapture.CelShadowHue)
     foreach(_depth_case IN ITEMS native reduced-odd fixed-exposure)
         set(_depth_scale 1.0)
         set(_depth_fixed_exposure 0)

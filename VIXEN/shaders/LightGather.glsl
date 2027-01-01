@@ -61,12 +61,26 @@ vec3 directArrival(uint part,vec3 p,vec3 n,uint tick,inout uint seed,inout uint 
 
 void walkLight(uint index,uint count) {
     uint tick=brickWord(brickHeader()-1u);
-    if (index==0u) turnSources(tick);
+    if (index==0u && count!=0u) turnSources(tick);
     uvec2 size=lightExtent(),cells=(size+7u)/8u;
     uint total=cells.x*cells.y*walksPerCell;
+    uvec2 grid=spotGrid(size);
+    uint start=grid.x*grid.y;
+    bool observe=uint(spots.length())==start+3u*total+1u;
+    uint row=start+3u*index;
+    if (observe && index==0u) spots[start+3u*total]=uvec2(total,count);
+    if (observe && index<total) spots[row]=uvec2(0u);
     if (index>=min(count,total)) return;
-    // With a smaller budget the walks move over the view from tick to tick.
-    if (count<total) index=(index+(tick*count)%total)%total;
+    // Keep a contiguous rotating block for locality. Stratify launch_share
+    // across the rest of the view without changing the funded walk count.
+    if (count<total) {
+        float share=uintBitsToFloat(brickWord(brickHeader()-17u));
+        uint spread=clamp(uint(round(share*float(count))),1u,count);
+        uint block=count-spread;
+        if (index>=block)
+            index=block+uint(float(index-block)*(float(total-block)/float(spread)));
+        index=(index+(tick*count)%total)%total;
+    }
     uint cell=index/walksPerCell,j=index%walksPerCell;
     uint key=scramble(cell^scramble(tick));
     uvec2 pixel=8u*uvec2(cell%cells.x,cell/cells.x)+4u*uvec2(j&1u,j>>1u)
@@ -86,6 +100,8 @@ void walkLight(uint index,uint count) {
     uvec2 phase=uvec2(scramble(index),scramble(index^0x9e3779b9u))+tick*uvec2(0xc13fa9a9u,0x91e10da5u);
     vec3 dir=cosineDirection(n,vec2(phase>>8u)*(1./16777216.));
     vec3 through=vec3(1.),tail=vec3(0.);
+    // Track contributions at the first surface, before history filtering.
+    vec3 sky=vec3(0.),directBounce=vec3(0.),history=vec3(0.),lamp=vec3(0.);
     uint tailChanged=0u;
     bool inside=false;
     Candidates all=Candidates(0u,brickWord(brickHeader()-7u),0xffffffffu,0.,0.,0u);
@@ -101,13 +117,17 @@ void walkLight(uint index,uint count) {
         at[surfaces-1u].changed=max(at[surfaces-1u].changed,changeOn(p,dir,struck ? bracket.x : 1e30,tick));
         if (!struck) {
             tail=through*skySource()*skyGradient(dir.y);
+            if (observe) sky=tail;
             break;
         }
         part=targetPart;
         p+=dir*bracket.x;
         uint a=partAddress(part),material;
         float emission,roughness;
-        vec3 albedo=clamp(resolveField(a,owner,VisibilityRoot(0.,0.,0u,1u),p,dir,true,n,material,emission,roughness),0.,1.);
+        // Resolve both geometry and tint from the selected part. On Dozen
+        // the separate owner output can disagree after the traversal loop.
+        uint hitBody=brickWord(a+7u);
+        vec3 albedo=clamp(resolveField(a,hitBody,VisibilityRoot(0.,0.,0u,1u),p,dir,true,n,material,emission,roughness),0.,1.);
         if (targetSummary!=noSummary) albedo=clamp(summaryColour(targetSummary),0.,1.);
         if (dot(n,n)<=1e-16) n=-dir;
         float facing=dot(n,-dir);
@@ -134,6 +154,7 @@ void walkLight(uint index,uint count) {
         vec3 stored=readNode(part,p,n,width,rays);
         if (rays>=settledRays || surfaces>=min(walkSurfaces,brickWord(brickHeader()-15u))) {
             tail=through*(direct+stored);
+            if (observe) { directBounce=through*direct; history=through*stored; }
             tailChanged=changed;
             break;
         }
@@ -146,7 +167,17 @@ void walkLight(uint index,uint count) {
     uint keepSources=keepAfterSources(tick);
     for (uint i=surfaces;i-->0u;) {
         Surface s=at[i];
-        vec3 light=tail+sampleSource(s.part,s.p,s.n,i==0u ? pixelSize : 0.,scramble(seed+i));
+        vec3 source=sampleSource(s.part,s.p,s.n,i==0u ? pixelSize : 0.,scramble(seed+i));
+        vec3 light=tail+source;
+        if (observe) {
+            lamp+=source;
+            if (i!=0u) {
+                sky*=s.albedo;
+                directBounce=s.albedo*(s.direct+directBounce);
+                history*=s.albedo;
+                lamp*=s.albedo;
+            }
+        }
         tailChanged=max(tailChanged,s.changed);
         uint changed=tailChanged,keep=nodeKeep;
         if (keepSources!=0xffffffffu) {
@@ -155,6 +186,12 @@ void walkLight(uint index,uint count) {
         }
         depositNodes(s.part,s.p,s.n,s.width,light,keep,changed,tick,scramble(seed^(i*0x9e3779b9u)));
         tail=s.albedo*(s.direct+light);
+    }
+    if (observe) {
+        const vec3 y=vec3(.2126,.7152,.0722);
+        spots[row]=uvec2(1u,surfaces);
+        spots[row+1u]=floatBitsToUint(vec2(dot(sky,y),dot(directBounce,y)));
+        spots[row+2u]=floatBitsToUint(vec2(dot(history,y),dot(lamp,y)));
     }
 }
 
@@ -170,5 +207,5 @@ void storeSpot(uint index) {
     vec3 p=PAYLOAD_POSITION(hitRecords[slot]);
     float rays;
     vec3 light=readNode(part,p,PAYLOAD_NORMAL(hitRecords[slot]),pixelWidth(p,float(size.y)),rays);
-    if (rays>0.) spots[index]=uvec2(packHalf2x16(light.rg),packHalf2x16(vec2(light.b,1.)));
+    if (rays>0.) spots[index]=uvec2(packHalf2x16(light.rg),packHalf2x16(vec2(light.b,min(rays,65504.))));
 }

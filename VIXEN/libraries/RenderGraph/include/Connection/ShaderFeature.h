@@ -88,23 +88,6 @@ inline constexpr ShaderFeature kFeatureWaveReservoirPhase{"VIXEN_WAVE_RESERVOIR_
 // HitRecord slot from an 8x8 Morton lane order; it adds no interface members so
 // the default wave contract remains unchanged.
 inline constexpr ShaderFeature kFeatureWaveSlotSwizzle{"VIXEN_WAVE_SLOT_SWIZZLE"};
-// kFeatureHitAccumFused (VIXEN_HIT_ACCUM_FUSED) RETIRED at W-SPLIT: the
-// accumulate tail moved back to its own HitAccumulate.comp dispatch — the
-// fusion cost more (+7-8 ms structural) than the re-read it was meant to
-// avoid (~2 ms). The wave is unconditionally plain again.
-
-/** @brief B2 (docs/plans/2026-08-04-wavefront-recipe-shading.md): shared-
- *  memory same-key pre-merge inside HitAccumulate.comp's own 64-wide
- *  workgroup — one global atomic per distinct table slot per workgroup
- *  instead of one per thread. No device requirement (plain shared memory +
- *  barrier()). */
-inline constexpr ShaderFeature kFeatureHitAccumPremerge{"HITACCUM_PREMERGE_VARIANT"};
-
-/** @brief W-LEAN L3: SpatialReuseShade's cell-resolve fold (the retired
- *  standalone HitAccumResolve stage as a tail of the shade — bindings 36/37/38
- *  gated on this). */
-inline constexpr ShaderFeature kFeatureSrsCellResolve{"VIXEN_SRS_CELL_RESOLVE"};
-
 /** @brief Mining feedback beam composition and its instance endpoint inputs. */
 inline constexpr ShaderFeature kFeatureMiningBeam{"VIXEN_MINING_BEAM"};
 

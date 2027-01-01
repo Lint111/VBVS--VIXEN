@@ -189,7 +189,7 @@ TEST(UberShaderSplice, SharedTraversalConsumersCompileTheSameRegisteredFields) {
     recipe.bytecode = {sphere({0, 0, 0}, 1.0f)};
     ASSERT_EQ(registry.Register(100u, recipe), RecipeRegistry::RegisterResult::Ok);
     for (const char* shader : {"ShadowVisibilityWave.comp", "ShadowRayTrace.comp",
-                              "DirectLighting.comp", "ProbeGather.comp", "HitAccumCellShade.comp"}) {
+                              "DirectLighting.comp", "ProbeGather.comp"}) {
         SCOPED_TRACE(shader);
         const std::string raw = ReadFile(std::string(VIXEN_SHADERS_DIR)+"/"+shader);
         ASSERT_FALSE(raw.empty());

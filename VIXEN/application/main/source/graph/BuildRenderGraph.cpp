@@ -66,11 +66,6 @@
 #include "merged/ShadowRayTrace-SDI.g.h"
 #include "merged/ShadowVisibilityWave-SDI.g.h"    // W1b: the derived-request shadow wave
 #include "merged/SpatialReuseGather-SDI.g.h"      // W2a: the ReSTIR spatial fold (gather)
-#include "merged/HitAccumCellShade-SDI.g.h"       // W3c-2: per-cell shade over the accumulation table
-#include "merged/HitAccumulate-SDI.g.h"           // W-SPLIT: the re-split accumulate, standalone bindings
-#include "merged/HitAccumClear-SDI.g.h"           // B2 (batch-26): table-wide epoch clear, standalone bindings
-// W-LEAN L3: HitAccumResolve-SDI.h RETIRED — the resolve is SpatialReuseShade's
-// own VIXEN_SRS_CELL_RESOLVE axis now (gated bindings 36-39 in ReuseSdi).
 
 // Semantic-wiring S1: short aliases for the merged-SDI namespaces used at many
 // Connect sites below (drift-gated by ctest sdi_merged_drift_check). The three
@@ -85,9 +80,6 @@ namespace ApplySdi = ShaderInterface::ProbeApply;
 namespace ShadowSdi = ShaderInterface::ShadowRayTrace;
 namespace WaveSdi = ShaderInterface::ShadowVisibilityWave;
 namespace SrgSdi = ShaderInterface::SpatialReuseGather;  // W2a: the ReSTIR spatial fold (GatherSdi = ProbeGather, taken)
-namespace CellShadeSdi = ShaderInterface::HitAccumCellShade;  // W3c-2
-namespace AccumSdi = ShaderInterface::HitAccumulate;  // W-SPLIT
-namespace ClearSdi = ShaderInterface::HitAccumClear;  // B2 (batch-26): table-wide epoch clear
 namespace ExposureReferenceSdi = ShaderInterface::ExposureTonemapReference;
 // --- nodes this subgraph wires ---
 #include "Data/Nodes/BodyOctreeSceneNodeConfig.h"  // M-wire: sparse shell octree + instance SSBO config
@@ -120,8 +112,6 @@ namespace ExposureReferenceSdi = ShaderInterface::ExposureTonemapReference;
 #include "Data/Nodes/RenderTargetNodeConfig.h"  // M4: render-scale decoupling offscreen target
 #include "Data/Nodes/SelectionCoordinatorNodeConfig.h"
 #include "Data/Nodes/ShadowConfigNodeConfig.h"  // Sampled Lighting Inc1 M4: ShadowConfig upload ring
-#include "Data/Nodes/HitAccumParamsConfigNodeConfig.h"  // B2: hit-accumulate params upload ring
-#include "Data/Nodes/PhotonCellParamsConfigNodeConfig.h"  // C0/C1: photon-cell params upload ring
 #include "Data/Nodes/AccumulationConfigNodeConfig.h"   // Sampled Lighting Inc2 M1: AccumulationConfig upload ring
 #include "Data/Nodes/AccumulationHistoryNodeConfig.h"  // Sampled Lighting Inc2 M1: persistent history image
 #include "Data/Nodes/SceneRadianceNodeConfig.h"
@@ -172,10 +162,6 @@ namespace ExposureReferenceSdi = ShaderInterface::ExposureTonemapReference;
 #include "Nodes/InstanceNode.h"
 #include "Nodes/LightingConfigNode.h"  // Sampled Lighting Inc0 M3: LightingConfig upload ring
 #include "Nodes/ShadowConfigNode.h"    // Sampled Lighting Inc1 M4: ShadowConfig upload ring
-#include "Nodes/HitAccumParamsConfigNode.h"  // B2: hit-accumulate params upload ring
-#include "Nodes/PhotonCellParamsConfigNode.h"  // C0/C1: photon-cell params upload ring
-#include "Nodes/PhotonCellTableNode.h"  // C0/C1: photon-cell table resource
-#include "Nodes/PhotonCellPassNodes.h"  // C1: pluggable deposit/fold/clear passes
 #include "Nodes/AccumulationConfigNode.h"   // Sampled Lighting Inc2 M1: AccumulationConfig upload ring
 #include "Nodes/AccumulationHistoryNode.h"  // Sampled Lighting Inc2 M1: persistent history image
 #include "Nodes/SceneRadianceNode.h"
@@ -947,22 +933,24 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // M6's real-GPU probe-ray-budget bench is the design's own flagged pass-2 decision point for
     // finalizing grid density (and therefore these atlas dimensions), not this milestone.
     constexpr uint32_t kProbeIrradianceTexelsPerProbe = 8;
-    constexpr uint32_t kProbeVisibilityTexelsPerProbe  = 16;
-    constexpr uint32_t kProbeGridDefaultCountX = 8, kProbeGridDefaultCountY = 8, kProbeGridDefaultCountZ = 8;
-    constexpr uint32_t kProbeIrradianceAtlasWidth  = kProbeGridDefaultCountX * kProbeGridDefaultCountY * kProbeIrradianceTexelsPerProbe;
-    constexpr uint32_t kProbeIrradianceAtlasHeight = kProbeGridDefaultCountZ * kProbeIrradianceTexelsPerProbe;
-    constexpr uint32_t kProbeVisibilityAtlasWidth   = kProbeGridDefaultCountX * kProbeGridDefaultCountY * kProbeVisibilityTexelsPerProbe;
-    constexpr uint32_t kProbeVisibilityAtlasHeight  = kProbeGridDefaultCountZ * kProbeVisibilityTexelsPerProbe;
+    const auto grid = static_cast<Vixen::RenderGraph::ProbeGridConfigNode*>(renderGraph->GetInstance(probeGridConfigNode))->Layout();
+    const auto& requested = Vixen::RenderGraph::ActiveRenderSettings().probe_gi_settings;
+    if (grid.count() != requested.count_x * requested.count_y * requested.count_z) {
+        VIXEN_LOG_WARNING(mainLogger, "[DDGI] Fitted probe grid to atlas and shadow queue limits: " +
+            std::to_string(grid.x) + "x" + std::to_string(grid.y) + "x" + std::to_string(grid.z));
+    }
+    constexpr auto kProbeVisibilityTexelsPerProbe = Vixen::RenderGraph::ProbeLayout::visibilityEdge;
+    const uint32_t kProbeIrradianceAtlasWidth  = grid.x * grid.y * kProbeIrradianceTexelsPerProbe;
+    const uint32_t kProbeIrradianceAtlasHeight = grid.z * kProbeIrradianceTexelsPerProbe;
+    const uint32_t kProbeVisibilityAtlasWidth   = grid.x * grid.y * kProbeVisibilityTexelsPerProbe;
+    const uint32_t kProbeVisibilityAtlasHeight  = grid.z * kProbeVisibilityTexelsPerProbe;
 
     // W1a (wavefront epoch): the shadow-ray queue's slot geometry, mirroring
     // ProbeUpdateCommon.glsl's PROBE_UPDATE_MAX_RAYS_PER_PROBE and
     // ProbeUpdateShadowSlot — fixed-slot addressing over the FULL grid, so the
     // buffers are amortization-factor-independent (see that include's own
     // slot-addressing note on the accepted stale-slot re-trace waste).
-    constexpr uint32_t kProbeUpdateMaxRaysPerProbe = 256u;
-    constexpr uint32_t kShadowRaySlotCount =
-        kProbeGridDefaultCountX * kProbeGridDefaultCountY * kProbeGridDefaultCountZ * kProbeUpdateMaxRaysPerProbe;
-    constexpr uint32_t kShadowRayRequestStrideBytes = 32u;  // ShadowRayQueue.glsl's std430 ShadowRayRequest
+    constexpr auto kShadowRayRequestStrideBytes = Vixen::RenderGraph::ProbeLayout::requestBytes;
     constexpr uint32_t kShadowRayResultStrideBytes  = 4u;   // bare uint per slot
     constexpr uint32_t kProbeRayPayloadStrideBytes  = 16u;  // ProbeUpdateCommon.glsl's std430 ProbeRayPayload
 
@@ -1061,7 +1049,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle spatialReuseGatherReadGatherer{}, spatialReuseGatherWriteGatherer{};
     NodeHandle waveReservoirShaderLib{}, waveReservoirNode{};
     NodeHandle waveReservoirReadGatherer{}, waveReservoirWriteGatherer{};
-    NodeHandle gatherWidthConstant{}, gatherHeightConstant{};
     if (reservoirPathEnabled) {
         spatialReuseGatherShaderLib = renderGraph->AddNode<ShaderLibraryNodeType>("spatial_reuse_gather_shader_lib");
         spatialReuseGatherNode      = renderGraph->AddNode<ComputeStageNodeType>("spatial_reuse_gather");
@@ -1077,164 +1064,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
         waveReservoirReadGatherer  = renderGraph->AddNode<BufferSyncGathererNodeType>("shadow_visibility_wave_reservoir_read_gatherer");
         waveReservoirWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>("shadow_visibility_wave_reservoir_write_gatherer");
     }
-
-    // W3b (wavefront epoch): the (recipeId, cell@mip) hit-accumulation pass —
-    // clear + accumulate stages from ONE HitAccumulate.comp family (mode push
-    // selector, the bucketing multi-mode precedent) over a fixed-capacity hash
-    // table. NO CONSUMER exists yet (W3c's resolve is first), so frame output
-    // is identical by construction; the pass's own gate is the
-    // VIXEN_HIT_ACCUM_PROBE_LOG readback cross-validating table totals against
-    // the CPU mirror (HitAccumulation.h) over the same records. B1-shape
-    // conditional creation on hit_accumulation_settings.enabled (default off): zero nodes when
-    // unset.
-    const auto& hitAccumSettings = Vixen::RenderGraph::ActiveRenderSettings().hit_accumulation_settings;
-    const bool hitAccumEnabled = hitAccumSettings.enabled != 0u;
-    hitAccumEnabled_ = hitAccumEnabled;
-    // B2 determinism slice: VIXEN_HIT_ACCUM_DIAG_FRAME=<n> -- sample the diag
-    // readback (RunHitAccumDiagReadback) at a fixed frame n instead of only at
-    // shutdown (PostTick, VulkanGraphApplication.cpp). 0/unset = disabled.
-    if (const char* diagFrameEnv = VIXEN_DIAGNOSTIC_ENV("VIXEN_HIT_ACCUM_DIAG_FRAME")) {
-        hitAccumDiagFrame_ = static_cast<uint64_t>(std::strtoull(diagFrameEnv, nullptr, 10));
-    }
-    // B2 (docs/plans/2026-08-04-wavefront-recipe-shading.md): shared-memory
-    // same-key pre-merge within the accumulate pass's own 64-wide workgroup —
-    // flag-off keeps HitAccumulate.comp's compiled variant byte-identical
-    // (B1's conditional-creation shape, same as hit_accumulation_settings.resolve below).
-    const bool hitAccumPremergeEnabled =
-        hitAccumEnabled && hitAccumSettings.premerge != 0u;
-    // B2 (batch-27): the table-wide clear (batch-26) is OFF by default now.
-    // The diag readback already scans a single named epoch (VulkanGraphApplication
-    // .cpp's maxEpoch filter) -- for diag purposes the clear is redundant. Worse,
-    // its unconditional every-frame dispatch wipes the SAMPLED frame's own rows
-    // before the deferred readback runs (a later in-flight frame's clear beats the
-    // scan), which is what drove batch-26's occupied=0. Opt back in with
-    // VIXEN_HIT_ACCUM_CLEAR once a correct (epoch-conditional or fenced) clear is
-    // designed; until then ClaimAccumSlot's lazy per-slot reclaim is the only
-    // reclaim mechanism (accepted: counts/occupied-slot settles below CPU-predict's
-    // 2.46 under multi-epoch staleness, not a diag-readback concern).
-    const bool hitAccumClearEnabled =
-        hitAccumEnabled && Vixen::Core::Env::Enabled("VIXEN_HIT_ACCUM_CLEAR");
-    NodeHandle hitAccumTableBuffer{};
-    NodeHandle hitAccumParamsBuffer{};
-    NodeHandle hitAccumClearShaderLib{}, hitAccumClearNode{};
-    NodeHandle hitAccumClearWriteGatherer{};
-    NodeHandle hitAccumAccumulateShaderLib{}, hitAccumAccumulateNode{};
-    NodeHandle hitAccumAccumulateReadGatherer{}, hitAccumAccumulateWriteGatherer{};
-    if (hitAccumEnabled) {
-        hitAccumTableBuffer = renderGraph->AddNode<StorageBufferNodeType>("hit_accum_table_buffer");
-        // W-SPLIT: the accumulate tail is back to its OWN dispatch — W3c-1's
-        // fusion into the shadow wave (VIXEN_HIT_ACCUM_FUSED) cost MORE than
-        // the ~2 ms record re-read it was meant to avoid (measured +7-8 ms
-        // structural, the wave's traversal+claim machinery sharing one
-        // kernel). HitAccumulate.comp is standalone-bindings (no
-        // SceneBindings, no traversal — the leanness is the point). Per-frame
-        // params (epoch, primary cone, detail, camera) ride ONE host-written
-        // 48-byte buffer, written each PreTick — NEVER push constants (they
-        // bake at record time per ring slot; the W3b finding).
-        // B2 (batch-23): ring-buffered — was a single un-ringed StorageBufferNode
-        // (batch-22 root cause: k frames in flight shared one epoch stamp).
-        // Mirrors ShadowConfigNode/PrevCameraConfigNode's PerFrameResources ring.
-        hitAccumParamsBuffer = renderGraph->AddNode<HitAccumParamsConfigNodeType>("hit_accum_params_buffer");
-        // B2 (batch-26, gated OFF by default batch-27, VIXEN_HIT_ACCUM_CLEAR):
-        // table-wide epoch clear. Its EVERY-FRAME unconditional dispatch wipes
-        // ALL slots regardless of epoch (including the just-sampled frame's own
-        // rows, since it carries no epoch filter) -- a later in-flight frame's
-        // clear can run before the deferred diag readback scans, which is what
-        // produced batch-26's occupied=0. Node creation is skipped entirely
-        // unless hitAccumClearEnabled; ClaimAccumSlot's lazy per-slot reclaim
-        // (HitAccumulate.comp) remains the only reclaim path by default.
-        if (hitAccumClearEnabled) {
-            hitAccumClearShaderLib = renderGraph->AddNode<ShaderLibraryNodeType>("hit_accum_clear_shader_lib");
-            hitAccumClearNode      = renderGraph->AddNode<ComputeStageNodeType>("hit_accum_clear");
-            hitAccumClearWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>("hit_accum_clear_write_gatherer");
-        }
-        hitAccumAccumulateShaderLib = renderGraph->AddNode<ShaderLibraryNodeType>("hit_accum_accumulate_shader_lib");
-        hitAccumAccumulateNode      = renderGraph->AddNode<ComputeStageNodeType>("hit_accum_accumulate");
-        // Reads: hitRecordBuffer. Writes: {table, hitRecordBuffer} — it RMWs
-        // the record's flags word (the W-LEAN L1 stamp, moved here from the
-        // wave) AND writes the accumulation table.
-        hitAccumAccumulateReadGatherer  = renderGraph->AddNode<BufferSyncGathererNodeType>("hit_accum_accumulate_read_gatherer");
-        hitAccumAccumulateWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>("hit_accum_accumulate_write_gatherer");
-    }
-    hitAccumParamsBuffer_ = hitAccumParamsBuffer;
-    hitAccumTableBuffer_ = hitAccumTableBuffer;
-
-    // C0/C1: march-side photon writer.  This is a sibling cache, not a
-    // modification of HitAccum and not a HitRecord extension.  The table is
-    // allocated only when explicitly enabled; its zero-initialized storage
-    // survives ordinary graph recompiles.  Writer #2 (staged march/proxy)
-    // remains an intentional v2 seam.
-    const auto photonCellConfiguration = PhotonCellParamsConfigNode::ReadConfiguration();
-    const auto& transport=Vixen::RenderGraph::ActiveRenderSettings().photon_gi_settings;
-    const bool photonCellsEnabled = !transport.transport_enabled && PhotonCellParamsConfigNode::FeatureEnabled();
-    const bool photonCellsClearEnabled =
-        photonCellsEnabled && photonCellConfiguration.clearRequested;
-    NodeHandle photonCellTableBuffer{};
-    NodeHandle photonCellParamsBuffer{};
-    NodeHandle photonCellDepositShaderLib{}, photonCellDepositNode{};
-    NodeHandle photonCellDepositReadGatherer{}, photonCellDepositWriteGatherer{};
-    NodeHandle photonCellFoldShaderLib{}, photonCellFoldNode{};
-    NodeHandle photonCellFoldReadGatherer{}, photonCellFoldWriteGatherer{};
-    NodeHandle photonCellClearShaderLib{}, photonCellClearNode{};
-    NodeHandle photonCellClearWriteGatherer{};
-    if (photonCellsEnabled) {
-        photonCellTableBuffer = renderGraph->AddNode<PhotonCellTableNodeType>(
-            "photon_cell_table_buffer");
-        photonCellParamsBuffer = renderGraph->AddNode<PhotonCellParamsConfigNodeType>(
-            "photon_cell_params_buffer");
-        photonCellDepositShaderLib = renderGraph->AddNode<ShaderLibraryNodeType>(
-            "photon_cell_deposit_shader_lib");
-        photonCellDepositNode = renderGraph->AddNode<PhotonCellDepositNodeType>(
-            "photon_cell_deposit");
-        photonCellDepositReadGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>(
-            "photon_cell_deposit_read_gatherer");
-        photonCellDepositWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>(
-            "photon_cell_deposit_write_gatherer");
-        photonCellFoldShaderLib = renderGraph->AddNode<ShaderLibraryNodeType>(
-            "photon_cell_fold_shader_lib");
-        photonCellFoldNode = renderGraph->AddNode<PhotonCellFoldNodeType>(
-            "photon_cell_fold");
-        photonCellFoldReadGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>(
-            "photon_cell_fold_read_gatherer");
-        photonCellFoldWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>(
-            "photon_cell_fold_write_gatherer");
-        if (photonCellsClearEnabled) {
-            photonCellClearShaderLib = renderGraph->AddNode<ShaderLibraryNodeType>(
-                "photon_cell_clear_shader_lib");
-            photonCellClearNode = renderGraph->AddNode<PhotonCellClearNodeType>(
-                "photon_cell_clear");
-            photonCellClearWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>(
-                "photon_cell_clear_write_gatherer");
-        }
-    }
-    photonCellTableBuffer_ = photonCellTableBuffer;
-    photonCellParamsBuffer_ = photonCellParamsBuffer;
-
-    // W3c-2 (wavefront epoch): the resolve — per-CELL shade over the table +
-    // the per-pixel composite AFTER SpatialReuseShade, BEFORE the blit. The
-    // epic's FIRST deliberately-lossy path, so it is its OWN opt-in on top of
-    // the accumulation (hit_accumulation_settings.resolve, default off): flag-off keeps
-    // the graph — and the frames — bit-identical (B1's conditional-creation
-    // shape, again).
-    const bool hitAccumResolveEnabled =
-        hitAccumEnabled && hitAccumSettings.resolve != 0u;
-    hitAccumResolveEnabled_ = hitAccumResolveEnabled;
-    NodeHandle hitAccumCellRadianceBuffer{};
-    NodeHandle hitAccumCellShadeShaderLib{}, hitAccumCellShadeNode{};
-    NodeHandle hitAccumCellShadeReadGatherer{}, hitAccumCellShadeWriteGatherer{};
-    if (hitAccumResolveEnabled) {
-        hitAccumCellRadianceBuffer = renderGraph->AddNode<StorageBufferNodeType>("hit_accum_cell_radiance_buffer");
-        hitAccumCellShadeShaderLib = renderGraph->AddNode<ShaderLibraryNodeType>("hit_accum_cell_shade_shader_lib");
-        hitAccumCellShadeNode      = renderGraph->AddNode<ComputeStageNodeType>("hit_accum_cell_shade");
-        // Reads: the table (orders wave→cell-shade on the shared resource).
-        // Writes: the cell-radiance buffer.
-        hitAccumCellShadeReadGatherer  = renderGraph->AddNode<BufferSyncGathererNodeType>("hit_accum_cell_shade_read_gatherer");
-        hitAccumCellShadeWriteGatherer = renderGraph->AddNode<BufferSyncGathererNodeType>("hit_accum_cell_shade_write_gatherer");
-        // W-LEAN L3: NO standalone resolve — the composite is SpatialReuseShade's
-        // own VIXEN_SRS_CELL_RESOLVE axis. The shared SpatialReuse read gatherer also
-        // carries the fold's optional {cellRadiance, table} inputs.
-    }
-    hitAccumCellRadianceBuffer_ = hitAccumCellRadianceBuffer;
 
     // Sampled Lighting Inc3 M6: spatial-combine debug readback SSBO (binding 27) -- the
     // spatially-combined `current` reservoir SpatialReuseShade.comp computes exists only in
@@ -1589,7 +1418,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                          std::to_string(kProbeIrradianceAtlasWidth) + "x" + std::to_string(kProbeIrradianceAtlasHeight) +
                          " RGBA16F, visibility " +
                          std::to_string(kProbeVisibilityAtlasWidth) + "x" + std::to_string(kProbeVisibilityAtlasHeight) +
-                         " RG16F (default 8x8x8 probe grid)");
+                         " RG16F");
     }
 
     // Sampled Lighting Inc1 M3: generated FrameHitPayload SSBO sized to 96 bytes per pixel of
@@ -2325,12 +2154,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
 
     // Sampled Lighting Inc3 M5: SpatialReuseShade.comp — family-registered (see the
     // lighting-family block above; this shader owns the M10 VIXEN_SHADOW_DBG arming block).
-    // W-LEAN L3: under the resolve opt-in the shade compiles its CELL-RESOLVE
-    // variant (the retired standalone HitAccumResolve stage as a tail — the
-    // wave's own dual-registration shape).
     auto srsShaderFeatures = lightingShaderFeatures;
     srsShaderFeatures.push_back(kFeatureMiningBeam.define);
-    if (hitAccumResolveEnabled) srsShaderFeatures.push_back(kFeatureSrsCellResolve.define);
     registerLightingFamilyWithFeatures(
         spatialReuseShaderLib, makeLightingFamily("SpatialReuseShade.comp", "SpatialReuseShade"),
         std::move(srsShaderFeatures));
@@ -2399,71 +2224,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
                            makeLightingFamily("ShadowRayTrace.comp", "ShadowRayTrace"));
     registerLightingFamily(probeApplyShaderLib,
                            makeLightingFamily("ProbeApply.comp", "ProbeApply"));
-    // W1b: the derived-request shadow wave (SceneBindings consumer — carries
-    // the trace-hooks variant axis like every traversal pass). W-SPLIT: the
-    // wave is unconditionally plain again — VIXEN_HIT_ACCUM_FUSED retired,
-    // the accumulate tail moved to its own dispatch below.
     registerWaveLightingFamily(shadowVisibilityWaveShaderLib,
                                makeLightingFamily("ShadowVisibilityWave.comp", "ShadowVisibilityWave"));
-    // W-SPLIT: the re-split accumulate — standalone bindings (no
-    // SceneBindings, no trace-hooks axis; the shared lighting feature set is
-    // inert for it, same as ProbeApply above).
-    if (hitAccumEnabled) {
-        // B2 (batch-26, gated OFF by default batch-27): the table-wide clear —
-        // same standalone-bindings shape as the accumulate pass, registered
-        // ahead of it (topology orders clear -> accumulate below). Only
-        // register when the node was actually created (hitAccumClearEnabled).
-        if (hitAccumClearEnabled) {
-            registerLightingFamily(hitAccumClearShaderLib,
-                                   makeLightingFamily("HitAccumClear.comp", "HitAccumClear"));
-        }
-        registerLightingFamily(hitAccumAccumulateShaderLib,
-                               makeLightingFamily("HitAccumulate.comp", "HitAccumulate"));
-    }
-    if (photonCellsEnabled) {
-        static_cast<PhotonCellDepositNode*>(
-            renderGraph->GetInstance(photonCellDepositNode))->RegisterShader(
-                *static_cast<ShaderLibraryNode*>(
-                    renderGraph->GetInstance(photonCellDepositShaderLib)));
-        static_cast<PhotonCellFoldNode*>(
-            renderGraph->GetInstance(photonCellFoldNode))->RegisterShader(
-                *static_cast<ShaderLibraryNode*>(
-                    renderGraph->GetInstance(photonCellFoldShaderLib)));
-        if (photonCellsClearEnabled) {
-            static_cast<PhotonCellClearNode*>(
-                renderGraph->GetInstance(photonCellClearNode))->RegisterShader(
-                    *static_cast<ShaderLibraryNode*>(
-                        renderGraph->GetInstance(photonCellClearShaderLib)));
-        }
-    }
-    // W3c-2: the resolve pair. The cell shade is a SceneBindings consumer AND
-    // an analytic-field consumer — its family source gets the SAME uber-recipe
-    // splice the march's does (its marker precedes SceneBindings, the shader's
-    // own ordering comment), so spliced sdfRecipe_<id> fields are tappable at
-    // cell scale; its builder therefore carries the SVO include paths for
-    // recipe/SdfCoreKernels.g.glsl. The resolve is a standalone-bindings shader
-    // (plain lighting-family registration; the shared feature set is inert for
-    // it — the ProbeApply precedent).
-    if (hitAccumResolveEnabled) {
-        auto cellShadeFamily = makeLightingFamily("HitAccumCellShade.comp", "HitAccumCellShade");
-        noteRecipeRegistryConsumer(hitAccumCellShadeShaderLib, cellShadeFamily);
-        auto* cellLibNode = static_cast<ShaderLibraryNode*>(renderGraph->GetInstance(hitAccumCellShadeShaderLib));
-        cellLibNode->RegisterShaderBuilder([this, cellShadeFamily, lightingShaderFeatures](int vulkanVer, int spirvVer) {
-            auto builder = cellShadeFamily->MakeBuilder(lightingShaderFeatures);
-            builder.SetTargetVulkanVersion(vulkanVer)
-                   .SetTargetSpirvVersion(spirvVer)
-                   .AddIncludePath("shaders")
-                   .AddIncludePath("../shaders")
-#ifdef VIXEN_SHADER_SOURCE_DIR
-                   .AddIncludePath(ShaderSourceDir())
-#endif
-                   .AddSvoShaderIncludePaths();
-#ifdef VIXEN_SVO_SHADER_SOURCE_DIR
-            builder.AddIncludePath(VIXEN_SVO_SHADER_SOURCE_DIR);
-#endif
-            return builder;
-        });
-    }
     // W2a (reservoir path opt-in): the fold pass + the wave's reservoir-phase
     // variant. The gather is a standalone-binding shader but rides the SAME
     // lighting family maker (plain file, same search paths; the shared feature
@@ -2640,31 +2402,19 @@ void VulkanGraphApplication::BuildRenderGraph() {
         });
     }
 
-    // DirectLightingNode: NOT swapchain-adjacent (isConsumer=false — no WSI, no fence, no
-    // PRESENT_SRC). Sampled Lighting Inc3 M5: this pass no longer owns IMAGE_WRITE (moved to
-    // SpatialReuseNode below — DirectLighting.comp is now a pure buffer producer, see that
-    // shader's own file header), so its dispatch dims can no longer live-derive from an
-    // IMAGE_WRITE target. Set EXPLICITLY from the render-target's build-time extent instead —
-    // mirrors ComputeDispatchNode's own march dispatch dims (set from `width`/`height`, static
-    // since graph-build), NOT a regression: DirectLightingNode's own pre-M5 "live from
-    // IMAGE_WRITE" derivation existed to track render-path scale (fixed at graph build, read
-    // once during this function), not live window-resize (the march's own dispatch dims have
-    // never lived-resized either).
-    // Ceiling-divide (NOT the March pass's floor-divided dispatchX/dispatchY above) — must
-    // match RecordComputeCommands' own (extent+7)/8 live-derivation exactly, since
-    // SpatialReuseNode (dims left at 0/0, live-derived from IMAGE_WRITE below) reads every
-    // reservoir DirectLighting wrote. A floor/ceil mismatch here left one edge workgroup
-    // column/row's reservoirs unwritten while SpatialReuseShade still shaded those pixels
-    // (found via a byte-identity gate diff — a tight 32x32 mismatched block at the render
-    // target's right/bottom edge, exactly one 8px workgroup row/column wide at 500x500).
-    uint32_t directLightingDispatchX =
-        (renderExtent.width + 7) / 8;
-    uint32_t directLightingDispatchY =
-        (renderExtent.height + 7) / 8;
+    // Buffer-only stages follow the same target as the shade image, including
+    // partial groups on the right and bottom edges after a resize.
+    const auto pixelGroups = [renderTarget] {
+        const auto e = renderTarget->Extent();
+        return VkExtent2D{(e.width + 7u) / 8u, (e.height + 7u) / 8u};
+    };
+    const auto waveGroups = [renderTarget] {
+        const auto e = renderTarget->Extent();
+        return VkExtent2D{(e.width * e.height + 63u) / 64u, 1u};
+    };
     auto* directLighting = static_cast<ComputeStageNode*>(renderGraph->GetInstance(directLightingNode));
     directLighting->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
-    directLighting->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, directLightingDispatchX);
-    directLighting->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, directLightingDispatchY);
+    directLighting->SetDispatchGroups(pixelGroups);
     directLighting->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
     // Baked-Perf M4 Task 4.3's PARAM_DISPATCH_ENABLED is set at the END of this function (see the
     // block right before batch.RegisterAll()), NOT here -- several VIXEN_*_DEMO blocks further
@@ -2677,57 +2427,28 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // W1b: the derived-request shadow wave — 1D over the hit-record buffer's
     // pixel count. The measured swizzle variant permutes the 64 lanes within
     // each group, while waveSlot() preserves the same linear slot identity.
-    // Same build-time-extent derivation as DirectLighting immediately above
-    // (render-path scale fixed at graph build; dims never live-resize).
     // Dispatches unconditionally — the march always produces records, the
     // shade pass always consumes bits; there is no off-path.
     {
-        const uint32_t wavePixelsX = renderExtent.width;
-        const uint32_t wavePixelsY = renderExtent.height;
-        const uint32_t linearWaveDispatchX =
-            (wavePixelsX * wavePixelsY + 63u) / 64u;
-        const uint32_t waveDispatchX = linearWaveDispatchX;
-        const uint32_t waveDispatchY = 1u;
         auto* shadowVisibilityWave = static_cast<ComputeStageNode*>(renderGraph->GetInstance(shadowVisibilityWaveNode));
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
-        shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, waveDispatchX);
-        shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, waveDispatchY);
+        shadowVisibilityWave->SetDispatchGroups(waveGroups);
         shadowVisibilityWave->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-        shadowVisibilityWave->SetContinuationRecorder([scene,previous=0u,renderExtent](VkCommandBuffer cmd) mutable {
+        shadowVisibilityWave->SetContinuationRecorder([scene,previous=0u,renderTarget,shadowVisibilityWave](VkCommandBuffer cmd) mutable {
             auto current=uint32_t(scene->QueryCount());
-            LightNodeCache::Record(cmd,current,previous,renderExtent.width,renderExtent.height);
+            scene->ObserveVisibilityGroup(shadowVisibilityWave->MeanGroupNs());
+            const auto live = renderTarget->Extent();
+            const auto& gi = Vixen::RenderGraph::ActiveRenderSettings().photon_gi_settings;
+            LightNodeCache::Record(cmd,current,previous,live.width,live.height,scene->WalkLaunches(),
+                                   gi.transport_history != 0);
             previous=current;
         });
+        const bool readback = std::getenv("VIXEN_LOOKDEV_READBACK") != nullptr;
         static_cast<StorageBufferNode*>(renderGraph->GetInstance(lightNodeCache))
-            ->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-                           uint32_t(LightNodeCache::Bytes(renderExtent.width,renderExtent.height)));
-
-        // B2 (batch-26, gated OFF by default batch-27): the table-wide clear —
-        // 1D over kHitAccumTableCapacity (65536/64 = 1024 workgroups; the
-        // cell-shade dispatch's own capacity-sized shape,
-        // VulkanGraphApplication::kHitAccumTableCapacity). When enabled it
-        // runs before the accumulate pass (topology below) so every slot
-        // starts this epoch genuinely empty.
-        if (hitAccumClearEnabled) {
-            auto* clearStage = static_cast<ComputeStageNode*>(renderGraph->GetInstance(hitAccumClearNode));
-            clearStage->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
-            clearStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, kHitAccumTableCapacity / 64u);
-            clearStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, 1u);
-            clearStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-        }
-
-        // W-SPLIT: the accumulate pass — SAME 1D dispatch shape as the wave
-        // (it walks the identical hit-record slot count, just earlier in the
-        // frame). Exists whenever hitAccumEnabled (not just resolve — the
-        // shutdown diag needs it regardless of whether the resolve composite
-        // is on).
-        if (hitAccumEnabled) {
-            auto* accumulateStage = static_cast<ComputeStageNode*>(renderGraph->GetInstance(hitAccumAccumulateNode));
-            accumulateStage->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
-            accumulateStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, linearWaveDispatchX);
-            accumulateStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, 1u);
-            accumulateStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-        }
+            ->SetExtentSize([readback](VkExtent2D e) {
+                return LightNodeCache::Bytes(e.width, e.height) +
+                    (readback ? LightNodeCache::ObservationBytes(e.width, e.height) : 0);
+            });
 
         // W2a (reservoir path opt-in): the gather is 2D over the same scaled
         // extent (8×8 workgroups, the shade's own shape — its fold logic is
@@ -2737,78 +2458,16 @@ void VulkanGraphApplication::BuildRenderGraph() {
         if (reservoirPathEnabled) {
             auto* gatherStage = static_cast<ComputeStageNode*>(renderGraph->GetInstance(spatialReuseGatherNode));
             gatherStage->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
-            gatherStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, (wavePixelsX + 7u) / 8u);
-            gatherStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, (wavePixelsY + 7u) / 8u);
+            gatherStage->SetDispatchGroups(pixelGroups);
             gatherStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
             auto* waveReservoir = static_cast<ComputeStageNode*>(renderGraph->GetInstance(waveReservoirNode));
             waveReservoir->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
-            waveReservoir->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, waveDispatchX);
-            waveReservoir->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, waveDispatchY);
+            waveReservoir->SetDispatchGroups(waveGroups);
             waveReservoir->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-            // The gather's own push block (imgWidth/imgHeight — ReservoirConfig
-            // carries no extent and the pass binds no image to derive from).
-            gatherWidthConstant  = renderGraph->AddNode<ConstantNodeType>("spatial_reuse_gather_width_constant");
-            gatherHeightConstant = renderGraph->AddNode<ConstantNodeType>("spatial_reuse_gather_height_constant");
-            static_cast<ConstantNode*>(renderGraph->GetInstance(gatherWidthConstant))->SetValue<uint32_t>(wavePixelsX);
-            static_cast<ConstantNode*>(renderGraph->GetInstance(gatherHeightConstant))->SetValue<uint32_t>(wavePixelsY);
         }
 
-        // W3b: clear is 1D over the table (capacity/64, exact — capacity is a
-        // multiple of 64); accumulate is 1D over the pixel slots (the wave's
-        // own dispatch). Constants: mode selectors, extents, detailSize0; the
-        // camera-position constant is (re)set every frame from PreTick.
-        if (hitAccumEnabled) {
-            // Size (48 bytes, HitAccumParams: uint,3 floats,2 vec4) is now fixed
-            // inside HitAccumParamsConfigNode::CompileImpl — no PARAM_SIZE_BYTES
-            // to set (B2 ring conversion, batch-23).
-            // Engagement threshold: env-overridable (the primary cone coef is
-            // tan-based ~0.0016 at 500 px, so default scenes need a SMALL
-            // detail to engage — the Dozen readout's finding #1; the diag boot
-            // sets e.g. 0.02 to make its numeric gate non-vacuous).
-            const float hitAccumDetail = hitAccumSettings.detail_size;
-            hitAccumDetailSize0_ = hitAccumDetail;
-            // W3c-3: temporal-absorption EMA alpha (rides camPos.w — see the
-            // PreTick write). Default 0.25 absorbs the duplicate-partition
-            // scatter over ~4 frames; 1.0 disables (bit-old behavior).
-            hitAccumTemporalAlpha_ = hitAccumSettings.temporal_alpha;
-            // W-LEAN L1 (requires the resolve — without a composite the
-            // per-pixel bits ARE the image): skip per-pixel shadow traces for
-            // pixels the composite fully replaces (w == 1).
-            hitAccumLeanEnabled_ = hitAccumResolveEnabled &&
-                                   hitAccumSettings.lean != 0u;
-            auto* tableInst = static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitAccumTableBuffer));
-            // uint32_t, matching the ValueTag the node reads (the ddgiLeakGateDebug
-            // precedent's own `60u` — a uint64_t here stores a mismatched tag and
-            // reads back as 0, found live at the W3b gate).
-            tableInst->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-                                    kHitAccumTableCapacity * kHitAccumEntryBytes);
-        }
 
-        // C0/C1: fixed 131072-entry photon table and 1D deposit/fold dispatches.
-        // Deposit walks the same hit-record extent as the shadow wave; fold
-        // walks the table.  Both are FrameCompute work, not BlockingIO or a
-        // background budget, and the clear is explicitly on-demand only.
-        if (photonCellsEnabled) {
-            static_cast<PhotonCellDepositNode*>(
-                renderGraph->GetInstance(photonCellDepositNode))->ConfigureForRecordCount(
-                    wavePixelsX * wavePixelsY);
-        }
 
-        // W3c-2 / W-LEAN L3: cell radiance (vec4/slot) + the cell-shade
-        // dispatch — 1D over the FULL table (capacity/64 exact — cheaper than
-        // compaction+indirect at 64Ki slots, per the Dozen readout's
-        // orchestration-cost finding). The composite is SpatialReuseShade's
-        // own gated tail (no standalone stage, no extra dispatch).
-        if (hitAccumResolveEnabled) {
-            static_cast<StorageBufferNode*>(renderGraph->GetInstance(hitAccumCellRadianceBuffer))
-                ->SetParameter(StorageBufferNodeConfig::PARAM_SIZE_BYTES,
-                               kHitAccumTableCapacity * 16u);  // vec4 std430
-            auto* cellShadeStage = static_cast<ComputeStageNode*>(renderGraph->GetInstance(hitAccumCellShadeNode));
-            cellShadeStage->SetParameter(ComputeStageNodeConfig::PARAM_IS_CONSUMER, false);
-            cellShadeStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_X, kHitAccumTableCapacity / 64u);
-            cellShadeStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Y, 1u);
-            cellShadeStage->SetParameter(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
-        }
     }
 
     // SpatialReuseNode (Sampled Lighting Inc3 M5): the second half of the pass split — NOW owns
@@ -2827,11 +2486,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // (reservoirBufferA + reservoirBufferB — both physical buffers, see this block's own
     // declaration comment for why BOTH are declared regardless of which is "current").
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(directLightingReadGatherer))->PreRegisterBufferSlots(1);
-    // SpatialReuseShade reads HitRecordBuffer plus, in the optional cell-resolve path,
-    // {cellRadiance, hitAccumTable}. One gatherer feeds the stage's single BUFFER_READ_ARRAY.
     // R860 RL0 (R860.2): plus the per-instance LOD band its shadow rays march, last.
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(spatialReuseReadGatherer))
-        ->PreRegisterBufferSlots(hitAccumResolveEnabled ? 5u : 3u);
+        ->PreRegisterBufferSlots(3u);
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(directLightingReservoirWriteGatherer))->PreRegisterBufferSlots(2);
     // W1a: gather writes {requests, payloads}; wave reads {requests} writes {results};
     // apply reads {results, payloads}.
@@ -2852,33 +2509,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // — HitRecordBuffer keeps using computeDispatch's original singular BUFFER_WRITE slot,
     // unmigrated, exactly as the DirectLighting hazard comment below already documents).
     static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(policyStencilTileWriteGatherer))->PreRegisterBufferSlots(1);
-    // B2 (batch-26, gated OFF by default batch-27): the clear pass writes
-    // {table} only (no reads).
-    if (hitAccumClearEnabled) {
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(hitAccumClearWriteGatherer))->PreRegisterBufferSlots(1);
-    }
-    // W-SPLIT: the accumulate pass reads {hitRecordBuffer}, writes {table,
-    // hitRecordBuffer} (it RMWs the record's flags word AND writes the table).
-    if (hitAccumEnabled) {
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(hitAccumAccumulateReadGatherer))->PreRegisterBufferSlots(1);
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(hitAccumAccumulateWriteGatherer))->PreRegisterBufferSlots(2);
-    }
-    if (photonCellsEnabled) {
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(photonCellDepositReadGatherer))->PreRegisterBufferSlots(1);
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(photonCellDepositWriteGatherer))->PreRegisterBufferSlots(1);
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(photonCellFoldReadGatherer))->PreRegisterBufferSlots(1);
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(photonCellFoldWriteGatherer))->PreRegisterBufferSlots(1);
-        if (photonCellsClearEnabled) {
-            static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(photonCellClearWriteGatherer))->PreRegisterBufferSlots(1);
-        }
-    }
-    // W3c-2 / W-LEAN L3: cell shade reads {table}, writes {cellRadiance};
-    // the shade's fold reads {cellRadiance, table} via SRS's first buffer
-    // read gatherer (records were already its own).
-    if (hitAccumResolveEnabled) {
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(hitAccumCellShadeReadGatherer))->PreRegisterBufferSlots(2);
-        static_cast<BufferSyncGathererNode*>(renderGraph->GetInstance(hitAccumCellShadeWriteGatherer))->PreRegisterBufferSlots(1);
-    }
     // W2a (reservoir path opt-in): gather reads {reservoirA, reservoirB,
     // hitRecords} (the A/B neighbor-array hazard moved here from the shade)
     // and writes {combinedReservoir}; the reservoir-phase wave reads
@@ -2936,19 +2566,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // shader's own main() comment), so only the ACTIVE probeCount/F workgroups are
     // dispatched at all, eliminating per-workgroup dispatch/scheduling overhead for
     // skipped probes entirely (vs. Inc5's dispatch-all-early-out-inside mechanism).
-    // amortizationFactor is read via ResolveDdgiAmortizationFactor() (ProbeGridConfigNode.h) —
-    // the SAME accessor ProbeGridConfigNode's own MakeDefaultProbeGridConfig uses to fill
-    // ProbeGridConfig::amortizationFactor — so this build-time dispatch-X computation and the
-    // GPU-side config upload can never disagree on the value, without duplicating the
-    // env-var-read/default logic in a second place. CEIL division (not truncating) so a
-    // probeCount not evenly divisible by amortizationFactor still dispatches enough
-    // workgroups to reach every probe across a full F-tick rotation (see ProbeUpdate.comp's
-    // `probeIndex >= probeCount` bound-check, which now guards the harmless occasional
-    // over-dispatch this produces).
+    // The config node snapshots the layout for the lifetime of these allocations.
     ConfigureLightingShadowDispatches(
         probeGatherNode, shadowRayTraceNode, probeApplyNode,
         shadowRayRequestBuffer, shadowRayResultBuffer, probeRayPayloadBuffer,
-        kShadowRaySlotCount, kShadowRayRequestStrideBytes,
+        grid, kShadowRayRequestStrideBytes,
         kShadowRayResultStrideBytes, kProbeRayPayloadStrideBytes);
     // Baked-Perf M4 Task 4.3's PARAM_DISPATCH_ENABLED is set at the END of this function --
     // see directLighting's own identical note above for why (Cornell's force-enable of
@@ -3565,17 +3187,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
          .Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
                   shadowConfigNode, ShadowConfigNodeConfig::CURRENT_FRAME_INDEX);
 
-    // C0/C1: photon table is a fixed zeroed SSBO; its params are a persistent
-    // frame ring written by PreTick.  These connections do not exist when the
-    // feature is off, preserving the default graph census and byte path.
-    if (photonCellsEnabled) {
-        batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      photonCellTableBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      photonCellParamsBuffer, PhotonCellParamsConfigNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
-                      photonCellParamsBuffer, PhotonCellParamsConfigNodeConfig::CURRENT_FRAME_INDEX);
-    }
 
     // Sampled Lighting Inc2 M1/M2: accumulation config node connections (same ring pattern as
     // shadowConfigNode above). CAMERA_DATA (M2) feeds the node's own reset-on-motion frame
@@ -3743,26 +3354,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
                       exposureMeterBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
     }
 
-    // W3b: the hit-accumulation table — device only, NO SWAPCHAIN_INFO (fixed
-    // PARAM_SIZE_BYTES sizing; capacity is the shader's own constant, not
-    // extent-driven). The W1a missing-vulkan_device lesson, applied at
-    // creation time rather than found at boot.
-    if (hitAccumEnabled) {
-        batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      hitAccumTableBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
-        // B2 (batch-23): hitAccumParamsBuffer is now a HitAccumParamsConfigNode
-        // (ring-buffered) — same device + CURRENT_FRAME_INDEX wiring pattern as
-        // shadowConfigNode above.
-        batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      hitAccumParamsBuffer, HitAccumParamsConfigNodeConfig::VULKAN_DEVICE_IN)
-             .Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
-                      hitAccumParamsBuffer, HitAccumParamsConfigNodeConfig::CURRENT_FRAME_INDEX);
-    }
-    // W3c-2: the cell-radiance buffer — same shape (device only, fixed size).
-    if (hitAccumResolveEnabled) {
-        batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                      hitAccumCellRadianceBuffer, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
-    }
 
     // Sampled Lighting Inc4 M4: DDGI leak-test gate debug buffer — device only, NO
     // SWAPCHAIN_INFO connection (fixed PARAM_SIZE_BYTES sizing set above, not extent-driven).
@@ -4436,9 +4027,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // Slice C: quintet chain + stage commons + push plumbing synthesized;
     // descriptors from the registry (same empty feature set as DL — the
     // binding-14 placeholder tolerance is deliberate); PUSH hand-wired below.
-    // W-LEAN L3: the hit-accum providers land HERE — BEFORE the FIRST consumer
-    // synthesis (the shade's cell-resolve fold; the wave synthesizes later) —
-    // the providers-before-synthesis rule, third application.
     SdiFeatureSet srsSdiFeatures;
     srsSdiFeatures.Enable(kFeatureMiningBeam);
     if (lightingRecipeMaterial) srsSdiFeatures.Enable(kFeatureRecipeMaterial);
@@ -4450,25 +4038,6 @@ void VulkanGraphApplication::BuildRenderGraph() {
             "moduleIndirectIrradiance", testIndirectLightingProvider.group,
             testIndirectLightingProvider.outputPort,
             SlotRole::Dependency | SlotRole::Execute);
-    }
-    if (hitAccumEnabled) {
-        sceneProviders.Provide("HitAccumTable", hitAccumTableBuffer,
-                               StorageBufferNodeConfig::STORAGE_BUFFER, SlotRole::Execute);
-        sceneProviders.Provide("HitAccumParamsSSBO", hitAccumParamsBuffer,
-                               HitAccumParamsConfigNodeConfig::HIT_ACCUM_PARAMS_BUFFER, SlotRole::Execute);
-    }
-    if (photonCellsEnabled) {
-        sceneProviders.Provide("PhotonCellTable", photonCellTableBuffer,
-                               StorageBufferNodeConfig::STORAGE_BUFFER,
-                               SlotRole::Dependency | SlotRole::Execute);
-        sceneProviders.Provide("PhotonCellParamsSSBO", photonCellParamsBuffer,
-                               PhotonCellParamsConfigNodeConfig::PHOTON_CELL_PARAMS_BUFFER,
-                               SlotRole::Dependency | SlotRole::Execute);
-    }
-    if (hitAccumResolveEnabled) {
-        srsSdiFeatures.Enable(kFeatureSrsCellResolve);
-        sceneProviders.Provide("HitAccumCellRadiance", hitAccumCellRadianceBuffer,
-                               StorageBufferNodeConfig::STORAGE_BUFFER, SlotRole::Execute);
     }
     sceneProviders.Provide("MiningBeamBodyInstanceBuffer", bodyOctreeSceneNode,
                            BodyOctreeSceneNodeConfig::INSTANCE_BUFFER,
@@ -5048,14 +4617,16 @@ void VulkanGraphApplication::BuildRenderGraph() {
                   spatialReuseReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     // R860 RL0 (R860.2): the shade's direct-light shadow rays march the instance's band.
     batch.Connect(tileBinViewNode, TileBinViewNodeConfig::DISTANCE_BUFFER,
-                  spatialReuseReadGatherer, hitAccumResolveEnabled ? 3u : 1u,
+                  spatialReuseReadGatherer, 1u,
                   SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(deviceNode, DeviceNodeConfig::VULKAN_DEVICE_OUT,
-                  lightNodeCache, StorageBufferNodeConfig::VULKAN_DEVICE_IN);
+                  lightNodeCache, StorageBufferNodeConfig::VULKAN_DEVICE_IN)
+         .Connect(renderTargetNode, RenderTargetNodeConfig::RENDER_TARGET,
+                  lightNodeCache, StorageBufferNodeConfig::SWAPCHAIN_INFO);
     batch.Connect(lightNodeCache, StorageBufferNodeConfig::STORAGE_BUFFER,
                   shadowVisibilityWaveWriteGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(lightNodeCache, StorageBufferNodeConfig::STORAGE_BUFFER,
-                  spatialReuseReadGatherer, hitAccumResolveEnabled ? 4u : 2u,
+                  spatialReuseReadGatherer, 2u,
                   SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
     batch.Connect(spatialReuseReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
                   spatialReuseNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
@@ -5214,89 +4785,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
     CensusStageFromSdi<ApplySdi::Metadata, ApplySdi::MEMBERS>(
         sdiHazardCensus_, probeApplyNode, sceneProviders, sdiNoFeatures,
         &sdiCensusExclusions);
-    // B2 (batch-26, gated OFF by default batch-27, VIXEN_HIT_ACCUM_CLEAR): the
-    // table-wide clear — standalone bindings, its ONLY member is HitAccumTable
-    // (already has a registry provider from the SRS synthesis site, same
-    // provider the accumulate pass below consumes). When enabled it runs FIRST
-    // in the frame (topology below, ahead of accumulate). Node handles are
-    // invalid unless hitAccumClearEnabled (see the creation site above), so
-    // this dispatch must be gated the same way.
-    if (hitAccumClearEnabled) {
-        const auto clearSynth = SynthesizeComputeStage<ClearSdi::Metadata, ClearSdi::MEMBERS>(
-            renderGraph, batch, "hit_accum_clear", hitAccumClearShaderLib,
-            hitAccumClearNode, lightingCommon, sceneProviders, {});
-        (void)clearSynth;  // zero push members; nothing left to hand-wire
-        CensusStageFromSdi<ClearSdi::Metadata, ClearSdi::MEMBERS>(
-            sdiHazardCensus_, hitAccumClearNode, sceneProviders, sdiNoFeatures,
-            &sdiCensusExclusions);
-    }
-    // W-SPLIT: the re-split accumulate — standalone bindings, full wire (no
-    // SceneBindings push block to hand-wire; its SDI has zero push members,
-    // the ProbeApply precedent). Every member
-    // (HitRecordBuffer, BodyInstanceBuffer, HitAccumTable, HitAccumParamsSSBO)
-    // already has a registry provider — HitRecordBuffer/BodyInstanceBuffer
-    // from the march's own scene providers above, HitAccumTable/
-    // HitAccumParamsSSBO from the SRS synthesis site (the providers-before-
-    // synthesis rule — this consumer runs after that site, same as the
-    // wave used to). Runs FIRST in the frame (topology below): it classifies
-    // W-LEAN L1 and writes the table before the wave ever reads the flag bit.
-    if (hitAccumEnabled) {
-        // B2: pre-merge is its OWN opt-in on top of hit_accumulation_settings.enabled (default
-        // off) — flag-off keeps this stage's compiled variant byte-identical
-        // (same B1 conditional-creation shape as hit_accumulation_settings.resolve).
-        SdiFeatureSet accumSdiFeatures;
-        if (hitAccumPremergeEnabled) {
-            accumSdiFeatures.Enable(kFeatureHitAccumPremerge);
-        }
-        const auto accumSynth = SynthesizeComputeStage<AccumSdi::Metadata, AccumSdi::MEMBERS>(
-            renderGraph, batch, "hit_accum_accumulate", hitAccumAccumulateShaderLib,
-            hitAccumAccumulateNode, lightingCommon, sceneProviders, accumSdiFeatures);
-        (void)accumSynth;  // zero push members; nothing left to hand-wire
-        CensusStageFromSdi<AccumSdi::Metadata, AccumSdi::MEMBERS>(
-            sdiHazardCensus_, hitAccumAccumulateNode, sceneProviders, sdiNoFeatures,
-            &sdiCensusExclusions);
-    }
 
-    // C0/C1: standalone photon family.  Each node owns its engine-side
-    // manifest (no schema/codegen change); descriptor resources still flow
-    // through the same provider registry and synthesis helper as every other
-    // compute family.  Deposit is the only writer delivered in this lane.
-    if (photonCellsEnabled) {
-        const auto depositSynth = SynthesizeComputeStage<PhotonCellDepositNode::Metadata,
-                                                         PhotonCellDepositNode::MEMBERS>(
-            renderGraph, batch, "photon_cell_deposit", photonCellDepositShaderLib,
-            photonCellDepositNode, lightingCommon, sceneProviders, {});
-        (void)depositSynth;
-        CensusStageFromSdi<PhotonCellDepositNode::Metadata, PhotonCellDepositNode::MEMBERS>(
-            sdiHazardCensus_, photonCellDepositNode, sceneProviders, sdiNoFeatures,
-            &sdiCensusExclusions);
-
-        const auto foldSynth = SynthesizeComputeStage<PhotonCellFoldNode::Metadata,
-                                                       PhotonCellFoldNode::MEMBERS>(
-            renderGraph, batch, "photon_cell_fold", photonCellFoldShaderLib,
-            photonCellFoldNode, lightingCommon, sceneProviders, {});
-        (void)foldSynth;
-        CensusStageFromSdi<PhotonCellFoldNode::Metadata, PhotonCellFoldNode::MEMBERS>(
-            sdiHazardCensus_, photonCellFoldNode, sceneProviders, sdiNoFeatures,
-            &sdiCensusExclusions);
-
-        if (photonCellsClearEnabled) {
-            const auto clearSynth = SynthesizeComputeStage<PhotonCellClearNode::Metadata,
-                                                           PhotonCellClearNode::MEMBERS>(
-                renderGraph, batch, "photon_cell_clear", photonCellClearShaderLib,
-                photonCellClearNode, lightingCommon, sceneProviders, {});
-            (void)clearSynth;
-            CensusStageFromSdi<PhotonCellClearNode::Metadata, PhotonCellClearNode::MEMBERS>(
-                sdiHazardCensus_, photonCellClearNode, sceneProviders, sdiNoFeatures,
-                &sdiCensusExclusions);
-        }
-    }
     // W1b: the shadow wave — every one of its members (the scene set via
     // SceneBindings, LightingConfigSSBO/HitRecordBuffer/ShadowConfigSSBO)
     // already has a registry provider; DescriptorsOnly because its
     // SceneBindings push block is hand-wired below like every tracing stage.
-    // W-SPLIT: unconditionally plain now — VIXEN_HIT_ACCUM_FUSED retired, the
-    // table write moved to the accumulate pass's own gatherers above.
     // E11-T1: gates the PolicyStencilTileBuffer member (generated binding), same
     // rule as marchFeatures above -- must mirror lightingShaderFeatures'
     // VIXEN_POLICY_STENCIL_TILES define or the compiled variant and the wire
@@ -5415,12 +4908,11 @@ void VulkanGraphApplication::BuildRenderGraph() {
             sdiHazardCensus_, waveReservoirNode, sceneProviders, waveReservoirSdiFeatures,
             &sdiCensusExclusions);
 
-        // The gather's OWN push block: imgWidth/imgHeight from the build-time
-        // scaled extent (same values its dispatch dims derive from above).
-        batch.Connect(gatherWidthConstant, ConstantNodeConfig::OUTPUT,
+        // Match the live dispatch extent, including odd-sized edge groups.
+        batch.Connect(renderTargetNode, RenderTargetNodeConfig::WIDTH_OUT,
                       spatialReuseGatherPushGatherer, SrgSdi::Push::imgWidth::INDEX,
                       SlotRoleModifier(SlotRole::Execute));
-        batch.Connect(gatherHeightConstant, ConstantNodeConfig::OUTPUT,
+        batch.Connect(renderTargetNode, RenderTargetNodeConfig::HEIGHT_OUT,
                       spatialReuseGatherPushGatherer, SrgSdi::Push::imgHeight::INDEX,
                       SlotRoleModifier(SlotRole::Execute));
         // The reservoir-phase wave traces — same three live SceneBindings pc
@@ -5461,71 +4953,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
                       waveReservoirNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY, SlotRoleModifier(SlotRole::Execute));
     }
 
-    // ------------------------------------------------------------------
-    // W3c-2 (resolve opt-in): cell shade + resolve composite — synthesis,
-    // census, push, hazards. Every member except the cell-radiance buffer
-    // already has a registry provider (the wave's scene set + table/params at
-    // the wave's own provider site above — the providers-before-synthesis
-    // rule, found live at W3c-1).
-    // ------------------------------------------------------------------
-    if (hitAccumResolveEnabled) {
-        // (HitAccumCellRadiance provided at the SRS synthesis site above.)
-        const auto cellShadeSynth = SynthesizeComputeStage<CellShadeSdi::Metadata, CellShadeSdi::MEMBERS>(
-            renderGraph, batch, "hit_accum_cell_shade", hitAccumCellShadeShaderLib,
-            hitAccumCellShadeNode, lightingCommon, sceneProviders, lightingRecipeFeatures,
-            SdiWireSet::DescriptorsOnly);
-        CensusStageFromSdi<CellShadeSdi::Metadata, CellShadeSdi::MEMBERS>(
-            sdiHazardCensus_, hitAccumCellShadeNode, sceneProviders, lightingRecipeFeatures,
-            &sdiCensusExclusions);
 
-        // The cell shade traces (TraceWorldShadow) — the same three live
-        // SceneBindings pc fields as every tracing stage (the M4/M4b findings,
-        // a fifth time).
-        batch.Connect(bodyOctreeSceneNode, BodyOctreeSceneNodeConfig::INSTANCE_COUNT,
-                      cellShadeSynth.pushGatherer, CellShadeSdi::Push::instanceCount::INDEX,
-                      SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(secondaryRaySizeCoefConstant, ConstantNodeConfig::OUTPUT,
-                      cellShadeSynth.pushGatherer, CellShadeSdi::Push::raySizeCoef::INDEX,
-                      SlotRoleModifier(SlotRole::Execute));
-        batch.Connect(raySizeBiasConstant, ConstantNodeConfig::OUTPUT,
-                      cellShadeSynth.pushGatherer, CellShadeSdi::Push::raySizeBias::INDEX,
-                      SlotRoleModifier(SlotRole::Execute));
-
-        // Hazards. Cell shade: reads {table} — the wave (its writer) orders
-        // ahead on the shared Resource*; writes {cellRadiance}.
-        batch.Connect(hitAccumTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      hitAccumCellShadeReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(tileBinViewNode, TileBinViewNodeConfig::DISTANCE_BUFFER,
-                      hitAccumCellShadeReadGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(hitAccumCellShadeReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      hitAccumCellShadeNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
-        batch.Connect(hitAccumCellRadianceBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      hitAccumCellShadeWriteGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(hitAccumCellShadeWriteGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      hitAccumCellShadeNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY, SlotRoleModifier(SlotRole::Execute));
-        // W-LEAN L3: append the shade fold's {cellRadiance, table} reads after
-        // HitRecordBuffer in the shared SRS read gatherer.
-        batch.Connect(hitAccumCellRadianceBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      spatialReuseReadGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(hitAccumTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      spatialReuseReadGatherer, 2, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        // Ordering-only edges (the Blit ORDERING_WAIT_SEMAPHORE convention —
-        // found live at W3c-2's first boot: shared-Resource* hazards do NOT
-        // order two stages). The chain wave → cell_shade → SRS pins: the cell
-        // shade sees THIS frame's epoch-stamped table, and the shade's fold
-        // reads THIS frame's cell radiance.
-        batch.Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      hitAccumCellShadeNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-        batch.Connect(hitAccumCellShadeNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-    }
-
-    // ------------------------------------------------------------------
-    // W3b (hit-accumulation opt-in): clear + accumulate synthesis, push,
-    // hazards. Providers: HitRecordBuffer exists; BodyInstanceBuffer rides
-    // bodyOctreeSceneNode's own INSTANCE_BUFFER (the bucketing providers'
-    // idiom); HitAccumTable is the new fixed-size buffer node.
-    // ------------------------------------------------------------------
     // W1a cross-dispatch buffer hazards: writer-side and reader-side gatherers
     // over the SAME StorageBufferNode outputs (shared Resource* identity via
     // Resource::hazardConstituents_ is what the scheduler bakes SyncEdges from —
@@ -5557,106 +4985,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(probeApplyReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
                   probeApplyNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
 
-    // B2 (batch-26, gated OFF by default batch-27): the clear pass's own
-    // hazard — writes {hitAccumTable} only (no reads; it unconditionally
-    // zeroes every slot). Ordering-only edge pins clear -> accumulate
-    // (accumulate's own slot-21 ORDERING_WAIT_SEMAPHORE input was otherwise
-    // unused — each ComputeStageNode instance owns its own slot 21, so this
-    // does not collide with the accumulate -> wave edge below).
-    if (hitAccumClearEnabled) {
-        batch.Connect(hitAccumTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      hitAccumClearWriteGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(hitAccumClearWriteGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      hitAccumClearNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY, SlotRoleModifier(SlotRole::Execute));
-        batch.Connect(hitAccumClearNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      hitAccumAccumulateNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-    }
 
-    // W-SPLIT: the accumulate pass's own hazards — reads {hitRecordBuffer},
-    // writes {hitAccumTable, hitRecordBuffer} (the RMW of the flags word AND
-    // the table). Runs BEFORE the wave (topology below): the wave's analytic
-    // phase only ever READS the flag bit this pass stamps.
-    if (hitAccumEnabled) {
-        batch.Connect(hitRecordBufferNode, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      hitAccumAccumulateReadGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(hitAccumAccumulateReadGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      hitAccumAccumulateNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY, SlotRoleModifier(SlotRole::Execute));
-        batch.Connect(hitAccumTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      hitAccumAccumulateWriteGatherer, 0, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(hitRecordBufferNode, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      hitAccumAccumulateWriteGatherer, 1, SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(hitAccumAccumulateWriteGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      hitAccumAccumulateNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY, SlotRoleModifier(SlotRole::Execute));
-        // Ordering-only edge (the Blit ORDERING_WAIT_SEMAPHORE convention —
-        // shared-Resource* hazards do NOT order two stages, the W3c-2 finding
-        // reused here): pins accumulate → wave, so the frame runs clear →
-        // accumulate → wave → cell_shade → SRS (cell_shade's own ordering
-        // source is the wave, which transitively follows accumulate — no
-        // edge needed there). The wave's slot-21 ORDERING_WAIT_SEMAPHORE
-        // input was otherwise unused.
-        batch.Connect(hitAccumAccumulateNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      shadowVisibilityWaveNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-    }
 
-    // C1: march-side deposit consumes final visibility bits from the wave and
-    // writes only the photon table.  Fold reads/RMWs that table afterward.
-    // Explicit ordering is retained alongside the buffer declarations because
-    // the shared Resource* gatherers declare hazards but do not by themselves
-    // order two independent ComputeStage submits.
-    if (photonCellsEnabled) {
-        batch.Connect(hitRecordBufferNode, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      photonCellDepositReadGatherer, 0,
-                      SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(photonCellDepositReadGatherer,
-                      BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      photonCellDepositNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY,
-                      SlotRoleModifier(SlotRole::Execute));
-        batch.Connect(photonCellTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      photonCellDepositWriteGatherer, 0,
-                      SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(photonCellDepositWriteGatherer,
-                      BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      photonCellDepositNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY,
-                      SlotRoleModifier(SlotRole::Execute));
-
-        batch.Connect(photonCellTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      photonCellFoldReadGatherer, 0,
-                      SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(photonCellFoldReadGatherer,
-                      BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      photonCellFoldNode, ComputeStageNodeConfig::BUFFER_READ_ARRAY,
-                      SlotRoleModifier(SlotRole::Execute));
-        batch.Connect(photonCellTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                      photonCellFoldWriteGatherer, 0,
-                      SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-        batch.Connect(photonCellFoldWriteGatherer,
-                      BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                      photonCellFoldNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY,
-                      SlotRoleModifier(SlotRole::Execute));
-
-        batch.Connect(shadowVisibilityWaveNode,
-                      ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      photonCellDepositNode,
-                      ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-        batch.Connect(photonCellDepositNode,
-                      ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      photonCellFoldNode,
-                      ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-
-        if (photonCellsClearEnabled) {
-            batch.Connect(photonCellTableBuffer, StorageBufferNodeConfig::STORAGE_BUFFER,
-                          photonCellClearWriteGatherer, 0,
-                          SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
-            batch.Connect(photonCellClearWriteGatherer,
-                          BufferSyncGathererNodeConfig::BUFFER_ARRAY,
-                          photonCellClearNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY,
-                          SlotRoleModifier(SlotRole::Execute));
-            batch.Connect(photonCellClearNode,
-                          ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                          photonCellDepositNode,
-                          ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-        }
-    }
 
     // W1b cross-dispatch hazards: the shadow wave read-modify-writes
     // HitRecordBuffer between the march and its lighting readers. The shared
@@ -5681,22 +5011,14 @@ void VulkanGraphApplication::BuildRenderGraph() {
     batch.Connect(shadowVisibilityWaveWriteGatherer, BufferSyncGathererNodeConfig::BUFFER_ARRAY,
                   shadowVisibilityWaveNode, ComputeStageNodeConfig::BUFFER_WRITE_ARRAY, SlotRoleModifier(SlotRole::Execute));
 
-    // In the default path, the march is the HitRecordBuffer producer and the wave is its RMW
-    // consumer. The optional accumulate pass occupies the wave's ordering-wait slot when enabled.
-    if (!hitAccumEnabled) {
-        batch.Connect(computeDispatch, ComputeDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      shadowVisibilityWaveNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-    }
+    batch.Connect(computeDispatch, ComputeDispatchNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+                  shadowVisibilityWaveNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
 
-    // The generated face produces the scene-linear radiance consumed by
-    // SpatialReuseShade.  SRS owns the miss/sky composite and the final
-    // history write, so it must remain after the generated shading dispatch.
-    if (!hitAccumResolveEnabled) {
-        batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE)
-             .Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
-                      spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
-    }
+    // SpatialReuseShade composites the sky and writes history after generated shading.
+    batch.Connect(shadowVisibilityWaveNode, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+                  renderSystemDispatch, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE)
+         .Connect(renderSystemDispatch, ComputeStageNodeConfig::RENDER_COMPLETE_SEMAPHORE,
+                  spatialReuseNode, ComputeStageNodeConfig::ORDERING_WAIT_SEMAPHORE);
 
     // KI-052 fix (E12-T1): the march's write side — policyStencilTileWriteGatherer feeds
     // computeDispatch's new BUFFER_WRITE_ARRAY slot (ComputeDispatchNodeConfig.h). This is

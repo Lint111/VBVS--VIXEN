@@ -4,12 +4,14 @@
 // fully resolve.
 #include <gtest/gtest.h>
 
-#include "Nodes/PhotonCellParamsConfigNode.h"
 #include "Nodes/ProbeGridConfigNode.h"
 #include "Nodes/ReservoirConfigNode.h"
 #include "Settings/RenderSettings.h"
 
+#include <array>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -32,6 +34,33 @@ protected:
         ASSERT_TRUE(loaded.diagnostics.empty()) << loaded.diagnostics;
     }
 };
+
+TEST_F(RenderSettingsTest, DefaultSessionSelectsTransportAndOnlyOffOptsOut) {
+    EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 1u);
+    for (const auto* preset : {"fl", "fm", "fh", "low", "medium", "high"}) {
+        Apply(preset);
+        EXPECT_FALSE(ResolveProbeGridEnabled()) << preset;
+        EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 1u) << preset;
+    }
+    Apply("off");
+    EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 0u);
+    ResetRenderSettings();
+    EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 1u);
+}
+
+TEST_F(RenderSettingsTest, QualityOverridesExplicitLegacyTransportFlags) {
+    constexpr auto enabledPreset =
+        R"({"formatVersion":1,"settings":{"render_path_settings":{"quality":"core:low"},"photon_gi_settings":{"transport_enabled":0}}})";
+    constexpr auto disabledPreset =
+        R"({"formatVersion":1,"settings":{"render_path_settings":{"quality":"core:off"},"photon_gi_settings":{"transport_enabled":1}}})";
+    for (bool strict : {true, false}) {
+        SCOPED_TRACE(strict ? "strict" : "lenient");
+        ASSERT_TRUE(ApplyRenderSettingsRecord(enabledPreset, strict).ok);
+        EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 1u);
+        ASSERT_TRUE(ApplyRenderSettingsRecord(disabledPreset, strict).ok);
+        EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 0u);
+    }
+}
 
 TEST_F(RenderSettingsTest, NoRecordIsEveryCompiledDefaultOfTheOldRenderer) {
     const auto& s = ActiveRenderSettings();
@@ -72,10 +101,24 @@ TEST_F(RenderSettingsTest, NoRecordIsEveryCompiledDefaultOfTheOldRenderer) {
     EXPECT_EQ(s.render_path_settings.rt_lighting, 0u);
 }
 
-TEST_F(RenderSettingsTest, OffRecordEqualsNoRecord) {
-    const std::string before = RenderSettingsHash(ActiveRenderSettings());
+TEST_F(RenderSettingsTest, DeviceSharesAndRayTargetRoundTrip) {
+    EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.frame_ray_cap, 0u);
+    EXPECT_FLOAT_EQ(ActiveRenderSettings().device_budgets.staging_share, 0.0625f);
+    const auto loaded = ApplyRenderSettingsRecord(
+        R"({"formatVersion":1,"settings":{"device_budgets":{"lighting_share":0.75,"upload_share":0.125},"photon_gi_settings":{"frame_ray_cap":6000000}}})",
+        true);
+    ASSERT_TRUE(loaded.ok) << loaded.diagnostics;
+    EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.frame_ray_cap, 6000000u);
+    EXPECT_FLOAT_EQ(ActiveRenderSettings().device_budgets.lighting_share, 0.75f);
+    EXPECT_FLOAT_EQ(ActiveRenderSettings().device_budgets.upload_share, 0.125f);
+}
+
+TEST_F(RenderSettingsTest, OffRecordDiffersFromNoRecordOnlyByTransport) {
+    auto expected = ActiveRenderSettings();
+    EXPECT_EQ(expected.photon_gi_settings.transport_enabled, 1u);
+    expected.photon_gi_settings.transport_enabled = 0u;
     Apply("off");
-    EXPECT_EQ(RenderSettingsHash(ActiveRenderSettings()), before);
+    EXPECT_EQ(RenderSettingsHash(ActiveRenderSettings()), RenderSettingsHash(expected));
     EXPECT_EQ(RenderSettingsQualityProfile(), "core:off");
     EXPECT_FALSE(RenderSettingAssigned("probe_gi_settings", "enabled"));
 }
@@ -135,7 +178,7 @@ TEST_F(RenderSettingsTest, FlFmFhRecordsReproduceTheMeasuredConfigurations) {
 TEST_F(RenderSettingsTest, EachFeatureTurnsOnThroughItsFixtureRecord) {
     EXPECT_FALSE(ResolveReservoirEnabled());
     EXPECT_FALSE(ResolveProbeGridEnabled());
-    EXPECT_FALSE(PhotonCellParamsConfigNode::FeatureEnabled());
+    EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.enabled, 0u);
     EXPECT_EQ(ResolveDdgiAmortizationFactor(), 8u);
 
     Apply("restir-gate");
@@ -143,18 +186,21 @@ TEST_F(RenderSettingsTest, EachFeatureTurnsOnThroughItsFixtureRecord) {
     EXPECT_EQ(ActiveRenderSettings().accumulation_settings.reprojection, 1u);
 
     Apply("probe-gi");
-    EXPECT_TRUE(ResolveProbeGridEnabled());
+    EXPECT_EQ(ActiveRenderSettings().probe_gi_settings.enabled, 1u);
+    EXPECT_FALSE(ResolveProbeGridEnabled());
+    EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 1u);
     EXPECT_FALSE(ResolveReservoirEnabled());
 
     Apply("photon-gi");
-    EXPECT_TRUE(PhotonCellParamsConfigNode::FeatureEnabled());
-    const PhotonCellConfiguration photon = PhotonCellParamsConfigNode::ReadConfiguration();
-    EXPECT_FLOAT_EQ(photon.cellSize0, 0.5f);
-    EXPECT_EQ(photon.maxAge, 1024u);
+    const auto& photon = ActiveRenderSettings().photon_gi_settings;
+    EXPECT_EQ(photon.enabled, 1u);
+    EXPECT_EQ(photon.transport_enabled, 1u);
+    EXPECT_FLOAT_EQ(photon.cell_size, 0.5f);
+    EXPECT_EQ(photon.max_age, 1024u);
 
     Apply("fl");
     EXPECT_EQ(ResolveDdgiAmortizationFactor(), 16u);
-    EXPECT_FLOAT_EQ(PhotonCellParamsConfigNode::ReadConfiguration().cellSize0, 1.0f);
+    EXPECT_FLOAT_EQ(ActiveRenderSettings().photon_gi_settings.cell_size, 1.0f);
 
     Apply("shadow-off");
     EXPECT_EQ(ActiveRenderSettings().shadow_settings.enabled, 0u);
@@ -204,6 +250,22 @@ TEST_F(RenderSettingsTest, RevisionAndHashTrackChanges) {
     EXPECT_GT(RenderSettingsRevision(), beforeOverride);
 }
 
+TEST_F(RenderSettingsTest, EditorDocumentStaysPositionalWhenSelectingQuality) {
+    for (const auto* preset : {"off", "medium"}) {
+        std::string program = "vixen_editor", flag = "--render-settings";
+        std::string file = Fixture(preset).string(), document = "sample_tri_layer.vxd";
+        char* argv[] = {program.data(), flag.data(), file.data(), document.data(), nullptr};
+        int argc = 4;
+        std::string error;
+        ASSERT_TRUE(ConsumeRenderSettingsArgument(argc, argv, false, error)) << error;
+        ASSERT_EQ(argc, 2);
+        EXPECT_STREQ(argv[1], document.c_str());
+        EXPECT_EQ(RenderSettingsQualityProfile(), std::string("core:") + preset);
+        EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled,
+                  std::string_view(preset) == "off" ? 0u : 1u);
+    }
+}
+
 TEST_F(RenderSettingsTest, CommandLineFlagIsConsumedAndApplied) {
     const std::string path = Fixture("fl").string();
     std::string flag = "--render-settings=" + path;
@@ -221,6 +283,130 @@ TEST_F(RenderSettingsTest, CommandLineFlagIsConsumedAndApplied) {
     int argc2 = 2;
     EXPECT_FALSE(ConsumeRenderSettingsArgument(argc2, argv2.data(), true, error));
     EXPECT_NE(error.find("refused"), std::string::npos);
+}
+
+// Presets saved before sampled transport (fl/fm/fh) against the ones that replaced them.
+constexpr std::array<std::array<const char*, 2>, 3> kLegacyPairs{{{"fl", "low"}, {"fm", "medium"}, {"fh", "high"}}};
+
+// Everything that still decides the picture once a record resolves: all effective values, with the fields
+// of the retired producers (photon cells, probe grid, hit-cell resolve) set back to their defaults.
+std::string EffectiveLighting() {
+    const auto defaults = DefaultRenderSettings();
+    auto s = ActiveRenderSettings();
+    s.probe_gi_settings = defaults.probe_gi_settings;
+    s.hit_accumulation_settings = defaults.hit_accumulation_settings;
+    s.photon_gi_settings.enabled = defaults.photon_gi_settings.enabled;
+    s.photon_gi_settings.cell_size = defaults.photon_gi_settings.cell_size;
+    return DescribeRenderSettings(s);
+}
+
+// The application and editor route: the command-line flag with lenient resolution.
+void LoadFromCommandLine(const char* preset) {
+    std::string program = "VIXEN", flag = "--render-settings", file = Fixture(preset).string();
+    char* argv[] = {program.data(), flag.data(), file.data(), nullptr};
+    int argc = 3;
+    std::string error;
+    ASSERT_TRUE(ConsumeRenderSettingsArgument(argc, argv, /*strict=*/false, error)) << preset << ": " << error;
+    ASSERT_EQ(argc, 1) << preset;
+}
+
+// The preset's own text with `fields` added to its photon_gi_settings row.
+std::string WithPhotonFields(const char* preset, const std::string& fields) {
+    std::ifstream in(Fixture(preset), std::ios::binary);
+    std::string text{std::istreambuf_iterator<char>(in), {}};
+    const std::string row = R"("photon_gi_settings":{)", settings = R"("settings":{)";
+    if (const auto at = text.find(row); at != std::string::npos) return text.insert(at + row.size(), fields + ",");
+    const auto at = text.find(settings);
+    if (at == std::string::npos) return {};
+    return text.insert(at + settings.size(), row + fields + "},");
+}
+
+TEST_F(RenderSettingsTest, CaptureAndCommandLineResolveEveryPresetAlike) {
+    for (const auto* preset : {"fl", "fm", "fh", "low", "medium", "high", "off"}) {
+        SCOPED_TRACE(preset);
+        Apply(preset);
+        const std::string capture = DescribeRenderSettings(ActiveRenderSettings());
+        const std::string profile(RenderSettingsQualityProfile());
+        ResetRenderSettings();
+        LoadFromCommandLine(preset);
+        EXPECT_EQ(DescribeRenderSettings(ActiveRenderSettings()), capture);
+        EXPECT_EQ(RenderSettingsQualityProfile(), profile);
+    }
+}
+
+TEST_F(RenderSettingsTest, LegacyPresetsResolveToTheLightingOfTheirReplacements) {
+    for (const auto& [legacy, current] : kLegacyPairs) {
+        SCOPED_TRACE(legacy);
+        Apply(current);
+        const std::string expected = EffectiveLighting();
+        const std::string profile(RenderSettingsQualityProfile());
+        EXPECT_TRUE(ResolveReservoirEnabled());
+        EXPECT_EQ(ActiveRenderSettings().accumulation_settings.enabled, 1u);
+        for (const bool commandLine : {false, true}) {
+            SCOPED_TRACE(commandLine ? "command line" : "capture");
+            ResetRenderSettings();
+            commandLine ? LoadFromCommandLine(legacy) : Apply(legacy);
+            EXPECT_EQ(EffectiveLighting(), expected);
+            EXPECT_EQ(RenderSettingsQualityProfile(), profile);
+            EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_enabled, 1u);
+            EXPECT_FALSE(ResolveProbeGridEnabled());
+        }
+    }
+}
+
+TEST_F(RenderSettingsTest, FileFreeStartupMatchesACommandLineWithoutTheFlag) {
+    const std::string fileFree = DescribeRenderSettings(ActiveRenderSettings());
+    std::string program = "VIXEN";
+    char* argv[] = {program.data(), nullptr};
+    int argc = 1;
+    std::string error;
+    ASSERT_TRUE(ConsumeRenderSettingsArgument(argc, argv, /*strict=*/false, error)) << error;
+    EXPECT_EQ(DescribeRenderSettings(ActiveRenderSettings()), fileFree);
+    EXPECT_TRUE(RenderSettingsQualityProfile().empty());
+
+    // Sampled transport is on without a file, while reservoir reuse and accumulation stay opt-in.
+    const auto& s = ActiveRenderSettings();
+    EXPECT_EQ(s.photon_gi_settings.transport_enabled, 1u);
+    EXPECT_FALSE(ResolveReservoirEnabled());
+    EXPECT_EQ(s.accumulation_settings.enabled, 0u);
+
+    // Off removes transport and nothing else, by either route.
+    auto off = DefaultRenderSettings();
+    off.photon_gi_settings.transport_enabled = 0u;
+    for (const bool commandLine : {false, true}) {
+        ResetRenderSettings();
+        commandLine ? LoadFromCommandLine("off") : Apply("off");
+        EXPECT_EQ(DescribeRenderSettings(ActiveRenderSettings()), DescribeRenderSettings(off));
+    }
+}
+
+TEST_F(RenderSettingsTest, HistoryBudgetViewAndLaunchShareSurviveEveryPreset) {
+    const auto defaults = DefaultRenderSettings().photon_gi_settings;
+    ASSERT_EQ(defaults.transport_history, 1u);
+    ASSERT_EQ(defaults.budget_view, 0u);
+    ASSERT_FLOAT_EQ(defaults.launch_share, 0.5f);
+    for (const auto* preset : {"fl", "fm", "fh", "low", "medium", "high", "off"}) {
+        SCOPED_TRACE(preset);
+        Apply(preset);
+        EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.transport_history, defaults.transport_history);
+        EXPECT_EQ(ActiveRenderSettings().photon_gi_settings.budget_view, defaults.budget_view);
+        EXPECT_FLOAT_EQ(ActiveRenderSettings().photon_gi_settings.launch_share, defaults.launch_share);
+
+        const std::string record =
+            WithPhotonFields(preset, R"("transport_history":0,"budget_view":2,"launch_share":0.25)");
+        for (const bool strict : {true, false}) {
+            SCOPED_TRACE(strict ? "strict" : "lenient");
+            ResetRenderSettings();
+            const auto loaded = ApplyRenderSettingsRecord(record, strict);
+            ASSERT_TRUE(loaded.ok) << loaded.diagnostics;
+            EXPECT_TRUE(loaded.diagnostics.empty()) << loaded.diagnostics;
+            const auto& gi = ActiveRenderSettings().photon_gi_settings;
+            EXPECT_EQ(gi.transport_history, 0u);
+            EXPECT_EQ(gi.budget_view, 2u);
+            EXPECT_FLOAT_EQ(gi.launch_share, 0.25f);
+            EXPECT_EQ(gi.transport_enabled, std::string_view(preset) == "off" ? 0u : 1u);
+        }
+    }
 }
 
 }  // namespace

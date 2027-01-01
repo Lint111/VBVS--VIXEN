@@ -44,8 +44,7 @@ namespace Vixen::RenderGraph { class UIRenderNode; }  // composite HUD node; rea
 namespace Vixen::RenderGraph { class UISelectionProviderNode; }  // UI hit-test provider; real include only in the .cpp
 namespace Vixen::RenderGraph { class BodyOctreeSceneNode; }  // M-wire: sparse shell octree upload node; real include in .cpp
 namespace Vixen::RenderGraph { class CameraNode; }  // Sparse-Mip ESVO LOD Inc1 M4c: live camera-state readback for the residency trigger
-namespace Vixen::RenderGraph { class PhotonCellTableNode; }
-namespace Vixen::RenderGraph { class PhotonCellParamsConfigNode; }
+namespace Vixen::RenderGraph { struct ProbeLayout; }
 namespace Vixen::RenderGraph::Debug { struct PendingRenderTargetPngCapture; }
 namespace Vixen::SVO { struct BodyInstanceGpu; }  // Per-body host row split across the frame rings
 namespace Vixen::SVO { struct BodyInstanceRowDelta; }  // RE5: one edited row of the staged instance list
@@ -212,7 +211,7 @@ public:
                                            NodeHandle shadowRayRequestBuffer,
                                            NodeHandle shadowRayResultBuffer,
                                            NodeHandle probeRayPayloadBuffer,
-                                           uint32_t shadowRaySlotCount,
+                                           Vixen::RenderGraph::ProbeLayout grid,
                                            uint32_t shadowRayRequestStrideBytes,
                                            uint32_t shadowRayResultStrideBytes,
                                            uint32_t probeRayPayloadStrideBytes);
@@ -650,63 +649,12 @@ private:
     uint32_t generatedRenderSystemHeight_ = 0;
     glm::vec3 generatedRenderSystemCameraPosition_{};
     glm::vec3 generatedRenderSystemCameraDirection_{0.0f, 0.0f, -1.0f};
-    // W3b (wavefront epoch, hit_accumulation_settings.enabled opt-in): the (recipeId, cell@mip)
-    // accumulation pass. Capacity MUST equal HitAccumulationCommon.glsl's
-    // kHitAccumTableCapacity (sync comment there; the diag readback's occupancy
-    // scan catches a mismatch loudly, not silently). Entry stride = 12 words.
-    static constexpr uint32_t kHitAccumTableCapacity   = 65536u;
-    static constexpr uint32_t kHitAccumEntryBytes      = 56u;  // 14 words (two-word key rev 2 + W3c-2 repInstIdx)
-    static constexpr float    kHitAccumDetailSize0     = 0.5f;  // engagement threshold (world units at mip 0)
     // R859: the render settings revision the current graph was built from. A later apply of a settings
     // record (Vixen::RenderGraph::ApplyRenderSettingsRecord) is picked up at the next frame boundary
     // (PreTick) by rebuilding the graph, the same teardown/rebuild Prepare() uses for a provider retry.
     uint64_t builtRenderSettingsRevision_ = 0;
-    bool hitAccumEnabled_ = false;
-    bool hitAccumResolveEnabled_ = false;      // W3c-2: hit_accumulation_settings.resolve (requires hit_accumulation_settings.enabled)
-    float hitAccumDetailSize0_ = kHitAccumDetailSize0;  // resolved (env-overridable) engagement threshold
-    float hitAccumTemporalAlpha_ = 0.25f;      // W3c-3: cell-radiance EMA alpha (hit_accumulation_settings.temporal_alpha; 1 = off)
-    bool hitAccumLeanEnabled_ = false;         // W-LEAN L1: hit_accumulation_settings.lean (requires RESOLVE) — skip per-pixel traces for w==1 pixels
-    NodeHandle hitAccumParamsBuffer_{};        // 48-byte host-written per-frame params (epoch/cone/detail/camera; W3c-1)
-    NodeHandle hitAccumCellRadianceBuffer_{};  // W3c-2: vec4 per table slot (the cell shade's output)
-    uint32_t hitAccumFrameEpoch_ = 0;
-    // W3b diag (VIXEN_HIT_ACCUM_PROBE_LOG): runs at SHUTDOWN, after the last
-    // frame — an in-loop readback races the flight ring (waitIdle also waits
-    // the NEXT frame's already-submitted CLEAR, so the map reads a zeroed
-    // table; found live at the rev-2 gate: CPU 36826 vs GPU 0).
-    // sampleFrame: the frame number this call is happening at (frameCounter_'s
-    // value), threaded through purely for the [HitAccumDiag] print — B2
-    // determinism slice (see the plan ledger's "Batch 6 result"). 0 = the
-    // shutdown call site (unlabeled, matches the pre-existing print exactly).
-    void RunHitAccumDiagReadback(uint64_t sampleFrame = 0);
     // HDR2: opt-in observation only; the GPU meter remains the authoritative metering path.
     void RunHdrMeterDebugReadback();
-    // B2 determinism slice: VIXEN_HIT_ACCUM_DIAG_FRAME=<n> samples the SAME
-    // readback mid-run, right after frame n's vkDeviceWaitIdle-equivalent
-    // settle point (PostTick, every tick unconditionally), instead of at
-    // shutdown. Frame count is already exact (VulkanApplicationBase::Tick is
-    // a hard integer loop, not wall-clock-gated) -- fixing the SAMPLE POINT
-    // to a specific frame number makes repeat boots compare apples to apples
-    // even if a boot's real-world pacing differs. 0 = disabled (env unset).
-    uint64_t hitAccumDiagFrame_ = 0;
-    bool hitAccumDiagFrameFired_ = false;  // one-shot latch (PostTick runs every tick)
-    // B2 third layer (batch-24): a fixed FRAME still doesn't pin a fixed EPOCH --
-    // PostTick fires with up to MAX_FRAMES_IN_FLIGHT-1 unretired frames whose
-    // PreTicks already ++'d hitAccumFrameEpoch_ past the sampled frame's value.
-    // Capture the epoch AT PreTick, the instant it's assigned to the target frame
-    // (frameCounter_+1 == hitAccumDiagFrame_), and scan for THAT captured value --
-    // then defer the actual readback trigger by MAX_FRAMES_IN_FLIGHT frames so
-    // every frame sharing that epoch's ring slot has retired (vkDeviceWaitIdle
-    // alone doesn't order writes from frames still in flight at the sample point).
-    uint32_t diagSampledEpoch_ = 0;
-    NodeHandle hitAccumTableBuffer_{};     // mapped by the VIXEN_HIT_ACCUM_PROBE_LOG diag readback
-
-    // C0/C1: photon behavior is owned by RenderGraph photon nodes.  The app
-    // retains only composition handles so its lifecycle hooks can invoke the
-    // node-owned frame publisher and optional diagnostic readback.
-    NodeHandle photonCellParamsBuffer_{};
-    NodeHandle photonCellTableBuffer_{};
-    void RunPhotonCellDiagReadback(uint64_t sampleFrame = 0);
-    void WritePhotonCellDebugViews(uint64_t sampleFrame);
 
     NodeHandle windowNode_{};                        // stored so GetWindowHandle() can query the WindowNode live
     NodeHandle inputNode_{};                         // stored so Update() can drain InputNode's event queue live (input-rework slice 1)

@@ -14,26 +14,35 @@ constexpr uint32_t Spots(uint32_t width,uint32_t height) { return ((width+3)/4)*
 constexpr uint32_t Walks(uint32_t width,uint32_t height) { return ((width+7)/8)*((height+7)/8)*walksPerCell; }
 struct WalkBudget {
     uint32_t launches, spare;
+    uint64_t mandatory, total;
 };
 
-// Primary and direct visibility remain mandatory even when they alone
-// exceed the frame target. Only whole indirect walks use the remainder.
+// Scale the rotating sample set by the fraction of full quality funded.
+// Visibility cannot be dropped, so the target is soft. Keep at least one
+// complete walk for nonempty views and expose the resulting overrun.
 constexpr WalkBudget Budget(uint32_t width, uint32_t height, uint32_t direct,
                             bool reservoir, uint32_t cap, uint32_t bounceMax) {
-    const uint64_t pixels = uint64_t(width) * height;
-    const uint64_t perPixel = 1ull + std::max(direct, 1u) + reservoir;
-    if (pixels > cap / perPixel) return {};
-    const auto available = cap - uint32_t(pixels * perPixel);
-    // Each surface can trace onward, to a direct source and to a lamp.
-    const uint32_t cost = 3u * bounceMax; // schema range 1..4
-    const auto launches = std::min(Walks(width, height), available / cost);
-    return {launches, available - launches * cost};
+    const auto full = Walks(width, height);
+    if (!full) return {};
+    const uint64_t mandatory = uint64_t(width)*height*(1ull + std::max(direct,1u) + reservoir);
+    const uint64_t cost = 3ull * bounceMax;
+    const auto demand = mandatory + full*cost;
+    const auto walks = std::max(1u, uint32_t(std::min<uint64_t>(full, uint64_t(cap)*full/demand)));
+    const auto total = mandatory + walks*cost;
+    return {walks, total < cap ? uint32_t(cap-total) : 0u, mandatory, total};
 }
 constexpr VkDeviceSize Bytes(uint32_t width,uint32_t height) {
     return fixedBytes+VkDeviceSize(Spots(width,height))*spotBytes;
 }
+// Capture-only tail of spots[], one three-uvec2 observation per candidate
+// followed by the candidate count and the current walk limit.
+constexpr VkDeviceSize ObservationBytes(uint32_t width,uint32_t height) {
+    return (3ull*Walks(width,height)+1)*spotBytes;
+}
 // The stage keeps its descriptor set and push constants. Z names a pass.
-inline void Record(VkCommandBuffer cmd,uint32_t parts,uint32_t oldParts,uint32_t width,uint32_t height) {
+inline void Record(VkCommandBuffer cmd,uint32_t parts,uint32_t oldParts,uint32_t width,uint32_t height,
+                   uint32_t walks,bool keepHistory) {
+    if (!walks) return;
     constexpr VkPipelineStageFlags stage=VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT;
     VkMemoryBarrier fence{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
     fence.srcAccessMask=VK_ACCESS_SHADER_WRITE_BIT;
@@ -42,8 +51,9 @@ inline void Record(VkCommandBuffer cmd,uint32_t parts,uint32_t oldParts,uint32_t
         vkCmdPipelineBarrier(cmd,stage,stage,0,1,&fence,0,nullptr,0,nullptr);
         vkCmdDispatchBase(cmd,0,0,z,(items+63)/64,1,1);
     };
+    if (!keepHistory) pass(4,nodeCount); // clear indirect flux before this frame's deposits
     pass(1,std::max(parts,oldParts));  // which parts moved
-    pass(2,Walks(width,height));       // walks deposit into the nodes
+    pass(2,walks);       // walks deposit into the nodes
     pass(3,Spots(width,height));       // one shared lookup per 4x4 pixels
     vkCmdPipelineBarrier(cmd,stage,stage,0,1,&fence,0,nullptr,0,nullptr);
 }

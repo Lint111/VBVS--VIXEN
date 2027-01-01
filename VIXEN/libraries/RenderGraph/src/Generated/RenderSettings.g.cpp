@@ -13,6 +13,11 @@ static const FieldDesc k_accumulation_settings_fields[] = {
     {"reprojection", FieldType::Bool, static_cast<std::uint16_t>(offsetof(AccumulationSettingsRow, reprojection)), 1, 0, 1, 0, nullptr, 0, -1},
     {"reset_on_motion", FieldType::Bool, static_cast<std::uint16_t>(offsetof(AccumulationSettingsRow, reset_on_motion)), 1, 0, 1, 1, nullptr, 0, -1},
 };
+static const FieldDesc k_device_budgets_fields[] = {
+    {"lighting_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(DeviceBudgetsRow, lighting_share)), 1, 0.01, 1, 0.5, nullptr, 0, -1},
+    {"staging_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(DeviceBudgetsRow, staging_share)), 1, 0.001, 0.25, 0.0625, nullptr, 0, -1},
+    {"upload_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(DeviceBudgetsRow, upload_share)), 1, 0.01, 1, 0.25, nullptr, 0, -1},
+};
 static const FieldDesc k_hit_accumulation_settings_fields[] = {
     {"detail_size", FieldType::F32, static_cast<std::uint16_t>(offsetof(HitAccumulationSettingsRow, detail_size)), 1, 0.001, 8, 0.5, nullptr, 0, -1},
     {"enabled", FieldType::Bool, static_cast<std::uint16_t>(offsetof(HitAccumulationSettingsRow, enabled)), 1, 0, 1, 0, nullptr, 0, -1},
@@ -29,7 +34,7 @@ static const FieldDesc k_photon_gi_settings_fields[] = {
     {"detail_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, detail_weight)), 1, 0, 4, 0.35, nullptr, 0, -1},
     {"enabled", FieldType::Bool, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, enabled)), 1, 0, 1, 0, nullptr, 0, -1},
     {"enclosure_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, enclosure_weight)), 1, 0, 4, 2, nullptr, 0, -1},
-    {"frame_ray_cap", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, frame_ray_cap)), 1, 1, 100000000, 6000000, nullptr, 0, -1},
+    {"frame_ray_cap", FieldType::U32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, frame_ray_cap)), 1, 0, 100000000, 0, nullptr, 0, -1},
     {"global_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, global_share)), 1, 0.0625, 1, 0.25, nullptr, 0, -1},
     {"launch_share", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, launch_share)), 1, 0.01, 1, 0.5, nullptr, 0, -1},
     {"light_weight", FieldType::F32, static_cast<std::uint16_t>(offsetof(PhotonGiSettingsRow, light_weight)), 1, 0, 4, 0.4, nullptr, 0, -1},
@@ -51,7 +56,7 @@ static const FieldDesc k_probe_gi_settings_fields[] = {
 };
 static const char* const k_render_path_settings_rt_lighting_names[] = {"auto", "off", "force"};
 static const FieldDesc k_render_path_settings_fields[] = {
-    {"quality", FieldType::Ref, static_cast<std::uint16_t>(offsetof(RenderPathSettingsRow, quality)), 0, 0, 0, 0, nullptr, 0, 5},
+    {"quality", FieldType::Ref, static_cast<std::uint16_t>(offsetof(RenderPathSettingsRow, quality)), 0, 0, 0, 0, nullptr, 0, 6},
     {"render_scale", FieldType::F32, static_cast<std::uint16_t>(offsetof(RenderPathSettingsRow, render_scale)), 1, 0.25, 1, 1, nullptr, 0, -1},
     {"rt_lighting", FieldType::Enum, static_cast<std::uint16_t>(offsetof(RenderPathSettingsRow, rt_lighting)), 0, 0, 0, 0, k_render_path_settings_rt_lighting_names, 3, -1},
 };
@@ -72,15 +77,16 @@ static const FieldDesc k_traversal_settings_fields[] = {
     {"secondary_ray_size_coef", FieldType::F32, static_cast<std::uint16_t>(offsetof(TraversalSettingsRow, secondary_ray_size_coef)), 1, 0, 1, 0.05, nullptr, 0, -1},
 };
 const KindDesc kSettingsKinds[kSettingsKindCount] = {
-    {"accumulation_settings", k_accumulation_settings_fields, 5, static_cast<std::uint32_t>(offsetof(SettingsStore, accumulation_settings)), false, false, 5, 0},
-    {"hit_accumulation_settings", k_hit_accumulation_settings_fields, 6, static_cast<std::uint32_t>(offsetof(SettingsStore, hit_accumulation_settings)), false, false, 5, 1},
-    {"photon_gi_settings", k_photon_gi_settings_fields, 17, static_cast<std::uint32_t>(offsetof(SettingsStore, photon_gi_settings)), false, false, 5, 2},
-    {"probe_gi_settings", k_probe_gi_settings_fields, 7, static_cast<std::uint32_t>(offsetof(SettingsStore, probe_gi_settings)), false, false, 5, 3},
-    {"render_path_settings", k_render_path_settings_fields, 3, static_cast<std::uint32_t>(offsetof(SettingsStore, render_path_settings)), true, false, -1, 4},
-    {"render_quality", nullptr, 0, 0, false, true, -1, 5},
-    {"shading_sampling_settings", k_shading_sampling_settings_fields, 7, static_cast<std::uint32_t>(offsetof(SettingsStore, shading_sampling_settings)), false, false, 5, 6},
-    {"shadow_settings", k_shadow_settings_fields, 2, static_cast<std::uint32_t>(offsetof(SettingsStore, shadow_settings)), false, false, 5, 7},
-    {"traversal_settings", k_traversal_settings_fields, 1, static_cast<std::uint32_t>(offsetof(SettingsStore, traversal_settings)), false, false, 5, 8},
+    {"accumulation_settings", k_accumulation_settings_fields, 5, static_cast<std::uint32_t>(offsetof(SettingsStore, accumulation_settings)), false, false, 6, 0},
+    {"device_budgets", k_device_budgets_fields, 3, static_cast<std::uint32_t>(offsetof(SettingsStore, device_budgets)), false, false, 6, 1},
+    {"hit_accumulation_settings", k_hit_accumulation_settings_fields, 6, static_cast<std::uint32_t>(offsetof(SettingsStore, hit_accumulation_settings)), false, false, 6, 2},
+    {"photon_gi_settings", k_photon_gi_settings_fields, 17, static_cast<std::uint32_t>(offsetof(SettingsStore, photon_gi_settings)), false, false, 6, 3},
+    {"probe_gi_settings", k_probe_gi_settings_fields, 7, static_cast<std::uint32_t>(offsetof(SettingsStore, probe_gi_settings)), false, false, 6, 4},
+    {"render_path_settings", k_render_path_settings_fields, 3, static_cast<std::uint32_t>(offsetof(SettingsStore, render_path_settings)), true, false, -1, 5},
+    {"render_quality", nullptr, 0, 0, false, true, -1, 6},
+    {"shading_sampling_settings", k_shading_sampling_settings_fields, 7, static_cast<std::uint32_t>(offsetof(SettingsStore, shading_sampling_settings)), false, false, 6, 7},
+    {"shadow_settings", k_shadow_settings_fields, 2, static_cast<std::uint32_t>(offsetof(SettingsStore, shadow_settings)), false, false, 6, 8},
+    {"traversal_settings", k_traversal_settings_fields, 1, static_cast<std::uint32_t>(offsetof(SettingsStore, traversal_settings)), false, false, 6, 9},
 };
 ::yeroket::settings::Result ResolveSettings(SettingsStore& store, std::string_view record,
     const ::yeroket::settings::ProfileRow* profiles, std::size_t profileCount, ::yeroket::settings::Mode mode,

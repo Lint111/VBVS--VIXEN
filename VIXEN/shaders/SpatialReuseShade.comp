@@ -244,16 +244,8 @@ layout(std430, binding = VXB_DDGILeakGateDebugShadeSSBO) buffer DDGILeakGateDebu
 };
 
 #ifndef VIXEN_SHADOW_DBG
-#if defined(VIXEN_SRS_CELL_RESOLVE) || defined(VIXEN_MINING_BEAM)
+#ifdef VIXEN_MINING_BEAM
 #include "BodyInstanceRecord.glsl"
-#endif
-#endif
-
-#ifdef VIXEN_SRS_CELL_RESOLVE
-#ifndef VIXEN_SHADOW_DBG
-layout(std430, binding = VXB_BodyInstanceBuffer) readonly buffer BodyInstanceBuffer {
-    BodyInstance bodyInstances[];
-};
 #endif
 #endif
 
@@ -281,73 +273,6 @@ layout(std430, binding = VXB_MiningBeamInstanceTransformBuffer) readonly buffer 
 };
 #endif
 #endif
-
-// ============================================================================
-// CELL-RESOLVE FOLD (bindings 36/37/38, gated) — W-LEAN L3: the standalone
-// HitAccumResolve stage folded into this pass (the W3c-1 fusion argument: this
-// pass already reads every record and owns the outputImage write — the
-// standalone paid a full record re-scan + an image RMW + a stage of
-// orchestration to do what a tail here does in-register). Value parity with
-// the standalone: outputImage gets the composited color; historyImage keeps
-// the PRE-composite value (temporal accumulation stays per-pixel-pure — the
-// same policy the standalone enforced by running after the history write).
-// ============================================================================
-#ifdef VIXEN_SRS_CELL_RESOLVE
-#include "HitAccumulationCommon.glsl"
-layout(std430, binding = VXB_HitAccumTable) readonly buffer HitAccumTable {
-    HitAccumEntryGpu accumEntries[];
-};
-layout(std430, binding = VXB_HitAccumParamsSSBO) readonly buffer HitAccumParamsSSBO {
-    HitAccumParams hitAccumParams;
-};
-layout(std430, binding = VXB_HitAccumCellRadiance) readonly buffer HitAccumCellRadiance {
-    vec4 cellRadiance[];
-};
-
-// The retired standalone's own math, verbatim: re-derive the key the fused
-// wave packed for this record, walk the WHOLE probe chain, count-weighted-
-// average every live duplicate (selection-independent — the W3c-3 finding).
-bool CellResolveLookup(FrameHitPayload rec, out vec3 cellMean, out float cellW) {
-    cellMean = vec3(0.0); cellW = 0.0;
-    if (hitAccumParams.primaryCoef <= 0.0) return false;
-    float footprint = PayloadHitDistance(rec) * hitAccumParams.primaryCoef + hitAccumParams.primaryBias;
-    uint mip = HitAccumSelectMip(footprint, hitAccumParams.detailSize0);
-    if (mip == 0u) return false;  // un-engaged: the per-pixel result stands
-    uint instIdx = PAYLOAD_INSTANCE_INDEX(rec);
-    if (instIdx >= bodyInstances.length()) return false;
-    uint recipeId = bodyInstances[instIdx].recipeId;
-    float cellSize = HitAccumCellSize(mip, hitAccumParams.detailSize0);
-    ivec3 cell   = HitAccumCellCoord(PAYLOAD_POSITION(rec), cellSize);
-    ivec3 anchor = HitAccumAnchorCell(hitAccumParams.camPos.xyz, hitAccumParams.camForward.xyz,
-                                      hitAccumParams.primaryCoef, hitAccumParams.detailSize0, mip);
-    uint keyLo = HitAccumPackCellKeyLo(cell, anchor);
-    if (keyLo == 0u) return false;
-    uint keyHiBase = HitAccumPackCellKeyHi(recipeId, mip);
-    if (keyHiBase == 0u) return false;
-    uint epoch = hitAccumParams.frameEpoch & 0xFFFFFu;
-    if (epoch == 0xFFFFFu) epoch = 0u;
-    uint keyHi = keyHiBase | epoch;
-    uint baseSlot = HitAccumSlotOf(keyLo, keyHiBase);
-    uint stride = HitAccumProbeStride(keyLo);
-    vec3 acc = vec3(0.0);
-    float accCount = 0.0;
-    for (uint probe = 0u; probe < kHitAccumProbeLimit; ++probe) {
-        uint s = (baseSlot + probe * stride) % kHitAccumTableCapacity;
-        uint lo = accumEntries[s].keyLo;
-        if (lo == 0u) break;
-        if (lo != keyLo) continue;
-        if (accumEntries[s].keyHi != keyHi) continue;
-        uint count = accumEntries[s].count;
-        if (count == 0u) continue;
-        acc += cellRadiance[s].rgb * float(count);
-        accCount += float(count);
-    }
-    if (accCount <= 0.0) return false;  // fail-soft
-    cellMean = acc / accCount;
-    cellW = clamp(footprint / hitAccumParams.detailSize0 - 1.0, 0.0, 1.0);
-    return true;
-}
-#endif // VIXEN_SRS_CELL_RESOLVE
 
 // ============================================================================
 // RESERVOIR MATH (shared primitive — see ReservoirCombine.glsl's own header)
@@ -618,12 +543,6 @@ float celBandValue(float NdotL, float pixelFootprint, uint bandCount, CelProfile
     float softness = clamp(profile.ramp_softness, 0.0, 0.5);
     float footprintWidth = pixelFootprint * float(bandCount - 1u) / thresholdSpan;
     float transitionWidth = clamp(max(softness, footprintWidth), 0.0, 0.5);
-    // A narrow footprint on a large curved surface otherwise becomes
-    // a hard contour. Keep the profile endpoints and a gentle band rhythm.
-    if (useTransport) {
-        float soft=(lowerBand+smoothstep(0.,1.,withinBand))/float(bandCount-1u);
-        return mix(ramp,soft,.25);
-    }
     float transition = transitionWidth <= 0.0
         ? step(0.5, withinBand)
         : smoothstep(0.5 - transitionWidth * 0.5,
@@ -672,13 +591,16 @@ float directVisibility(uint bit,uint center,ivec2 pixel,ivec2 size,vec3 p,vec3 n
     return lit;
 }
 
+// The cache supplies incoming light. Each shading model applies its own
+// receiver color once, including in the indirect-only budget view.
+vec3 nodeLight;
 vec3 indirectLight;
 vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
                                    uint visBits, ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 shadowColor = celHueShiftRgb(color, celProfile.shadow_hue_shift);
     vec3 ambientIntensity = lights[0].kind == 2u ? max(lights[0].radiance, vec3(0.0)) : vec3(0.0);
-    vec3 Lo = ambientIntensity * shadowColor;
-    if (useTransport) Lo = indirectLight;
+    indirectLight = (useTransport ? nodeLight : ambientIntensity) * shadowColor;
+    vec3 Lo = indirectLight;
     uint bandCount = celBandCountAtDistance(celProfile, length(worldPos - pc.cameraPos));
     float litSideThreshold = mix(celProfile.shadow_threshold, celProfile.lit_threshold, 0.3);
 
@@ -705,20 +627,17 @@ vec3 computeCelLightingWithShadows(vec3 color, vec3 normal, vec3 worldPos,
         float spill = clamp(luminosity * purpose * celProfile.light_spill_scale * attenuation,
                             0.0, 1.0);
         float spilledNdotL = clamp(NdotL + spill * (1.0 - NdotL), 0.0, 1.0);
-        float pixelFootprint = useTransport ? .25 : celNdotLFootprint(pixelCoords, imageExtent, normal, light, NdotL);
+        float pixelFootprint = celNdotLFootprint(pixelCoords, imageExtent, normal, light, NdotL);
         float band = celBandValue(spilledNdotL, pixelFootprint, bandCount, celProfile);
         float hueTransition = pixelFootprint <= 0.0
             ? step(litSideThreshold, spilledNdotL)
             : smoothstep(litSideThreshold - 0.5 * pixelFootprint,
                          litSideThreshold + 0.5 * pixelFootprint,
                          spilledNdotL);
-        vec3 shadowSideColor = celHueShiftRgb(color, celProfile.shadow_hue_shift);
         vec3 litSideColor = celHueShiftRgb(color, celProfile.lit_hue_shift);
-        vec3 sideColor = mix(shadowSideColor, litSideColor, hueTransition);
+        vec3 sideColor = mix(shadowColor, litSideColor, hueTransition);
         float celValue = celProfile.dim_band_floor > 0.0
             ? pow(celProfile.dim_band_floor, 1.0 - band) : band;
-        // Fade the cel floor and spill continuously into the grazing limit.
-        if (useTransport) celValue*=smoothstep(0.,max(.12,celProfile.shadow_threshold),NdotL);
         Lo += sideColor * celLightColor * celValue * shadowFactor * attenuation;
     }
     return Lo;
@@ -729,8 +648,8 @@ vec3 computeLambertGgxLightingWithShadows(vec3 color, float roughness, vec3 norm
                                           ivec2 pixelCoords, ivec2 imageExtent) {
     vec3 viewDir = normalize(-rayDir);
     vec3 ambientIntensity = lights[0].kind == 2u ? max(lights[0].radiance, vec3(0.0)) : vec3(0.0);
-    vec3 Lo = ambientIntensity * color;
-    if (useTransport) Lo = indirectLight;
+    indirectLight = (useTransport ? nodeLight : ambientIntensity) * color;
+    vec3 Lo = indirectLight;
 
     for (uint i=1u; i<directEnd(); ++i) {
         Light light = directLight(i);
@@ -795,7 +714,9 @@ vec3 throughAtmosphere(vec3 radiance, vec3 direction, bool hit, float distanceTo
 }
 
 void main() {
-    if (!hasPartDirectory()) return;
+    // Match the visibility wave's separate bounds and tag checks on Dozen.
+    if (!partDirectoryFits()) return;
+    if (!partDirectoryTagged()) return;
     ivec2 pixelCoords = ivec2(gl_GlobalInvocationID.xy);
     ivec2 imgSize     = imageSize(sceneRadianceImage);
 
@@ -831,7 +752,7 @@ void main() {
     vec3 outColor;
     if (anyHitRT) {
         useTransport=(recReadback.position._pad0[0]&1u)!=0u;
-        if (useTransport) indirectLight=bestColor*storedLight(recReadback,pixelCoords,imgSize);
+        if (useTransport) nodeLight=storedLight(recReadback,pixelCoords,imgSize);
         outColor = computeLegacyShade(bestColor, bestNormal, bestWorldPos, rayDir,
                                       bestRoughness, PAYLOAD_SHADOW_VISIBILITY(recReadback),
                                       pixelCoords, imgSize);
@@ -969,44 +890,25 @@ void main() {
     }
 #endif
 
-    // -----------------------------------------------------------------------
-    // DDGI indirect diffuse (Sampled Lighting Inc4 M5): trilinear, Chebyshev-weighted
-    // gather across the 8 nearest probes, summed ADDITIVELY with the ReSTIR direct
-    // term above (outColor already holds analytic-lighting + optional ReSTIR direct
-    // by this point). probeGridEnabled==0 (the default) skips this block entirely --
-    // outColor stays EXACTLY the pre-DDGI result, the same byte-identity escape hatch
-    // every milestone in this program has preserved since Inc0.
-    // -----------------------------------------------------------------------
-    if (probeGridConfig.probeGridEnabled != 0u && anyHitRT && (recReadback.position._pad0[0]&1u)==0u) {
-        // Lambert diffuse: probe irradiance (incoming radiance) modulated by this
-        // pixel's OWN albedo/pi (energy-normalized BRDF) -- mirrors ProbeUpdate.comp's
-        // identical brdf = hitColor/pi treatment at the ray-cast source; the probe
-        // atlas stores outgoing radiance from ITS hit surface (that surface's own
-        // albedo already applied there), so the destination pixel's BRDF is a
-        // SEPARATE, second application at the gather site, not double-counting.
-        vec3 diffuseBrdf = bestColor / 3.14159265358979323846;
-        vec3 indirectDiffuse = gatherIndirectDiffuse(bestWorldPos);
-        outColor += diffuseBrdf * indirectDiffuse;
-
-        // M5 live-gate instrumentation: publishes the MAXIMUM indirectDiffuse luma seen
-        // by any pixel this dispatch into the shared debug SSBO (see
-        // DDGILeakGateDebugShade's own doc comment) -- an atomicMax over the luma's
-        // bit-cast-to-uint representation (a standard technique: for non-negative
-        // floats, uint(floatBitsToUint(x)) preserves numeric ordering, so
-        // atomicMax on the bit pattern IS atomicMax on the float). Deliberately NOT
-        // tied to a specific farShadingPos/nearest-pixel match (the leak-test scene's
-        // near/far probes have no scripted camera framing them -- this is a screen-
-        // space gather, that gate is a probe-space one) -- "did ANY pixel receive a
-        // non-zero indirect contribution this dispatch" is sufficient to prove the
-        // shade-pass integration actually fires in a real emissive scene (paired with
-        // VIXEN_RESTIR_GATE_DEMO, which DOES have camera-framed emissive geometry).
-        if (ddgiLeakGateDebugShade.ddgiLeakGateEnabled != 0u) {
-            float luma = dot(diffuseBrdf * indirectDiffuse, vec3(0.2126, 0.7152, 0.0722));
-            atomicMax(ddgiLeakGateDebugShade.shadeM5IndirectLumaBits, floatBitsToUint(luma));
-        }
+    // Preserve the leak witness without feeding probe radiance into the picture.
+    if (probeGridConfig.probeGridEnabled != 0u && anyHitRT &&
+        ddgiLeakGateDebugShade.ddgiLeakGateEnabled != 0u) {
+        vec3 diffuse = (bestColor / 3.14159265358979323846) * gatherIndirectDiffuse(bestWorldPos);
+        float luma = dot(diffuse, vec3(0.2126, 0.7152, 0.0722));
+        atomicMax(ddgiLeakGateDebugShade.shadeM5IndirectLumaBits, floatBitsToUint(luma));
     }
 
     outColor = throughAtmosphere(outColor, rayDir, anyHitRT, PayloadHitDistance(recReadback));
+
+    // The shared 4x4 lookup carries the effective sample weight in its last lane.
+    uint budgetView=(recReadback.position._pad0[0]>>1u)&3u;
+    if (anyHitRT && useTransport && budgetView!=0u) {
+        uvec2 tile=uvec2(pixelCoords)/4u;
+        float rays=unpackHalf2x16(spots[tile.y*spotGrid(uvec2(imgSize)).x+tile.x].y).y;
+        if (budgetView==1u) outColor=rays>0. ? vec3(.1,.8,.2) : vec3(.8,.1,.1);
+        if (budgetView==2u) outColor=vec3(log2(1.+rays)/12.);
+        if (budgetView==3u) outColor=indirectLight;
+    }
 
     // Debug visualisation modes.
     if (pc.debugMode > 0 && anyHitRT) {
@@ -1081,13 +983,6 @@ void main() {
             blended = mix(history, vec4(outColor, 1.0), alpha);
         }
         vec4 outStore = blended;
-#ifdef VIXEN_SRS_CELL_RESOLVE
-        // W-LEAN L3: outputImage gets the composite; history stays pre-composite.
-        vec3 cellMean; float cellW;
-        if (anyHitRT && CellResolveLookup(recReadback, cellMean, cellW)) {
-            outStore.rgb = mix(outStore.rgb, cellMean, cellW);
-        }
-#endif
 #ifdef VIXEN_MINING_BEAM
         CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 #endif
@@ -1097,12 +992,6 @@ void main() {
         imageStore(sceneRadianceHistoryOutput, pixelCoords, outStore);
     } else {
         vec4 outStore = vec4(outColor, 1.0);
-#ifdef VIXEN_SRS_CELL_RESOLVE
-        vec3 cellMean; float cellW;
-        if (anyHitRT && CellResolveLookup(recReadback, cellMean, cellW)) {
-            outStore.rgb = mix(outStore.rgb, cellMean, cellW);
-        }
-#endif
 #ifdef VIXEN_MINING_BEAM
         CompositeMiningBeams(outStore, pc.cameraPos, rayDir, anyHitRT, PayloadHitDistance(recReadback));
 #endif

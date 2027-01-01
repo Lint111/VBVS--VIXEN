@@ -149,11 +149,6 @@ void main() {
 
     uint flags = PAYLOAD_FLAGS(hitRecords[slot]);
     if ((flags & HITRECORD_FLAG_HIT) == 0u) return;
-    // W-LEAN L1: the analytic phase (which runs FIRST) stamped this pixel as
-    // fully cell-resolved — its bit-4 answer feeds only its own pixel's
-    // reservoir term, which the composite overwrites. Skip the trace.
-    if ((flags & HITRECORD_FLAG_CELL_RESOLVED) != 0u) return;
-
     ReservoirRecord current = combinedReservoirs[slot];
     if (current.y == 0xFFFFFFFFu || current.y >= lightTreeBuffer.nodeCount) return;
 
@@ -332,15 +327,7 @@ void analyticVisibility() {
 
     uint flags = PAYLOAD_FLAGS(hitRecords[slot]);
 
-    // W-LEAN L1: the accumulate pass (HitAccumulate.comp), which now runs
-    // BEFORE this wave in the frame (topology, not hazard — see
-    // BuildRenderGraph.cpp's ordering connect), already classified engagement
-    // and stamped this bit for any pixel whose blend weight saturates
-    // (footprint >= 2*detailSize0, the resolve's w == 1). This phase just
-    // reads it — no footprint math, no params access, here anymore.
-    bool leanSkip = (flags & HITRECORD_FLAG_CELL_RESOLVED) != 0u;
-
-    if (!leanSkip && (flags & HITRECORD_FLAG_HIT) != 0u && shadowConfig.enabled != 0u) {
+    if ((flags & HITRECORD_FLAG_HIT) != 0u && shadowConfig.enabled != 0u) {
         g_recipeTraceExhaustedRays = 0u;
         vec3 worldPos    = PAYLOAD_POSITION(hitRecords[slot]);
         vec3 worldNormal = PAYLOAD_NORMAL(hitRecords[slot]);
@@ -410,11 +397,22 @@ void main() {
     uint count=brickWord(brickHeader()-18u);
     uint index=waveSlot();
     uint passId=gl_WorkGroupID.z;
-    // LightNodeCache::Record dispatches passes 1 to 3 after this stage.
-    if (passId==0u) analyticVisibility();
+    // LightNodeCache::Record optionally resets history before passes 1 to 3.
+    if (passId==0u) {
+        // Off skips every continuation dispatch. Publish the zero count
+        // from the analytic wave so readback never sees a stale frame.
+        if (index==0u && count==0u) {
+            uvec2 size=lightExtent(),grid=spotGrid(size),cells=(size+7u)/8u;
+            uint total=cells.x*cells.y*walksPerCell;
+            uint end=grid.x*grid.y+3u*total;
+            if (uint(spots.length())==end+1u) spots[end]=uvec2(total,0u);
+        }
+        analyticVisibility();
+    }
     else if (count!=0u && passId==1u) trackPart(index,brickWord(brickHeader()-1u));
-    else if (count!=0u && passId==2u) walkLight(index,count);
+    else if (passId==2u) walkLight(index,count);
     else if (count!=0u && passId==3u) storeSpot(index);
+    else if (passId==4u && index<lightNodeCount) nodes[index]=LightNode(uvec4(0u),uvec4(0u));
 }
 
 #endif  // VIXEN_WAVE_RESERVOIR_PHASE

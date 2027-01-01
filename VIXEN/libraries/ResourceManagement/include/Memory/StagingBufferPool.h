@@ -95,6 +95,7 @@ public:
     /**
      * @brief Pool configuration
      */
+    static constexpr size_t NumBuckets = 12;
     struct Config {
         uint64_t minBufferSize = 64 * 1024;           // 64 KB minimum buffer
         uint64_t maxBufferSize = 64 * 1024 * 1024;    // 64 MB maximum single buffer
@@ -256,7 +257,6 @@ private:
     std::unordered_map<StagingBufferHandle, BufferRecord> records_;
 
     // Size-class buckets
-    static constexpr size_t NumBuckets = 12;  // 64KB to 64MB in powers of 2
     std::array<SizeClassBucket, NumBuckets> buckets_;
 
     // Pool statistics (atomic for lock-free reads)

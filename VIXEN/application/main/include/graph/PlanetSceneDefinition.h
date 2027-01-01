@@ -357,8 +357,8 @@ inline void AddStation(ResolvedState& s, const glm::dvec3& planet, double statio
                             glm::dmat3(1.0), 0.45, lampColor, kStationLampEmission});
     };
     if (lampCount == 2) {
-        lamp("station-lamp-0", {-6.5, 22.0, 0.0});
-        lamp("station-lamp-1", {-6.5, -22.0, 0.0});
+        lamp("station-lamp-0", {-10.5, 22.0, 0.0});
+        lamp("station-lamp-1", {-10.5, -22.0, 0.0});
     } else {
         // Lamp lattice on the spine: ten rings of lampCount/10, staggered by ring.
         const size_t perRing = lampCount / 10;

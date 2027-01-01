@@ -40,6 +40,12 @@ std::size_t FindKind(std::string_view name) noexcept {
     return Vixen::Settings::kSettingsKindCount;
 }
 
+// A file-free session and pre-transport quality records use sampled lighting.
+// Keep legacy fields readable for strict version-one records. No keys are dropped.
+void ResolveSessionLighting(RenderSettingsStore& store, std::string_view profile) noexcept {
+    store.photon_gi_settings.transport_enabled = profile != "core:off";
+}
+
 std::string SelectedQualityProfile(std::string_view record) {
     const auto json = nlohmann::json::parse(record.begin(), record.end(), nullptr, /*allow_exceptions=*/false);
     if (json.is_discarded() || !json.is_object()) return {};
@@ -59,6 +65,7 @@ RenderSettingsStore DefaultRenderSettings() noexcept {
     std::memset(&store, 0, sizeof(store));
     static constexpr std::string_view kEmpty = R"({"formatVersion":1,"settings":{}})";
     (void)Vixen::Settings::ResolveSettings(store, kEmpty, nullptr, 0, ys::Mode::Lenient);
+    ResolveSessionLighting(store, {});
     return store;
 }
 
@@ -78,6 +85,7 @@ RenderSettingsLoadResult ApplyRenderSettingsRecord(std::string_view record, bool
         &result.diagnostics);
     result.ok = resolved.ok;
     if (resolved.ok) {
+        ResolveSessionLighting(candidate, selectedProfile);
         g_active = candidate;
         g_initialised = true;
         g_qualityProfile = selectedProfile;

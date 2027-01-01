@@ -6,6 +6,8 @@
 #include <cstdlib>  // std::getenv for VIXEN_PIPELINE_STATS
 #include "ConfiguredOptionalPath.h"
 #include "Nodes/DeviceNode.h"
+#include "Nodes/Common/ResolveDeviceBudgets.h"
+#include "Settings/RenderSettings.h"
 #include "Core/NodeRegistration.h"
 #include "Core/RenderGraph.h"
 #include "Core/GPUQueryManager.h"
@@ -680,10 +682,13 @@ void DeviceNode::CreateDeviceBudgetManager(CashSystem::DeviceRegistry& deviceReg
     ResourceManagement::DeviceBudgetManager::Config budgetConfig{};
     budgetConfig.deviceMemoryBudget = static_cast<uint64_t>(deviceLocalMemory * 0.9);
     budgetConfig.deviceMemoryWarning = static_cast<uint64_t>(deviceLocalMemory * 0.8);
-    budgetConfig.stagingQuota = std::min(
-        static_cast<uint64_t>(256 * 1024 * 1024),  // Max 256 MB
-        deviceLocalMemory / 16  // Or 6.25% of VRAM if smaller
-    );
+    const auto& timeline = GetOwningGraph()->GetCapacityTracker().GetConfig();
+    const auto& limits = vulkanDevice->gpuProperties.limits;
+    const auto uploads = ResolveUploads(ActiveRenderSettings().device_budgets, deviceLocalMemory,
+        limits.maxStorageBufferRange, limits.maxMemoryAllocationCount,
+        timeline.gpuTimeBudgetNs, timeline.gpuSubmissionBudgetNs);
+    budgetConfig.stagingQuota = uploads.staging;
+    budgetConfig.messageBus = GetOwningGraph()->GetMessageBus();
     budgetConfig.strictBudget = false;  // Allow over-budget (warn only)
     budgetConfig.memoryBudgetExtensionEnabled = memoryBudgetExtensionEnabled_;
     budgetConfig.pressureCallback = [](ResourceManagement::MemoryPressure pressure) {
@@ -722,8 +727,13 @@ void DeviceNode::CreateDeviceBudgetManager(CashSystem::DeviceRegistry& deviceReg
     // Sprint 5 Phase 2.5.3: Create BatchedUploader and set on VulkanDevice
     // This provides the centralized device.Upload() API for all cachers
     ResourceManagement::BatchedUploader::Config uploaderConfig;
-    uploaderConfig.maxPendingUploads = 64;
-    uploaderConfig.flushDeadline = std::chrono::milliseconds{16};  // 1 frame at 60fps
+    uploaderConfig.maxPendingUploads = uploads.uploads;
+    uploaderConfig.maxPendingBytes = uploads.bytes;
+    uploaderConfig.maxBatchCommandBuffers = uploads.commands;
+    uploaderConfig.flushDeadline = std::chrono::ceil<std::chrono::milliseconds>(
+        std::chrono::nanoseconds(timeline.gpuTimeBudgetNs));
+    NODE_LOG_INFO("[DeviceBudgets] pending uploads=" + std::to_string(uploads.uploads) +
+        " bytes=" + std::to_string(uploads.bytes) + " command buffers=" + std::to_string(uploads.commands));
 
     auto uploader = std::make_unique<ResourceManagement::BatchedUploader>(
         vulkanDevice->device,

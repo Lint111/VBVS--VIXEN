@@ -401,6 +401,11 @@ bool ComputeStageNode::RecordComputeCommands(Context& ctx, VkCommandBuffer cmd,
         dispatchX = GetParameterValue<uint32_t>(ComputeStageNodeConfig::PARAM_DISPATCH_X, 0u);
         dispatchY = GetParameterValue<uint32_t>(ComputeStageNodeConfig::PARAM_DISPATCH_Y, 0u);
         dispatchZ = GetParameterValue<uint32_t>(ComputeStageNodeConfig::PARAM_DISPATCH_Z, 1u);
+        if (dispatchGroups_) {
+            const auto groups = dispatchGroups_();
+            dispatchX = groups.width;
+            dispatchY = groups.height;
+        }
 
         swapchainInfo = ctx.In(ComputeStageNodeConfig::SWAPCHAIN_INFO);
         // Non-swapchain intermediate image this stage writes (e.g. a shading pass's own

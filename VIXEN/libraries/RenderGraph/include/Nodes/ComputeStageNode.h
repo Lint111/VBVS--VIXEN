@@ -103,6 +103,10 @@ public:
     }
     // Capture diagnostics may snapshot a pass's output before a later pipelined
     // writer replaces it. Install before the first command-buffer recording.
+    double MeanGroupNs() const { return tiles_.Cost().MeanUnitNs(); }
+    void SetDispatchGroups(std::function<VkExtent2D()> groups) {
+        dispatchGroups_ = std::move(groups);
+    }
     void SetContinuationRecorder(std::function<void(VkCommandBuffer)> recorder) {
         continuationRecorder_ = std::move(recorder);
     }
@@ -111,6 +115,7 @@ public:
     }
 private:
     std::function<void(VkCommandBuffer)> continuationRecorder_;
+    std::function<VkExtent2D()> dispatchGroups_;
     std::function<void(VkCommandBuffer)> postDispatchRecorderForTest_;
     ExternalRecorder externalRecorder_;
     std::function<void(VulkanDevice*)> externalInitialize_;

@@ -73,7 +73,9 @@ void StorageBufferNode::TypedCompileImpl(TypedCompileContext& ctx) {
 
     Vixen::Vulkan::Resources::IRenderTarget* swapchainInfo =
         ctx.In(StorageBufferNodeConfig::SWAPCHAIN_INFO);
-    if (swapchainInfo && bytesPerPixelParam != 0u) {
+    if (swapchainInfo && extentSize_) {
+        requested = extentSize_(swapchainInfo->GetExtent());
+    } else if (swapchainInfo && bytesPerPixelParam != 0u) {
         VkExtent2D extent = swapchainInfo->GetExtent();
         requested = extentEnabled
             ? static_cast<VkDeviceSize>(extent.width) *
@@ -130,7 +132,8 @@ void StorageBufferNode::TypedCompileImpl(TypedCompileContext& ctx) {
         if (perFrame_.IsInitialized()) {
             perFrame_.Cleanup();
         }
-        if (buffer_ == VK_NULL_HANDLE || requested > sizeBytes_) {
+        if (buffer_ == VK_NULL_HANDLE || requested > sizeBytes_ ||
+            (extentSize_ && requested != sizeBytes_)) {
             if (buffer_ != VK_NULL_HANDLE) {
                 NODE_LOG_INFO("[StorageBufferNode] Growing storage buffer from " +
                               std::to_string(static_cast<uint64_t>(sizeBytes_)) + " to " +

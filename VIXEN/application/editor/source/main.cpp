@@ -1,4 +1,6 @@
 #include "EditorApplication.h"
+#include "Settings/RenderSettings.h"
+#include "VulkanGlobalNames.h"
 #include "EditorVulkan.h"
 #include <Logger.h>
 #include <cstdint>
@@ -17,6 +19,13 @@ int main(int argc, char** argv) {
     std::shared_ptr<Vixen::Log::Logger> mainLogger;
     VIXEN_LOGGER_CREATE(mainLogger, "editor_main", true);
     VIXEN_LOGGER_SET_TERMINAL(mainLogger, true);
+
+    // Consume the same settings flag as the player before selecting the loose document.
+    std::string settingsError;
+    if (!Vixen::RenderGraph::ConsumeRenderSettingsArgument(argc, argv, /*strict=*/false, settingsError)) {
+        VIXEN_LOG_ERROR(mainLogger, settingsError);
+        return 2;
+    }
 
     // R765: VIXEN_EDITOR_PACK=<pack root holding manifest.utdl> with VIXEN_EDITOR_PACK_SCHEMA=<the
     // generated pack schema, schemas.json> makes the editor browse that pack's render-recipe documents.

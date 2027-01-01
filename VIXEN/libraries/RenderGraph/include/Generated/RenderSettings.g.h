@@ -13,6 +13,11 @@ struct AccumulationSettingsRow {
     std::uint32_t reprojection;
     std::uint32_t reset_on_motion;
 };
+struct DeviceBudgetsRow {
+    float lighting_share;
+    float staging_share;
+    float upload_share;
+};
 struct HitAccumulationSettingsRow {
     float detail_size;
     std::uint32_t enabled;
@@ -73,6 +78,7 @@ struct TraversalSettingsRow {
 /// The effective AppFlow settings: one row per settings kind, and one assigned-field mask per kind.
 struct SettingsStore {
     AccumulationSettingsRow accumulation_settings;
+    DeviceBudgetsRow device_budgets;
     HitAccumulationSettingsRow hit_accumulation_settings;
     PhotonGiSettingsRow photon_gi_settings;
     ProbeGiSettingsRow probe_gi_settings;
@@ -80,10 +86,10 @@ struct SettingsStore {
     ShadingSamplingSettingsRow shading_sampling_settings;
     ShadowSettingsRow shadow_settings;
     TraversalSettingsRow traversal_settings;
-    std::uint64_t assigned[9];
+    std::uint64_t assigned[10];
 };
-inline constexpr std::size_t kSettingsKindCount = 9;
-inline constexpr std::size_t kSettingsRowCount = 8;
+inline constexpr std::size_t kSettingsKindCount = 10;
+inline constexpr std::size_t kSettingsRowCount = 9;
 extern const ::yeroket::settings::KindDesc kSettingsKinds[kSettingsKindCount];
 /// Resolve the record (and the selected profile rows) into the store. See yeroket/settings_record.h.
 ::yeroket::settings::Result ResolveSettings(SettingsStore& store, std::string_view record,

@@ -3,6 +3,8 @@
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/RecipePipelines.h"
 #include "Nodes/LightNodeCache.h"
+#include "Nodes/Common/ResolveDeviceBudgets.h"
+#include "Generated/RenderSystems.g.h"
 #include "Nodes/PartDirectory.h"
 #include "Nodes/NodeSummary.h"
 #include "Nodes/Delta.h"
@@ -1504,7 +1506,6 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     const auto& settings=ActiveRenderSettings();
     const auto& gi=settings.photon_gi_settings;
     glm::vec3 spectrum=distant ? emission.radiance : glm::vec3(0);
-    uint32_t launches=0, spare=0;
     uint32_t direct=0;
     if (look_) {
         const auto lights=look_->Resolve().lights;
@@ -1515,17 +1516,42 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
             if (row.kind!=2u && (row.radiance[0] || row.radiance[1] || row.radiance[2])) ++direct;
         }
     }
+    uint32_t launches=0;
     if (gi.transport_enabled) {
         const auto width=uint32_t(view.centerX*2.f),height=uint32_t(view.centerY*2.f);
-        const auto budget=LightNodeCache::Budget(width,height,direct,
-            settings.shading_sampling_settings.enabled!=0,gi.frame_ray_cap,gi.bounce_max);
+        // A standalone scene has a device but no graph timeline. Use the
+        // budget resolver's cold-device path until there are measurements.
+        const auto* graph = GetOwningGraph();
+        const auto* timeline = graph ? &graph->GetCapacityTracker() : nullptr;
+        const auto range = GetDevice()->gpuProperties.limits.maxStorageBufferRange;
+        const auto target = ResolveRayTarget(settings.device_budgets, gi.frame_ray_cap,
+            range / yeroket::render::kFrameHitPayloadStrideBytes,
+            timeline ? timeline->GetConfig().gpuTimeBudgetNs : 0,
+            timeline ? visibilityGroupNs_.load() : 0.,
+            timeline ? timeline->GetAverageGPUUtilization() : 0., previousRayTarget_);
+        const auto budget = LightNodeCache::Budget(width,height,direct,
+            settings.shading_sampling_settings.enabled!=0,target,gi.bounce_max);
         launches=budget.launches;
-        spare=budget.spare;
+        const auto full = LightNodeCache::Walks(width,height);
+        const auto demand = budget.mandatory + 3ull * gi.bounce_max * full;
+        if (target != previousRayTarget_ || demand != previousDemand_) {
+            const auto message = "[DeviceBudgets] target=" + std::to_string(target) +
+                " mandatory=" + std::to_string(budget.mandatory) +
+                " walks=" + std::to_string(launches) + "/" + std::to_string(full) +
+                " overrun=" + std::to_string(budget.total > target ? budget.total-target : 0);
+            // Headless captures do not attach the graph node loggers.
+            std::fprintf(stderr, "%s\n", message.c_str());
+            if (launches < full) { NODE_LOG_WARNING(message); }
+            else { NODE_LOG_INFO(message); }
+            previousRayTarget_ = target;
+            previousDemand_ = demand;
+        }
     }
+    walkLaunches_.store(launches);
     const std::array<float,10> policy{
-        bits(launches),bits(spare),bits(gi.bounce_min),bits(gi.bounce_max),gi.global_share,
+        bits(launches),gi.launch_share,bits(gi.bounce_min),bits(gi.bounce_max),gi.global_share,
         gi.detail_weight,gi.enclosure_weight,gi.light_weight,gi.tail_floor,
-        bits(launches ? 1u : 0u)};
+        bits(launches ? (1u | (uint32_t(gi.budget_view) << 1u)) : 0u)};
     // Geometry and the binned sun can stay unchanged when a point
     // switches on. Reserve visibility again even on a cached frame.
     auto publishTransport = [&](float* words) {

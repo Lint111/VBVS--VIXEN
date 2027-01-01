@@ -5,6 +5,7 @@
 #include "FrameTrace.h"
 #include "LookdevLoadTier.h"
 #include "Nodes/CameraNode.h"
+#include "Nodes/LightNodeCache.h"
 #include "Nodes/LightingConfigNode.h"
 #include "Nodes/DeviceNode.h"
 #include "Nodes/Common/GpuDeviceClass.h"
@@ -1764,6 +1765,9 @@ bool RecordCaptureDevice(const Vixen::Vulkan::Resources::VulkanDevice& device,
 
 class LookdevCaptureApplication final : public VulkanGraphApplication {
 public:
+    // Model a resize after graph construction, before the extent-dependent
+    // resources compile. Never submit a frame against an undersized cache.
+    VkExtent2D grownExtent{};
     LookdevCaptureApplication(std::filesystem::path outputDir,
                               std::vector<CaptureScenario> scenarios,
                               uint32_t framesPerScenario)
@@ -1920,6 +1924,11 @@ public:
         }
 
         VulkanGraphApplication::BuildRenderGraph();
+        if (grownExtent.width) {
+            auto* target = GetRenderGraph()->GetInstanceByName("main_offscreen_target");
+            target->SetParameter(Vixen::RenderGraph::RenderTargetNodeConfig::PARAM_WIDTH, grownExtent.width);
+            target->SetParameter(Vixen::RenderGraph::RenderTargetNodeConfig::PARAM_HEIGHT, grownExtent.height);
+        }
         // R889 removes diagnostic getenv reads from Release product objects. Preserve the test's
         // HUD-free capture contract through an explicit test-only node seam instead.
         if (std::getenv("VIXEN_HUD_SUPPRESS") != nullptr) {
@@ -2316,6 +2325,19 @@ public:
     }
 
     bool Render() override {
+        if (grownExtent.width) {
+            using namespace Vixen::RenderGraph;
+            auto* target = dynamic_cast<RenderTargetNode*>(GetRenderGraph()->GetInstanceByName("compute_render_target"));
+            auto* cache = dynamic_cast<StorageBufferNode*>(GetRenderGraph()->GetInstanceByName("light_node_cache"));
+            const auto required = LightNodeCache::Bytes(grownExtent.width, grownExtent.height)
+                                + LightNodeCache::ObservationBytes(grownExtent.width, grownExtent.height);
+            if (!target || !cache || target->Extent().width != grownExtent.width ||
+                target->Extent().height != grownExtent.height || cache->GetSizeBytes() < required) {
+                captureError_ = "grown target requires " + std::to_string(required)
+                    + " light cache bytes, got " + std::to_string(cache ? cache->GetSizeBytes() : 0);
+                return false;
+            }
+        }
 #if UNDERSET_NATIVE_BENCHMARK
         const auto frameStart = CaptureClock::now();
 #endif
@@ -2490,6 +2512,9 @@ public:
     }
 
     size_t CapturedCount() const { return capturedCount_; }
+    uint32_t CompletedWalks() const { return completedWalks_; }
+    double BouncedDirectEnergy() const { return bouncedDirectEnergy_; }
+    double CachedEnergy() const { return cachedEnergy_; }
     const std::string& CaptureError() const { return captureError_; }
 
 private:
@@ -2951,6 +2976,46 @@ private:
         meterBuffer->UnmapReadback(device);
         if (!meter) {
             captureError_ = "could not write exposure meter";
+            return false;
+        }
+        auto* cache = dynamic_cast<Vixen::RenderGraph::StorageBufferNode*>(
+            graph->GetInstanceByName("light_node_cache"));
+        auto* data = cache ? static_cast<const uint32_t*>(cache->MapForReadback(device)) : nullptr;
+        if (!data) {
+            captureError_ = "could not map light walk observations";
+            return false;
+        }
+        const auto words = cache->GetSizeBytes() / sizeof(uint32_t);
+        const uint32_t candidates = data[words-2], limit = data[words-1];
+        if (!candidates || limit > candidates ||
+            (6ull*candidates+2)*sizeof(uint32_t) + LightNodeCache::fixedBytes > cache->GetSizeBytes()) {
+            cache->UnmapReadback(device);
+            captureError_ = "missing or invalid light walk observations";
+            return false;
+        }
+        uint32_t walks = 0;
+        std::array<double,4> energy{};
+        const auto* row = data + words - 2 - 6ull*candidates;
+        for (uint32_t i = 0; i < limit; ++i, row += 6) {
+            if (!row[0]) continue;
+            ++walks;
+            for (size_t k = 0; k < energy.size(); ++k)
+                energy[k] += std::bit_cast<float>(row[2+k]);
+        }
+        cache->UnmapReadback(device);
+        completedWalks_ = walks;
+        bouncedDirectEnergy_ = energy[1];
+        cachedEnergy_ = energy[2];
+        std::ofstream report(stem.string() + ".walks.json");
+        report << std::setprecision(12) << "{\"candidates\":" << candidates
+               << ",\"scheduled\":" << limit << ",\"walks\":" << walks
+               << ",\"sumLinearLuminance\":{\"sky\":" << energy[0]
+               << ",\"bouncedDirect\":" << energy[1] << ",\"cached\":" << energy[2]
+               << ",\"sampledEmitter\":" << energy[3] << "}}\n";
+        report.close();
+        if (!report || !std::all_of(energy.begin(), energy.end(),
+                                    [](double e) { return std::isfinite(e) && e >= 0; })) {
+            captureError_ = "invalid light walk energy or unwritable report";
             return false;
         }
         std::ofstream scene(stem.string() + ".scene.json");
@@ -3550,6 +3615,9 @@ private:
     float movedBodyStartX_ = 0.0f;
     bool modulePushChecked_ = false;
     std::string captureError_;
+    uint32_t completedWalks_ = 0;
+    double bouncedDirectEnergy_ = 0;
+    double cachedEnergy_ = 0;
     std::string pickTrace_;
     VkDevice snapshotDevice_ = VK_NULL_HANDLE;
     VkBuffer snapshotBuffer_ = VK_NULL_HANDLE;
@@ -3641,6 +3709,92 @@ namespace {
 // Defined with the other frame measurements below; the stored-SDF capture asserts it after rendering.
 bool ValidateVisibleGeometry(const std::filesystem::path& path, std::string& error);
 }  // namespace
+
+TEST(LookdevCapture, LightCacheFollowsGrowthAfterGraphConstruction) {
+    const char* directory = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");
+    ASSERT_NE(directory, nullptr);
+    ASSERT_NE(std::getenv("VIXEN_LOOKDEV_READBACK"), nullptr);
+    std::error_code ec;
+    std::filesystem::create_directories(directory, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const auto scenarios = BuildScenarios();
+    ASSERT_EQ(scenarios.size(), 1u);
+    LookdevCaptureApplication app(directory, scenarios, 4);
+    app.grownExtent = {641, 361};
+    const int result = app.Run(RunOptions{.exitAfterFrames = 6u});
+    ASSERT_TRUE(app.CaptureError().empty()) << app.CaptureError();
+    ASSERT_EQ(result, 0);
+    ASSERT_EQ(app.CapturedCount(), 1u);
+    EXPECT_GT(app.CompletedWalks(), 0u);
+}
+
+TEST(LookdevCapture, DefaultSessionLaunchesWalks) {
+    ASSERT_TRUE(Vixen::RenderGraph::RenderSettingsQualityProfile().empty());
+    ASSERT_NE(std::getenv("VIXEN_LOOKDEV_READBACK"), nullptr);
+    const char* directory = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");
+    ASSERT_NE(directory, nullptr);
+    std::error_code ec;
+    std::filesystem::create_directories(directory, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const auto scenarios = BuildScenarios();
+    ASSERT_EQ(scenarios.size(), 1u);
+    constexpr uint32_t frames = 4;
+    LookdevCaptureApplication app(directory, scenarios, frames);
+    ASSERT_EQ(app.Run(RunOptions{.exitAfterFrames = frames + 2u}), 0);
+    ASSERT_EQ(app.CapturedCount(), 1u) << app.CaptureError();
+    EXPECT_GT(app.CompletedWalks(), 0u);
+}
+
+// The fixed target funds every candidate in this scene. A valid primary
+// and sky can hide a broken secondary material lookup in a picture alone.
+TEST(LookdevCapture, SecondarySurfacesReturnDirectAndCachedLight) {
+    const char* directory = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");
+    ASSERT_NE(directory, nullptr);
+    ASSERT_NE(std::getenv("VIXEN_LOOKDEV_READBACK"), nullptr);
+    std::error_code ec;
+    std::filesystem::create_directories(directory, ec);
+    ASSERT_FALSE(ec) << ec.message();
+    const auto scenarios = BuildScenarios();
+    ASSERT_EQ(scenarios.size(), 1u);
+    LookdevCaptureApplication app(directory, scenarios, 6);
+    ASSERT_EQ(app.Run(RunOptions{.exitAfterFrames = 8u}), 0);
+    ASSERT_EQ(app.CapturedCount(), 1u) << app.CaptureError();
+    ASSERT_GT(app.CompletedWalks(), 0u);
+    EXPECT_GT(app.BouncedDirectEnergy(), 0.);
+    EXPECT_GT(app.CachedEnergy(), 0.);
+}
+
+TEST(LookdevCapture, TransportPreservesCelShadowHue) {
+    const char* directory = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");
+    ASSERT_NE(directory, nullptr);
+    ASSERT_NE(std::getenv("VIXEN_LOOKDEV_READBACK"), nullptr);
+    const auto scenarios = BuildScenarios();
+    ASSERT_EQ(scenarios.size(), 1u);
+    std::filesystem::create_directories(directory);
+    LookdevCaptureApplication app(directory, scenarios, 6);
+    ASSERT_EQ(app.Run(RunOptions{.exitAfterFrames = 8u}), 0);
+    ASSERT_EQ(app.CapturedCount(), 1u) << app.CaptureError();
+    ASSERT_GT(app.CompletedWalks(), 0u);
+    const auto image = DecodePng(std::filesystem::path(directory) / scenarios.front().filename);
+    ASSERT_EQ(image.width, 640);
+    ASSERT_EQ(image.height, 360);
+    ASSERT_EQ(image.rgba.size(), 640u * 360u * 4u);
+    // Midday angle zero puts both flat HullAccent faces in the shadow band.
+    // The -18 degree shift puts them in the red sector (within 15 degrees
+    // of red, halfway to orange). Average interior pixels to tolerate noise.
+    // For red dominant RGB, hue in degrees is 60 * (G - B) / chroma.
+    for (int y : {225, 150}) {
+        int r = 0, g = 0, b = 0;
+        for (int x = 315; x <= 325; ++x) {
+            const int i = (y * image.width + x) * 4;
+            r += image.rgba[i];
+            g += image.rgba[i + 1];
+            b += image.rgba[i + 2];
+        }
+        EXPECT_GT(r, g);
+        EXPECT_LT(4 * std::abs(g - b), r - std::min(g, b)) << "HullAccent row " << y << " RGB sums " << r << " " << g << " " << b;
+    }
+}
 
 TEST(LookdevCapture, RendersFourStatesAtFourAnglesDeterministically) {
     const char* outputEnv = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");

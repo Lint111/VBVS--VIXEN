@@ -1,0 +1,7 @@
+{
+  "formatVersion": 1,
+  "settings": {
+    "photon_gi_settings": { "transport_enabled": 1 },
+    "probe_gi_settings": { "enabled": 1, "count_x": 9, "amortization_factor": 3 }
+  }
+}

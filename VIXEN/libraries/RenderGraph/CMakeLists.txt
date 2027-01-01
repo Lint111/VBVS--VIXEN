@@ -84,7 +84,6 @@ set(RENDERGRAPH_DATA_NODE_CONFIGS
     include/Data/Nodes/TraceRaysNodeConfig.h
     include/Data/Nodes/WindowNodeConfig.h
     include/Data/Nodes/BodyOctreeSceneNodeConfig.h
-    include/Data/Nodes/PhotonCellParamsConfigNodeConfig.h  # C0/C1: photon-cell params ring
     include/Data/Nodes/SkyProjectionNodeConfig.h
     include/Data/Nodes/SkySphereNodeConfig.h  # Deep-Field Mip-Accessor Policy batch 29 stream C: sky-sphere cache scaffold (UNWIRED)
 )
@@ -249,9 +248,6 @@ set(RENDERGRAPH_NODE_HEADERS
     include/Nodes/BodyOctreeSceneNode.h
     include/Data/Nodes/MiningBeamBufferNodeConfig.h
     include/Nodes/MiningBeamBufferNode.h
-    include/Nodes/PhotonCellParamsConfigNode.h  # C0/C1: photon-cell params ring
-    include/Nodes/PhotonCellTableNode.h         # C0/C1: fixed photon-cell table resource
-    include/Nodes/PhotonCellPassNodes.h         # C1: pluggable deposit/fold/clear passes
     include/Nodes/SkySphereNode.h  # Deep-Field Mip-Accessor Policy batch 29 stream C: sky-sphere cache scaffold (UNWIRED)
 )
 
@@ -287,7 +283,6 @@ set(RENDERGRAPH_NODE_SOURCES
     src/Nodes/WorldPosHistoryNode.cpp     # Sampled Lighting Inc3 M2: persistent worldPos/depth companion history image (KI-023)
     src/Nodes/DepthTargetNode.cpp         # Raster-proxy B1 M4: occlusion depth ping-pong pair (march writes, HiZ reads last frame's)
     src/Nodes/PrevCameraConfigNode.cpp    # Sampled Lighting Inc2 M3: prev-frame camera matrix upload ring
-    src/Nodes/HitAccumParamsConfigNode.cpp # B2: hit-accumulate per-frame params upload ring (batch-23)
     src/Nodes/ReservoirConfigNode.cpp     # Sampled Lighting Inc3 M3: ReservoirConfig upload ring (M4/M5 scaffolding)
     src/Nodes/LightTreeBufferNode.cpp     # Sampled Lighting Inc3 M4: mip-cut light-tree upload ring (RIS candidate source)
     src/Nodes/MiningBeamBufferNode.cpp
@@ -324,11 +319,6 @@ set(RENDERGRAPH_NODE_SOURCES
     src/Nodes/TraceRaysNode.cpp
     src/Nodes/WindowNode.cpp
     src/Nodes/BodyOctreeSceneNode.cpp
-    src/Nodes/PhotonCellParamsConfigNode.cpp  # C0/C1: photon-cell params ring
-    src/Nodes/PhotonCellTableNode.cpp         # C0/C1: fixed photon-cell table resource
-    src/Nodes/PhotonCellDepositNode.cpp       # C1: march-side writer
-    src/Nodes/PhotonCellFoldNode.cpp          # C1: temporal cell fold
-    src/Nodes/PhotonCellClearNode.cpp         # C0: explicit/on-demand reset
     src/Nodes/ShellRevalidateNode.cpp
     src/Nodes/SkyProjectionNode.cpp  # Tiered ESVO Inc1 M3: address-derived sky-point composite pass
     src/Nodes/UIRenderNode.cpp  # Inc-1 M4: moved out of RENDERGRAPH_UI_SOURCES so it gets its own
@@ -786,18 +776,6 @@ target_compile_definitions(RenderGraphNode_UIRenderNode PRIVATE
 # just got missed). Apply to the actual compiling target instead of the empty facade.
 target_compile_definitions(RenderGraphNode_SkyProjectionNode PRIVATE
     VIXEN_SHADER_SOURCE_DIR="${VIXEN_SHADER_SOURCE_DIR}")
-
-# Photon pass nodes register their standalone shader builders in the RenderGraph
-# library, so they need the same CWD-independent source-root fallback as the
-# application-side shader builders.  This keeps the nodes composable by a graph
-# that has no VulkanGraphApplication translation unit.
-foreach(_photon_node_target
-        RenderGraphNode_PhotonCellDepositNode
-        RenderGraphNode_PhotonCellFoldNode
-        RenderGraphNode_PhotonCellClearNode)
-    target_compile_definitions(${_photon_node_target} PRIVATE
-        VIXEN_SHADER_SOURCE_DIR="${VIXEN_SHADER_SOURCE_DIR}")
-endforeach()
 
 # ============================================================================
 # Install and Properties (both static libs)

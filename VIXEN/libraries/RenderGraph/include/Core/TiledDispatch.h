@@ -130,6 +130,7 @@ public:
     [[nodiscard]] const std::vector<VkCommandBuffer>& Commands() const { return commands_; }
 
     /// True when the last plan launches the pass as one command.
+    [[nodiscard]] const GpuChunkCost& Cost() const { return cost_; }
     [[nodiscard]] bool Whole() const { return commands_.size() == 1; }
 
     /// After `first` was begun: open the first tile's interval.

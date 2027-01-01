@@ -3,8 +3,6 @@
 #include "Nodes/DeviceNode.h"
 #include "Nodes/FrameSyncNode.h"
 #include "Nodes/StorageBufferNode.h"
-#include "Nodes/PhotonCellParamsConfigNode.h"
-#include "Nodes/PhotonCellTableNode.h"
 #include "RunDataPaths.h"
 
 #include <filesystem>
@@ -45,14 +43,6 @@ void VulkanGraphApplication::DeInitialize() {
         if (auto* sync = dynamic_cast<FrameSyncNode*>(renderGraph->GetInstanceByName("frame_sync")))
             sync->DrainVersions();
         PollRecipePreviewFences();
-    }
-    if (hitAccumEnabled_ && VIXEN_DIAGNOSTIC_ENV("VIXEN_HIT_ACCUM_PROBE_LOG")) {
-        RunHitAccumDiagReadback();
-    }
-    if (auto* photonParams = static_cast<PhotonCellParamsConfigNode*>(
-            renderGraph ? renderGraph->GetInstance(photonCellParamsBuffer_) : nullptr);
-        photonParams && photonParams->ProbeLogEnabled()) {
-        RunPhotonCellDiagReadback();
     }
     perfCsvWriter_.Flush();
 

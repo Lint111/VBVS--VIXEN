@@ -11,7 +11,9 @@ public static class PhotonGiSettingsKinds
     public static readonly KindSchema PhotonGiSettings = Simple(
         F<Bool>("enabled").Default(0),
         F<Bool>("transport_enabled").Default(0),
-        F<UInt>("frame_ray_cap").Range(1, 100000000).Default(6000000),
+        // Zero selects the device estimate. Positive values pin the frame target.
+        F<UInt>("frame_ray_cap").Range(0, 100000000).Default(0),
+        // Fraction of funded walks spread across the view under overload.
         F<Float>("launch_share").Range(0.01, 1).Default(0.5),
         F<Float>("global_share").Range(0.0625, 1).Default(0.25),
         F<UInt>("bounce_min").Range(1, 4).Default(1),
@@ -20,12 +22,14 @@ public static class PhotonGiSettingsKinds
         F<Float>("enclosure_weight").Range(0, 4).Default(2),
         F<Float>("light_weight").Range(0, 4).Default(0.4),
         F<Float>("tail_floor").Range(0.01, 1).Default(0.1),
+        // Retain indirect node flux across frames.
         F<Bool>("transport_history").Default(1),
+        // Composite, shared lookup coverage, log sample weight, indirect only.
         F<UInt>("budget_view").Range(0, 3).Default(0),
         F<Float>("cell_size").Range(0.05, 8).Default(0.5),
         F<Float>("temporal_alpha").Range(0, 1).Default(0.25),
         F<Float>("radiance_clamp").Range(0, 65536).Default(256),
-        // Half the generation range of PhotonCells.h (kHalfGenerationRange).
+        // Retain the version-one age range for previously saved records.
         F<UInt>("max_age").Range(1, 524288).Default(1024))
         .AttachTo<RenderQualityRef>();
 }

@@ -5,6 +5,7 @@
 #include "Core/PerFrameResources.h"
 #include "Data/Nodes/StorageBufferNodeConfig.h"
 #include <memory>
+#include <functional>
 
 namespace Vixen::RenderGraph {
 
@@ -53,6 +54,10 @@ public:
     void* MapForReadback(Vixen::Vulkan::Resources::VulkanDevice* device) const;
     void UnmapReadback(Vixen::Vulkan::Resources::VulkanDevice* device) const;
     VkDeviceSize GetSizeBytes() const { return sizeBytes_; }
+    // Single-buffer layouts whose runtime array length encodes the live extent.
+    void SetExtentSize(std::function<VkDeviceSize(VkExtent2D)> size) {
+        extentSize_ = std::move(size);
+    }
 
     /**
      * @brief Map a persistent frame slot for a CPU publisher.
@@ -87,6 +92,7 @@ private:
     VkBuffer       buffer_   = VK_NULL_HANDLE;
     VkDeviceMemory memory_   = VK_NULL_HANDLE;
     VkDeviceSize   sizeBytes_ = 0;   // current allocated size
+    std::function<VkDeviceSize(VkExtent2D)> extentSize_;
     PerFrameResources perFrame_;
 };
 

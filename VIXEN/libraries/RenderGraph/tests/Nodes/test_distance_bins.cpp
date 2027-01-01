@@ -3,25 +3,58 @@
 #include "Nodes/DistanceBricks.h"
 #include "Nodes/LightNodeCache.h"
 #include "Nodes/NodeSummary.h"
+#include "Nodes/ProbeLayout.h"
+#include "Nodes/Common/ResolveDeviceBudgets.h"
+#include "Settings/RenderSettings.h"
 
 namespace {
-TEST(LightNodeBudget, MandatoryRaysCanExhaustTheFrame) {
+TEST(LightNodeBudget, AutomaticTargetKeepsWalksAt1080pAnd4KWithMultipleLights) {
+    const auto& settings = Vixen::RenderGraph::DefaultRenderSettings();
+    ASSERT_EQ(settings.photon_gi_settings.frame_ray_cap, 0u);
+    const auto target = Vixen::RenderGraph::ResolveRayTarget(settings.device_budgets,
+        settings.photon_gi_settings.frame_ray_cap, 1398101, 0, 0., 0., 0);
+    ASSERT_GT(target, 0u);
+    for (VkExtent2D size : {VkExtent2D{1920,1080}, VkExtent2D{3840,2160}}) {
+        for (auto lights : {2u, 3u, 4u}) {
+            auto budget = LightNodeCache::Budget(size.width, size.height, lights,
+                true, target, settings.photon_gi_settings.bounce_max);
+            EXPECT_GT(budget.mandatory, target);
+            EXPECT_GT(budget.launches, 0u);
+            EXPECT_LT(budget.launches, LightNodeCache::Walks(size.width, size.height));
+        }
+    }
+}
+
+TEST(LightNodeBudget, OverloadReducesTheRotatingSetGradually) {
     using LightNodeCache::Budget;
-    EXPECT_EQ(Budget(1920,1080,1,false,6000000,4).launches, 129600u);
-    EXPECT_EQ(Budget(1920,1080,2,false,6000000,4).launches, 0u);
-    EXPECT_EQ(Budget(1920,1080,3,false,6000000,4).spare, 0u);
-    EXPECT_EQ(Budget(1920,1080,1,true,6000000,4).launches, 0u);
-    EXPECT_EQ(Budget(3840,2160,1,false,6000000,4).launches, 0u);
-    EXPECT_EQ(Budget(3840,2160,2,true,6000000,4).spare, 0u);
+    const auto full = Budget(1920,1080,1,false,6000000,4);
+    const auto two = Budget(1920,1080,2,false,6000000,4);
+    const auto three = Budget(1920,1080,3,false,6000000,4);
+    EXPECT_EQ(full.launches, 129600u);
+    EXPECT_GT(full.launches,two.launches);
+    EXPECT_GT(two.launches,three.launches);
+    EXPECT_EQ(Budget(1920,1080,1,true,6000000,4).launches,two.launches);
+    EXPECT_GT(three.launches,0u);
+    EXPECT_EQ(three.spare,0u);
+    const auto uhd = Budget(3840,2160,2,true,6000000,4);
+    EXPECT_GT(uhd.launches,0u);
+    EXPECT_LT(uhd.launches,LightNodeCache::Walks(3840,2160));
+    EXPECT_EQ(uhd.mandatory,3840u*2160*4);
+    EXPECT_EQ(uhd.total,uhd.mandatory+12*uhd.launches);
+    EXPECT_EQ(uhd.spare,0u);
 }
 
 TEST(LightNodeBudget, OnlyCompleteWalksAreLaunched) {
     using LightNodeCache::Budget;
     constexpr uint32_t reserve = 1920 * 1080 * 3;
-    EXPECT_EQ(Budget(1920,1080,2,false,reserve,4).launches, 0u);
-    EXPECT_EQ(Budget(1920,1080,2,false,reserve+11,4).launches, 0u);
-    EXPECT_EQ(Budget(1920,1080,2,false,reserve+12,4).launches, 1u);
-    EXPECT_EQ(Budget(1920,1080,2,false,reserve+13,4).spare, 1u);
+    EXPECT_EQ(Budget(1920,1080,2,false,1,4).launches,1u);
+    EXPECT_EQ(Budget(0,1080,2,false,1,4).launches,0u);
+    const auto below = Budget(1920,1080,2,false,reserve-1,4);
+    const auto above = Budget(1920,1080,2,false,reserve+1,4);
+    EXPECT_GT(below.launches,0u);
+    EXPECT_LE(above.launches-below.launches,1u);
+    EXPECT_EQ(above.total-reserve,12*above.launches);
+    EXPECT_EQ(Budget(8,8,1,false,177,4).spare,1u);
 }
 
 using namespace Vixen::RenderGraph::DistanceBricks;
@@ -484,4 +517,63 @@ TEST(SpatialTree, RegistrationCoversStoredRecipeAndDisplacedEarth) {
     for (const auto& node:tree.nodes)
         if (!node.isCell()) ++counts.at(node.tag);
     for (auto n:counts) EXPECT_EQ(n,1u);
+}
+
+TEST(ProbeLayoutTest, LastRotationPreviouslyWrotePastTheQueue) {
+    using Vixen::RenderGraph::ProbeLayout;
+    constexpr auto grid = ProbeLayout::Fit(9,8,8,3);
+    constexpr auto oldGroups = (512u+2)/3;
+    constexpr auto probe = (oldGroups-1)*3+2;
+    ASSERT_LT(probe, grid.count());
+    EXPECT_EQ(probe*256, 512u*256);
+    EXPECT_LT(probe*256+255, grid.slots());
+    EXPECT_EQ(grid.groups(), 192u);
+}
+
+TEST(ProbeLayoutTest, PortableLimitsAndCoverage) {
+    using Vixen::RenderGraph::ProbeLayout;
+    for (auto grid : {ProbeLayout::Fit(64,64,64,13), ProbeLayout::Fit(64,1,1,64),
+                      ProbeLayout::Fit(8,8,8,8), ProbeLayout::Fit(1,1,1,8)}) {
+        EXPECT_LE(grid.x*grid.y*16, 4096u);
+        EXPECT_LE(grid.slots()/64, 65535u);
+        EXPECT_LE(uint64_t(grid.slots())*32, 128u<<20);
+        uint32_t visited=0;
+        for (uint32_t f=0; f<grid.rotation; ++f)
+            for (uint32_t g=0; g<grid.groups(); ++g) {
+                const auto i=g*grid.rotation+f;
+                if (i>=grid.count()) continue;
+                ASSERT_LT(i*256+255,grid.slots());
+                ++visited;
+            }
+        EXPECT_EQ(visited,grid.count());
+    }
+}
+
+TEST(DeviceBudgetTest, RayThroughputFeedbackAndPin) {
+    using namespace Vixen::RenderGraph;
+    Vixen::Settings::DeviceBudgetsRow policy{};
+    policy.lighting_share = 0.5f;
+    GpuChunkCost measured;
+    measured.Observe(100,100,64000);
+    EXPECT_EQ(ResolveRayTarget(policy,0,4000,10000,0,0,0),2000u);
+    EXPECT_EQ(ResolveRayTarget(policy,0,4000,10000,measured.MeanUnitNs(),0,0),500u);
+    EXPECT_EQ(ResolveRayTarget(policy,0,4000,10000,measured.MeanUnitNs(),2,500),250u);
+    EXPECT_EQ(ResolveRayTarget(policy,0,4000,11000,measured.MeanUnitNs(),1,500),500u);
+    EXPECT_EQ(ResolveRayTarget(policy,777,4000,10000,measured.MeanUnitNs(),2,500),777u);
+}
+
+TEST(DeviceBudgetTest, UploadsRespectHeapRangeAndSubmissionWindow) {
+    using namespace Vixen::RenderGraph;
+    Vixen::Settings::DeviceBudgetsRow policy{};
+    policy.staging_share = 0.125f;
+    policy.upload_share = 0.25f;
+    const auto small = ResolveUploads(policy,8192,2048,256,16,2);
+    const auto large = ResolveUploads(policy,16384,2048,512,16,2);
+    EXPECT_EQ(small.staging,1024u);
+    EXPECT_EQ(small.bytes,128u);
+    EXPECT_EQ(small.commands,8u);
+    EXPECT_EQ(large.bytes,2*small.bytes);
+    EXPECT_EQ(large.uploads,2*small.uploads);
+    EXPECT_EQ(ResolveUploads(policy,8192,64,256,16,4).bytes,64u);
+    EXPECT_EQ(ResolveUploads(policy,8192,2048,256,16,4).commands,4u);
 }

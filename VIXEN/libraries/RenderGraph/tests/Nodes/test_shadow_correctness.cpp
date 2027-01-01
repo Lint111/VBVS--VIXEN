@@ -814,7 +814,6 @@ protected:
         };
         write(directory.samples, frame.sources->records);
         directory.publish(words.size(),std::bit_cast<float>(1u),true,true,write);
-        if (sunCounts) words[words.size()-30] = std::bit_cast<float>(2u);
         VkBuffer photonTiles{}, recipeWords{};
         VkDeviceMemory tileMemory{}, recipeWordsMem{};
         CreateHostBuffer(LightNodeCache::Bytes(w,h), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1697,7 +1696,16 @@ TEST_F(ShadowCorrectnessTest, ThinBlockerBetweenReceiverRaysMarksSunEdge) {
     const auto lighting=MakeLighting({0,1,0});
     const auto shadow=MakeShadow(true);
     std::array<uint32_t,4> counts{};
-    ASSERT_NO_FATAL_FAILURE(RenderSceneShaded(bodies,lighting,shadow,pc,8,8,exact));
+    // Only slot one can share directional visibility. Move the same light to
+    // slot two to exercise the per-pixel ray without a production switch.
+    auto reference = lighting;
+    reference.support.lights[2] = lighting.support.lights[1];
+    reference.support.lightSpillPurpose[2] = lighting.support.lightSpillPurpose[1];
+    reference.support.lights[1].radiance = {0.f,0.f,0.f};
+    std::array<uint32_t,4> referenceCounts{};
+    ASSERT_NO_FATAL_FAILURE(RenderSceneShaded(bodies,reference,shadow,pc,8,8,exact,
+        nullptr,nullptr,nullptr,&referenceCounts));
+    EXPECT_EQ(referenceCounts[0], LightNodeCache::nodeCount);
     ASSERT_NO_FATAL_FAILURE(RenderSceneShaded(bodies,lighting,shadow,pc,8,8,shared,
         nullptr,nullptr,nullptr,&counts));
     EXPECT_EQ(exact,shared);
