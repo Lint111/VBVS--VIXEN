@@ -358,8 +358,7 @@ void analyticVisibility() {
             float limit = point ? min(distanceToLight,shadowConfig.maxShadowDistance)
                                 : shadowConfig.maxShadowDistance;
             uint part=hitRecords[slot]._pad1[0];
-            bool sharedSun=!point && i==1u && part!=0xffffffffu &&
-                           (brickWord(brickHeader()-9u)&2u)!=0u;
+            bool sharedSun=!point && i==1u && part!=0xffffffffu;
             uint patchState=sunEdge;
             uint home=0u;
             if (sharedSun) {

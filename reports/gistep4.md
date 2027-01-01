@@ -1,7 +1,5 @@
 # Sampling GI on the laptop
 
-workaround: The comparison switch VIXEN_EXACT_SUN and visibility flag in BodyOctreeSceneNode.cpp let the owner compare the exact wave with shared visibility before removal.
-
 workaround: The light cache has a manually allocated 4-byte visibility word per home slot (8 MiB) in LightNodeCache.h and LightNodeLayout.glsl.in. The renderer has no derived visibility channel for the existing light cache. ShadowVisibilityWave writes the address in FrameHitPayload padding.
 
 workaround: The look-dev fixture rotates the key by 45 degrees over the requested frames with VIXEN_LOOKDEV_MOVE_SUN. The preset has no motion track.
@@ -38,9 +36,9 @@ Each sheet shows the exact control, node visibility and path-traced reference fr
 | [Moving rock](gistep4-visual/rock.png) | gistep4-rock-ref | 37.05 dB |
 | [Moving sun](gistep4-visual/sun.png) | gistep4-sun-ref | 37.08 dB |
 
-The shadow footprints agree visually. The moving rock has small shading differences at the figure. The façade under the rotating sun shows mottled indirect light in both cached pictures. The comparison switch remains for owner review.
+The shadow footprints agree visually. The moving rock has small shading differences at the figure. The façade under the rotating sun shows mottled indirect light in both cached pictures. The comparison switch used for the exact control has since been removed.
 
-The look-dev captures use midday, angle 0, HDR exposure 1, hidden HUD and 64 frames with transport enabled. The root is `/mnt/c/vixen-native/gipipeline1/.tmp/cap/`. Each directory below contains `midday-angle-0.png`. Before uses VIXEN_EXACT_SUN=1. After uses the same executable without that variable. RGB PSNR is between those two pictures, with higher values indicating closer agreement.
+The look-dev captures use midday, angle 0, HDR exposure 1, hidden HUD and 64 frames with transport enabled. The root is `/mnt/c/vixen-native/gipipeline1/.tmp/cap/`. Each directory below contains `midday-angle-0.png`. Before used the exact-sunlight comparison switch, since removed. After used the same executable without it. RGB PSNR is between those two pictures, with higher values indicating closer agreement.
 
 | Scene | Before | After | RGB PSNR | Visual inspection |
 |---|---|---|---|---|
@@ -98,6 +96,6 @@ The figure and tree shadows match the control visually. The rock shadow moves wi
 
 ### Remaining review
 
-Keep VIXEN_EXACT_SUN until the owner reviews these pictures. The conservative patch test can still trace exact rays for uniform patches when available bounds cannot certify the result. The remote wave has the fallback-folder fix from 362fc626d. I used the handoff RestoreFallbackFolders and WSLENV exports before merging and omitted both for merged builds.
+The owner approved removing the exact-sunlight comparison switch. The conservative patch test can still trace exact rays for uniform patches when available bounds cannot certify the result. The remote wave has the fallback-folder fix from 362fc626d. I used the handoff RestoreFallbackFolders and WSLENV exports before merging and omitted both for merged builds.
 
 The final render_settings_check on b79d476bf passed both the schema and native descriptor checks. The final remote check still returned 99b914059, already merged into this lane. The local land7b-release ref contains hotreload at 16c0b234e, but the remote wave does not. I left that pending integration to the lander.

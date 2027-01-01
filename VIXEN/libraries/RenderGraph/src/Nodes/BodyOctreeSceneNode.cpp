@@ -1522,13 +1522,10 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         launches=budget.launches;
         spare=budget.spare;
     }
-    // Temporary owner comparison switch. Bit 1 controls directional visibility
-    // independently of bit 0 (indirect transport can run out of walks).
-    static const bool nodeSun = !std::getenv("VIXEN_EXACT_SUN");
     const std::array<float,10> policy{
         bits(launches),bits(spare),bits(gi.bounce_min),bits(gi.bounce_max),gi.global_share,
         gi.detail_weight,gi.enclosure_weight,gi.light_weight,gi.tail_floor,
-        bits((launches ? 1u : 0u) | (nodeSun ? 2u : 0u))};
+        bits(launches ? 1u : 0u)};
     // Geometry and the binned sun can stay unchanged when a point
     // switches on. Reserve visibility again even on a cached frame.
     auto publishTransport = [&](float* words) {
