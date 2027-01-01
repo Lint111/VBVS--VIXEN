@@ -222,7 +222,7 @@ uint receiverSlot(uint index) {
 // pixel centres overlaps this test. Self-shadow is resolved by the exact
 // vote of every receiver pixel, including surfaces with cut-outs.
 // The bias shifts the ray origin, so include both the cell and its shift.
-bool sunPatchCandidate(uint part,vec3 p,vec3 offset,int level,vec3 dir,float limit) {
+uint sunPatch(uint part,vec3 p,vec3 offset,int level,vec3 dir,float limit) {
     vec3 anchor=brickVector(partAddress(part));
     float side=exp2(float(level));
     vec3 corner=anchor+floor((p-anchor)/side)*side;
@@ -234,10 +234,20 @@ bool sunPatchCandidate(uint part,vec3 p,vec3 offset,int level,vec3 dir,float lim
         vec2 span=forwardSlabs(brickVector(a)-hi,brickVector(a+4u)-lo,dir);
         bool cell=(brickWord(a+7u)&0x80000000u)!=0u;
         bool overlaps=span.x<=min(span.y,limit);
-        if (overlaps && !cell && brickWord(a+7u)!=part) return true;
+        if (overlaps && !cell && brickWord(a+7u)!=part) {
+            // A common distance must place the *whole* swept patch inside
+            // the guaranteed solid. Otherwise retain per-pixel visibility.
+            vec3 innerLow,innerHigh;
+            if (summarySolid(j,innerLow,innerHigh) &&
+                all(lessThan(hi-lo,innerHigh-innerLow))) {
+                vec2 inside=forwardSlabs(innerLow-lo,innerHigh-hi,dir);
+                if (inside.x<min(inside.y,limit)) return sunDark;
+            }
+            return sunEdge;
+        }
         j=cell && !overlaps ? brickWord(a+3u) : j+1u;
     }
-    return false;
+    return sunLit;
 }
 
 // Reduce every visible receiver, never just a few samples. Colliding homes
@@ -350,25 +360,25 @@ void analyticVisibility() {
             uint part=hitRecords[slot]._pad1[0];
             bool sharedSun=!point && i==1u && part!=0xffffffffu &&
                            (brickWord(brickHeader()-9u)&2u)!=0u;
-            bool candidate=true;
+            uint patchState=sunEdge;
             uint home=0u;
             if (sharedSun) {
                 int level=nodeLevel(pixelWidth(worldPos,float(lightExtent().y)));
                 home=nodeAt(part,worldPos,worldNormal,level).home;
-                candidate=sunPatchCandidate(part,worldPos,worldNormal*bias,level,lightDir,limit);
+                patchState=sunPatch(part,worldPos,worldNormal*bias,level,lightDir,limit);
             }
             vec3 origin=worldPos+worldNormal*bias;
-            bool trace=candidate;
-            if (!candidate) {
+            bool trace=patchState==sunEdge;
+            if (patchState==sunLit) {
                 // Other parts missed the entire patch. Only skip the exact
                 // ray if its biased origin also clears its own part.
                 vec2 span=partInterval(partAddress(part),origin,lightDir);
                 trace=max(span.x,0.)<=min(span.y,limit);
             }
-            bool occluded=trace && brickShadow(origin, lightDir, 0., limit,
-                point, light.direction_or_position, footprint);
+            bool occluded=patchState==sunDark || (trace && brickShadow(origin, lightDir, 0., limit,
+                point, light.direction_or_position, footprint));
             if (sharedSun) {
-                recordSun(home,occluded ? sunDark : (candidate ? sunEdge : sunLit));
+                recordSun(home,occluded ? sunDark : patchState);
                 hitRecords[slot]._pad1[1]=home+1u;
             }
             recordCompositionShadowWave(1u,1u,uint(occluded));

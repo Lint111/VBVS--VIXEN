@@ -379,6 +379,7 @@ uvec4 rankedHits(uint end, vec3 origin, vec3 dir, vec2 range, uint after, out bo
 
 uvec2 targetAddress;
 uint targetPart=0xffffffffu;
+uint targetSummary=noSummary;
 // Every ray tests every part, including the object it left. The caller
 // starts it clear of that surface with surfaceClearance.
 bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool anyHit,
@@ -388,6 +389,7 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
     bool more=true;
     best = vec2(range.y);
     owner = 0xffffffffu;
+    targetSummary=noSummary;
     for (uint i=list.first; i<list.end; ++i) {
         uint part = i;
         if (list.entries==0xffffffffu) {
@@ -416,6 +418,24 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
         if (!anyHit && isInstanceSkippedForPrimary(int(body))) continue;
 #endif
         if (point && isPointLightSourceInstance(body,bodyInstances[body],source)) continue;
+        // Use the same cone for every kind of query. A coarse colour may
+        // replace a subpixel material, but it cannot prove occlusion.
+        vec2 outer=partInterval(a,origin,dir);
+        if (max(range.x,outer.x)>min(best.x,outer.y)) continue;
+        float width=max(0.,footprint)+max(0.,outer.x)*max(0.,VIXEN_QUERY_RAY_SIZE_COEF);
+        uint summary=summaryLevel(part,width);
+        if (anyHit && !point) {
+            uint j=summary==noSummary ? treeTerminal(part) : summary;
+            vec3 lo,hi;
+            if (summarySolid(j,lo,hi)) {
+                vec2 solid=forwardSlabs(lo-origin,hi-origin,dir);
+                if (max(solid.x,range.x)<min(solid.y,range.y)) {
+                    targetPart=part;
+                    best=solid;
+                    return true;
+                }
+            }
+        }
         vec2 candidate;
         uvec2 address;
         bool struck=tracePart(a,origin,dir,vec2(range.x,best.x),footprint,anyHit,candidate,address);
@@ -425,6 +445,7 @@ bool traceCandidates(Candidates list, vec3 origin, vec3 dir, vec2 range, bool an
         if (!struck) continue;
         if (anyHit) {targetPart=part; return true;}
         if (isCloserHit(candidate.x,body,best.x,owner)) {
+            targetSummary=summary;
             targetAddress=address;
             targetPart=part;
             if (tierRefTable.length()>0) targetStored=g_storedHit;
@@ -490,6 +511,7 @@ bool TraceWorld(vec3 origin, vec3 dir, float tmin, float tmax, out WorldHit hit)
         vec2 local = best * length(instanceWorldToLocalVector(owner,dir));
         VisibilityRoot root = VisibilityRoot(local.x,local.y,0u,1u);
         hit.color = resolveField(partAddress(targetPart),owner,root,origin,dir,true,hit.normal,material,hit.emission,hit.roughness);
+        if (targetSummary!=noSummary) hit.color=summaryColour(targetSummary);
         targetStored.octree=-1;
         hit.brickIndex=targetAddress.x;
         hit.voxelIdx=targetAddress.y;

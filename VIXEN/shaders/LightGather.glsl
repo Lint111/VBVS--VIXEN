@@ -108,6 +108,7 @@ void walkLight(uint index,uint count) {
         uint a=partAddress(part),material;
         float emission,roughness;
         vec3 albedo=clamp(resolveField(a,owner,VisibilityRoot(0.,0.,0u,1u),p,dir,true,n,material,emission,roughness),0.,1.);
+        if (targetSummary!=noSummary) albedo=clamp(summaryColour(targetSummary),0.,1.);
         if (dot(n,n)<=1e-16) n=-dir;
         float facing=dot(n,-dir);
         if (facing<=0.) break;

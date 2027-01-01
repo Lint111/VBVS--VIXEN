@@ -9,4 +9,35 @@ bool partDirectoryFits() { return uint(occupancyGrid.length()) >= 565u; }
 bool partDirectoryTagged() { return brickWord(brickHeader()-543u) == 0x44524701u; }
 bool hasPartDirectory() { return partDirectoryFits() && partDirectoryTagged(); }
 uint partAddress(uint source) { return brickWord(brickHeader()+1u) + 24u*source; }
+// Camera and solar tiles retain part ids (including the coverage mask).
+// Resident rays and either tile list enter the same summary through that id.
+uint treeBase() { return brickWord(brickHeader()-8u); }
+uint treeCount() { return brickWord(brickHeader()-7u); }
+uint treeTerminal(uint part) { return brickWord(treeBase()+25u*treeCount()+part); }
+uint summaryAddress(uint node) { return treeBase()+8u*treeCount()+16u*node; }
+const uint noSummary=0xffffffffu;
+uint summaryLevel(uint part,float footprint) {
+    uint j=treeTerminal(part),best=noSummary;
+    while (j!=noSummary) {
+        uint a=summaryAddress(j);
+        if ((brickWord(a+13u)&1u)==0u || occupancyGrid[a+3u]>footprint) break;
+        best=j;
+        j=brickWord(treeBase()+24u*treeCount()+j);
+    }
+    return best;
+}
+vec3 summaryColour(uint node) {
+    uint a=summaryAddress(node);
+    return vec3(unpackHalf2x16(brickWord(a+5u)),unpackHalf2x16(brickWord(a+6u)).x);
+}
+bool summarySolid(uint node,out vec3 low,out vec3 high) {
+    uint a=summaryAddress(node),b=treeBase()+8u*node;
+    vec3 l=brickVector(b),extent=brickVector(b+4u)-l;
+    for (uint k=0u;k<3u;++k) {
+        vec2 pair=unpackUnorm2x16(brickWord(a+k));
+        low[k]=l[k]+extent[k]*pair.x;
+        high[k]=l[k]+extent[k]*pair.y;
+    }
+    return all(lessThan(low,high));
+}
 #endif

@@ -24,7 +24,9 @@ struct Directory {
         ranks = (tiles + frame.camera.offsets.size()+1u) & ~size_t(1);
         fields = ranks + 2*frame.camera.entries.size();
         nodes = (fields + frame.selection.size()+7u) & ~size_t(7);
-        words = nodes + 8*frame.world->nodes.size() + footer;
+        // Branches, summaries, parent links, then the part-to-terminal
+        // lookup used by both projected tile lists. No extra descriptor.
+        words = nodes + 25*frame.world->nodes.size() + frame.parts.size() + footer;
     }
 
     template<class Write>
@@ -48,7 +50,12 @@ struct Directory {
         write(tiles,layout.camera.offsets);
         write(ranks,layout.camera.entries);
         write(fields,layout.selection);
-        if (writeTree) write(nodes,world);
+        if (writeTree) {
+            write(nodes,world);
+            write(nodes+24*world.size(),layout.summaries->parents);
+            write(nodes+25*world.size(),layout.world->terminals);
+        }
+        if (writeTree || writeParts) write(nodes+8*world.size(),layout.summaries->rows);
         auto u = projection.x * projection.scale.x, v = projection.y * projection.scale.y;
         float plane = 0;
         if (!world.empty()) {

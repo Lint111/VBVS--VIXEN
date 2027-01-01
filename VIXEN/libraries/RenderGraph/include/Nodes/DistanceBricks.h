@@ -27,11 +27,55 @@ using Vixen::SVO::Recipe::SdfInstruction;
 using Vixen::SVO::Recipe::SdfOpCode;
 
 struct PowerField;
+struct SolidBox {
+    glm::vec3 low{},high{};
+    bool valid() const { return glm::all(glm::lessThan(low,high)); }
+    double volume() const {
+        auto d=glm::dvec3(high)-glm::dvec3(low);
+        return valid() ? d.x*d.y*d.z : 0.;
+    }
+};
+
+// Only literal closed programs qualify. Keep an inner box of the first
+// primitive, then intersect it with one half-space outside each cutter.
+// Every surviving point therefore satisfies max(A,-B) < 0 after inset.
+inline SolidBox RecipeSolid(std::span<const SdfInstruction> code) {
+    if (code.empty() || code.size()%2==0) return {};
+    SolidBox box;
+    for (size_t i=0;i<code.size();) {
+        const auto& op=code[i++];
+        if (op.inputMask || op.paramMask) return {};
+        const auto* d=op.data;
+        glm::vec3 c,r;
+        if (op.opCode==uint8_t(SdfOpCode::Sphere)) {
+            c={d[0],d[1],d[2]};
+            r=glm::vec3(d[3]*(i==1 ? .5f : 1.f));
+        } else if (op.opCode==uint8_t(SdfOpCode::RoundedBox) && d[3]>=0) {
+            c={d[4],d[5],d[6]};
+            r=glm::vec3(d[0],d[1],d[2])-(i==1 ? d[3] : 0.f);
+        } else return {};
+        if (!glm::all(glm::greaterThan(r,glm::vec3(0)))) return {};
+        if (i==1) { box={c-r,c+r}; continue; }
+        const auto& cut=code[i++];
+        if (cut.opCode!=uint8_t(SdfOpCode::Subtract) || cut.inputMask || cut.paramMask) return {};
+        SolidBox best;
+        for(int k=0;k<3;++k) {
+            auto left=box,right=box;
+            left.high[k]=std::min(left.high[k],c[k]-r[k]);
+            right.low[k]=std::max(right.low[k],c[k]+r[k]);
+            if (left.volume()>best.volume()) best=left;
+            if (right.volume()>best.volume()) best=right;
+        }
+        box=best;
+    }
+    return box;
+}
 struct Block {
     glm::vec3 low, high;
     std::vector<SdfInstruction> expression;
     std::vector<float> parameters;
     std::shared_ptr<const PowerField> emission;
+    SolidBox solid;
 };
 
 }
@@ -80,6 +124,7 @@ inline Atlas Bake(const Vixen::SVO::RecipeRegistry& registry, const RecipeBoundS
             block->low=lo;
             block->high=hi;
             block->expression.assign(expr.begin(),expr.end());
+            if (expr.size()==code.size()) block->solid=RecipeSolid(expr);
             block->parameters=entry.parameterValues;
             if (emits) block->emission=BakePower(entry,code,*block,nullptr);
             result.blocks.push_back(block);
@@ -193,6 +238,31 @@ struct Branch {
 };
 static_assert(sizeof(Branch) == 8*sizeof(float));
 
+// A centred root joins the eight signed octants. Below it every split is
+// on an absolute power-of-two grid, independent of the occupied envelope.
+struct CellAddress {
+    glm::dvec3 grid{};
+    int exponent{};
+    uint32_t owner=UINT32_MAX, ordinal=0;
+    bool operator==(const CellAddress&) const = default;
+
+    uint64_t key() const {
+        // All 64 bits are a fingerprint. Keep the full tuple for CPU
+        // identity checks, including cells beyond 19-bit planet coordinates.
+        uint64_t h=14695981039346656037ull;
+        auto mix=[&](uint64_t word) {
+            for (int i=0;i<8;++i) {
+                h=(h^(word&255))*1099511628211ull;
+                word>>=8;
+            }
+        };
+        mix(uint32_t(exponent));
+        for(int i=0;i<3;++i) mix(std::bit_cast<uint64_t>(grid[i]==0 ? 0. : grid[i]));
+        mix((uint64_t(owner)<<32)|ordinal);
+        return h;
+    }
+};
+
 // The terminal link is free (its successor is always the next record).
 // Put the historical first-blocker priority there. Provisional nearest
 // hits also affect march spacing, so the order must include every part.
@@ -241,6 +311,9 @@ inline void RankTerminals(std::span<Branch> nodes, size_t count) {
 
 struct SpatialTree {
     std::vector<Branch> nodes;
+    std::vector<CellAddress> addresses;
+    std::vector<uint32_t> terminals;
+    glm::dvec3 worldOrigin{};
     size_t count;
 
     // Changes to the evaluator can leave every placement intact. This
@@ -255,15 +328,21 @@ struct SpatialTree {
         return true;
     }
 
-    explicit SpatialTree(std::span<const Part> parts) : count(parts.size()) {
+    explicit SpatialTree(std::span<const Part> parts,glm::dvec3 offset={})
+        : worldOrigin(offset),count(parts.size()) {
         if (parts.empty()) return;
         if (count > UINT16_MAX) throw std::length_error("ESVO terminal priority overflow");
         nodes.reserve(2*count);
+        addresses.reserve(2*count);
+        terminals.resize(count);
+        std::vector<uint32_t> ordinal(count);
+        std::unordered_map<uint32_t,uint32_t> nextOrdinal;
         glm::vec3 low(FLT_MAX), high(-FLT_MAX);
         std::vector<uint32_t> order(count), scratch(count);
         std::vector<uint8_t> bucket(count);
         for (uint32_t i=0; i<count; ++i) {
             order[i]=i;
+            ordinal[i]=nextOrdinal[parts[i].owner]++;
             low=glm::min(low,parts[i].low);
             high=glm::max(high,parts[i].high);
         }
@@ -272,6 +351,11 @@ struct SpatialTree {
         // to read the source's recipe, pages or finer geometry to select it.
         auto payload = [&](uint32_t id) {
             const auto& p=parts[id];
+            const auto size=glm::dvec3(p.high)-glm::dvec3(p.low);
+            const int e=int(std::ceil(std::log2(std::max({size.x,size.y,size.z,1.e-12}))));
+            const auto center=offset+glm::dvec3(p.low)+size*.5;
+            addresses.push_back({glm::floor(center/std::ldexp(1.,e)),e,p.owner,ordinal[id]});
+            terminals[id]=uint32_t(nodes.size());
             nodes.push_back({p.low,0,p.high,id});
         };
         auto build = [&](auto& self, size_t begin, size_t end, glm::dvec3 origin,
@@ -295,14 +379,15 @@ struct SpatialTree {
                 // straddler stays here. Children reject against the full
                 // occupied union, never the nominal half cube.
                 auto size=p.high-p.low;
-                const bool fits=end-begin>3 && level<24 && half>0 && std::max({size.x,size.y,size.z})<=half;
+                const bool fits=end-begin>3 && level<52 && half>0 && std::max({size.x,size.y,size.z})<half;
                 for (int axis=0;axis<3;++axis)
-                    if (double(p.low[axis])+p.high[axis]>=2.*mid[axis]) octant|=1u<<axis;
+                    if (offset[axis]+(double(p.low[axis])+p.high[axis])*.5>=mid[axis]) octant|=1u<<axis;
                 if (fits) mask|=1u<<octant;
                 bucket[i]=uint8_t(fits ? octant+1 : 0);
                 ++sizes[bucket[i]];
             }
             const size_t root=nodes.size();
+            addresses.push_back({origin/side,std::ilogb(side)});
             nodes.push_back({lo,0,hi,Branch::cell | (level<<8) | mask});
             size_t cursor[9]{begin};
             for (unsigned b=1;b<9;++b) cursor[b]=cursor[b-1]+sizes[b-1];
@@ -318,8 +403,9 @@ struct SpatialTree {
             }
             nodes[root].link=uint32_t(nodes.size());
         };
-        const auto span=glm::dvec3(high)-glm::dvec3(low);
-        build(build,0,count,glm::dvec3(low),std::max({span.x,span.y,span.z}),0);
+        const auto reach=glm::max(glm::abs(offset+glm::dvec3(low)),glm::abs(offset+glm::dvec3(high)));
+        const double half=std::exp2(std::ceil(std::log2(std::max({reach.x,reach.y,reach.z,1.e-12}))));
+        build(build,0,count,glm::dvec3(-half),2.*half,0);
         RankTerminals(nodes,count);
     }
 };
@@ -451,12 +537,22 @@ inline List Bin(const SpatialTree& tree,const Projection& view,const SunCuts* cu
 }
 
 using View = Vixen::Codegen::Gpu::TileBinView;
+using NodeSummary=std::array<uint32_t,16>;
+static_assert(sizeof(NodeSummary)==64);
+struct Summaries {
+    std::vector<NodeSummary> rows;
+    std::vector<uint32_t> parents;
+    std::unordered_map<uint64_t,uint32_t> index;
+    std::vector<std::array<uint64_t,2>> signatures;
+    uint32_t generation=0;
+};
 struct Key {
     uint64_t recipe, instances;
     glm::vec3 sun;
     View view;
+    glm::dvec3 worldOrigin{};
     bool operator==(const Key& other) const {
-        return recipe == other.recipe && instances == other.instances && sun == other.sun &&
+        return recipe == other.recipe && instances == other.instances && sun == other.sun && worldOrigin==other.worldOrigin &&
                std::memcmp(&view,&other.view,sizeof(view)) == 0;
     }
 };
@@ -464,6 +560,7 @@ struct Key {
 struct Layout {
     Key key{};
     std::shared_ptr<const SpatialTree> world;
+    std::shared_ptr<const Summaries> summaries;
     std::shared_ptr<SunCuts> cuts;
     std::vector<int> pages;
     unsigned altered=0;

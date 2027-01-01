@@ -2,6 +2,7 @@
 
 #include "Nodes/DistanceBricks.h"
 #include "Nodes/LightNodeCache.h"
+#include "Nodes/NodeSummary.h"
 
 namespace {
 TEST(LightNodeBudget, MandatoryRaysCanExhaustTheFrame) {
@@ -93,6 +94,101 @@ TEST(SpatialTree, EmptySceneHasNoCandidates) {
     const auto list=Bin(tree,camera);
     EXPECT_TRUE(list.entries.empty());
     EXPECT_EQ(list.offsets,std::vector<uint32_t>(5,0));
+}
+
+TEST(SpatialTree, GridSurvivesRootGrowthAndCameraRebasing) {
+    std::vector<Part> parts;
+    for (uint32_t i=0;i<9;++i) {
+        const glm::vec3 lo(2.f+float(i%2),2.f+float(i/2%2),2.f+float(i/4));
+        parts.push_back({lo,{},lo+.25f,i,1,0});
+    }
+    const SpatialTree before(parts);
+    parts.back().low+=1024.f;
+    parts.back().high+=1024.f;
+    const SpatialTree grown(parts);
+    ASSERT_GT(grown.addresses[0].exponent,before.addresses[0].exponent);
+    for (const auto& a:before.addresses) {
+        if (a.owner==8 || a.grid.x<0. || a.exponent>2) continue;
+        EXPECT_NE(std::ranges::find(grown.addresses,a),grown.addresses.end());
+    }
+    const glm::dvec3 origin(149597870700.,-6371000.,128.);
+    const SpatialTree distant(parts,origin);
+    for (auto& p:parts) { p.low.x-=8; p.high.x-=8; }
+    const SpatialTree shifted(parts,origin+glm::dvec3(8,0,0));
+    EXPECT_EQ(distant.addresses,shifted.addresses);
+    EXPECT_NE(distant.addresses[distant.terminals[0]].key(),distant.addresses[distant.terminals[1]].key());
+}
+
+TEST(SpatialTree, SummaryVersionsFollowKeysAcrossReorderingAndPropagate) {
+    using namespace Vixen::SVO;
+    BodyInstanceGpu bodies[2]{};
+    const float radii[]={1.f,1.f};
+    for (uint32_t i=0;i<2;++i) {
+        SetInstanceTranslationScale(bodies[i],{float(i)*4,0,0},1.f);
+        bodies[i].values={i,1};
+    }
+    auto build=[&](bool reverse,const Layout* old) {
+        Layout frame{};
+        frame.selection={0,0};
+        frame.parts={{{-1,-1,-1},{},{1,1,1},0,1,0,3},{{3,-1,-1},{},{5,1,1},1,1,0,3}};
+        if (reverse) std::swap(frame.parts[0],frame.parts[1]);
+        frame.world=std::make_shared<SpatialTree>(frame.parts);
+        frame.summaries=Summarize(frame,bodies,{}, {},radii,old);
+        return frame;
+    };
+    const auto first=build(false,nullptr);
+    bodies[0].material.color[0]=.75f;
+    const auto next=build(true,&first);
+    const auto& a=first.summaries->rows;
+    const auto& b=next.summaries->rows;
+    ASSERT_EQ(a.size(),3u);
+    EXPECT_EQ(a[1][14],b[2][14]);
+    EXPECT_EQ(a[1][15],b[2][15]);
+    EXPECT_EQ(a[1][11],b[2][11]);
+    EXPECT_EQ(a[1][12]+1,b[2][12]);
+    EXPECT_EQ(a[2],b[1]);
+    EXPECT_EQ(a[0][11],b[0][11]);
+    EXPECT_EQ(a[0][12]+1,b[0][12]);
+    EXPECT_EQ(b[0][13],1u);
+    bodies[0].material.recipeFrame=1;
+    const auto edited=build(true,&next);
+    EXPECT_EQ(edited.summaries->rows[0][11],b[0][11]+1);
+    EXPECT_EQ(edited.summaries->rows[2][0],0u);
+}
+
+TEST(SpatialTree, ShaderDecodedSolidStaysInsideWallAndOutsideDoor) {
+    using namespace Yeroket::Sdf::Kernels;
+    SdfInstruction wall{},door{},subtract{};
+    wall.opCode=door.opCode=uint8_t(SdfOpCode::RoundedBox);
+    wall.data[0]=4; wall.data[1]=3; wall.data[2]=.5f;
+    door.data[0]=1; door.data[1]=2; door.data[2]=1;
+    door.data[5]=-1;
+    subtract.opCode=uint8_t(SdfOpCode::Subtract);
+    std::array code{wall,door,subtract};
+    const auto solid=RecipeSolid(code);
+    ASSERT_TRUE(solid.valid());
+    for(float x:{0.f,16384.f}) {
+        glm::vec3 offset(x,0,0);
+        const Branch branch{offset-glm::vec3(4,3,.5f),0,offset+glm::vec3(4,3,.5f),0};
+        NodeSummary row{};
+        ASSERT_TRUE(PackSolid(row,branch,{solid.low+offset,solid.high+offset}).valid());
+        for(int mask=0;mask<8;++mask) {
+            glm::vec3 p;
+            for(int k=0;k<3;++k) {
+                const auto u=glm::unpackUnorm2x16(row[k]);
+                p[k]=branch.low[k]+(branch.high[k]-branch.low[k])*u[(mask>>k)&1];
+            }
+            p-=offset;
+            const auto outer=SdfCore_BoxRounded(p,{4,3,.5f},0);
+            const auto hole=SdfCore_BoxRounded(p-glm::vec3(0,-1,0),{1,2,1},0);
+            EXPECT_LT(SdfCore_Subtract(outer,hole),0.f);
+            EXPECT_GT(hole,0.f);
+        }
+    }
+    code[1].paramMask=1;
+    EXPECT_FALSE(RecipeSolid(code).valid());
+    code[1]=wall;
+    EXPECT_FALSE(RecipeSolid(code).valid());
 }
 
 TEST(SpatialTree, AllOctantsAndAncestorStraddlersHaveOneAddress) {

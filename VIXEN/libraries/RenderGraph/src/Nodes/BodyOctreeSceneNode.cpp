@@ -4,6 +4,7 @@
 #include "Nodes/RecipePipelines.h"
 #include "Nodes/LightNodeCache.h"
 #include "Nodes/PartDirectory.h"
+#include "Nodes/NodeSummary.h"
 #include "Nodes/Delta.h"
 #include "Nodes/SignedPalette.h"
 #include "Nodes/PredictObserver.h"
@@ -1413,12 +1414,17 @@ BodyOctreeSceneNode::Layout BodyOctreeSceneNode::Assemble(DistanceBricks::Key ke
     // inserted row or different LOD invalidates the affected addresses.
     const bool sameView=previous && !std::memcmp(&previous->key.view,&key.view,sizeof(key.view));
     const bool payloadEdit=sameView && (previous->key.instances!=key.instances || previous->key.recipe!=key.recipe);
-    const bool sameBounds=reuseWorld || (payloadEdit && previous->world->matches(placed));
+    const bool sameBounds=previous && previous->key.worldOrigin==key.worldOrigin &&
+        (reuseWorld || (payloadEdit && previous->world->matches(placed)));
     if (sameBounds) next.world=previous->world;
     else {
-        auto tree=std::make_shared<SpatialTree>(placed);
+        auto tree=std::make_shared<SpatialTree>(placed,key.worldOrigin);
         next.world=std::move(tree);
     }
+    if (sameBounds && previous->key.instances==key.instances && previous->key.recipe==key.recipe &&
+        previous->selection==next.selection)
+        next.summaries=previous->summaries;
+    else next.summaries=Summarize(next,bodies,atlas,bands,hostValues,previous.get());
     auto projectSun=[&] {
         if (sameBounds && previous->key.sun==key.sun) {
             next.projection=previous->projection;
@@ -1494,7 +1500,7 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     const auto& emission=*distanceLayout_->sources;
     const bool distant=emission.solarPart!=UINT32_MAX;
     const auto sun=distant ? emission.sun : KeyDirection(look_);
-    const DistanceBricks::Key key{distanceSerial_,rtQueryInstanceEpoch_,sun,view};
+    const DistanceBricks::Key key{distanceSerial_,rtQueryInstanceEpoch_,sun,view,worldOrigin_};
     const auto& settings=ActiveRenderSettings();
     const auto& gi=settings.photon_gi_settings;
     glm::vec3 spectrum=distant ? emission.radiance : glm::vec3(0);

@@ -26,6 +26,13 @@ NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
     vec3 d=abs(n);
     uint axis=d.x>=max(d.y,d.z) ? 0u : (d.y>=d.z ? 1u : 2u);
     uint side=2u*axis+uint(n[axis]<0.);
+    uint j=summaryLevel(part,exp2(float(level))/nodePixels);
+    if (j!=noSummary) {
+        uint s=summaryAddress(j);
+        uint key=stir(brickWord(s+14u)^stir(brickWord(s+15u))^side);
+        key=stir(key^brickWord(s+11u)^stir(brickWord(s+12u)));
+        return NodeKey(key&(lightNodeCount-1u),stir(key^uint(level))|2u);
+    }
     uint h=stir(part^stir(brickWord(a+9u)^0x51u));
     h=stir(h^uint(level+64)^(side<<8u));
     h=stir(h^uint(c.x)); h=stir(h^uint(c.y)); h=stir(h^uint(c.z));

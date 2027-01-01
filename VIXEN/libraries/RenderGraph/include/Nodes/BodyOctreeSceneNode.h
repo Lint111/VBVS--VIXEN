@@ -296,10 +296,12 @@ public:
         std::span<const float> hostValues = {});
     auto AtlasSnapshot() const { return distanceAtlas_; }
     auto Sources() const { return distanceLayout_; }
+    void SetWorldOrigin(glm::dvec3 origin) { worldOrigin_=origin; }
     auto CurrentKey() const {
         auto key = distanceLayout_ ? distanceLayout_->key : DistanceBricks::Key{};
         key.instances = rtQueryInstanceEpoch_;
         key.recipe = distanceSerial_;
+        key.worldOrigin = worldOrigin_;
         // Re-evaluate the authored direction if the next publication
         // removes or replaces the current distant emitter.
         key.sun=DistanceBricks::KeyDirection(look_);
@@ -795,6 +797,7 @@ private:
     PerFrameResources distanceFrames_;
     std::shared_ptr<Upload> spareUpload_;
     std::shared_ptr<Layout> distanceLayout_;
+    glm::dvec3 worldOrigin_{};
     std::shared_ptr<Layout> preparedLayout_;
     std::vector<DistanceBricks::Slot> distanceVersions_;
     uint64_t distanceSerial_ = 0;

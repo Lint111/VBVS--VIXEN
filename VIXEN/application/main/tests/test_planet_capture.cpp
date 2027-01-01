@@ -172,6 +172,13 @@ public:
                                 static_cast<uint32_t>(shadingLambert_
                                     ? yeroket::render::RenderSystemId::CORE_SHADE_LAMBERT_GGX
                                     : yeroket::render::RenderSystemId::CORE_SHADE_CEL));
+        auto* bodyScene=dynamic_cast<Vixen::RenderGraph::BodyOctreeSceneNode*>(
+            graph->GetInstanceByName("body_octree_scene"));
+        if (!bodyScene) {
+            captureError_="missing camera-relative body scene";
+            return;
+        }
+        bodyScene->SetWorldOrigin(state_.camera);
         SetBodyInstances(Planet::BodyInstances(state_));
         if (std::getenv("VIXEN_PLANET_READBACK")) {
             auto* records = dynamic_cast<Vixen::RenderGraph::StorageBufferNode*>(
