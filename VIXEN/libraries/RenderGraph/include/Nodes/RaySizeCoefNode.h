@@ -15,7 +15,7 @@ class RaySizeCoefNodeType : public TypedNodeType<RaySizeCoefNodeConfig, RaySizeC
 public:
     RaySizeCoefNodeType(const std::string& typeName = "RaySizeCoef")
         : TypedNodeType<RaySizeCoefNodeConfig, RaySizeCoefNode>(typeName) {
-        // ExecuteImpl only re-emits a compile-derived scalar; no GPU or external state is touched.
+        // ExecuteImpl only derives a scalar; no GPU or external state is touched.
         graphExecutionKind = GraphExecutionKind::Cpu;
     }
     virtual ~RaySizeCoefNodeType() = default;
@@ -23,13 +23,16 @@ public:
 };
 
 /**
- * @brief Derives the LOD ray-cone spread constant (raySizeCoef) from a live render-target height.
+ * @brief Derives the LOD ray-cone spread constant (raySizeCoef) from the live target height and lens.
  * See RaySizeCoefNodeConfig for the formula and the resize-cascade mechanism.
  */
 class RaySizeCoefNode : public TypedNode<RaySizeCoefNodeConfig> {
 public:
     RaySizeCoefNode(const std::string& instanceName, NodeType* nodeType);
     ~RaySizeCoefNode() override = default;
+
+    // Width of one pixel's cone per unit of distance. Every CPU user shares this.
+    static float PixelCone(float fovYDegrees, uint32_t height);
 
 protected:
     void TypedSetupImpl(TypedSetupContext& ctx) override;
@@ -38,8 +41,8 @@ protected:
     void TypedCleanupImpl(TypedCleanupContext& ctx) override;
 
 private:
-    float fovDegrees_ = 45.0f;
-    float lastComputed_ = 0.0f;
+    uint32_t height_ = 0;
+    uint32_t loggedHeight_ = 0;
 };
 
 } // namespace Vixen::RenderGraph

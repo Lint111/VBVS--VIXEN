@@ -45,6 +45,7 @@ add_executable(test_rendergraph_core
     test_lightingconfig_parity.cpp
     test_shader_source_dir.cpp
     Nodes/test_camera_history.cpp
+    Nodes/test_ray_size_coef.cpp
     Nodes/test_input_axes.cpp
     Nodes/test_reconstruction_depth.cpp
     Nodes/test_instance_motion_history.cpp

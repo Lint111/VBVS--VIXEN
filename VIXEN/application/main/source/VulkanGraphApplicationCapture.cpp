@@ -8,6 +8,7 @@
 #include "Nodes/StorageBufferNode.h"
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Nodes/CameraNode.h"
+#include "Nodes/RaySizeCoefNode.h"
 #include "Nodes/PhotonCellParamsConfigNode.h"
 #include "Nodes/PhotonCellTableNode.h"
 #include "Debug/RenderTargetReadback.h"
@@ -100,13 +101,11 @@ void VulkanGraphApplication::RunHitAccumDiagReadback(uint64_t sampleFrame) {
             }
 
             // --- CPU side: the mirror over the same records ---
-            // coef replicated from RaySizeCoefNode.cpp:31 (2·tan((fovYRad/height)·0.5);
-            // lastComputed_ is private — SYNC with that line). bias = 0.0 (pinhole,
+            // coef as RaySizeCoefNode derives it. bias = 0.0 (pinhole,
             // ray_size_bias's own SetValue). detail = the resolved member.
-            const float fovYRad = glm::radians(45.0f);
-            const float coef = 2.0f * std::tan((fovYRad / static_cast<float>(height)) * 0.5f);
             const float bias = 0.0f;
             const CameraData& diagCam = camInstDiag->GetCurrentCameraData();
+            const float coef = RaySizeCoefNode::PixelCone(diagCam.fov, height);
             const glm::vec3 camPos = diagCam.cameraPos;
             const glm::vec3 camFwd = diagCam.cameraDir;
             const auto& instancesDiag = bodySceneDiag->GetInstances();

@@ -33,6 +33,7 @@
 #include "Nodes/ComputeDispatchNode.h"         // Inc1 M4 Task 6b: GetGPUPerformanceLogger() for the perf-CSV writer
 #include "Nodes/ComputeStageNode.h"            // Task 0.1: GetGPUPerformanceLogger() for direct_lighting/spatial_reuse/probe_update columns
 #include "Nodes/BlitNode.h"                    // Task 0.1: GetGPUPerformanceLogger() for the render_target_blit column
+#include "Nodes/RaySizeCoefNode.h"
 #include "Nodes/CameraNode.h"                 // Sparse-Mip ESVO LOD Inc1 M4c: GetCurrentCameraData() downcast target
 #include "Debug/FrameInputHash.h"          // sn-recipecount1: perf.csv frame_input_hash
 #include "Nodes/LightingConfigNode.h"
@@ -433,8 +434,7 @@ void VulkanGraphApplication::PreTick() {
         // W-SPLIT: the accumulate pass's per-frame params — ONE host-written
         // 48-byte block (epoch, PRIMARY cone, detail, camera). NEVER push
         // constants (record-time bake per ring slot — the W3b finding).
-        // primaryCoef replicates RaySizeCoefNode.cpp:31 (2·tan((fovYRad/height)·0.5);
-        // lastComputed_ is private — SYNC with that line), bias = 0 (pinhole).
+        // primaryCoef is the same pixel cone the camera rays use, bias = 0 (pinhole).
         if (hitAccumEnabled_) {
             if (auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_))) {
                 if (auto* paramsNode = static_cast<HitAccumParamsConfigNode*>(renderGraph->GetInstance(hitAccumParamsBuffer_))) {
@@ -469,7 +469,7 @@ void VulkanGraphApplication::PreTick() {
                         if (hitAccumDiagFrame_ > 0 && frameCounter_ + 1 == hitAccumDiagFrame_) {
                             diagSampledEpoch_ = hitAccumFrameEpoch_;
                         }
-                        p->primaryCoef = 2.0f * std::tan((glm::radians(45.0f) / static_cast<float>(height)) * 0.5f);
+                        p->primaryCoef = RaySizeCoefNode::PixelCone(haCam.fov, height);
                         p->primaryBias = 0.0f;
                         p->detailSize0 = hitAccumDetailSize0_;
                         // W3c-3: camPos.w carries the temporal-absorption EMA
@@ -495,9 +495,9 @@ void VulkanGraphApplication::PreTick() {
             if (paramsNode) {
                 auto* frameSyncInst = static_cast<FrameSyncNode*>(
                     renderGraph->GetInstanceByName("frame_sync"));
-                if (frameSyncInst) {
-                    const float primaryCoef = 2.0f * std::tan(
-                        (glm::radians(45.0f) / static_cast<float>(height)) * 0.5f);
+                auto* cameraInst = static_cast<CameraNode*>(renderGraph->GetInstance(cameraNode_));
+                if (frameSyncInst && cameraInst) {
+                    const float primaryCoef = RaySizeCoefNode::PixelCone(cameraInst->GetCurrentCameraData().fov, height);
                     paramsNode->PrepareFrame(frameSyncInst->GetCurrentFrameIndex(),
                                              primaryCoef, frameCounter_ + 1);
                 }
@@ -3056,10 +3056,9 @@ void VulkanGraphApplication::UpdateBodySceneResidency() {
     lastResidencyCheckFovDegrees_  = cam.fov;
 
     // near/far bound the same range CameraNode configures (BuildRenderGraph.cpp: 0.1/500.0).
-    const float screenHeightPx = static_cast<float>(height > 0 ? height : 1080);
+    const uint32_t screenHeightPx = height > 0 ? height : 1080;
     const int brickTierLevel = Vixen::RenderGraph::BodyOctreeSceneNode::GetBrickTierLevel();
-    const float fovRadians = cam.fov * (3.14159265358979323846f / 180.0f);
-    float residencyRaySizeCoef = 2.0f * std::tan((fovRadians / screenHeightPx) * 0.5f);
+    float residencyRaySizeCoef = Vixen::RenderGraph::RaySizeCoefNode::PixelCone(cam.fov, screenHeightPx);
     if (const char* overrideEnv = std::getenv("VIXEN_TIER_CROSSING_LOD_COEF_OVERRIDE")) {
         residencyRaySizeCoef = std::strtof(overrideEnv, nullptr);
     }
@@ -3109,7 +3108,7 @@ void VulkanGraphApplication::UpdateBodySceneResidency() {
         const bool oldPolicy = Vixen::SVO::InstanceWantsBrickResidency(
                 pos, kResidencyBoundingRadius,
                 cam.cameraPos, cam.cameraDir, cam.cameraUp, cam.cameraRight,
-                cam.fov, cam.aspect, screenHeightPx, /*nearDist=*/0.1f, /*farDist=*/500.0f,
+                cam.fov, cam.aspect, static_cast<float>(screenHeightPx), /*nearDist=*/0.1f, /*farDist=*/500.0f,
                 brickTierLevel, kResidencyLeafSizeM, kResidencyPxThreshold);
         oldAnyInstanceWantsBricks = oldAnyInstanceWantsBricks || oldPolicy;
         const float cellWorldSize = std::max(

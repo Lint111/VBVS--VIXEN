@@ -11,33 +11,35 @@ RaySizeCoefNode::RaySizeCoefNode(const std::string& n, NodeType* t)
 {
 }
 
+float RaySizeCoefNode::PixelCone(float fovYDegrees, uint32_t height) {
+    const float fovYRadians = fovYDegrees * (3.14159265358979323846f / 180.0f);
+    return 2.0f * std::tan((fovYRadians / static_cast<float>(height)) * 0.5f);
+}
+
 void RaySizeCoefNode::TypedSetupImpl(TypedSetupContext& ctx) {
-    fovDegrees_ = GetParameterValue<float>(RaySizeCoefNodeConfig::PARAM_FOV_DEGREES, 45.0f);
 }
 
 void RaySizeCoefNode::TypedCompileImpl(TypedCompileContext& ctx) {
-    // Recomputed every Compile — this node is a transitive dependent of whatever publishes
+    // Read every Compile — this node is a transitive dependent of whatever publishes
     // HEIGHT (RenderTargetNode::HEIGHT_OUT), so a resize drives this via the standard
     // recompile cascade with no per-frame checks anywhere.
-    uint32_t height = ctx.In(RaySizeCoefNodeConfig::HEIGHT);
-    if (height == 0) {
+    height_ = ctx.In(RaySizeCoefNodeConfig::HEIGHT);
+    if (height_ == 0) {
         throw std::runtime_error("[RaySizeCoefNode] HEIGHT is 0");
     }
-
-    const float fovYRadians = fovDegrees_ * (3.14159265358979323846f / 180.0f);
-    const float raySizeCoef = 2.0f * std::tan((fovYRadians / static_cast<float>(height)) * 0.5f);
-
-    if (raySizeCoef != lastComputed_) {
-        NODE_LOG_INFO("[LOD] raySizeCoef recomputed for height " + std::to_string(height) +
-                      ": " + std::to_string(raySizeCoef));
-        lastComputed_ = raySizeCoef;
-    }
-
-    ctx.Out(RaySizeCoefNodeConfig::RAY_SIZE_COEF, raySizeCoef);
 }
 
 void RaySizeCoefNode::TypedExecuteImpl(TypedExecuteContext& ctx) {
-    // Value is Compile-derived and stable across a frame's Executes; nothing to do here.
+    // A host camera can change its lens on any frame without a recompile.
+    const float fov = ctx.In(RaySizeCoefNodeConfig::CAMERA).fov;
+    const float raySizeCoef = PixelCone(fov, height_);
+    // Once per size only. A zoom would log every frame.
+    if (height_ != loggedHeight_) {
+        NODE_LOG_INFO("[LOD] raySizeCoef recomputed for height " + std::to_string(height_) +
+                      ", lens " + std::to_string(fov) + " degrees: " + std::to_string(raySizeCoef));
+        loggedHeight_ = height_;
+    }
+    ctx.Out(RaySizeCoefNodeConfig::RAY_SIZE_COEF, raySizeCoef);
 }
 
 void RaySizeCoefNode::TypedCleanupImpl(TypedCleanupContext& ctx) {

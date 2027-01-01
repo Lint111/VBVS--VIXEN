@@ -1430,8 +1430,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     NodeHandle physicsLoopIDConstant = renderGraph->AddNode<ConstantNodeType>("physics_loop_id");
 
     // M-wire Task 8: push constants for BodyInstanceRayMarch.comp (fields 8 and 9).
-    // raySizeCoef: LOD cone-spread constant, recomputed LIVE from the render target's height every
-    // Compile (M4 — was a ConstantNode frozen at graph-build time, see RaySizeCoefNodeConfig).
+    // raySizeCoef: LOD cone-spread constant, recomputed LIVE from the target height and camera lens (M4 — was a ConstantNode frozen at graph-build time, see RaySizeCoefNodeConfig).
     // raySizeBias = 0.0 (pinhole camera; no bias at origin).
     NodeHandle raySizeCoefNode = renderGraph->AddNode<RaySizeCoefNodeType>("ray_size_coef");
     // Node loggers default DISABLED; the "[LOD] raySizeCoef recomputed" line is a live-gate signal
@@ -1758,20 +1757,16 @@ void VulkanGraphApplication::BuildRenderGraph() {
         VIXEN_LOG_INFO(mainLogger, "[BuildRenderGraph] Loop ID set, moving to shader library...");
     }
 
-    // Vertical FOV of the ray-march camera, in degrees. Single source of truth: used both to
-    // configure CameraNode (PARAM_FOV, below) and to derive the LOD ray-cone spread (raySizeCoef).
+    // Starting vertical FOV of the ray-march camera, in degrees. A host camera can replace it.
     constexpr float kRaymarchCameraFovDegrees = 45.0f;
 
     // M-wire Task 8 / M4: set LOD push constant values (fields 8 and 9 of BodyInstanceRayMarch.comp).
     // raySizeCoef is the ray cone spread per unit distance — drives the screen-space-error LOD
-    // stop in BodyInstanceRayMarch.comp (gated on raySizeCoef > 0.0). RaySizeCoefNode recomputes it
-    // LIVE every Compile from the render target's live height (wired below, once renderTargetNode
-    // is in scope) — was a one-shot ConstantNode frozen at the INITIAL window height (rank 6: a
-    // resize left it stale, silently under-detailing large windows). kRaymarchCameraFovDegrees is
-    // the vertical FOV; fed to both CameraNode (PARAM_FOV) and RaySizeCoefNode so they stay in
-    // lock-step. raySizeBias = 0.0 (pinhole camera; zero cone diameter at origin).
-    auto* raySizeCoef = static_cast<RaySizeCoefNode*>(renderGraph->GetInstance(raySizeCoefNode));
-    raySizeCoef->SetParameter(RaySizeCoefNodeConfig::PARAM_FOV_DEGREES, kRaymarchCameraFovDegrees);
+    // stop in BodyInstanceRayMarch.comp (gated on raySizeCoef > 0.0). RaySizeCoefNode derives it
+    // from the render target's live height and the camera's live lens (wired below, once
+    // renderTargetNode is in scope) — was a one-shot ConstantNode frozen at the INITIAL window height (rank 6: a
+    // resize left it stale, silently under-detailing large windows).
+    // raySizeBias = 0.0 (pinhole camera; zero cone diameter at origin).
     auto* raySizeBiasConst = static_cast<ConstantNode*>(renderGraph->GetInstance(raySizeBiasConstant));
     raySizeBiasConst->SetValue<float>(0.0f);   // 0.0 = pinhole camera bias
 
@@ -3837,9 +3832,8 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // Field indices match shader reflection order: cameraPos(0),time(1),cameraDir(2),fov(3),
     // cameraUp(4),aspect(5),cameraRight(6),debugMode(7), raySizeCoef(8),raySizeBias(9),instanceCount(10).
     // raySizeCoef (binding 8): LOD cone-spread constant; 0.0 disables LOD (full-detail traversal).
-    // M4: value now comes from RaySizeCoefNode, recomputed live at Compile from the render target's
-    // height (Dependency|Execute — Compile-derived but still read into the per-frame push constants,
-    // mirroring instanceCount below).
+    // M4: value now comes from RaySizeCoefNode, recomputed every frame from the render target's
+    // height and the camera's lens.
     // Tiered-ESVO Inc2 M4 Task 9: when VIXEN_TIER_CROSSING_LOD_COEF_OVERRIDE is set, feed the
     // demo-only override ConstantNode instead of the live RaySizeCoefNode -- default path (env
     // unset) is the unchanged pre-M4 connection.
@@ -3850,7 +3844,7 @@ void VulkanGraphApplication::BuildRenderGraph() {
     } else {
         batch.Connect(raySizeCoefNode, RaySizeCoefNodeConfig::RAY_SIZE_COEF,
                               pushConstantGatherer, MarchSdi::Push::raySizeCoef::INDEX,  // push constant field 8: float raySizeCoef
-                              SlotRoleModifier(SlotRole::Dependency | SlotRole::Execute));
+                              SlotRoleModifier(SlotRole::Execute));
     }
     // raySizeBias (binding 9): LOD origin cone size; 0.0 for pinhole camera.
     batch.Connect(raySizeBiasConstant, ConstantNodeConfig::OUTPUT,
@@ -4157,7 +4151,9 @@ void VulkanGraphApplication::BuildRenderGraph() {
     // M4.3: raySizeCoef derives from the render target's live height (rank 6) — rides the same
     // resize->recompile cascade as the render target itself.
     batch.Connect(renderTargetNode, RenderTargetNodeConfig::HEIGHT_OUT,
-                  raySizeCoefNode, RaySizeCoefNodeConfig::HEIGHT);
+                  raySizeCoefNode, RaySizeCoefNodeConfig::HEIGHT)
+         .Connect(cameraNode, CameraNodeConfig::CAMERA_DATA,
+                  raySizeCoefNode, RaySizeCoefNodeConfig::CAMERA);
 
     // Sync connections
     batch.Connect(frameSyncNode, FrameSyncNodeConfig::CURRENT_FRAME_INDEX,
