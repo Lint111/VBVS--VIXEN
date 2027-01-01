@@ -1,5 +1,31 @@
 # L2 publication, residency and device budget
 
+## Landing
+
+The assigned lane includes hot reload through b4877513c and L1 through c6324bb92. The only merge conflict was the editor include list. The L2 slices are 99f9583fd (ray target), 612611dc6 (publication), cd3cbcdb3 (directory and feedback), 7990af44f (GPU witness), 1b021695f (history allocation) and 340664b21 (parent selection and pressure). No timing campaign or push.
+
+## Scene coordination with L3
+
+- In BodyOctreeSceneNode.h, LightStorage records the atlas and history commitments. In BodyOctreeSceneNode.cpp, PrepareUpload and PublishRecipes check the mandatory prefix, tree and root without requiring optional rows to fit. Existing readers, bindings and retirement still follow the hot reload path.
+- AvailableHeap and LightStorage use the device manager, live budget when available, binding range and settings shares. BuildRenderGraph supplies the two probe atlas sizes and actual extent. The history hash table shrinks by powers of two. The sun and part arrays retain their generated maxima. The memory estimate conservatively reserves atlas and history bytes even if live usage already reflects them.
+- DistanceFrame funds scouts from spare capacity, checks the retired slot against world identity, recipe serial and instance epoch, applies forecasts, publishes the compact rows and records loads, evictions, peak rows and overrun. A pressured slot can shrink after retirement. Assemble and recipe form selection are unchanged. NodeSummary.h propagates the published serial through both signatures. Each recipe publication invalidates recipe light revisions conservatively, including unchanged recipe readers.
+- GPU residency covers optional summary rows. CPU source summaries, full recipes, bounds, signed edits and links remain available. The shader uses a valid parent only within its footprint test and otherwise evaluates the full recipe. Scout words carry one-based terminal part IDs from actual secondary hits. They have no independent queue or new binding. No extra rays are launched. The L5 directional atlas and L7 planet page producers are outside this lane.
+
+## Final verification
+
+Job 36678ef88f404e73b6b53946eb38a56a reproduced a forecast retaining rows 0 and 7 when row 0 alone sufficed. The regression now checks a distant view, a jump back to near detail, an empty view, tight capacity, duplicate and invalid feedback, a predicted turn and return.
+
+The pre-witness wave merge was already current. Job 99ba21a2138043729f7c2b67ad8ee2bc passed render_settings_check, light_nodes_check, the capture build and all four affected test binaries. Recipe preview and edits passed 7, RenderGraph core 132, GPU render 14 and infrastructure 138. Ten hardware ray-query cases skipped because Dozen on the RTX 3060 Laptop lacks VK_KHR_acceleration_structure. Total 291 passed, 10 skipped. The separate test_b1_occlusion_ab remains the dispatched known red (37 vs 22, see integl1.md), excluded and unchanged for occl1.
+
+Final readback job f275a0566b2c4da6bea7fa5a1f2cf24e passed all four cases on 340664b21. The queue stored the results in integl2/20270101T201710.1651877. Default completed 591 of 3504 scheduled walks, growth 555 of 4067, secondary 885 of 3680 and cel 3369 of 14400. Secondary bounced direct and cached luminance sums were 5.3232 and 7.0911. The automatic target varies with observed stage costs. These four checks bring the total to 295 passes.
+
+## CONSOLIDATION ISSUES
+
+- Align VIXEN baseline instructions with native queue jobserver width
+- Derive merged SDI refresh from shader access changes
+- Generate the variable history and feedback address calculations for both readers
+- Expose the four lookdev readback checks through the translated GPU queue
+
 ## Baseline
 
 Started at 7941bf441. Merged c6324bb92 and b4877513c to fca913a74, retaining both editor include sets. The local velocity-2 tag and origin/wave/authoring-convergence (16c0b234e) were ancestors. The known test_b1_occlusion_ab failure belongs to occl1 and remains unchanged.
