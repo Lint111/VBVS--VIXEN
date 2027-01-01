@@ -345,6 +345,25 @@ public:
         return RegisterResult::Ok;
     }
 
+    // Registration and live editing must agree on all edges of the recipe graph.
+    static RegisterResult VisitDependencies(const RecipeEntry& entry, auto&& visit) {
+        for (const auto& in : entry.bytecode) {
+            if (static_cast<Recipe::SdfOpCode>(in.opCode) != Recipe::SdfOpCode::InvokeRecipe) continue;
+            auto result = visit(static_cast<uint32_t>(in.data[0]));
+            if (result != RegisterResult::Ok) return result;
+        }
+        for (const auto& band : entry.lodLadder) {
+            if (static_cast<LodStrategy>(band.strategy) != LodStrategy::MarchVariant) continue;
+            auto result = visit(band.variantId);
+            if (result != RegisterResult::Ok) return result;
+        }
+        for (const auto& block : entry.blocks) {
+            auto result = visit(block.recipeId);
+            if (result != RegisterResult::Ok) return result;
+        }
+        return RegisterResult::Ok;
+    }
+
     // Atomically validate and replace an existing recipe. Re-registering the same id is useful
     // for editor-authored bytecode changes: build a candidate registry without the old entry,
     // validate the replacement against that candidate, then publish it in one assignment.
@@ -592,65 +611,16 @@ private:
 
     RegisterResult WalkNestingGuard(uint32_t /*ownerId*/, const RecipeEntry& entry,
                                      uint32_t depth, std::vector<uint32_t> path) const {
-        for (const auto& in : entry.bytecode) {
-            if (static_cast<Recipe::SdfOpCode>(in.opCode) != Recipe::SdfOpCode::InvokeRecipe)
-                continue;
-
-            const uint32_t calleeId = static_cast<uint32_t>(in.data[0]);
-
-            // Cycle check: callee already appears earlier in the current call chain (covers
-            // both direct self-invocation, calleeId == path.front() with an empty chain so
-            // far, and an indirect A->B->A-style cycle).
-            for (uint32_t seen : path) {
+        return VisitDependencies(entry, [&](uint32_t calleeId) {
+            for (uint32_t seen : path)
                 if (seen == calleeId) return RegisterResult::RecursiveInvocation;
-            }
-
-            if (depth + 1 > kMaxRecipeNestingDepth) return RegisterResult::NestingTooDeep;
-
-            const RecipeEntry* callee = Get(calleeId);
-            if (!callee) return RegisterResult::UnknownCalleeRecipe;
-
-            std::vector<uint32_t> nextPath = path;
-            nextPath.push_back(calleeId);
-            RegisterResult sub = WalkNestingGuard(calleeId, *callee, depth + 1, nextPath);
-            if (sub != RegisterResult::Ok) return sub;
-        }
-
-        // MarchVariant references are recipe dependencies too. Include them in
-        // the same cycle/depth walk as InvokeRecipe so a variant cannot bypass
-        // registration-time safety.
-        for (const LodBand& band : entry.lodLadder) {
-            if (static_cast<LodStrategy>(band.strategy) != LodStrategy::MarchVariant)
-                continue;
-            const uint32_t calleeId = band.variantId;
-            for (uint32_t seen : path) {
-                if (seen == calleeId) return RegisterResult::RecursiveInvocation;
-            }
             if (depth + 1 > kMaxRecipeNestingDepth) return RegisterResult::NestingTooDeep;
             const RecipeEntry* callee = Get(calleeId);
             if (!callee) return RegisterResult::UnknownCalleeRecipe;
-            std::vector<uint32_t> nextPath = path;
+            auto nextPath = path;
             nextPath.push_back(calleeId);
-            RegisterResult sub = WalkNestingGuard(calleeId, *callee, depth + 1, nextPath);
-            if (sub != RegisterResult::Ok) return sub;
-        }
-
-        // Composition blocks are registry dependencies too. Walking them here keeps
-        // block references from bypassing the existing cycle/depth guard.
-        for (const BlockRef& block : entry.blocks) {
-            const uint32_t calleeId = block.recipeId;
-            for (uint32_t seen : path) {
-                if (seen == calleeId) return RegisterResult::RecursiveInvocation;
-            }
-            if (depth + 1 > kMaxRecipeNestingDepth) return RegisterResult::NestingTooDeep;
-            const RecipeEntry* callee = Get(calleeId);
-            if (!callee) return RegisterResult::UnknownCalleeRecipe;
-            std::vector<uint32_t> nextPath = path;
-            nextPath.push_back(calleeId);
-            RegisterResult sub = WalkNestingGuard(calleeId, *callee, depth + 1, nextPath);
-            if (sub != RegisterResult::Ok) return sub;
-        }
-        return RegisterResult::Ok;
+            return WalkNestingGuard(calleeId, *callee, depth + 1, std::move(nextPath));
+        });
     }
 
     std::map<uint32_t, RecipeEntry> entries_;

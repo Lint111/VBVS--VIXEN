@@ -2620,7 +2620,7 @@ void VulkanGraphApplication::Update() {
                 PublishRecipeCompileFailure();
             } else {
                 recipeCompilePendingSerial_ = 0;
-                if (pendingRecipeAnalyses_.empty() && !recompileAfterAnalysis_ && !proceduralSwapPending_ && !recipePublicationFailed_) {
+                if (recipeEdits_.empty() && !recompileAfterAnalysis_ && !proceduralSwapPending_ && !recipePublicationFailed_) {
                     // EditorApplication applies its dirty-tail mutation after this base update
                     // snapshots updateEditSerial. A single action can advance the shared edit
                     // ledger twice (shader replacement, then the instance-row publication), so
@@ -2779,7 +2779,7 @@ void VulkanGraphApplication::StampRecipePreviewFrame() {
 
 void VulkanGraphApplication::PublishRecipeCompileFailure() {
     uint64_t serial = recipeCompilePendingSerial_;
-    const bool compileWasPending = serial != 0 || !pendingRecipeAnalyses_.empty() || recompileAfterAnalysis_;
+    const bool compileWasPending = serial != 0 || !recipeEdits_.empty() || recompileAfterAnalysis_;
     if (serial == 0 && compileWasPending) serial = recipeEditSerial_;
     // Body/data edits can advance the shared serial after the shader request starts (the editor
     // publishes its new instance row in the same mutation).  A failed compile leaves all edits

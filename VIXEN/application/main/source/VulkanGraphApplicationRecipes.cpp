@@ -551,11 +551,9 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::SubmitRecipeM
     uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry, bool replace) {
     // Track every dirty id until a complete product publishes. An edit
     // superseding an in-flight build carries forward the other dirty rows.
-    auto result=replace ? proceduralRecipes_.Replace(recipeId,entry)
-                        : proceduralRecipes_.Register(recipeId,entry);
+    auto result=recipeEdits_.Submit(proceduralRecipes_,recipeId,entry,replace);
     if (result==Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
         RegisterRecipeContent(recipeId,entry);
-        pendingRecipeAnalyses_[recipeId].generation=++recipeAnalysisGeneration_;
     }
     return result;
 }
@@ -821,11 +819,13 @@ void VulkanGraphApplication::RecompileProceduralShader() {
     }
     // Even a rejected request supersedes an older build.
     ++recipeRequest_;
+    recipeEdits_.Retry();
     proceduralSwapPending_ = recompileAfterAnalysis_ = recipeCompileFailureForced_ = false;
     recipePrograms_.Discard();
     pendingRecipeRegistry_.reset();
     recipePublicationFailed_ = true;
     if (!computeShaderLibNode_.IsValid()) {
+        recipeEdits_.RejectAll("missing compute shader library");
         if (mainLogger) VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RecompileProceduralShader] computeShaderLibNode_ not found — cannot re-apply");
         recipeCompilePendingSerial_ = recipeEditSerial_;
         PublishRecipeCompileFailure();
@@ -837,6 +837,7 @@ void VulkanGraphApplication::RecompileProceduralShader() {
     if (const char* forcedFailure = std::getenv("VIXEN_EDITOR_FORCE_RECIPE_COMPILE_FAILURE");
         forcedFailure && std::strcmp(forcedFailure, "1") == 0) {
         recipeCompilePendingSerial_ = recipeEditSerial_;
+        recipeEdits_.RejectAll("forced recipe preview compile failure");
         recipeCompileFailureForced_ = true;
         if (mainLogger) {
             VIXEN_LOG_ERROR(mainLogger, "[VulkanGraphApplication::RecompileProceduralShader] forced recipe preview compile failure");
@@ -866,7 +867,7 @@ void VulkanGraphApplication::PollProceduralShaderSwap() {
 
 void VulkanGraphApplication::FlushProceduralShaderSwap() {
     if (!renderGraph || !proceduralSwapPending_) return;
-    AdvanceRecipePublication(true);
+    while (proceduralSwapPending_) AdvanceRecipePublication(true);
 }
 
 void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
@@ -879,9 +880,8 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
         if (recompileAfterAnalysis_) {
             recompileAfterAnalysis_=false;
             scene->staged.reset();
-            auto registry=std::make_shared<Vixen::SVO::RecipeRegistry>(proceduralRecipes_);
-            std::vector<uint32_t> dirty;
-            for (auto& entry:pendingRecipeAnalyses_) dirty.push_back(entry.first);
+            auto [registry,dirty]=recipeEdits_.Begin(proceduralRecipes_);
+            if (!registry) return RejectRecipePublication("recipe dependency rejected");
             scene->changes.submit(++scene->changeJob,[registry,upload=scene->PrepareUpload(recipeRequest_),dirty=std::move(dirty),
                 material=ForceProceduralMaterialVariant(),cache=recipePrograms_.Live().fields,
                 atlas=scene->AtlasSnapshot(),tolerance=renderPathConfig_.shellTolerancePx]() mutable {
@@ -930,15 +930,14 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
             }
         }
         if (scene->RefreshStagedView(recipeRequest_)) {
-            if (wait) AdvanceRecipePublication(true);
             return;
         }
         if (!CommitProceduralRecipes()) return RejectRecipePublication("incompatible recipe reader");
         auto result=std::move(scene->staged);
-        proceduralRecipes_=std::move(*result->registry);
-        pendingRecipeAnalyses_.clear();
+        recipeEdits_.Accept(proceduralRecipes_,std::move(*result->registry));
         pendingRecipeRegistry_.reset();
-        proceduralSwapPending_ = false;
+        proceduralSwapPending_ = recompileAfterAnalysis_ = !recipeEdits_.empty();
+        if (proceduralSwapPending_) ++recipeRequest_;
     } catch (const std::exception& failure) {
         RejectRecipePublication(failure.what());
     } catch (...) {
@@ -948,12 +947,20 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
 
 void VulkanGraphApplication::RejectRecipePublication(std::string_view reason) {
     if (mainLogger) mainLogger->Error("Recipe version rejected: " + std::string(reason));
+    if (renderGraph->GetInstance(bodyOctreeSceneNode_)) recipeEdits_.Reject(reason);
+    else recipeEdits_.RejectAll(reason);
     proceduralShaderPrecompileBuilding_ = proceduralSwapPending_ = recompileAfterAnalysis_ = false;
     if (auto* scene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode_)))
         scene->staged.reset();
     recipePublicationFailed_ = true;
     recipePrograms_.Discard();
     pendingRecipeRegistry_.reset();
+    if (!recipeEdits_.empty()) {
+        ++recipeRequest_;
+        recipePublicationFailed_ = false;
+        proceduralSwapPending_ = recompileAfterAnalysis_ = true;
+        return;
+    }
     recipeCompilePendingSerial_ = recipeEditSerial_;
     PublishRecipeCompileFailure();
 }

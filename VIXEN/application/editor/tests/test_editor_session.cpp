@@ -932,6 +932,64 @@ TEST_F(EditorSession, ThePreviousRecipeKeepsItsBoundsAndCameraUntilTheNextIsLive
     EXPECT_EQ(EditorState().value("statusLine", "").find("previous picture"), std::string::npos);
 }
 
+TEST_F(EditorSession, RecipeEditsSurviveAnUnrelatedRejection) {
+    const auto capture = [&](const char* name) {
+        const char* root = std::getenv("VIXEN_RECIPE_EDIT_PICTURES");
+        if (!root) return;
+        std::string error;
+        const auto scene = std::filesystem::path(root) / (std::string("scene-") + name);
+        ASSERT_TRUE(app_->CaptureFrameToPng(scene.string(), error)) << error;
+        const auto reply = Answer(client_.Send("appflow.readback",
+            {{"selection", {{"type", "fullFrame"}}}, {"format", "png"}}));
+        ASSERT_TRUE(reply.value("ok", false)) << reply.dump().substr(0, 400);
+        const auto bytes = DecodeBase64(reply.at("result").at("pixelsBase64").get_ref<const std::string&>());
+        ASSERT_EQ(bytes.substr(1, 3), "PNG");
+        std::ofstream out(std::filesystem::path(root) / name, std::ios::binary);
+        ASSERT_TRUE(out.write(bytes.data(), bytes.size()));
+    };
+
+    ASSERT_NO_FATAL_FAILURE(OpenPack());
+    ASSERT_NO_FATAL_FAILURE(Dispatch("OpenRecipe", {{"recipeId", "probe:first"}}));
+    ASSERT_TRUE(PictureIsLive());
+    const auto original = app_->RecipeProgramVersion();
+    ASSERT_NO_FATAL_FAILURE(capture("before.png"));
+    app_->HoldProceduralShaderSwapForTest(true);
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "b: [1, 1, 1]", "b: [2, 0.5, 1]"));
+    ASSERT_TRUE(TicksUntil([&] { return app_->IsProceduralShaderSwapPending(); }, PackTexts()));
+    ASSERT_NO_FATAL_FAILURE(capture("held.png"));
+    EXPECT_EQ(app_->RecipeProgramVersion(), original);
+    ASSERT_TRUE(ShowNextPicture());
+    ASSERT_TRUE(PictureIsLive());
+    const auto changed = app_->RecipeProgramVersion();
+    ASSERT_GT(changed, original);
+    ASSERT_NO_FATAL_FAILURE(capture("changed.png"));
+
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: bulge,", "name: ,"));
+    ASSERT_TRUE(TicksUntil([&] { return !app_->LastEditorError().empty(); }, PackTexts()));
+    ASSERT_NO_FATAL_FAILURE(capture("broken.png"));
+    EXPECT_EQ(app_->RecipeProgramVersion(), changed);
+
+    // The editor maps open documents to one preview slot. Reject a distinct
+    // renderer id too, so the next save cannot simply overwrite that draft.
+    constexpr uint32_t other = 0x50425546u;
+    Vixen::SVO::RecipeRegistry::RecipeEntry row;
+    row.bytecode = {Vixen::SVO::Recipe::ParityCorpus::sphere(glm::vec3(0), 1)};
+    ASSERT_EQ(app_->RegisterProceduralRecipe(other, row), Vixen::SVO::RecipeRegistry::RegisterResult::Ok);
+    SetEnv("VIXEN_EDITOR_FORCE_RECIPE_COMPILE_FAILURE", "1");
+    app_->RecompileProceduralShader();
+    SetEnv("VIXEN_EDITOR_FORCE_RECIPE_COMPILE_FAILURE", "0");
+    ASSERT_EQ(app_->Tick(), TickStatus::Running);
+    ASSERT_FALSE(app_->RecipeEditError(other).empty());
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "name: ,", "name: bulge,"));
+    ASSERT_NO_FATAL_FAILURE(ReplaceInText("first", "b: [2, 0.5, 1]", "b: [0.5, 2, 1]"));
+    ASSERT_TRUE(TicksUntil([&] { return app_->LastEditorError().empty(); }, PackTexts()));
+    ASSERT_TRUE(PictureIsLive());
+    ASSERT_GT(app_->RecipeProgramVersion(), changed);
+    EXPECT_FALSE(app_->RecipeEditError(other).empty());
+    EXPECT_EQ(app_->ProceduralRecipes().Get(other), nullptr);
+    ASSERT_NO_FATAL_FAILURE(capture("independent.png"));
+}
+
 TEST_F(EditorSession, FailedShaderActivationKeepsThePreviousPictureAndAllowsRetry) {
     CheckPublicationRollback(true);
 }

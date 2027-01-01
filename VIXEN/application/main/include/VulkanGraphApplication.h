@@ -51,6 +51,7 @@ namespace Vixen::SVO { struct BodyInstanceGpu; }  // Per-body host row split acr
 namespace Vixen::SVO { struct BodyInstanceRowDelta; }  // RE5: one edited row of the staged instance list
 namespace Vixen::SVO { struct ConcatenatedOctrees; }  // Spec B I3: boot-baked recipe pool (SetRecipePool)
 #include "Recipe/RecipeRegistry.h"  // Lazy-Procedural-Delta-Baseline Inc0 M5: zero-bake uber-shader recipes.
+#include "RecipeEdits.h"
 #include "Recipe/RecipeGpuTables.h" // versioned recipe code and parameters
 // Real include (not forward-declared like the two lines above) -- RecipeEntry is a NESTED type of
 // RecipeRegistry, and RegisterProceduralRecipe below takes one by value; a forward-declared class
@@ -593,17 +594,7 @@ private:
     void PollRecipePreviewFences();
     void StampRecipePreviewFrame();
     void PublishRecipeCompileFailure();
-
-    // RE8: bound/occupancy analysis of a runtime recipe edit runs on a worker. The registry holds a
-    // provisional entry (old analysis fields) at once; the analysed entry is published on the frame
-    // thread when ready, and the shader precompile starts only after the last publish.
-    struct PendingRecipeAnalysis {
-        uint64_t generation = 0;
-        std::future<Vixen::SVO::RecipeRegistry::RecipeEntry> analysed;
-    };
-    std::unordered_map<uint32_t, PendingRecipeAnalysis> pendingRecipeAnalyses_;
-    std::vector<PendingRecipeAnalysis> retiredAnalyses_;
-    uint64_t recipeAnalysisGeneration_ = 0;
+    RecipeEdits recipeEdits_;
     bool recompileAfterAnalysis_ = false;
     Vixen::SVO::RecipeRegistry::RegisterResult SubmitRecipeMutation(
         uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry, bool replace);
@@ -850,6 +841,7 @@ public:
     // The registry the shader builders read: the entries as registered (bounds, occupancy grid,
     // glyph rows). Read-only; diagnostics replay a ray on the CPU against the same data.
     const Vixen::SVO::RecipeRegistry& ProceduralRecipes() const { return proceduralRecipes_; }
+    std::string_view RecipeEditError(uint32_t id) const { return recipeEdits_.Error(id); }
     // R860 RL0: registers a recipe's derived shells (digest-keyed, registry-allocated keys) and
     // records them as its LOD variants. Called after the recipe registered, when a shell tolerance is set.
     void RegisterDerivedShells(uint32_t recipeId, const Vixen::SVO::RecipeRegistry::RecipeEntry& recipe);

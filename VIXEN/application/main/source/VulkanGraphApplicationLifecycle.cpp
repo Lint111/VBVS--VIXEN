@@ -282,6 +282,7 @@ void VulkanGraphApplication::ResetEngineContextForRetry() {
     // must start empty or the retry fails with DuplicateId.
     engine_.reset();
     proceduralRecipes_.Clear();
+    recipeEdits_ = {};
     nodeRegistry = nullptr;
     messageBus = nullptr;
     renderGraph = nullptr;
