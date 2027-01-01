@@ -7,6 +7,7 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <span>
 #include <stdexcept>
 #include <string>
@@ -409,6 +410,24 @@ public:
     [[nodiscard]] const std::vector<uint32_t>* ShellVariants(uint32_t recipeId) const {
         const auto found = shellVariants_.find(recipeId);
         return found == shellVariants_.end() ? nullptr : &found->second;
+    }
+
+    // Run after the whole edit batch has installed its ladders. Shared forms remain live,
+    // and retired keys are never reassigned while older frame snapshots can still name them.
+    void PruneUnusedShells() {
+        if (derivedShellKeys_.empty()) return;
+        std::set<uint32_t> used;
+        for (const auto& [id, keys] : shellVariants_)
+            used.insert(keys.begin(), keys.end());
+        for (auto it = derivedShellKeys_.begin(); it != derivedShellKeys_.end();) {
+            if (used.contains(it->second)) {
+                ++it;
+            } else {
+                entries_.erase(it->second);
+                it = derivedShellKeys_.erase(it);
+                ++generation_;
+            }
+        }
     }
 
     // Drops every entry. The generation still advances so cached snapshots keyed on it are invalidated.

@@ -470,11 +470,11 @@ Vixen::SVO::Recipe::RecipeRegistrationAnalysis AnalyzeEntry(Vixen::SVO::RecipeRe
 // Keep recent immutable analysis outputs on the owning edit worker.
 // Key only closed, ordinary geometry. Shells, paths and glyphs use the
 // full registration service. Never carry material or placement state.
-void AnalyzeEdit(Vixen::SVO::RecipeRegistry::RecipeEntry& row) {
+void AnalyzeEdit(Vixen::SVO::RecipeRegistry::RecipeEntry& row, bool lodShells) {
     using Entry=Vixen::SVO::RecipeRegistry::RecipeEntry;
-    if (!row.glyphBakedRows.empty() || !row.glyphInstances.empty() || !row.pathInstances.empty() ||
+    if (lodShells || !row.glyphBakedRows.empty() || !row.glyphInstances.empty() || !row.pathInstances.empty() ||
         !row.planProgram.empty() || !row.blocks.empty() || ForcedShellLevel()) {
-        (void)AnalyzeEntry(row);
+        (void)AnalyzeEntry(row, lodShells);
         return;
     }
     std::string key;
@@ -674,8 +674,8 @@ VulkanGraphApplication::PackRecipeRegistrationResult VulkanGraphApplication::Reg
 // registered once per content digest under a key the registry allocates (R841.2). The recipe's
 // ladder then names those keys, finest first. A shell the registry refuses ends the ladder there:
 // a coarser shell is only reached through the finer ones.
-void VulkanGraphApplication::RegisterDerivedShells(uint32_t recipeId,
-                                                   const Vixen::SVO::RecipeRegistry::RecipeEntry& recipe) {
+static void InstallShells(Vixen::SVO::RecipeRegistry& registry, uint32_t recipeId,
+                          const Vixen::SVO::RecipeRegistry::RecipeEntry& recipe) {
     std::vector<uint32_t> keys;
     for (const auto& shell : recipe.derivedShells) {
         Vixen::SVO::RecipeRegistry::RecipeEntry shellEntry{};
@@ -690,25 +690,26 @@ void VulkanGraphApplication::RegisterDerivedShells(uint32_t recipeId,
         const std::string digest = Vixen::SVO::Recipe::RecipeContentDigest(shellEntry.bytecode);
         (void)AnalyzeEntry(shellEntry, /*lodShells=*/false);
         uint32_t key = 0u;
-        const std::size_t registeredBefore = proceduralRecipes_.Ids().size();
-        const auto result = proceduralRecipes_.RegisterDerivedShell(digest, shellEntry, key);
+        const auto result = registry.RegisterDerivedShell(digest, shellEntry, key);
         if (result != Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
-            if (mainLogger)
-                VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RegisterDerivedShells] recipeId=" +
-                                    std::to_string(recipeId) + " shell " + std::to_string(keys.size() + 1) +
-                                    " was refused (status " + std::to_string(static_cast<int>(result)) +
-                                    "); the ladder stops at the finer shells");
+            std::printf("[LOD_SHELLS] recipe=%u shell %zu refused (status %d)\n",
+                        recipeId, keys.size() + 1, static_cast<int>(result));
             break;
         }
-        if (proceduralRecipes_.Ids().size() > registeredBefore)  // a new digest, not a shared shell
-            RegisterRecipeContent(key, *proceduralRecipes_.Get(key));
         keys.push_back(key);
     }
     std::printf("[LOD_SHELLS] recipe=%u shells=%zu keys=", recipeId, keys.size());
     for (const uint32_t key : keys) std::printf("%08x ", key);
     std::printf("\n");
     std::fflush(stdout);
-    proceduralRecipes_.SetShellVariants(recipeId, std::move(keys));
+    registry.SetShellVariants(recipeId, std::move(keys));
+}
+
+void VulkanGraphApplication::RegisterDerivedShells(uint32_t recipeId,
+                                                   const Vixen::SVO::RecipeRegistry::RecipeEntry& recipe) {
+    InstallShells(proceduralRecipes_, recipeId, recipe);
+    for (auto key : *proceduralRecipes_.ShellVariants(recipeId))
+        RegisterRecipeContent(key, *proceduralRecipes_.Get(key));
 }
 
 bool VulkanGraphApplication::PredictRecipe(uint32_t id,double pixels) {
@@ -727,10 +728,12 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProced
         return result;
     }
 
-    (void)AnalyzeEntry(entry);
+    (void)AnalyzeEntry(entry, renderPathConfig_.shellTolerancePx > 0.f);
     const auto result = proceduralRecipes_.Replace(recipeId, entry);
     if (result == Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
         RegisterRecipeContent(recipeId, entry);
+        if (renderPathConfig_.shellTolerancePx > 0.f) RegisterDerivedShells(recipeId, entry);
+        proceduralRecipes_.PruneUnusedShells();
         AdvanceRecipeEditSerial();
     }
     return result;
@@ -893,12 +896,14 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
                 BodyOctreeSceneNode::Product next;
                 for (auto id:dirty) {
                     auto row=*registry->Get(id);
-                    AnalyzeEdit(row);
+                    AnalyzeEdit(row, tolerance > 0.f);
                     if (registry->Replace(id,row)!=Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
                         next.error = "analysed row rejected";
                         return next;
                     }
+                    if (tolerance > 0.f) InstallShells(*registry, id, row);
                 }
+                registry->PruneUnusedShells();
                 next.registry=registry;
                 next.code=Vixen::SVO::Recipe::CompileRecipes(*registry,material,cache);
                 auto& t=next.tables;
@@ -914,6 +919,13 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
             if (!scene->staged->error.empty()) return RejectRecipePublication(scene->staged->error);
             if (!scene->staged->refreshed) {
                 pendingRecipeRegistry_ = scene->staged->registry;
+                // The worker only touches its candidate. Populate the content cache on the frame thread.
+                for (const auto& dirty : pendingRecipeAnalyses_) {
+                    if (const auto* keys = pendingRecipeRegistry_->ShellVariants(dirty.first))
+                        for (auto key : *keys)
+                            if (!proceduralRecipes_.Get(key))
+                                RegisterRecipeContent(key, *pendingRecipeRegistry_->Get(key));
+                }
                 auto& code = scene->staged->code;
                 const bool structural = !recipePrograms_.Live().SameCode(code);
                 recipePrograms_.Stage(recipeRequest_, std::move(code));
