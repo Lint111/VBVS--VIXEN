@@ -736,7 +736,7 @@ std::function<bool(BodyOctreeSceneNode::Product&)> BodyOctreeSceneNode::PrepareU
         }
         const size_t prefix = words.size() + tables.values.Values().size();
         using DistanceBricks::Directory;
-        const auto size = tables.layout ? Directory(*tables.layout, prefix).words
+        const auto size = tables.layout ? Directory(*tables.layout, prefix,0).words
                                         : std::bit_ceil(prefix) + Directory::footer;
         CheckDistanceStorage(device, size);
         upload->slots.assign(kRingSize, {});
@@ -821,7 +821,7 @@ void BodyOctreeSceneNode::PublishRecipes(
         // Before the first camera frame only the aligned prefix and footer
         // are known. DistanceFrame checks the actual view on every rebuild.
         using DistanceBricks::Directory;
-        CheckDistanceStorage(device, tables.layout ? Directory(*tables.layout, prefix).words
+        CheckDistanceStorage(device, tables.layout ? Directory(*tables.layout, prefix,0).words
                                                    : std::bit_ceil(prefix) + Directory::footer);
     }
     if (tables.bake.empty()) tables.bake.push_back(0u);
@@ -1632,8 +1632,12 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     std::span<const uint32_t> predicted;
     if (observer_ && observer_->prepared) predicted=observer_->prepared->owners;
     const Directory directory(prepared,valuesAt+inputs.size(),limit,spare,predicted,hits);
+    // Release optional capacity on pressure, only after this slot's fence.
+    const auto allocated=distanceFrames_.IsInitialized() && distanceFrames_.GetUniformBuffer(frame) ?
+        distanceFrames_.GetFrameData(frame).uniformBufferSize/sizeof(float) : 0;
+    const bool shrink=allocated>limit && allocated>std::bit_ceil(directory.words);
     if (distanceFrames_.IsInitialized() && distanceFrames_.GetUniformBuffer(frame) && version.key == key &&
-        !moved && version.valueCount == inputs.size() && version.resident==directory.resident &&
+        !shrink && !moved && version.valueCount == inputs.size() && version.resident==directory.resident &&
         version.scoutCount==directory.scoutCount && version.world.lock()==prepared.world) {
         auto* words = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
         if (version.scoutCount) {
@@ -1654,7 +1658,8 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     const size_t words = directory.words;
     const size_t pageStart = directory.pageStart;
     CheckDistanceStorage(device, words);
-    bool grown = EnsureStorageSlot(distanceFrames_, device, frame, words*sizeof(float));
+    if (shrink) distanceFrames_.CreateStorageBuffer(frame,std::bit_ceil(words*sizeof(float)));
+    bool grown = shrink || EnsureStorageSlot(distanceFrames_, device, frame, words*sizeof(float));
     const bool uploaded = std::exchange(version.prefixUploaded, false);
     auto* data = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
     if (!data) throw std::runtime_error("Cannot publish distance frame");

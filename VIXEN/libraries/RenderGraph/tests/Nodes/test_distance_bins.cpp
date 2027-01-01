@@ -205,10 +205,14 @@ TEST(SpatialTree, ColdDirectoryKeepsParentWithoutEightWarmChildren) {
     frame.selection.resize(8);
     for (unsigned i=0;i<8;++i) {
         const glm::vec3 p(i&1 ? 1.f:-2.f,i&2 ? 1.f:-2.f,i&4 ? 1.f:-2.f);
+        Vixen::SVO::SetInstanceTranslationScale(bodies[i],p+.5f,1.f);
+        bodies[i].values={0,1};
         frame.parts.push_back({p,{},p+1.f,i,1,0,3});
     }
     frame.world=std::make_shared<SpatialTree>(frame.parts);
-    frame.summaries=Summarize(frame,bodies,{},{},{},nullptr);
+    const float radius[]={.5f};
+    frame.summaries=Summarize(frame,bodies,{},{},radius,nullptr);
+    ASSERT_EQ(frame.summaries->rows.front()[13]&1u,1u);
     frame.sources=std::make_shared<Publication>(frame.key,frame.parts,Blocks{},bodies,frame.selection,nullptr);
     frame.light=std::make_shared<List>();
     const Directory cold(frame,0);
@@ -226,6 +230,18 @@ TEST(SpatialTree, ColdDirectoryKeepsParentWithoutEightWarmChildren) {
     const Directory turn(frame,0,SIZE_MAX,0,forecast);
     EXPECT_EQ(turn.resident,(std::vector<uint32_t>{0,frame.world->terminals[6]}));
     EXPECT_EQ(Directory(frame,0,SIZE_MAX,0,{},hits).resident,warm.resident);
+    // The pinhole footprint spans the parent at this depth. A predicted
+    // owner alone is not evidence that its children need warming.
+    frame.key.view.focalY=100;
+    frame.key.view.viewZz=1;
+    frame.key.view.viewZw=10000;
+    frame.camera.entries={{6,9998}};
+    EXPECT_EQ(Directory(frame,0,SIZE_MAX,0,forecast).resident,cold.resident);
+    frame.key.view.viewZw=5;
+    frame.camera.entries={{6,3}};
+    EXPECT_EQ(Directory(frame,0).resident,turn.resident);
+    frame.camera.entries.clear();
+    EXPECT_EQ(Directory(frame,0).resident,cold.resident);
 }
 
 TEST(DeviceBudgetTest, PoolsCompeteWithinRoundedBindingLimit) {

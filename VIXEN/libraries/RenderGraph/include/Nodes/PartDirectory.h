@@ -11,24 +11,44 @@ inline std::vector<uint32_t> ResidentRows(const Layout& frame, size_t limit,
     const auto& tree=*frame.world;
     if (tree.nodes.empty()) return {};
     std::vector<float> priority(tree.nodes.size());
-    auto request=[&](uint32_t part,float score) {
-        if (part>=tree.terminals.size()) return;
-        for (auto i=tree.terminals[part];i!=UINT32_MAX;i=frame.summaries->parents[i]) {
+    const auto& parents=frame.summaries->parents;
+    auto request=[&](uint32_t node,float score) {
+        for (auto i=node;i!=UINT32_MAX;i=parents[i]) {
             if (priority[i]>=score) break;
             priority[i]=score;
         }
+    };
+    const auto& view=frame.key.view;
+    const float focal=std::max(std::abs(view.focalX),std::abs(view.focalY));
+    auto projected=[&](uint32_t part,float score) {
+        if (score<=0) return;
+        auto node=tree.terminals[part];
+        // Use the nearest face of the whole parent, including siblings.
+        // A small leaf alone cannot justify substituting its ancestor.
+        const glm::vec3 z(view.viewZx,view.viewZy,view.viewZz);
+        while (focal>0 && parents[node]!=UINT32_MAX) {
+            const auto parent=parents[node];
+            const auto& row=frame.summaries->rows[parent];
+            if (!(row[13]&1u)) break;
+            const auto& b=tree.nodes[parent];
+            const float nearZ=glm::dot(z,(b.low+b.high)*.5f)+view.viewZw-
+                              glm::dot(glm::abs(z),(b.high-b.low)*.5f);
+            if (nearZ<std::bit_cast<float>(row[3])*focal) break;
+            node=parent;
+        }
+        request(node,score);
     };
     priority[0]=FLT_MAX;
     for (auto entry:frame.camera.entries) {
         auto part=entry.part&65535u;
         if (part>=frame.parts.size()) continue;
         const auto& p=frame.parts[part];
-        const float pixels=glm::length(p.high-p.low)*std::abs(frame.key.view.focalY)/
+        const float pixels=glm::length(p.high-p.low)*focal/
                            std::max(entry.nearDepth,1.e-6f);
-        if (pixels>1.f) request(part,1.f+pixels);
+        projected(part,1.f+pixels);
     }
     for (float hit:scouts)
-        if (hit>=1 && hit<=float(frame.parts.size())) request(uint32_t(hit)-1,2.f);
+        if (hit>=1 && hit<=float(frame.parts.size())) request(tree.terminals[uint32_t(hit)-1],2.f);
     if (!predicted.empty()) {
         std::vector<float> weights(frame.selection.size());
         float rank=1.f;
@@ -37,7 +57,7 @@ inline std::vector<uint32_t> ResidentRows(const Layout& frame, size_t limit,
             rank-=1.f/float(predicted.size());
         }
         for (uint32_t i=0;i<frame.parts.size();++i)
-            if (frame.parts[i].owner<weights.size()) request(i,weights[frame.parts[i].owner]);
+            if (frame.parts[i].owner<weights.size()) projected(i,weights[frame.parts[i].owner]);
     }
     std::vector<uint32_t> rows;
     for (uint32_t i=0;i<priority.size();++i) if (priority[i]>0) rows.push_back(i);
