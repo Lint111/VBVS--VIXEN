@@ -51,7 +51,7 @@
 #include "Recipe/RecipeRegistry.h"
 #include "Recipe/RecipeBaker.h"
 #include "TestReflectedLayout.h"
-#include "TestVkValidation.h"
+#include "RenderGraphHeavyTestFixtures.h"
 #include "VulkanGlobalNames.h"  // VixenSelectWslGpuIcd
 
 #include <vulkan/vulkan.h>
@@ -165,104 +165,38 @@ PushConstants MakeCamera(const glm::vec3& eye, const glm::vec3& target,
 // ---------------------------------------------------------------------------
 // Render fixture (mirrors test_body_instance_raymarch_render.cpp).
 // ---------------------------------------------------------------------------
-class RecipeAuthoringGateTest : public ::testing::Test {
+class RecipeAuthoringGateTest : public Vixen::RenderGraph::Tests::RenderGraphComputeTest {
 protected:
-    VkInstance       instance_       = VK_NULL_HANDLE;
-    VkPhysicalDevice physicalDevice_ = VK_NULL_HANDLE;
-    VkDevice         logicalDevice_  = VK_NULL_HANDLE;
-    VkQueue          queue_          = VK_NULL_HANDLE;
-    VkCommandPool    commandPool_    = VK_NULL_HANDLE;
-    uint32_t         queueFamily_    = 0;
-    bool             deviceConfirmed_ = false;
-    std::string      selectedDeviceName_;
-    std::unique_ptr<VulkanDevice> deviceShell_;
+    // Every picture submits the same compiled march program. Only descriptors,
+    // push constants, scene buffers and readback resources vary.
+    struct Suite {
+        Vixen::RenderGraph::Tests::RenderGraphHeavyVulkanContext device;
+        Vixen::RenderGraph::Tests::ComputePass march;
+    };
+    static inline std::unique_ptr<Suite> suite_;
 
-    static bool IsRealGpu(const VkPhysicalDeviceProperties& p) {
-        return p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-               p.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
+    static void SetUpTestSuite() {
+        suite_ = std::make_unique<Suite>();
+        ASSERT_NO_FATAL_FAILURE(suite_->device.BeginComputeSuite("test_recipe_authoring_gate", false));
+        const auto spirv = ReadSpirv(GLSL_RAYMARCH_SPV);
+        ASSERT_FALSE(spirv.empty()) << "SPIR-V missing: " << GLSL_RAYMARCH_SPV;
+        ASSERT_NO_FATAL_FAILURE(suite_->device.Prepare(suite_->march, spirv, sizeof(PushConstants), 0));
+        ASSERT_EQ(suite_->march.compilation.get(), VK_SUCCESS);
+        ASSERT_NE(suite_->march.pipeline, VK_NULL_HANDLE);
     }
 
-    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& p) {
-        std::string n(p.deviceName); for (char& c : n) c = char(::tolower(c));
-        const bool isSoftware =
-            (n.find("llvmpipe") != std::string::npos ||
-             n.find("lavapipe") != std::string::npos) &&
-            p.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-        const bool isDozen = n.find("direct3d12") != std::string::npos;
-        return isSoftware || isDozen;
+    static void TearDownTestSuite() {
+        if (suite_->device.logicalDevice_) suite_->march.Release(suite_->device.logicalDevice_);
+        suite_->device.EndVulkanTest();
+        suite_.reset();
     }
+
+    RecipeAuthoringGateTest() : RenderGraphComputeTest(suite_->device) {}
 
     void SetUp() override {
-        VixenSelectWslGpuIcd();
-        VkApplicationInfo ai{}; ai.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
-        ai.pApplicationName = "test_recipe_authoring_gate"; ai.apiVersion = VK_API_VERSION_1_3;
-        const auto layers = EnabledValidationLayers();
-        const char* exts[] = {VK_EXT_DEBUG_UTILS_EXTENSION_NAME};
-        VkInstanceCreateInfo ci{}; ci.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
-        ci.pApplicationInfo = &ai;
-        ci.enabledLayerCount   = uint32_t(layers.size());
-        ci.ppEnabledLayerNames = layers.empty() ? nullptr : layers.data();
-        ci.enabledExtensionCount = 1; ci.ppEnabledExtensionNames = exts;
-        ASSERT_EQ(vkCreateInstance(&ci, nullptr, &instance_), VK_SUCCESS);
-        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
-        ASSERT_TRUE(deviceConfirmed_)
-            << "Refusing to run: no usable Vulkan device found (real GPU, software "
-               "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'.";
-        ASSERT_NO_FATAL_FAILURE(CreateLogicalDevice());
-        ASSERT_NO_FATAL_FAILURE(CreateCmdPool());
+        ASSERT_NO_FATAL_FAILURE(RenderGraphComputeTest::SetUp());
         deviceShell_ = std::make_unique<VulkanDevice>(&physicalDevice_);
         deviceShell_->device = logicalDevice_;
-    }
-
-    void TearDown() override {
-        if (deviceShell_) { deviceShell_->device = VK_NULL_HANDLE; deviceShell_.reset(); }
-        if (commandPool_ != VK_NULL_HANDLE) vkDestroyCommandPool(logicalDevice_, commandPool_, nullptr);
-        if (logicalDevice_ != VK_NULL_HANDLE) vkDestroyDevice(logicalDevice_, nullptr);
-        if (instance_     != VK_NULL_HANDLE) vkDestroyInstance(instance_, nullptr);
-    }
-
-    void PickPhysicalDevice() {
-        uint32_t cnt = 0; ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &cnt, nullptr), VK_SUCCESS);
-        ASSERT_GT(cnt, 0u) << "No Vulkan devices visible.";
-        std::vector<VkPhysicalDevice> devs(cnt);
-        ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &cnt, devs.data()), VK_SUCCESS);
-        // Prefer a real discrete/integrated GPU; fall back to software/Dozen only
-        // when no real GPU is visible.
-        for (auto dev : devs) {
-            VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (IsRealGpu(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
-        }
-        for (auto dev : devs) {
-            VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(dev, &p);
-            if (IsFallbackCandidate(p)) { physicalDevice_ = dev; selectedDeviceName_ = p.deviceName; deviceConfirmed_ = true; return; }
-        }
-        VkPhysicalDeviceProperties p{}; vkGetPhysicalDeviceProperties(devs[0], &p);
-        selectedDeviceName_ = p.deviceName;
-    }
-
-    void CreateLogicalDevice() {
-        uint32_t qfCnt = 0; vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &qfCnt, nullptr);
-        std::vector<VkQueueFamilyProperties> qfs(qfCnt);
-        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &qfCnt, qfs.data());
-        bool found = false;
-        for (uint32_t i = 0; i < qfCnt; ++i)
-            if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queueFamily_ = i; found = true; break; }
-        ASSERT_TRUE(found);
-        float prio = 1.0f;
-        VkDeviceQueueCreateInfo qi{}; qi.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        qi.queueFamilyIndex = queueFamily_; qi.queueCount = 1; qi.pQueuePriorities = &prio;
-        VkPhysicalDeviceFeatures feats{}; feats.shaderStorageImageWriteWithoutFormat = VK_TRUE;
-        VkDeviceCreateInfo di{}; di.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi; di.pEnabledFeatures = &feats;
-        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
-        ASSERT_EQ(vkCreateDevice(physicalDevice_, &di, nullptr, &logicalDevice_), VK_SUCCESS);
-        vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
-    }
-
-    void CreateCmdPool() {
-        VkCommandPoolCreateInfo pi{}; pi.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        pi.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT; pi.queueFamilyIndex = queueFamily_;
-        ASSERT_EQ(vkCreateCommandPool(logicalDevice_, &pi, nullptr, &commandPool_), VK_SUCCESS);
     }
 
     template<typename T>
@@ -355,33 +289,10 @@ protected:
         VkImageView cv = MakeView(cImg, VK_FORMAT_R8G8B8A8_UNORM);
         VkImageView iv = MakeView(iImg, VK_FORMAT_R32G32_UINT);
 
-        const auto spirv = ReadSpirv(GLSL_RAYMARCH_SPV);
-        ASSERT_FALSE(spirv.empty()) << "SPIR-V missing: " << GLSL_RAYMARCH_SPV;
-        VkShaderModuleCreateInfo smc{}; smc.sType=VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        smc.codeSize=spirv.size()*4; smc.pCode=spirv.data();
-        VkShaderModule sm=VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateShaderModule(logicalDevice_,&smc,nullptr,&sm), VK_SUCCESS);
-
-        const auto marchLayout = ReflectComputeLayout(spirv);
-        const auto bindings = marchLayout.ToVulkanBindings();
-        VkDescriptorSetLayoutCreateInfo dslci{}; dslci.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dslci.bindingCount=uint32_t(bindings.size()); dslci.pBindings=bindings.data();
-        VkDescriptorSetLayout dsl=VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateDescriptorSetLayout(logicalDevice_,&dslci,nullptr,&dsl), VK_SUCCESS);
-
-        VkPushConstantRange pcr{}; pcr.stageFlags=VK_SHADER_STAGE_COMPUTE_BIT; pcr.size=sizeof(pc);
-        VkPipelineLayoutCreateInfo plci{}; plci.sType=VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        plci.setLayoutCount=1; plci.pSetLayouts=&dsl; plci.pushConstantRangeCount=1; plci.pPushConstantRanges=&pcr;
-        VkPipelineLayout pl=VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_,&plci,nullptr,&pl), VK_SUCCESS);
-
-        VkComputePipelineCreateInfo cpci{}; cpci.sType=VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-        cpci.stage.sType=VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-        cpci.stage.stage=VK_SHADER_STAGE_COMPUTE_BIT; cpci.stage.module=sm; cpci.stage.pName="main";
-        cpci.layout=pl;
-        VkPipeline pipeline=VK_NULL_HANDLE;
-        ASSERT_EQ(vkCreateComputePipelines(logicalDevice_,VK_NULL_HANDLE,1,&cpci,nullptr,&pipeline), VK_SUCCESS);
-
+        const auto& marchLayout = suite_->march.bindings;
+        const auto dsl = suite_->march.descriptors;
+        const auto pl = suite_->march.layout;
+        const auto pipeline = suite_->march.pipeline;
         const auto poolSizes = PoolSizesFor(marchLayout);
         VkDescriptorPoolCreateInfo dpci{}; dpci.sType=VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO;
         dpci.maxSets=1; dpci.poolSizeCount=uint32_t(poolSizes.size()); dpci.pPoolSizes=poolSizes.data();
@@ -507,10 +418,6 @@ protected:
         vkDeviceWaitIdle(logicalDevice_);
         vkDestroyBuffer(logicalDevice_,rb,nullptr);       vkFreeMemory(logicalDevice_,rbMem,nullptr);
         vkDestroyDescriptorPool(logicalDevice_,descPool,nullptr);
-        vkDestroyPipeline(logicalDevice_,pipeline,nullptr);
-        vkDestroyPipelineLayout(logicalDevice_,pl,nullptr);
-        vkDestroyDescriptorSetLayout(logicalDevice_,dsl,nullptr);
-        vkDestroyShaderModule(logicalDevice_,sm,nullptr);
         vkDestroyImageView(logicalDevice_,cv,nullptr); vkDestroyImageView(logicalDevice_,iv,nullptr);
         vkDestroyImage(logicalDevice_,cImg,nullptr);    vkFreeMemory(logicalDevice_,cMem,nullptr);
         vkDestroyImage(logicalDevice_,iImg,nullptr);    vkFreeMemory(logicalDevice_,iMem,nullptr);

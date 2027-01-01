@@ -268,9 +268,61 @@ bool ReferenceOccluded(const glm::vec3& surfacePoint, const glm::vec3& normal,
 
 }  // namespace
 
-class ShadowCorrectnessTest
-    : public Vixen::RenderGraph::Tests::RenderGraphHeavyVulkanTest {
+class ShadowCorrectnessTest : public Vixen::RenderGraph::Tests::RenderGraphComputeTest {
 protected:
+    using ComputePass = Vixen::RenderGraph::Tests::ComputePass;
+    // A registry snapshot and its two compiled consumers stay together. Camera,
+    // light and frame parameters change per picture, independent of the program.
+    struct SceneProgram {
+        Vixen::SVO::RecipeRegistry registry;
+        ComputePass march, wave;
+    };
+    // A VkPipeline belongs to one logical device. Keep the fixed programs live
+    // across pictures even on drivers that recompile a seeded VkPipelineCache.
+    // Recipe mutations and all writable rendering resources stay case-local.
+    struct Suite {
+        Vixen::RenderGraph::Tests::RenderGraphHeavyVulkanContext device;
+        SceneProgram defaults;
+        ComputePass shade, generated;
+    };
+    static inline std::unique_ptr<Suite> suite_;
+
+    static void SetUpTestSuite() {
+        suite_ = std::make_unique<Suite>();
+        ASSERT_NO_FATAL_FAILURE(suite_->device.BeginComputeSuite("test_shadow_correctness", true));
+        std::cout << "[ device ] " << suite_->device.selectedDeviceName_ << "\n";
+    }
+
+    static void TearDownTestSuite() {
+        auto& device = suite_->device;
+        if (device.logicalDevice_) {
+            for (auto* pass : {&suite_->defaults.march, &suite_->defaults.wave,
+                               &suite_->shade, &suite_->generated})
+                pass->Release(device.logicalDevice_);
+        }
+        device.EndVulkanTest();
+        suite_.reset();
+    }
+
+    ShadowCorrectnessTest() : RenderGraphComputeTest(suite_->device) {}
+
+    SceneProgram base_, edited_;
+
+    void SetUp() override {
+        ASSERT_NO_FATAL_FAILURE(RenderGraphComputeTest::SetUp());
+        deviceShell_ = MakeTestDeviceShell(physicalDevice_, logicalDevice_, queue_, device_.queueFamily_);
+        submitOwner_ = std::make_unique<TestQueueOwner>(logicalDevice_, queue_);
+        submitOwner_->Attach(*deviceShell_);
+    }
+
+    void TearDown() override {
+        if (logicalDevice_) {
+            for (auto* pass : {&base_.march, &base_.wave, &edited_.march, &edited_.wave})
+                pass->Release(logicalDevice_);
+        }
+        RenderGraphComputeTest::TearDown();
+    }
+
     std::vector<float> host;
     // Procedural BodyInstance layout (only the fields this test needs to set).
     Vixen::SVO::BodyInstanceGpu MakeProceduralSphere(glm::vec3 center, float radius,
@@ -338,189 +390,8 @@ protected:
         provider.Cleanup(CleanupReason::FinalTeardown);
     }
 
-    static bool IsRealGpu(const VkPhysicalDeviceProperties& props) {
-        return props.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ||
-               props.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU;
-    }
-
-    static bool IsFallbackCandidate(const VkPhysicalDeviceProperties& props) {
-        std::string name(props.deviceName);
-        for (char& c : name) c = static_cast<char>(::tolower(c));
-        const bool isSoftware =
-            (name.find("llvmpipe") != std::string::npos ||
-             name.find("lavapipe") != std::string::npos) &&
-            props.deviceType == VK_PHYSICAL_DEVICE_TYPE_CPU;
-        const bool isDozen = name.find("direct3d12") != std::string::npos;
-        return isSoftware || isDozen;
-    }
-
-    void SetUp() override {
-        BeginVulkanTest("test_shadow_correctness");
-
-        ASSERT_NO_FATAL_FAILURE(PickPhysicalDevice());
-        ASSERT_TRUE(deviceConfirmed_)
-            << "Refusing to run: no usable Vulkan device found (real GPU, software "
-               "rasterizer, or Dozen); nearest was '" << selectedDeviceName_ << "'.";
-        std::cout << "[ device ] " << selectedDeviceName_ << "\n";
-
-        ASSERT_NO_FATAL_FAILURE(CreateLogicalDevice());
-        ASSERT_NO_FATAL_FAILURE(CreateCommandPool());
-
-        deviceShell_ = MakeTestDeviceShell(physicalDevice_, logicalDevice_, queue_, queueFamily_);
-        submitOwner_ = std::make_unique<TestQueueOwner>(logicalDevice_, queue_);
-        submitOwner_->Attach(*deviceShell_);
-    }
-
-    struct ComputePass {
-        std::future<VkResult> compilation;
-        ShaderManagement::DescriptorLayoutSpec bindings;
-        VkDescriptorSetLayout descriptors{};
-        VkPipelineLayout layout{};
-        VkPipeline pipeline{};
-
-        bool Started() const { return compilation.valid() || pipeline != VK_NULL_HANDLE; }
-
-        void Release(VkDevice device) {
-            if (compilation.valid()) { EXPECT_EQ(compilation.get(), VK_SUCCESS); }
-            vkDestroyPipeline(device, pipeline, nullptr);
-            vkDestroyPipelineLayout(device, layout, nullptr);
-            vkDestroyDescriptorSetLayout(device, descriptors, nullptr);
-        }
-    };
-    // A registry snapshot and its two compiled consumers stay together. Camera,
-    // light and frame parameters change per picture, independent of the program.
-    struct SceneProgram {
-        Vixen::SVO::RecipeRegistry registry;
-        ComputePass march, wave;
-    };
-    SceneProgram base_, edited_;
-    ComputePass shade_, generated_;
-
-    void TearDown() override {
-        if (logicalDevice_) {
-            for (auto* pass : {&base_.march, &base_.wave, &edited_.march, &edited_.wave, &shade_, &generated_})
-                pass->Release(logicalDevice_);
-        }
-        EndVulkanTest();
-    }
-
     void Prepare(ComputePass& pass, const std::vector<uint32_t>& code, uint32_t pushBytes) {
-        ASSERT_FALSE(code.empty());
-        pass.bindings = ReflectComputeLayout(code);
-        ASSERT_TRUE(pass.bindings.IsValid());
-        const auto bindings = pass.bindings.ToVulkanBindings();
-        VkDescriptorSetLayoutCreateInfo dsl{};
-        dsl.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
-        dsl.bindingCount = static_cast<uint32_t>(bindings.size());
-        dsl.pBindings = bindings.data();
-        ASSERT_EQ(vkCreateDescriptorSetLayout(logicalDevice_, &dsl, nullptr, &pass.descriptors), VK_SUCCESS);
-
-        const VkPushConstantRange range{VK_SHADER_STAGE_COMPUTE_BIT, 0, pushBytes};
-        VkPipelineLayoutCreateInfo layout{};
-        layout.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-        layout.setLayoutCount = 1;
-        layout.pSetLayouts = &pass.descriptors;
-        layout.pushConstantRangeCount = 1;
-        layout.pPushConstantRanges = &range;
-        ASSERT_EQ(vkCreatePipelineLayout(logicalDevice_, &layout, nullptr, &pass.layout), VK_SUCCESS);
-
-        VkShaderModuleCreateInfo module{};
-        module.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO;
-        module.codeSize = code.size() * sizeof(uint32_t);
-        module.pCode = code.data();
-        VkShaderModule shader{};
-        ASSERT_EQ(vkCreateShaderModule(logicalDevice_, &module, nullptr, &shader), VK_SUCCESS);
-        // The independent driver compilations share neither cache nor output.
-        pass.compilation = std::async(std::launch::async, [device = logicalDevice_, shader, &pass] {
-            VkComputePipelineCreateInfo info{};
-            info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
-            info.flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
-            info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
-            info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
-            info.stage.module = shader;
-            info.stage.pName = "main";
-            info.layout = pass.layout;
-            auto result = vkCreateComputePipelines(device, VK_NULL_HANDLE, 1, &info, nullptr, &pass.pipeline);
-            vkDestroyShaderModule(device, shader, nullptr);
-            return result;
-        });
-    }
-
-    void PickPhysicalDevice() {
-        uint32_t count = 0;
-        ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &count, nullptr), VK_SUCCESS);
-        ASSERT_GT(count, 0u) << "No Vulkan physical devices visible.";
-        std::vector<VkPhysicalDevice> devices(count);
-        ASSERT_EQ(vkEnumeratePhysicalDevices(instance_, &count, devices.data()), VK_SUCCESS);
-        // Prefer a real discrete/integrated GPU; fall back to software/Dozen only
-        // when no real GPU is visible.
-        for (VkPhysicalDevice dev : devices) {
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(dev, &props);
-            if (IsRealGpu(props)) {
-                physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                deviceConfirmed_ = true; return;
-            }
-        }
-        for (VkPhysicalDevice dev : devices) {
-            VkPhysicalDeviceProperties props{};
-            vkGetPhysicalDeviceProperties(dev, &props);
-            if (IsFallbackCandidate(props)) {
-                physicalDevice_ = dev; selectedDeviceName_ = props.deviceName;
-                deviceConfirmed_ = true; return;
-            }
-        }
-        VkPhysicalDeviceProperties props{};
-        vkGetPhysicalDeviceProperties(devices[0], &props);
-        selectedDeviceName_ = props.deviceName;
-        deviceConfirmed_  = false;
-    }
-
-    void CreateLogicalDevice() {
-        uint32_t qfCount = 0;
-        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &qfCount, nullptr);
-        ASSERT_GT(qfCount, 0u);
-        std::vector<VkQueueFamilyProperties> qfs(qfCount);
-        vkGetPhysicalDeviceQueueFamilyProperties(physicalDevice_, &qfCount, qfs.data());
-        bool found = false;
-        for (uint32_t i = 0; i < qfCount; ++i) {
-            if (qfs[i].queueFlags & VK_QUEUE_COMPUTE_BIT) { queueFamily_ = i; found = true; break; }
-        }
-        ASSERT_TRUE(found) << "No compute queue family on the selected device";
-
-        float priority = 1.0f;
-        VkDeviceQueueCreateInfo qInfo{};
-        qInfo.sType = VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO;
-        qInfo.queueFamilyIndex = queueFamily_; qInfo.queueCount = 1; qInfo.pQueuePriorities = &priority;
-
-        VkPhysicalDeviceFeatures features{};
-        features.shaderStorageImageWriteWithoutFormat = VK_TRUE;
-        // The generated Light row carries the authored transform as f64.  The
-        // generated render-system module therefore declares Float64; enabling
-        // the feature is part of creating the device used by this contract
-        // test, rather than relying on a driver to accept an undeclared
-        // capability.
-        VkPhysicalDeviceFeatures supported{};
-        vkGetPhysicalDeviceFeatures(physicalDevice_, &supported);
-        ASSERT_TRUE(supported.shaderFloat64)
-            << "generated Light rows require VkPhysicalDeviceFeatures::shaderFloat64";
-        features.shaderFloat64 = VK_TRUE;
-
-        VkDeviceCreateInfo dInfo{};
-        dInfo.sType = VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO;
-        dInfo.queueCreateInfoCount = 1; dInfo.pQueueCreateInfos = &qInfo;
-        dInfo.pEnabledFeatures = &features;
-        ASSERT_TRUE(VixenCheckAdapter(physicalDevice_));
-        ASSERT_EQ(vkCreateDevice(physicalDevice_, &dInfo, nullptr, &logicalDevice_), VK_SUCCESS);
-        vkGetDeviceQueue(logicalDevice_, queueFamily_, 0, &queue_);
-    }
-
-    void CreateCommandPool() {
-        VkCommandPoolCreateInfo poolInfo{};
-        poolInfo.sType = VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO;
-        poolInfo.flags = VK_COMMAND_POOL_CREATE_RESET_COMMAND_BUFFER_BIT;
-        poolInfo.queueFamilyIndex = queueFamily_;
-        ASSERT_EQ(vkCreateCommandPool(logicalDevice_, &poolInfo, nullptr, &commandPool_), VK_SUCCESS);
+        device_.Prepare(pass, code, pushBytes, VK_PIPELINE_CREATE_DISPATCH_BASE_BIT);
     }
 
     uint32_t FindMemoryType(uint32_t typeFilter, VkMemoryPropertyFlags required) {
@@ -745,7 +616,9 @@ protected:
         static_assert(offsetof(GeneratedPushConstants, extent) == 8, "generated extent@8");
         static_assert(offsetof(GeneratedPushConstants, frame) == 16, "generated frame@16");
         static_assert(offsetof(GeneratedPushConstants, cameraPosition) == 32, "generated camera@32");
-        auto& scene = recipes ? *recipes : base_;
+        auto& scene = recipes ? *recipes : suite_->defaults;
+        auto& shade_ = suite_->shade;
+        auto& generated_ = suite_->generated;
         const auto* registry = recipes ? &scene.registry : nullptr;
         if (!recipes && !scene.wave.Started()) {
             ASSERT_NO_FATAL_FAILURE(Prepare(scene.wave, ShadowVisibilityWaveSpirv(), sizeof(PushConstants)));
