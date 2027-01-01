@@ -234,8 +234,9 @@ std::string ShaderPreprocessor::ReadFileToString(const std::filesystem::path& pa
 
 bool ShaderPreprocessor::IsIncludeDirective(const std::string& line, std::string& outIncludeName)
 {
-    // Check for #include directive
-    std::regex includeRegex(R"(^\s*#\s*include\s+[\"<]([^\">]+)[\">])");
+    // This runs on every line of every transitive include, even on a SPIR-V cache hit.
+    if (line.find('#') == std::string::npos) return false;
+    static const std::regex includeRegex(R"(^\s*#\s*include\s+[\"<]([^\">]+)[\">])");
     std::smatch match;
 
     if (std::regex_search(line, match, includeRegex)) {
