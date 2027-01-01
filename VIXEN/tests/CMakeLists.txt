@@ -82,6 +82,12 @@ add_test(NAME Provision.VulkanNotFoundMessage
     COMMAND "${CMAKE_COMMAND}" "-DVIXEN_SMOKE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/vulkan-not-found"
             -P "${VIXEN_ROOT}/cmake/tests/test_vulkan_not_found_message.cmake")
 set_tests_properties(Provision.VulkanNotFoundMessage PROPERTIES LABELS "cpu")
+if(CMAKE_HOST_UNIX AND EXISTS "/dev/dxg" AND VIXEN_WSL_DZN_ICD)
+    vixen_add_test(Provision.WslVulkanCache UNIX_ONLY
+        COMMAND "${CMAKE_COMMAND}" "-DVIXEN_SMOKE_ROOT=${CMAKE_CURRENT_BINARY_DIR}/dozen-cache"
+                -P "${VIXEN_ROOT}/cmake/tests/test_wsl_vulkan_cache.cmake"
+        LABELS "cpu")
+endif()
 vixen_add_test(Provision.WindowingFailure UNIX_ONLY
     COMMAND "${CMAKE_COMMAND}"
             "-DVIXEN_WINDOWING_TEST_ROOT=${CMAKE_CURRENT_BINARY_DIR}/windowing-provisioning"
