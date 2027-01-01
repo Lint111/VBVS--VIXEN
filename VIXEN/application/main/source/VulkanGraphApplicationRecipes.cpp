@@ -553,6 +553,14 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::SubmitRecipeM
     // superseding an in-flight build carries forward the other dirty rows.
     auto result=recipeEdits_.Submit(proceduralRecipes_,recipeId,entry,replace);
     if (result==Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
+        // A host can tick between submitting another row and requesting its
+        // recompile. Do not let the previous snapshot consume newer drafts.
+        if (proceduralSwapPending_ && !recompileAfterAnalysis_) {
+            ++recipeRequest_;
+            recipePrograms_.Discard();
+            pendingRecipeRegistry_.reset();
+            recompileAfterAnalysis_ = true;
+        }
         RegisterRecipeContent(recipeId,entry);
     }
     return result;

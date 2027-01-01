@@ -991,6 +991,22 @@ TEST_F(EditorSession, RecipeEditsSurviveAnUnrelatedRejection) {
     EXPECT_FALSE(app_->RecipeEditError(other).empty());
     EXPECT_EQ(app_->ProceduralRecipes().Get(other), nullptr);
     ASSERT_NO_FATAL_FAILURE(capture("independent.png"));
+
+    // Correct the rejected row, then supersede it between submission and
+    // publication. Flush must analyse the latest radius before accepting it.
+    constexpr auto ok = Vixen::SVO::RecipeRegistry::RegisterResult::Ok;
+    app_->HoldProceduralShaderSwapForTest(true);
+    ASSERT_EQ(app_->ReplaceProceduralRecipe(other, row), ok);
+    app_->RecompileProceduralShader();
+    row.bytecode = {Vixen::SVO::Recipe::ParityCorpus::sphere(glm::vec3(0), 3)};
+    ASSERT_EQ(app_->ReplaceProceduralRecipe(other, row), ok);
+    app_->HoldProceduralShaderSwapForTest(false);
+    app_->FlushProceduralShaderSwap();
+    ASSERT_TRUE(app_->RecipeEditError(other).empty());
+    const auto* fixed = app_->ProceduralRecipes().Get(other);
+    ASSERT_NE(fixed, nullptr);
+    EXPECT_FLOAT_EQ(fixed->bytecode.front().data[3], 3.0f);
+    EXPECT_GE(fixed->boundRadius, 3.0f);
 }
 
 TEST_F(EditorSession, FailedShaderActivationKeepsThePreviousPictureAndAllowsRetry) {
