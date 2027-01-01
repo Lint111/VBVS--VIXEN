@@ -27,6 +27,7 @@
 
 #include "VulkanAdapterPolicy.h"
 #include <gtest/gtest.h>
+#include <latch>
 
 #include "Nodes/BodyOctreeSceneNode.h"
 #include "Data/Nodes/BodyOctreeSceneNodeConfig.h"
@@ -315,6 +316,53 @@ TEST(BodyOctreeRecipeGeneration, OnlyTheLatestCompleteProgramCanBePublished) {
     EXPECT_EQ(versions.Live().words[0], 3);
     EXPECT_EQ(versions.Live().functions, std::to_string(3.f));
     EXPECT_FALSE(versions.Publish(3));
+}
+
+TEST(BodyOctreeRecipeGeneration, WorkerPublishesOnlyTheLatestCompleteEdit) {
+    using namespace Vixen::SVO::Recipe;
+    using Product = BodyOctreeSceneNode::Product;
+    RecipeJit::FrameBuilder<Product> worker;
+    RecipePublication live;
+    std::exception_ptr failure;
+    const auto build = [](uint32_t id) {
+        Product product;
+        product.code.words.assign(2, float(id));
+        product.code.functions = std::to_string(id);
+        return product;
+    };
+    live.Stage(1, build(1).code);
+    ASSERT_TRUE(live.Publish(1));
+
+    std::latch started{1}, release{1};
+    worker.submit(2, [&] {
+        started.count_down();
+        release.wait();
+        return build(2);
+    });
+    started.wait();
+    EXPECT_FALSE(worker.take(2, false, failure));
+    EXPECT_EQ(live.Live().functions, "1");
+    EXPECT_EQ(live.Live().words.front(), 1.f);
+    worker.submit(3, [&] {
+        ADD_FAILURE() << "queued edit was superseded";
+        return build(3);
+    });
+    worker.submit(4, [&] { return build(4); });
+    release.count_down();
+    auto latest = worker.take(4, true, failure);
+    ASSERT_TRUE(latest);
+    live.Stage(4, std::move(latest->code));
+    EXPECT_EQ(live.Live().functions, "1");
+    ASSERT_TRUE(live.Publish(4));
+    EXPECT_EQ(live.Live().functions, "4");
+    EXPECT_EQ(live.Live().words.front(), 4.f);
+
+    worker.submit(5, []() -> Product { throw std::runtime_error("broken edit"); });
+    EXPECT_FALSE(worker.take(5, true, failure));
+    EXPECT_TRUE(failure);
+    EXPECT_EQ(live.Version(), 4u);
+    EXPECT_EQ(live.Live().functions, "4");
+    EXPECT_EQ(live.Live().words.front(), 4.f);
 }
 
 TEST(BodyOctreeRecipeGeneration, ParameterRangesPreserveBinary32IncludingSignedZero) {
@@ -864,19 +912,19 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     RecipePublication programs;
     uint64_t request = 0;
     uint32_t shader = 0;
-    const auto publish = [&](uint32_t value, size_t words, std::string_view fault = {}, uint32_t inputs = 8u) {
-        CompiledRecipes code;
+    const auto makeProduct = [](uint32_t value, size_t words, uint32_t inputs) {
+        BodyOctreeSceneNode::Product product;
+        auto& code = product.code;
         code.functions = std::to_string(value);
         code.words.assign(words, float(value));
         auto field = std::make_shared<CompiledRecipeField>();
         const glm::vec3 center(float(value), 0.f, 0.f);
         field->calls.assign(words, {0u, 1u, center - 0.5f, center + 0.5f, 1.f});
         code.fields[7] = field;
-        programs.Stage(++request, std::move(code));
-        BodyOctreeSceneNode::RecipeTables tables;
+        auto& tables = product.tables;
         const std::vector<float> defaults(inputs, 100.f + value);
-        ASSERT_FALSE(tables.values.SetRecipe(7, inputs, defaults));
-        tables.bounds[7].field = programs.Staged().fields.at(7);
+        EXPECT_FALSE(tables.values.SetRecipe(7, inputs, defaults));
+        tables.bounds[7].field = field;
         tables.atlas.first.emplace(7,0);
         for (const auto& call : field->calls) {
             auto block=std::make_shared<DistanceBricks::Block>();
@@ -891,6 +939,12 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
         tables.emitters.surfaceCells.push_back(value);
         tables.bounds[7].radius = float(value);
         tables.bands.rows.assign(words * kLodBandsPerRecipe, {1.f, value});
+        return product;
+    };
+    const auto publish = [&](uint32_t value, size_t words, std::string_view fault = {}, uint32_t inputs = 8u) {
+        auto product = makeProduct(value, words, inputs);
+        programs.Stage(++request, std::move(product.code));
+        auto& tables = product.tables;
         const auto failAt = [&](std::string_view step) {
             if (fault == "superseded" && step == "retirement") programs.Stage(request + 1, {});
             if (fault == step) throw std::runtime_error("injected recipe failure");
@@ -957,6 +1011,65 @@ TEST_F(BodyOctreeLifetimeTest, EveryRecipePublicationFailurePreservesTheLastComp
     EXPECT_EQ(shader, 3u);
     RecipeSceneProbe::Check(scene, logicalDevice_, 3, 4);
     checkFrames(3);
+
+    // Hold a worker at an event while every live ring slot is drawn.
+    // Supersede both that job and the queued edit before releasing it.
+    std::latch entered{1}, release{1};
+    std::exception_ptr error;
+    const auto obsolete = ++request;
+    scene.changes.submit(obsolete, [&] {
+        entered.count_down();
+        release.wait();
+        return makeProduct(4, 4, 8);
+    });
+    entered.wait();
+    EXPECT_FALSE(scene.changes.take(obsolete, false, error));
+    checkFrames(3);
+    scene.changes.submit(++request, [&] {
+        ADD_FAILURE() << "superseded queued edit ran";
+        return makeProduct(5, 4, 8);
+    });
+    const auto submit = [&](uint32_t value) {
+        ++request;
+        scene.changes.submit(request, [&, value, upload = scene.PrepareUpload(request)] {
+            auto next = makeProduct(value, 4, 8);
+            if (!upload(next)) next.error = "upload failed";
+            return next;
+        });
+    };
+    submit(6);
+    release.count_down();
+    const auto collect = [&] {
+        scene.staged = scene.changes.take(request, true, error);
+        ASSERT_FALSE(error);
+        ASSERT_TRUE(scene.staged);
+        ASSERT_TRUE(scene.staged->error.empty());
+        programs.Stage(request, std::move(scene.staged->code));
+    };
+    ASSERT_NO_FATAL_FAILURE(collect());
+    EXPECT_FALSE(scene.changes.take(obsolete, false, error));
+    EXPECT_EQ(programs.Staged().functions, "6");
+    checkFrames(3);
+    scene.PublishRecipes(programs, request, std::move(scene.staged->tables), [&] { shader = 6; });
+    scene.staged.reset();
+    EXPECT_EQ(programs.Version(), request);
+    EXPECT_EQ(shader, 6u);
+    RecipeSceneProbe::Check(scene, logicalDevice_, 6, 4);
+    checkFrames(6);
+
+    // Reject after the upload has completed but before changing any reader.
+    const auto lastGood = request;
+    submit(7);
+    ASSERT_NO_FATAL_FAILURE(collect());
+    const auto broken = [&] { throw std::runtime_error("injected reader failure"); };
+    EXPECT_THROW(scene.PublishRecipes(programs, request, std::move(scene.staged->tables), broken),
+                 std::runtime_error);
+    programs.Discard();
+    scene.staged.reset();
+    EXPECT_EQ(programs.Version(), lastGood);
+    EXPECT_EQ(shader, 6u);
+    RecipeSceneProbe::Check(scene, logicalDevice_, 6, 4);
+    checkFrames(6);
     vkDeviceWaitIdle(logicalDevice_);
     scene.Cleanup(CleanupReason::FinalTeardown);
     base.reset();

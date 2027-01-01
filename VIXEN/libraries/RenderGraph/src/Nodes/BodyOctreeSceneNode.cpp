@@ -681,6 +681,78 @@ BodyOctreeSceneNode::RecipeTables BodyOctreeSceneNode::PrepareTables(const Vixen
     return tables;
 }
 
+// A candidate owns its mapped storage until publication. After exchange
+// this same object pins the old slots (including JIT modules) until both
+// the owner queue and the last external reader have finished.
+struct BodyOctreeSceneNode::Upload {
+    PerFrameResources frames;
+    std::vector<DistanceBricks::Slot> slots;
+    std::vector<float> words;
+    std::unique_ptr<RecipeBuffer> glyphs, bake;
+    ~Upload() { frames.Cleanup(); }
+};
+
+void BodyOctreeSceneNode::BindRecipeRows(RecipeTables& tables, const Bodies& bodies,
+    std::span<const float> inputs, uint64_t epoch, size_t wordCount) {
+    tables.values.Submit(inputs, static_cast<uint32_t>(bodies.size()));
+    tables.materials.clear();
+    tables.materials.reserve(bodies.size());
+    for (uint32_t row = 0; row < bodies.size(); ++row)
+        tables.materials.push_back(BoundMaterial(tables.values, bodies[row], row, wordCount));
+    BuildCameraBounds(bodies, tables.bounds, tables.bands, tables.cameraBounds, inputs);
+    tables.boundEpoch = epoch;
+}
+
+std::function<bool(BodyOctreeSceneNode::Product&)> BodyOctreeSceneNode::PrepareUpload(uint64_t serial) {
+    auto upload = std::exchange(spareUpload_, {});
+    if (!upload) upload = std::make_shared<Upload>();
+    auto key = CurrentKey();
+    key.recipe = serial;
+    return [upload, key, bodies = instances_, previous = Sources(),
+            inputs = std::vector<float>(GetHostRecipeValues().begin(), GetHostRecipeValues().end()),
+            device = GetDevice(), outlines = glyphOutlineInstances_, flat = glyphOutlineFlatWords_,
+            glyphSlot = GetOutput(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_BUFFER.index),
+            bakeSlot = GetOutput(BodyOctreeSceneNodeConfig::GLYPH_OUTLINE_FLAT_BUFFER.index)](Product& product) {
+        if (!device) return false;
+        auto& tables = product.tables;
+        BindRecipeRows(tables, bodies, inputs, key.instances, product.code.words.size());
+        if (previous) tables.layout = std::make_shared<Layout>(Assemble(
+            key, bodies, tables.bounds, tables.bands, tables.atlas, previous, inputs));
+        if (tables.bake.empty()) tables.bake.push_back(0u);
+        upload->glyphs = std::make_unique<RecipeBuffer>(device);
+        upload->bake = std::make_unique<RecipeBuffer>(device);
+        if (tables.bake != flat || outlines.size() != tables.glyphs.size() ||
+            (!outlines.empty() && std::memcmp(outlines.data(), tables.glyphs.data(), std::span(outlines).size_bytes()))) {
+            upload->glyphs->Prepare(glyphSlot, tables.glyphs, "glyph outlines");
+            upload->bake->Prepare(bakeSlot, tables.bake, "glyph bake");
+        }
+
+        const std::span<const float> words = product.code.words;
+        const size_t prefix = words.size() + tables.values.Values().size();
+        using DistanceBricks::Directory;
+        const auto size = tables.layout ? Directory(*tables.layout, prefix).words
+                                        : std::bit_ceil(prefix) + Directory::footer;
+        CheckDistanceStorage(device, size);
+        upload->slots.assign(kRingSize, {});
+        const auto delta = Vixen::SVO::Recipe::ChangedRecipeWords(upload->words, words);
+        for (uint32_t i = 0; i < kRingSize; ++i) {
+            const bool grown = EnsureStorageSlot(upload->frames, device, i, size * sizeof(float));
+            auto* base = static_cast<float*>(upload->frames.GetUniformBufferMapped(i));
+            if (!base) return false;
+            const auto changed = grown ? words : delta;
+            if (!changed.empty()) {
+                auto* dst = base + (changed.data() - words.data());
+                std::memcpy(dst, changed.data(), changed.size_bytes());
+                VIXEN_LEDGER_WRITTEN(dst, changed.size_bytes());
+            }
+            upload->slots[i].prefixUploaded = true;
+        }
+        upload->words.assign(words.begin(), words.end());
+        product.upload = upload;
+        return true;
+    };
+}
+
 void BodyOctreeSceneNode::PublishRecipes(
     Vixen::SVO::Recipe::RecipePublication& programs, uint64_t serial, RecipeTables tables,
     const std::function<void()>& activate, const std::function<void(std::string_view)>& checkpoint) {
@@ -691,15 +763,16 @@ void BodyOctreeSceneNode::PublishRecipes(
             std::memcmp(a.data(), b.data(), std::span(a).size_bytes()) == 0);
     };
     auto* device = GetDevice();
-    auto words = programs.Staged().words;
+    auto upload = staged ? staged->upload : nullptr;
+    std::vector<float> initial;
+    if (!upload) initial = programs.Staged().words;
+    auto& words = upload ? upload->words : initial;
     // The worker may have finished after a host submission. Bind the newest
     // rows against the candidate defaults before activation can change a reader.
+    if (tables.boundEpoch != rtQueryInstanceEpoch_)
+        BindRecipeRows(tables, instances_, recipeValues_.HostValues(), rtQueryInstanceEpoch_, words.size());
     auto& values = tables.values;
-    values.Submit(recipeValues_.HostValues(), static_cast<uint32_t>(instances_.size()));
-    std::vector<Vixen::SVO::BodyInstanceMaterialGpu> materials;
-    materials.reserve(instances_.size());
-    for (uint32_t row = 0; row < instances_.size(); ++row)
-        materials.push_back(BoundMaterial(values, instances_[row], row, words.size()));
+    auto& materials = tables.materials;
 
     // Validate the same layout we will publish. A row edit or camera change
     // during compilation can invalidate the worker's directory.
@@ -726,8 +799,9 @@ void BodyOctreeSceneNode::PublishRecipes(
     const bool newGlyphs = !same(tables.glyphs, glyphOutlineInstances_) || tables.bake != glyphOutlineFlatWords_;
     const bool newBands = tables.bands.slotByRecipe != recipeLodBands_.slotByRecipe ||
                           !same(tables.bands.rows, recipeLodBands_.rows);
-    RecipeBuffer glyphs{device}, bake{device};
-    std::vector<Vixen::Codegen::Gpu::InstanceBound> rows;
+    RecipeBuffer initialGlyphs{device}, initialBake{device};
+    auto& glyphs = upload ? *upload->glyphs : initialGlyphs;
+    auto& bake = upload ? *upload->bake : initialBake;
     RetiredBufferGeneration retired;
     retired.lastUse = LastSceneUse();
     retired.lastReader = lastBoundSlot_;
@@ -736,15 +810,14 @@ void BodyOctreeSceneNode::PublishRecipes(
         // old non-ring descriptor remains immutable during streaming.
         check("values");
         check("parameters");
-        if (newGlyphs) glyphs.Prepare(GetOutput(C::GLYPH_OUTLINE_BUFFER.index), tables.glyphs, "glyph outlines");
+        if (!upload && newGlyphs) glyphs.Prepare(GetOutput(C::GLYPH_OUTLINE_BUFFER.index), tables.glyphs, "glyph outlines");
         check("glyphs");
-        if (newGlyphs) bake.Prepare(GetOutput(C::GLYPH_OUTLINE_FLAT_BUFFER.index), tables.bake, "glyph bake");
+        if (!upload && newGlyphs) bake.Prepare(GetOutput(C::GLYPH_OUTLINE_FLAT_BUFFER.index), tables.bake, "glyph bake");
         check("bake");
         // Grow only the current band slot during Execute, after its fence.
         check("bands");
         // The world shadow queries use the parent prefix. Camera calls
         // share the same directory and append their certified child bounds.
-        BuildCameraBounds(instances_, tables.bounds, tables.bands, rows, values.HostValues());
         check("world bounds");
         // EnsureInstanceSlot grows this frame after the fence wait.
         check("camera rings");
@@ -754,18 +827,32 @@ void BodyOctreeSceneNode::PublishRecipes(
         };
         retire(glyphs, glyphOutlineBuffer_, glyphOutlineMemory_);
         retire(bake, glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
-        if (!retired.buffers.empty()) pendingRetire_.reserve(pendingRetire_.size() + 1);
+        retired.upload = upload;
+        if (staged) retired.readers = staged->readers;
+        if (upload || !retired.buffers.empty()) pendingRetire_.reserve(pendingRetire_.size() + 1);
         uploadLedger_.reserve(uploadLedger_.size() + 3);
         check("retirement");
         if (!programs.CanPublish(serial)) throw std::logic_error("Superseded recipe version");
         if (activate) activate();
         if (!programs.Publish(serial)) throw std::logic_error("Superseded recipe version during activation");
     }
-    if (!retired.buffers.empty()) pendingRetire_.push_back(std::move(retired));
+    if (upload || !retired.buffers.empty()) pendingRetire_.push_back(std::move(retired));
     glyphs.Commit(glyphOutlineBuffer_, glyphOutlineMemory_);
     bake.Commit(glyphOutlineFlatBuffer_, glyphOutlineFlatMemory_);
-    wordUpdate_ = Vixen::SVO::Recipe::RecipeWordUpdate::Between(distanceSerial_, occupancyGrid_, words);
-    occupancyGrid_.swap(words);
+    if (upload) {
+        if (!distanceVersions_.empty()) upload->slots.front().sequence = distanceVersions_.front().sequence;
+        distanceFrames_.Swap(upload->frames);
+        distanceVersions_.swap(upload->slots);
+        occupancyGrid_.swap(words);
+        // A partial old ring has no common prefix we can safely reuse.
+        if (upload->slots.size() != kRingSize || std::ranges::any_of(upload->slots, [&](const auto& slot) {
+                return !slot.prefixUploaded && (slot.key.recipe != distanceSerial_ || slot.valuesAt != words.size());
+            })) words.clear();
+        wordUpdate_ = {};
+    } else {
+        wordUpdate_ = Vixen::SVO::Recipe::RecipeWordUpdate::Between(distanceSerial_, occupancyGrid_, words);
+        occupancyGrid_.swap(words);
+    }
     recipeValues_ = std::move(values);
     valueFaultsChanged_ = true;
     if (!same(instanceMaterials_, materials)) {
@@ -780,7 +867,7 @@ void BodyOctreeSceneNode::PublishRecipes(
     emitterShapes_ = std::move(tables.emitters);
     emitterTableDirty_ = true;
     recipeBoundSpheres_.swap(tables.bounds);
-    cameraBounds_.swap(rows);
+    cameraBounds_.swap(tables.cameraBounds);
     if (newBands) {
         recipeLodBands_ = std::move(tables.bands);
         ++recipeLodBandGeneration_;
@@ -792,6 +879,7 @@ void BodyOctreeSceneNode::PublishRecipes(
 void BodyOctreeSceneNode::SetOccupancyGrid(std::vector<float> concatenatedGrid) {
     wordUpdate_ = {};
     occupancyGrid_ = std::move(concatenatedGrid);
+    for (auto& slot : distanceVersions_) slot.prefixUploaded = false;
     RefreshInstanceStreams();
     ++rtQueryInstanceEpoch_;
     for (auto& slot : distanceVersions_) slot.valuesAt = SIZE_MAX;
@@ -1448,6 +1536,7 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     auto* device = GetDevice();
     CheckDistanceStorage(device, words);
     bool grown = EnsureStorageSlot(distanceFrames_, device, frame, words*sizeof(float));
+    const bool uploaded = std::exchange(version.prefixUploaded, false);
     auto* data = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
     if (!data) throw std::runtime_error("Cannot publish distance frame");
     auto write = [&](size_t address, const auto& rows) {
@@ -1457,7 +1546,7 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
             VIXEN_LEDGER_WRITTEN(data+address,bytes);
         }
     };
-    if (grown || moved || version.key.recipe != distanceSerial_) {
+    if (grown || (!uploaded && (moved || version.key.recipe != distanceSerial_))) {
         const auto changed = wordUpdate_.ForSlot(occupancyGrid_, version.key.recipe, grown || moved);
         if (!changed.empty()) write(size_t(changed.data()-occupancyGrid_.data()), changed);
     }
@@ -1585,6 +1674,10 @@ void BodyOctreeSceneNode::TypedDeviceReleaseImpl(TypedCleanupContext& ctx) {
     // loss and shutdown.
     // CRITICAL: these buffers must never be freed by a recompile (in-flight GPU objects; the
     // WSL/Dozen VM-panic trap), which is why they live here and not in TypedCleanupImpl.
+    changes.stop();
+    pipelines.stop();
+    staged.reset();
+    spareUpload_.reset();
     observer_.reset();
     runtime_.reset();
     NODE_LOG_INFO("[BodyOctreeSceneNode] DeviceRelease - destroying buffers");
@@ -2513,6 +2606,7 @@ void BodyOctreeSceneNode::ReclaimRetiredBuffers() {
     for (size_t i = 0; i < pendingRetire_.size();) {
         RetiredBufferGeneration& gen = pendingRetire_[i];
         if (gen.lastReader || !ReadersDone(gen.lastUse)) { ++i; continue; }
+        if (gen.upload && !spareUpload_) spareUpload_ = std::move(gen.upload);
         DestroyRetired(device, gen);
         pendingRetire_.erase(pendingRetire_.begin() + static_cast<std::ptrdiff_t>(i));
         ++reclaimedBufferGenerationCount_;

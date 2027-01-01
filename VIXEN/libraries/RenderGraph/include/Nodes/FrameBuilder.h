@@ -25,6 +25,7 @@ class FrameBuilder {
     std::unique_ptr<Job> queued, completed;
     uint64_t latest=0;
     bool stopping=false;
+    std::condition_variable_any ready;
     std::thread worker;
 
     void run() {
@@ -40,21 +41,34 @@ class FrameBuilder {
             catch (...) { job->failure=std::current_exception(); }
             job->build={};
             Vixen::LockCensus::AtomicGateGuard guard(gate);
-            if (job->serial==latest) completed.swap(job);
+            if (job->serial==latest) {
+                completed.swap(job);
+                ready.notify_one();
+            }
         }
     }
 public:
     FrameBuilder():worker([this]{run();}) {}
-    ~FrameBuilder() {
+    ~FrameBuilder() { stop(); }
+
+    void stop() {
+        if (!worker.joinable()) return;
         {
             Vixen::LockCensus::AtomicGateGuard guard(gate);
             stopping=true;
         }
         wake.notify_one();
         worker.join();
+        queued.reset();
+        completed.reset();
     }
 
     void submit(uint64_t serial,std::function<Result()> build) {
+        if (!worker.joinable()) {
+            stopping = false;
+            latest = 0;
+            worker = std::thread([this]{ run(); });
+        }
         auto job=std::make_unique<Job>(Job{serial,std::move(build),{},{}});
         std::unique_ptr<Job> old;
         {
@@ -67,14 +81,18 @@ public:
         wake.notify_one();
     }
 
-    std::unique_ptr<Result> take(uint64_t serial) {
+    // Only capture and tests wait. Interactive frames leave immediately
+    // when the requested generation is still being prepared.
+    std::unique_ptr<Result> take(uint64_t serial, bool wait, std::exception_ptr& error) {
+        error = {};
         std::unique_ptr<Job> job;
         {
             Vixen::LockCensus::AtomicGateGuard guard(gate);
+            if (wait) ready.wait(gate,[&]{ return latest != serial || completed; });
             if (!completed || completed->serial!=serial) return {};
             completed.swap(job);
         }
-        if (job->failure) std::rethrow_exception(job->failure);
+        error = job->failure;
         return std::move(job->result);
     }
 };

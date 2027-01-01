@@ -565,10 +565,11 @@ private:
     std::vector<std::future<Vixen::SVO::Recipe::CompiledRecipes>> retiredLowerings_;
     const Vixen::SVO::Recipe::CompiledRecipes& RecipeProgramsForBuild();
     void AdvanceRecipePublication(bool wait);
+    void RejectRecipePublication(std::string_view reason);
     std::shared_ptr<const Vixen::SVO::RecipeRegistry> pendingRecipeRegistry_;
     void PublishProceduralRecipeTables(const Vixen::SVO::RecipeRegistry& registry,
                                        const std::function<void()>& activate = {});
-    void CommitProceduralRecipes();
+    bool CommitProceduralRecipes();
     void PollProceduralShaderSwap();                 // per update tick: swap when every precompile finished
 
     // Ready-fence state: an edit serial is covered only after analysis and the worker-side shader
@@ -608,7 +609,7 @@ private:
         uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry, bool replace);
     void RegisterRecipeContent(uint32_t recipeId, const Vixen::SVO::RecipeRegistry::RecipeEntry& entry);
     void PublishReadyRecipeAnalyses(bool wait);      // frame thread: apply finished analyses
-    void StartProceduralPrecompile();
+    bool StartProceduralPrecompile();
 
     // The generated render-system stage is graph-owned; bucketed recipe dispatch was retired.
     NodeHandle renderSystemDispatch_{};
@@ -856,15 +857,11 @@ public:
     // shader after a successful bytecode change. Runtime parameter edits stay in recipeParams.
     Vixen::SVO::RecipeRegistry::RegisterResult ReplaceProceduralRecipe(
         uint32_t recipeId, Vixen::SVO::RecipeRegistry::RecipeEntry entry);
-    // Value changes publish only a new parameter range. A different field or
-    // dependency set starts a precompile shared by march and visibility consumers.
-    // The shader compile runs OFF the frame thread: the call starts the compile of every procedural
-    // shader library on worker threads (filling the shader cache) and returns; the old pipelines
-    // keep rendering. The first update tick after all compiles have finished marks the libraries
-    // dirty and the graph rebuilds them in one frame-boundary swap (a cache hit). A capture request
-    // (CaptureFrameToPng and friends) first completes a pending swap, so captures are deterministic.
+    // The worker prepares private operands and, for a code change, all registered
+    // readers. Update keeps drawing the previous generation until it can exchange
+    // every compatible handle and table together before recording.
     void RecompileProceduralShader();
-    // Finishes a pending procedural shader swap now (waits for the compiles, swaps, recompiles).
+    // Finishes a pending procedural shader swap now (waits for the workers and publishes).
     // No-op when none is pending. Capture entry points call it; hosts may too.
     void FlushProceduralShaderSwap();
     // Lockstep: RecompileProceduralShader waits for the compile and marks the libraries dirty at once,
@@ -885,7 +882,7 @@ public:
     [[nodiscard]] bool RecipeFaultFiredForTest() const { return recipeFaultForTest_.empty(); }
     // Keeps a finished compile from being swapped in, so a test can look at the frames before the swap.
     void HoldProceduralShaderSwapForTest(bool hold) { holdProceduralSwap_ = hold; }
-    // What the latest recipe swap left for the frame thread to compile; empty when the workers did it all.
+    // Reader preparation failures for the latest recipe swap.
     [[nodiscard]] const std::vector<std::string>& RecipeSwapBlockers() const { return recipeSwapBlockers_; }
     [[nodiscard]] bool IsProceduralShaderPrecompileBuilding() const {
         return proceduralShaderPrecompileBuilding_;

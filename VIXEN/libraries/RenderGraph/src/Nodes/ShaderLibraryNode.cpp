@@ -132,54 +132,6 @@ void ShaderLibraryNode::DeviceReleaseImpl() {
     stopWarming_ = std::make_shared<std::atomic<bool>>(false);  // a node that survives a device loss compiles again
 }
 
-void ShaderLibraryNode::BeginPrecompile(std::vector<PipelineWarmer> warmers) {
-    if (shaderBuilderFuncs.empty()) {
-        return;
-    }
-    acceptedPrecompile_ = false;
-    if (precompile_.valid()) {
-        retiredPrecompiles_.push_back(std::move(precompile_));
-    }
-    std::erase_if(retiredPrecompiles_, [](const std::shared_future<PrecompileResult>& job) {
-        return job.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-    });
-
-    std::shared_ptr<::ShaderManagement::ShaderBundleBuilder> builder;
-    {
-        // Benchmark-only span: the builder callback splices the live recipe table into the source.
-        VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "emit:" + GetInstanceName());
-        builder = std::make_shared<::ShaderManagement::ShaderBundleBuilder>(
-            shaderBuilderFuncs[0](deviceVulkanVersion, deviceSpirvVersion));
-    }
-    precompileVulkan_ = deviceVulkanVersion;
-    precompileSpirv_ = deviceSpirvVersion;
-    precompile_ = std::async(std::launch::async, [builder, name = GetInstanceName(), stop = stopWarming_,
-                                                   warmers = std::move(warmers)]() -> PrecompileResult {
-        static_cast<void>(name);  // read only by the benchmark-build spans below
-        PrecompileResult prepared;
-        {
-            VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "spirv:" + name);
-            // A failed build prevents publication of the entire generation.
-            auto result = builder->Build();
-            if (!result.success) {
-                prepared.skips.push_back("the shader build failed: " + result.errorMessage);
-                return prepared;
-            }
-            prepared.bundle = std::move(result.bundle);
-        }
-        for (const auto& warm : warmers) {
-            if (stop->load()) break;
-            VIXEN_FRAME_TRACE_SCOPE("recipe-edit", "precreate:" + name);
-            try {
-                if (std::string skip = warm(prepared.bundle); !skip.empty()) prepared.skips.push_back(std::move(skip));
-            } catch (const std::exception& error) {
-                prepared.skips.push_back(error.what());
-            }
-        }
-        return prepared;
-    }).share();
-}
-
 std::vector<std::string> ShaderLibraryNode::PrecompileSkips() const {
     return precompile_.valid() && IsPrecompileReady() ? precompile_.get().skips : std::vector<std::string>{};
 }
@@ -191,12 +143,6 @@ bool ShaderLibraryNode::PrecompileSucceeded() const {
 
 bool ShaderLibraryNode::IsPrecompileReady() const {
     return !precompile_.valid() || precompile_.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
-}
-
-void ShaderLibraryNode::WaitPrecompile() {
-    if (precompile_.valid()) {
-        precompile_.wait();
-    }
 }
 
 void ShaderLibraryNode::OnDeviceMetadata(const Vixen::EventBus::BaseEventMessage& message) {
@@ -262,19 +208,6 @@ void ShaderLibraryNode::CompileShaderBundle(int targetVulkan, int targetSpirv) {
     // MVP: Compile only first registered shader program
     NODE_LOG_DEBUG("ShaderLibraryNode: Compiling shader bundle (first of " +
                    std::to_string(shaderBuilderFuncs.size()) + " registered)");
-
-    if (acceptedPrecompile_) {
-        if (!PrecompileSucceeded() || precompileVulkan_ != targetVulkan || precompileSpirv_ != targetSpirv)
-            throw std::runtime_error("Recipe shader precompile is no longer usable");
-        shaderBundle_ = precompile_.get().bundle;
-        precompile_ = {};
-        acceptedPrecompile_ = false;
-        return;
-    }
-    if (restoringBundle_) {
-        restoringBundle_ = false;
-        if (shaderBundle_) return;
-    }
 
     ShaderManagement::ShaderBundleBuilder builder = shaderBuilderFuncs[0](targetVulkan, targetSpirv);
     auto result = BootCompiler::run([&]{return builder.Build();});

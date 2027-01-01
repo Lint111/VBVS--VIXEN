@@ -102,31 +102,13 @@ public:
 
     // ===== Off-thread precompile (swap-at-boundary shader recompile) =====
 
-    /**
-     * @brief Start compiling the first registered shader program on a worker thread.
-     *
-     * The builder callback runs HERE (the caller's thread: it reads application state such as the
-     * live recipe table), and only the resulting ShaderBundleBuilder::Build() moves to the worker.
-     * Build() fills the on-disk SPIR-V cache and its finished bundle is handed to the next Compile of
-     * this node (the frame boundary swap), which then skips the rebuild. A second call supersedes the first: the older job
-     * is retired (its shader build cannot be cancelled; it is waited for before the device goes away). No-op without a
-     * registered builder.
-     *
-     * R864.4: each warmer runs on the same worker after a successful Build(), with the finished
-     * bundle (ComputePipelineNode::MakePipelineWarmer creates the consumer pipeline through its
-     * cacher key). IsPrecompileReady() therefore also means "consumer pipelines exist", and the
-     * swap Compile finds them instead of creating them on the frame thread. A warmer returns why it
-     * created nothing (empty = created): the swap Compile then creates that pipeline on the frame
-     * thread, which can hold a frame for many seconds, so PrecompileSkips() lets the host report it.
-     */
+    // A warmer fills its private pipeline slot or returns a reason to reject the edit.
     using PipelineWarmer = std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)>;
-    void BeginPrecompile(std::vector<PipelineWarmer> warmers = {});
 
     // Capture the callable, not its product. A packaged future does not
     // join the worker when a newer transaction supersedes this one.
     std::function<void()> DeferRecipeBuild(std::vector<PipelineWarmer> warmers) {
-        if (shaderBuilderFuncs.empty()) throw std::logic_error("recipe builder missing");
-        acceptedPrecompile_=false;
+        if (shaderBuilderFuncs.empty()) return {};
         if (precompile_.valid()) retiredPrecompiles_.push_back(std::move(precompile_));
         std::erase_if(retiredPrecompiles_,[](auto& job) {
             return job.wait_for(std::chrono::seconds(0))==std::future_status::ready;
@@ -163,27 +145,16 @@ public:
     /// True when no precompile is running (none started, or the latest one finished).
     [[nodiscard]] bool IsPrecompileReady() const;
     [[nodiscard]] bool PrecompileSucceeded() const;
-    // Keep the old bundle through downstream pipeline compilation. A rejected
-    // wave can rebind the exact same shaders without invoking a compiler.
-    void AcceptPrecompile() noexcept {
-        previousBundle_ = shaderBundle_;
-        acceptedPrecompile_ = true;
-        restoringBundle_ = false;
+    auto PreparedRecipe() const {
+        return PrecompileSucceeded() ? precompile_.get().bundle : nullptr;
     }
-    void CommitAcceptance() noexcept { previousBundle_.reset(); }
-    void CancelAcceptance() noexcept {
-        acceptedPrecompile_ = false;
-        shaderBundle_ = std::move(previousBundle_);
-        restoringBundle_ = true;
+    void ExchangeRecipe(std::shared_ptr<::ShaderManagement::ShaderDataBundle>& bundle) noexcept {
+        shaderBundle_.swap(bundle);
+        precompile_ = {};
     }
-    [[nodiscard]] bool AwaitingActivation() const noexcept { return acceptedPrecompile_; }
 
-    /// Why the latest finished precompile left pipelines to the frame thread; empty when it left none.
-    /// Call between IsPrecompileReady() and the swap Compile, which consumes the result.
+    /// Diagnostics for the completed reader before ExchangeRecipe consumes it.
     [[nodiscard]] std::vector<std::string> PrecompileSkips() const;
-
-    /// Block until the latest precompile has finished (used by deterministic capture).
-    void WaitPrecompile();
 
 protected:
     // Template method pattern - override *Impl() methods
@@ -231,9 +202,6 @@ private:
         std::shared_ptr<::ShaderManagement::ShaderDataBundle> bundle;
         std::vector<std::string> skips;
     };
-    std::shared_ptr<::ShaderManagement::ShaderDataBundle> previousBundle_;
-    bool restoringBundle_ = false;
-    bool acceptedPrecompile_ = false;
     std::shared_future<PrecompileResult> precompile_;
     std::vector<std::shared_future<PrecompileResult>> retiredPrecompiles_;
     std::shared_ptr<std::atomic<bool>> stopWarming_ = std::make_shared<std::atomic<bool>>(false);

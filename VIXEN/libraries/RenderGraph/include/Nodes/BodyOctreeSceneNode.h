@@ -263,16 +263,28 @@ public:
         Vixen::SVO::RecipeEmitterShapes emitters;
         RecipeBoundSpheres bounds;
         RecipeLodBandTable bands;
+        std::optional<uint64_t> boundEpoch;
+        std::vector<Vixen::SVO::BodyInstanceMaterialGpu> materials;
+        std::vector<Vixen::Codegen::Gpu::InstanceBound> cameraBounds;
     };
 
     using Bodies=std::vector<Vixen::SVO::BodyInstanceGpu>;
     using View=DistanceBricks::View;
     using Layout=DistanceBricks::Layout;
+    struct Upload;
+    struct Readers;
     struct Product {
+        std::shared_ptr<Upload> upload;
+        std::shared_ptr<Readers> readers;
+        std::string error;
+        bool built = false;
         Vixen::SVO::Recipe::CompiledRecipes code;
         std::shared_ptr<Vixen::SVO::RecipeRegistry> registry;
         RecipeTables tables;
     };
+    std::function<bool(Product&)> PrepareUpload(uint64_t serial);
+    static void BindRecipeRows(RecipeTables& tables, const Bodies& bodies, std::span<const float> inputs,
+                               uint64_t epoch, size_t wordCount);
     static RecipeTables PrepareTables(const Vixen::SVO::RecipeRegistry& registry,
         const Vixen::SVO::Recipe::CompiledRecipes& code, float tolerance,
         const DistanceBricks::Atlas& previous);
@@ -684,6 +696,8 @@ private:
     uint64_t executeFrameCounter_ = 0;  // publication diagnostics only
 
     struct RetiredBufferGeneration {
+        std::shared_ptr<Upload> upload;
+        std::shared_ptr<Readers> readers;
         QueueUse lastUse;
         std::optional<uint32_t> lastReader;
         std::vector<std::pair<VkBuffer, VkDeviceMemory>> buffers;
@@ -777,6 +791,7 @@ private:
     const LookResolver* look_ = nullptr;
     DistanceBricks::Atlas distanceAtlas_;
     PerFrameResources distanceFrames_;
+    std::shared_ptr<Upload> spareUpload_;
     std::shared_ptr<Layout> distanceLayout_;
     std::shared_ptr<Layout> preparedLayout_;
     std::vector<DistanceBricks::Slot> distanceVersions_;

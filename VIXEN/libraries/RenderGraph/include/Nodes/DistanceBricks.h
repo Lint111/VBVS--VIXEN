@@ -268,6 +268,7 @@ struct Layout {
 
 struct Publication;
 struct Slot {
+    bool prefixUploaded = false;
     // The binding and its operands share this frame's existing fence.
     std::shared_ptr<RecipeJit::Module> module;
     std::shared_ptr<const Publication> emission;

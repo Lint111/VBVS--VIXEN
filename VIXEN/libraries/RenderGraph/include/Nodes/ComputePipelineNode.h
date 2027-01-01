@@ -70,14 +70,14 @@ public:
      *
      * Resolved here, on the frame thread: the device, the cachers, the current descriptor set
      * layout, the workgroup size and the current descriptor-interface uuid. The returned callable
-     * touches no node state and returns why it created nothing (empty = created). When the new
-     * bundle's descriptors differ it takes the layout from the bundle's reflection, as
-     * DescriptorSetNode does; a node whose layout has another origin leaves that pipeline to the
-     * swap Compile. Before the node's first Compile there is nothing to create, and the callable
-     * says so. The swap Compile then finds the pipeline in the cacher instead of compiling it on
-     * the frame thread.
+     * touches no node state. The caller owns the result until all readers
+     * pass validation, then exchanges it with the in-flight pipeline.
      */
-    std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)> MakePipelineWarmer();
+    using Pipeline = std::shared_ptr<CashSystem::ComputePipelineWrapper>;
+    std::function<std::string(const std::shared_ptr<::ShaderManagement::ShaderDataBundle>&)>
+        MakePipelineWarmer(std::shared_ptr<Pipeline> prepared = {});
+    bool CompatibleRecipe(const Pipeline& next) const;
+    void ExchangeRecipe(Pipeline& next) noexcept;
 
 protected:
     void TypedSetupImpl(TypedSetupContext& ctx) override;

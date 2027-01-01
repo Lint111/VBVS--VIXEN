@@ -326,7 +326,7 @@ void ComputePipelineNode::CreateComputePipeline(
 }
 
 std::function<std::string(const std::shared_ptr<ShaderManagement::ShaderDataBundle>&)>
-ComputePipelineNode::MakePipelineWarmer() {
+ComputePipelineNode::MakePipelineWarmer(std::shared_ptr<Pipeline> prepared) {
     const auto cannot = [this](const std::string& why) {
         return [reason = GetInstanceName() + ": " + why](const std::shared_ptr<ShaderManagement::ShaderDataBundle>&) {
             return reason;
@@ -355,7 +355,7 @@ ComputePipelineNode::MakePipelineWarmer() {
         return cannot("its device has no cacher for a shader module, a layout or a compute pipeline");
     }
 
-    return [node = GetInstanceName(), device, moduleCacher, layoutCacher, computeCacher, setLayoutCacher,
+    return [prepared, node = GetInstanceName(), device, moduleCacher, layoutCacher, computeCacher, setLayoutCacher,
             interfaceUuid = compiledInterfaceUuid_, layoutFollowsShader = layoutFollowsShader_,
             descriptorSetLayout = compiledDescriptorSetLayout_, workgroupX = compiledWorkgroup_[0],
             workgroupY = compiledWorkgroup_[1], workgroupZ = compiledWorkgroup_[2]](
@@ -390,9 +390,24 @@ ComputePipelineNode::MakePipelineWarmer() {
         params.workgroupSizeX = workgroupX;
         params.workgroupSizeY = workgroupY;
         params.workgroupSizeZ = workgroupZ;
-        static_cast<void>(computeCacher->GetOrCreate(params));
+        auto pipeline = computeCacher->GetOrCreate(params);
+        if (!pipeline || !pipeline->pipeline) return node + ": no compute pipeline";
+        if (prepared) *prepared = std::move(pipeline);
         return {};
     };
+}
+
+bool ComputePipelineNode::CompatibleRecipe(const Pipeline& next) const {
+    return next && next->pipeline && next->pipelineLayoutWrapper &&
+        next->pipelineLayoutWrapper->layout == pipelineLayout_ &&
+        GetOutput(ComputePipelineNodeConfig::PIPELINE.index);
+}
+
+void ComputePipelineNode::ExchangeRecipe(Pipeline& next) noexcept {
+    pipelineWrapper_.swap(next);
+    pipeline_ = pipelineWrapper_->pipeline;
+    pipelineCache_ = pipelineWrapper_->cache;
+    GetOutput(ComputePipelineNodeConfig::PIPELINE.index)->SetHandle<VkPipeline>(VkPipeline(pipeline_));
 }
 
 } // namespace Vixen::RenderGraph

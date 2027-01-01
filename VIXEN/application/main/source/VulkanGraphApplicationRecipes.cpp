@@ -733,23 +733,61 @@ Vixen::SVO::RecipeRegistry::RegisterResult VulkanGraphApplication::ReplaceProced
     return result;
 }
 
-void VulkanGraphApplication::StartProceduralPrecompile() {
+// The frame owner keeps one set per candidate. Worker callbacks only
+// capture result slots. After exchange the same set pins the old handles.
+struct Vixen::RenderGraph::BodyOctreeSceneNode::Readers {
+    struct Library {
+        ShaderLibraryNode* node;
+        std::shared_ptr<::ShaderManagement::ShaderDataBundle> bundle;
+    };
+    struct Pipeline {
+        ComputePipelineNode* node;
+        std::shared_ptr<ComputePipelineNode::Pipeline> result;
+    };
+    std::vector<Library> libraries;
+    std::vector<Pipeline> pipelines;
+
+    bool validate() {
+        for (auto& lib : libraries) {
+            lib.bundle = lib.node->PreparedRecipe();
+            auto live = lib.node->RecipeBundle();
+            if (!live || !lib.bundle || live->uuid != lib.bundle->uuid) return false;
+        }
+        return std::ranges::all_of(pipelines, [](const Pipeline& p) {
+            return p.node->CompatibleRecipe(*p.result);
+        });
+    }
+    void exchange() noexcept {
+        for (auto& lib : libraries) lib.node->ExchangeRecipe(lib.bundle);
+        for (auto& p : pipelines) p.node->ExchangeRecipe(*p.result);
+    }
+};
+
+bool VulkanGraphApplication::StartProceduralPrecompile() {
     // Only collect immutable build callbacks and warmer descriptors here.
     auto* scene=static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode_));
+    auto& set = scene->staged->readers;
+    set = std::make_shared<BodyOctreeSceneNode::Readers>();
     std::vector<std::function<void()>> readers;
     const auto pipelineNodes = renderGraph->GetInstancesOfType<Vixen::RenderGraph::ComputePipelineNodeType>();
     ++recipeShaderBuildCount_;
     proceduralShaderPrecompileBuilding_ = true;
     for (const auto handle : proceduralShaderLibNodes_) {
         auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
-        if (!lib) continue;
+        if (!lib) return false;
+        set->libraries.push_back({lib, {}});
         std::vector<ShaderLibraryNode::PipelineWarmer> warmers;
         for (auto* node : pipelineNodes) {
             if (!node->DependsOn(lib)) continue;
-            if (auto* pipelineNode = dynamic_cast<Vixen::RenderGraph::ComputePipelineNode*>(node))
-                warmers.push_back(pipelineNode->MakePipelineWarmer());
+            auto* pipelineNode = dynamic_cast<ComputePipelineNode*>(node);
+            if (!pipelineNode) return false;
+            auto slot = std::make_shared<ComputePipelineNode::Pipeline>();
+            set->pipelines.push_back({pipelineNode, slot});
+            warmers.push_back(pipelineNode->MakePipelineWarmer(slot));
         }
-        readers.push_back(lib->DeferRecipeBuild(std::move(warmers)));
+        auto build = lib->DeferRecipeBuild(std::move(warmers));
+        if (!build) return false;
+        readers.push_back(std::move(build));
     }
     auto input=std::make_shared<const Vixen::SVO::Recipe::CompiledRecipes>(recipePrograms_.Staged());
     scene->pipelines.submit(recipeRequest_,[input,readers=std::move(readers)] {
@@ -772,6 +810,7 @@ void VulkanGraphApplication::StartProceduralPrecompile() {
         return 1;
     });
     proceduralShaderPrecompileBuilding_ = false;
+    return !set->libraries.empty();
 }
 
 void VulkanGraphApplication::RecompileProceduralShader() {
@@ -780,6 +819,12 @@ void VulkanGraphApplication::RecompileProceduralShader() {
         // current contents when the shader builder lambda runs (BuildRenderGraph.cpp).
         return;
     }
+    // Even a rejected request supersedes an older build.
+    ++recipeRequest_;
+    proceduralSwapPending_ = recompileAfterAnalysis_ = recipeCompileFailureForced_ = false;
+    recipePrograms_.Discard();
+    pendingRecipeRegistry_.reset();
+    recipePublicationFailed_ = true;
     if (!computeShaderLibNode_.IsValid()) {
         if (mainLogger) VIXEN_LOG_WARNING(mainLogger, "[VulkanGraphApplication::RecompileProceduralShader] computeShaderLibNode_ not found — cannot re-apply");
         recipeCompilePendingSerial_ = recipeEditSerial_;
@@ -798,7 +843,6 @@ void VulkanGraphApplication::RecompileProceduralShader() {
         }
         return;
     }
-    ++recipeRequest_;
     recipePublicationFailed_ = false;
     proceduralSwapPending_ = true;
     recompileAfterAnalysis_ = true;
@@ -806,9 +850,9 @@ void VulkanGraphApplication::RecompileProceduralShader() {
 }
 
 bool VulkanGraphApplication::IsProceduralShaderBuildRunning() const {
-    if (!pendingRecipeAnalyses_.empty() || recompileAfterAnalysis_ || lowering_.valid()) return true;
-    if (!proceduralSwapPending_ || !recipePrograms_.Pending() ||
-        recipePrograms_.Live().SameCode(recipePrograms_.Staged())) return false;
+    if (!proceduralSwapPending_) return false;
+    if (recompileAfterAnalysis_ || !recipePrograms_.CanPublish(recipeRequest_)) return true;
+    if (recipePrograms_.Live().SameCode(recipePrograms_.Staged())) return false;
     return std::ranges::any_of(proceduralShaderLibNodes_, [this](const auto handle) {
         const auto* lib = dynamic_cast<const ShaderLibraryNode*>(renderGraph->GetInstance(handle));
         return lib && !lib->IsPrecompileReady();
@@ -822,13 +866,14 @@ void VulkanGraphApplication::PollProceduralShaderSwap() {
 void VulkanGraphApplication::FlushProceduralShaderSwap() {
     if (!renderGraph || !proceduralSwapPending_) return;
     AdvanceRecipePublication(true);
-    renderGraph->RecompileDirtyNodes();
 }
 
 void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
     if (!renderGraph) return;
     if (!proceduralSwapPending_) return;
     auto* scene=static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode_));
+    if (!scene) return RejectRecipePublication("missing recipe scene");
+    std::exception_ptr error;
     try {
         if (recompileAfterAnalysis_) {
             recompileAfterAnalysis_=false;
@@ -836,82 +881,74 @@ void VulkanGraphApplication::AdvanceRecipePublication(bool wait) {
             auto registry=std::make_shared<Vixen::SVO::RecipeRegistry>(proceduralRecipes_);
             std::vector<uint32_t> dirty;
             for (auto& entry:pendingRecipeAnalyses_) dirty.push_back(entry.first);
-            auto key=scene->CurrentKey();
-            key.recipe=recipeRequest_;
-            scene->changes.submit(recipeRequest_,[registry,dirty=std::move(dirty),key,
-                inputs=std::vector<float>(scene->GetHostRecipeValues().begin(),scene->GetHostRecipeValues().end()),
-                rows=BodyOctreeSceneNode::Bodies(scene->GetInstances().begin(),scene->GetInstances().end()),
+            scene->changes.submit(recipeRequest_,[registry,upload=scene->PrepareUpload(recipeRequest_),dirty=std::move(dirty),
                 material=ForceProceduralMaterialVariant(),cache=recipePrograms_.Live().fields,
-                atlas=scene->AtlasSnapshot(),tolerance=renderPathConfig_.shellTolerancePx,sources=scene->Sources()]() mutable {
-                auto start=std::chrono::steady_clock::now();
+                atlas=scene->AtlasSnapshot(),tolerance=renderPathConfig_.shellTolerancePx]() mutable {
+                BodyOctreeSceneNode::Product next;
                 for (auto id:dirty) {
                     auto row=*registry->Get(id);
                     AnalyzeEdit(row);
-                    if (registry->Replace(id,row)!=Vixen::SVO::RecipeRegistry::RegisterResult::Ok)
-                        throw std::runtime_error("analysed row rejected");
+                    if (registry->Replace(id,row)!=Vixen::SVO::RecipeRegistry::RegisterResult::Ok) {
+                        next.error = "analysed row rejected";
+                        return next;
+                    }
                 }
-                BodyOctreeSceneNode::Product next;
                 next.registry=registry;
                 next.code=Vixen::SVO::Recipe::CompileRecipes(*registry,material,cache);
                 auto& t=next.tables;
                 t=BodyOctreeSceneNode::PrepareTables(*registry,next.code,tolerance,atlas);
-                if (sources) t.layout = std::make_shared<BodyOctreeSceneNode::Layout>(
-                    BodyOctreeSceneNode::Assemble(key, rows, t.bounds, t.bands, t.atlas, std::move(sources), inputs));
-                std::printf("[ASSEMBLE_EDIT] ms=%.4f\n",std::chrono::duration<double,std::milli>(
-                    std::chrono::steady_clock::now()-start).count());
+                if (!upload(next)) next.error = "recipe upload failed";
                 return next;
             });
         }
         if (!scene->staged) {
-            do {
-                scene->staged=scene->changes.take(recipeRequest_);
-                if (!scene->staged && !wait) return;
-                if (!scene->staged) std::this_thread::yield();
-            } while (!scene->staged);
+            scene->staged = scene->changes.take(recipeRequest_, wait, error);
+            if (error) return RejectRecipePublication("recipe analysis or upload failed");
+            if (!scene->staged) return;
+            if (!scene->staged->error.empty()) return RejectRecipePublication(scene->staged->error);
             pendingRecipeRegistry_=scene->staged->registry;
             auto& code=scene->staged->code;
             const bool structural=!recipePrograms_.Live().SameCode(code);
             recipePrograms_.Stage(recipeRequest_,std::move(code));
-            if (structural) StartProceduralPrecompile();
+            if (structural && !StartProceduralPrecompile())
+                return RejectRecipePublication("missing recipe reader");
         }
         if (!wait && holdProceduralSwap_) return;
-        if (!recipePrograms_.Staged().SameCode(recipePrograms_.Live())) {
-            for (const auto handle : proceduralShaderLibNodes_) {
-                auto* lib = dynamic_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
-                if (!lib) throw std::runtime_error("Recipe shader library is unavailable");
-                if (wait) lib->WaitPrecompile();
-                if (!lib->IsPrecompileReady()) return;
-                if (!lib->PrecompileSucceeded()) {
-                    const auto diagnostics = lib->PrecompileSkips();
-                    throw std::runtime_error(lib->GetInstanceName() + (diagnostics.empty()
-                        ? " has no prepared recipe shader" : ": " + diagnostics.front()));
-                }
+        if (scene->staged->readers) {
+            if (!scene->staged->built) {
+                auto done = scene->pipelines.take(recipeRequest_, wait, error);
+                if (error) return RejectRecipePublication("reader build failed");
+                if (!done) return;
+                scene->staged->built = true;
             }
             while (!scene->QuiesceRecipeCompiler()) {
                 if (!wait) return;
                 std::this_thread::yield();
             }
         }
-        CommitProceduralRecipes();
+        if (!CommitProceduralRecipes()) return RejectRecipePublication("incompatible recipe reader");
         auto result=std::move(scene->staged);
         proceduralRecipes_=std::move(*result->registry);
         pendingRecipeAnalyses_.clear();
         pendingRecipeRegistry_.reset();
         proceduralSwapPending_ = false;
-    } catch (const std::exception& error) {
-        proceduralShaderPrecompileBuilding_ = false;
-        proceduralSwapPending_ = false;
-        recompileAfterAnalysis_ = false;
-        scene->staged.reset();
-        std::fprintf(stderr,"[JIT_FAILURE] %s\n",error.what());
-        recipePublicationFailed_ = true;
-        pendingRecipeAnalyses_.clear();
-        recipePrograms_.Discard();
-        pendingRecipeRegistry_.reset();
-        recipeCompilePendingSerial_ = recipeEditSerial_;
-        PublishRecipeCompileFailure();
-        if (mainLogger) mainLogger->Error("Recipe version rejected: " + std::string(error.what()));
+    } catch (const std::exception& failure) {
+        RejectRecipePublication(failure.what());
+    } catch (...) {
+        RejectRecipePublication("unexpected recipe build failure");
     }
+}
+
+void VulkanGraphApplication::RejectRecipePublication(std::string_view reason) {
+    if (mainLogger) mainLogger->Error("Recipe version rejected: " + std::string(reason));
+    proceduralShaderPrecompileBuilding_ = proceduralSwapPending_ = recompileAfterAnalysis_ = false;
+    if (auto* scene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode_)))
+        scene->staged.reset();
+    recipePublicationFailed_ = true;
+    recipePrograms_.Discard();
+    pendingRecipeRegistry_.reset();
+    recipeCompilePendingSerial_ = recipeEditSerial_;
+    PublishRecipeCompileFailure();
 }
 
 void VulkanGraphApplication::CheckRecipePublication(std::string_view step) {
@@ -920,48 +957,26 @@ void VulkanGraphApplication::CheckRecipePublication(std::string_view step) {
     throw std::runtime_error("Injected recipe publication failure at " + std::string(step));
 }
 
-void VulkanGraphApplication::CommitProceduralRecipes() {
+bool VulkanGraphApplication::CommitProceduralRecipes() {
     VIXEN_FRAME_TRACE_SCOPE("update", "procedural-swap-mark");
-    const bool structural = !recipePrograms_.Staged().SameCode(recipePrograms_.Live());
+    auto* scene = static_cast<BodyOctreeSceneNode*>(renderGraph->GetInstance(bodyOctreeSceneNode_));
+    auto& readers = scene->staged->readers;
     recipeSwapBlockers_.clear();
     recipeCompilePendingSerial_ = recipeEditSerial_;
-    if (!structural) {
-        PublishProceduralRecipeTables(*pendingRecipeRegistry_);
-        return;
+    if (readers) {
+        CheckRecipePublication("readers");
+        for (auto& lib : readers->libraries)
+            for (const auto& skip : lib.node->PrecompileSkips())
+                recipeSwapBlockers_.push_back(lib.node->GetInstanceName() + ": " + skip);
+        if (!recipeSwapBlockers_.empty() || !readers->validate()) return false;
+        CheckRecipePublication("acceptance");
     }
-
-    // Collect diagnostics and resolve every reader (including the shadow
-    // libraries) before accepting any bundle. A dirty wave can fail internally
-    // or be deferred without throwing. Neither case may advance the version.
-    std::vector<ShaderLibraryNode*> readers;
-    for (const auto handle : proceduralShaderLibNodes_) {
-        auto* lib = static_cast<ShaderLibraryNode*>(renderGraph->GetInstance(handle));
-        for (const auto& skip : lib->PrecompileSkips())
-            recipeSwapBlockers_.push_back(lib->GetInstanceName() + ": " + skip);
-        readers.push_back(lib);
-    }
-    CheckRecipePublication("readers");
-    bool activating = false;
-    try {
-        PublishProceduralRecipeTables(*pendingRecipeRegistry_, [&] {
-            for (const auto handle : proceduralShaderLibNodes_) renderGraph->MarkNodeNeedsRecompile(handle);
-            activating = true;
-            for (auto* lib : readers) lib->AcceptPrecompile();
-            CheckRecipePublication("acceptance");
-            renderGraph->RecompileDirtyNodes();
-            if (!renderGraph->IsCompiled() || std::ranges::any_of(readers, &ShaderLibraryNode::AwaitingActivation))
-                throw std::runtime_error("Recipe shader wave did not finish");
-            CheckRecipePublication("activation");
-        });
-        for (auto* lib : readers) lib->CommitAcceptance();
-    } catch (...) {
-        if (activating) {
-            // The graph can have consumed only part of its prepared bundles.
-            // Rebind the last complete set before the next frame can draw.
-            for (auto* lib : readers) lib->CancelAcceptance();
-            for (const auto handle : proceduralShaderLibNodes_) renderGraph->MarkNodeNeedsRecompile(handle);
-            renderGraph->RecompileDirtyNodes();
-        }
-        throw;
-    }
+    // PublishRecipes has validated the serial and reserved retirement
+    // storage before the first handle changes. No graph wave is needed.
+    PublishProceduralRecipeTables(*pendingRecipeRegistry_, [&] {
+        if (!readers) return;
+        CheckRecipePublication("activation");
+        readers->exchange();
+    });
+    return true;
 }
