@@ -53,7 +53,7 @@ inline std::shared_ptr<Summaries> Summarize(const Layout& layout,
         auto& row=result->rows[i];
         auto& m=moments[i];
         const auto& address=tree.addresses[i];
-        const auto key=address.key();
+        const auto key=node.isCell() ? address.key() : 0ull;
         row[14]=uint32_t(key);
         row[15]=uint32_t(key>>32);
         auto& [shape,look]=result->signatures[i];
@@ -167,19 +167,20 @@ inline std::shared_ptr<Summaries> Summarize(const Layout& layout,
         for (int k:{0,1,2,3,4,7,13}) mix(shape,row[k]);
         for (int k:{5,6,8,9,10}) mix(look,row[k]);
         row[11]=row[12]=result->generation;
+        // Terminals have no spatial key. Their CPU-only lookup uses part
+        // identity. Out-of-range cells never alias one another at key zero.
+        if (node.isCell() && !key) continue;
+        const uint64_t identity=node.isCell() ? key : (uint64_t(address.owner)<<32)|address.ordinal;
         if (old) {
-            auto found=old->index.find(key);
-            if (found!=old->index.end() && previous->world->addresses[found->second]==address) {
+            const auto& index=node.isCell() ? old->index : old->partIndex;
+            auto found=index.find(identity);
+            if (found!=index.end()) {
                 auto j=found->second;
                 for(int k=0;k<2;++k)
                     row[11+k]=old->rows[j][11+k]+uint32_t(result->signatures[i][k]!=old->signatures[j][k]);
             }
         }
-        auto [entry,unique]=result->index.emplace(key,i);
-        if (!unique) {
-            row[13]=0;
-            result->rows[entry->second][13]=0;
-        }
+        (node.isCell() ? result->index : result->partIndex).emplace(identity,i);
     }
     return result;
 }

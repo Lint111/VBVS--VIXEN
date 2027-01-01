@@ -27,8 +27,9 @@ NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
     uint axis=d.x>=max(d.y,d.z) ? 0u : (d.y>=d.z ? 1u : 2u);
     uint side=2u*axis+uint(n[axis]<0.);
     uint j=summaryLevel(part,exp2(float(level))/nodePixels);
-    if (j!=noSummary) {
+    if (j!=noSummary && j!=treeTerminal(part)) {
         uint s=summaryAddress(j);
+        if ((brickWord(s+14u)|brickWord(s+15u))==0u) return NodeKey(0xffffffffu,0u);
         uint key=stir(brickWord(s+14u)^stir(brickWord(s+15u))^side);
         key=stir(key^brickWord(s+11u)^stir(brickWord(s+12u)));
         return NodeKey(key&(lightNodeCount-1u),stir(key^uint(level))|2u);
@@ -42,6 +43,7 @@ const uint noNode=0xffffffffu;
 const uint sunLit=1u, sunDark=2u, sunEdge=3u;
 uint sunStamp() { return brickWord(brickHeader()-1u)<<2u; }
 uint findNode(NodeKey at) {
+    if (at.home==noNode) return noNode;
     for (uint k=0u;k<nodeProbes;++k) {
         uint j=(at.home+k)&(lightNodeCount-1u);
         uint old=nodes[j].history.x;

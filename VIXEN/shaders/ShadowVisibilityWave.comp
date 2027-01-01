@@ -377,7 +377,7 @@ void analyticVisibility() {
             }
             bool occluded=patchState==sunDark || (trace && brickShadow(origin, lightDir, 0., limit,
                 point, light.direction_or_position, footprint));
-            if (sharedSun) {
+            if (sharedSun && home!=noNode) {
                 recordSun(home,occluded ? sunDark : patchState);
                 hitRecords[slot]._pad1[1]=home+1u;
             }

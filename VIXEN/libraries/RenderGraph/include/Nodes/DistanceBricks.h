@@ -246,20 +246,19 @@ struct CellAddress {
     uint32_t owner=UINT32_MAX, ordinal=0;
     bool operator==(const CellAddress&) const = default;
 
+    // High 7 bits = log2(side) + 64. Signed 19-bit X/Y/Z from low
+    // to high are centres in half-side units. Ordinary centres are odd,
+    // the root joining the eight signed octants is exactly (0,0,0).
     uint64_t key() const {
-        // All 64 bits are a fingerprint. Keep the full tuple for CPU
-        // identity checks, including cells beyond 19-bit planet coordinates.
-        uint64_t h=14695981039346656037ull;
-        auto mix=[&](uint64_t word) {
-            for (int i=0;i<8;++i) {
-                h=(h^(word&255))*1099511628211ull;
-                word>>=8;
-            }
-        };
-        mix(uint32_t(exponent));
-        for(int i=0;i<3;++i) mix(std::bit_cast<uint64_t>(grid[i]==0 ? 0. : grid[i]));
-        mix((uint64_t(owner)<<32)|ordinal);
-        return h;
+        constexpr int bits=19,limit=1<<(bits-1);
+        if (owner!=UINT32_MAX || exponent < -63 || exponent > 63) return 0;
+        uint64_t packed=uint64_t(exponent+64)<<(3*bits);
+        for(int i=0;i<3;++i) {
+            const double v=grid[i];
+            if (!(v>=-limit && v<limit && v==std::floor(v))) return 0;
+            packed|=(uint64_t(int64_t(v))&((1ull<<bits)-1))<<(i*bits);
+        }
+        return packed;
     }
 };
 
@@ -351,10 +350,7 @@ struct SpatialTree {
         // to read the source's recipe, pages or finer geometry to select it.
         auto payload = [&](uint32_t id) {
             const auto& p=parts[id];
-            const auto size=glm::dvec3(p.high)-glm::dvec3(p.low);
-            const int e=int(std::ceil(std::log2(std::max({size.x,size.y,size.z,1.e-12}))));
-            const auto center=offset+glm::dvec3(p.low)+size*.5;
-            addresses.push_back({glm::floor(center/std::ldexp(1.,e)),e,p.owner,ordinal[id]});
+            addresses.push_back({{},0,p.owner,ordinal[id]});
             terminals[id]=uint32_t(nodes.size());
             nodes.push_back({p.low,0,p.high,id});
         };
@@ -387,7 +383,7 @@ struct SpatialTree {
                 ++sizes[bucket[i]];
             }
             const size_t root=nodes.size();
-            addresses.push_back({origin/side,std::ilogb(side)});
+            addresses.push_back({mid/half,std::ilogb(side)});
             nodes.push_back({lo,0,hi,Branch::cell | (level<<8) | mask});
             size_t cursor[9]{begin};
             for (unsigned b=1;b<9;++b) cursor[b]=cursor[b-1]+sizes[b-1];
@@ -543,6 +539,7 @@ struct Summaries {
     std::vector<NodeSummary> rows;
     std::vector<uint32_t> parents;
     std::unordered_map<uint64_t,uint32_t> index;
+    std::unordered_map<uint64_t,uint32_t> partIndex;
     std::vector<std::array<uint64_t,2>> signatures;
     uint32_t generation=0;
 };

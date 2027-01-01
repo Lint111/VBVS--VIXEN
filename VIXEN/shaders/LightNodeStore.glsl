@@ -1,5 +1,6 @@
 // Writers of the light nodes. All sums are integers, so order never matters.
 uint claimNode(NodeKey at,uint tick) {
+    if (at.home==noNode) return noNode;
     uint oldest=noNode,age=30u,oldKey=0u;
     for (uint k=0u;k<nodeProbes;++k) {
         uint j=(at.home+k)&(lightNodeCount-1u);

@@ -146,7 +146,27 @@ TEST(SpatialTree, GridSurvivesRootGrowthAndCameraRebasing) {
     for (auto& p:parts) { p.low.x-=8; p.high.x-=8; }
     const SpatialTree shifted(parts,origin+glm::dvec3(8,0,0));
     EXPECT_EQ(distant.addresses,shifted.addresses);
-    EXPECT_NE(distant.addresses[distant.terminals[0]].key(),distant.addresses[distant.terminals[1]].key());
+    for (auto i:distant.terminals) EXPECT_EQ(distant.addresses[i].key(),0u);
+}
+
+TEST(SpatialTree, CellKeyPacksSignedAxesAndNeverWraps) {
+    CellAddress a{{-1,3,-5},-2};
+    EXPECT_EQ(a.key(),(62ull<<57)|(524283ull<<38)|(3ull<<19)|524287ull);
+    for (int axis=0;axis<3;++axis) {
+        auto b=a;
+        b.grid[axis]=262143;
+        EXPECT_NE(b.key(),0u);
+        b.grid[axis]=262144;
+        EXPECT_EQ(b.key(),0u);
+        b.grid[axis]=-262144;
+        EXPECT_NE(b.key(),0u);
+        b.grid[axis]=-262145;
+        EXPECT_EQ(b.key(),0u);
+    }
+    a.exponent=64;
+    EXPECT_EQ(a.key(),0u);
+    a.exponent=-64;
+    EXPECT_EQ(a.key(),0u);
 }
 
 TEST(SpatialTree, SummaryVersionsFollowKeysAcrossReorderingAndPropagate) {
@@ -172,6 +192,8 @@ TEST(SpatialTree, SummaryVersionsFollowKeysAcrossReorderingAndPropagate) {
     const auto& a=first.summaries->rows;
     const auto& b=next.summaries->rows;
     ASSERT_EQ(a.size(),3u);
+    EXPECT_EQ(a[1][14]|a[1][15],0u);
+    EXPECT_NE(a[0][14]|a[0][15],0u);
     EXPECT_EQ(a[1][14],b[2][14]);
     EXPECT_EQ(a[1][15],b[2][15]);
     EXPECT_EQ(a[1][11],b[2][11]);
