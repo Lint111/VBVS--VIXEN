@@ -208,6 +208,19 @@ TEST(SpatialTree, SummaryVersionsFollowKeysAcrossReorderingAndPropagate) {
     EXPECT_EQ(edited.summaries->rows[2][0],0u);
 }
 
+TEST(SpatialTree, SolidInsetUsesTwoUlpsThenOneExtraGridStep) {
+    const Branch branch{glm::vec3(65536),0,glm::vec3(65600),0};
+    NodeSummary row{};
+    ASSERT_TRUE(PackSolid(row,branch,{branch.low,branch.high}).valid());
+    // Across this binade a float step is 1/128, or 65535/8192 grid
+    // units. Two steps rounded inward give 16, plus one extra gives 17.
+    for (int k=0;k<3;++k) EXPECT_EQ(row[k],17u|((65535u-17u)<<16));
+    auto thin=branch;
+    thin.high=thin.low+.03125f;
+    EXPECT_FALSE(PackSolid(row,thin,{thin.low,thin.high}).valid());
+    EXPECT_EQ(row[0]|row[1]|row[2],0u);
+}
+
 TEST(SpatialTree, ShaderDecodedSolidStaysInsideWallAndOutsideDoor) {
     using namespace Yeroket::Sdf::Kernels;
     SdfInstruction wall{},door{},subtract{};
@@ -224,6 +237,11 @@ TEST(SpatialTree, ShaderDecodedSolidStaysInsideWallAndOutsideDoor) {
         const Branch branch{offset-glm::vec3(4,3,.5f),0,offset+glm::vec3(4,3,.5f),0};
         NodeSummary row{};
         ASSERT_TRUE(PackSolid(row,branch,{solid.low+offset,solid.high+offset}).valid());
+        const auto xPair=glm::unpackUnorm2x16(row[0]);
+        const float left=branch.low.x+8.f*xPair.x-x, right=branch.low.x+8.f*xPair.y-x;
+        // All points, including the interior, are on one side of the
+        // opening. Checking corners alone would miss a hole in the middle.
+        EXPECT_TRUE(right < -1.f || left > 1.f);
         for(int mask=0;mask<8;++mask) {
             glm::vec3 p;
             for(int k=0;k<3;++k) {

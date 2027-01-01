@@ -3,8 +3,8 @@
 
 namespace Vixen::RenderGraph::DistanceBricks {
 
-// Three packed (low,high) pairs. Inset in world space for cancellation
-// at large origins, then one whole quantisation step for shader decoding.
+// Three packed (low,high) pairs. Move two representable floats inward
+// before ceil/floor, then reserve one more step for shader decoding.
 inline SolidBox PackSolid(NodeSummary& row,const Branch& node,SolidBox box) {
     row[0]=row[1]=row[2]=0;
     if (!box.valid()) return {};
@@ -12,13 +12,26 @@ inline SolidBox PackSolid(NodeSummary& row,const Branch& node,SolidBox box) {
     for (int k=0;k<3;++k) {
         const double a=node.low[k], b=node.high[k], span=b-a;
         if (!(span>0)) return {};
-        const double guard=16.*FLT_EPSILON*std::max({1.,std::abs(a),std::abs(b)});
-        const double lo=std::ceil((std::max(a,double(box.low[k]))+guard-a)*65535./span)+1;
-        const double hi=std::floor((std::min(b,double(box.high[k]))-guard-a)*65535./span)-1;
+        const float lower=std::max(node.low[k],box.low[k]);
+        const float upper=std::min(node.high[k],box.high[k]);
+        const auto inset=[](float x,float toward) {
+            return std::nextafter(std::nextafter(x,toward),toward);
+        };
+        const double lo=std::ceil((double(inset(lower,FLT_MAX))-a)*65535./span)+1;
+        const double hi=std::floor((double(inset(upper,-FLT_MAX))-a)*65535./span)-1;
         if (!(lo<hi && lo>=0 && hi<=65535)) return {};
         packed[k]=uint32_t(lo)|(uint32_t(hi)<<16);
-        box.low[k]=float(a+span*lo/65535.);
-        box.high[k]=float(a+span*hi/65535.);
+        const auto pair=glm::unpackUnorm2x16(packed[k]);
+        const float extent=node.high[k]-node.low[k];
+        // Check both fused and unfused shader evaluation. Inherit the
+        // intersection of the decoded boxes when constructing a parent.
+        const float l=node.low[k]+extent*pair.x, h=node.low[k]+extent*pair.y;
+        const float fusedL=std::fma(extent,pair.x,node.low[k]);
+        const float fusedH=std::fma(extent,pair.y,node.low[k]);
+        if (!(std::min(l,fusedL)>lower && std::max(h,fusedH)<upper)) return {};
+        box.low[k]=std::max(l,fusedL);
+        box.high[k]=std::min(h,fusedH);
+        if (!(box.low[k]<box.high[k])) return {};
     }
     std::copy_n(packed,3,row.begin());
     return box;
