@@ -1,44 +1,17 @@
 #include "EditorApplication.h"
-#include "VulkanGlobalNames.h"
+#include "EditorVulkan.h"
 #include <Logger.h>
 #include <cstdint>
 #include <cstdlib>
 #include <memory>
 #include <string>
 
-#ifndef VIXEN_VULKAN_VALIDATION
-#define VIXEN_VULKAN_VALIDATION 0
-#endif
-
 #ifndef VIXEN_EDITOR_DEFAULT_DOCUMENT
 #error "VIXEN_EDITOR_DEFAULT_DOCUMENT must be defined by CMake"
 #endif
 
-// Same global Vulkan extension/layer init as application/main/source/main.cpp — both targets
-// link the same VixenApp driver, which reads these globals during Initialize().
-static bool initGlobalNames = []() {
-    deviceExtensionNames = {
-        VK_KHR_SWAPCHAIN_EXTENSION_NAME,
-        VK_EXT_SWAPCHAIN_MAINTENANCE_1_EXTENSION_NAME,
-        VK_KHR_MAINTENANCE_6_EXTENSION_NAME,
-    };
-    instanceExtensionNames = {
-        VK_KHR_SURFACE_EXTENSION_NAME,
-        VK_EXT_SURFACE_MAINTENANCE_1_EXTENSION_NAME,
-        VK_KHR_GET_SURFACE_CAPABILITIES_2_EXTENSION_NAME
-#if VIXEN_VULKAN_VALIDATION
-        , VK_EXT_DEBUG_REPORT_EXTENSION_NAME
-#endif
-    };
-    layerNames = {
-#if VIXEN_VULKAN_VALIDATION
-        "VK_LAYER_KHRONOS_validation"
-#endif
-    };
-    return true;
-}();
-
 int main(int argc, char** argv) {
+    ConfigureEditorVulkan();
     VIXEN_LOGGER_APPLY_ENV_LEVEL(Vixen::Log::LogLevel::LOG_INFO);
 
     std::shared_ptr<Vixen::Log::Logger> mainLogger;

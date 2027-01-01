@@ -3,6 +3,7 @@
 // quit) including the process teardown. The run environment (document, channel descriptor) is set here, so the
 // binary needs no arguments.
 #include "EditorApplication.h"
+#include "EditorVulkan.h"
 #include "EditorChannelClient.h"
 
 #include "Core/RenderGraph.h"
@@ -93,6 +94,7 @@ protected:
         SetEnv("APPDATA", directory_.string());  // the saved panel layout is this session's own
         SetEnv("XDG_CONFIG_HOME", directory_.string());
 
+        ConfigureEditorVulkan();
         app_ = std::make_unique<EditorApplication>(document);
         ASSERT_TRUE(app_->LoadDocument(document)) << app_->LastEditorError();
         app_->Initialize();
