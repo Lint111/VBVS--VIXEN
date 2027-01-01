@@ -96,6 +96,36 @@ TEST(SpatialTree, EmptySceneHasNoCandidates) {
     EXPECT_EQ(list.offsets,std::vector<uint32_t>(5,0));
 }
 
+TEST(SpatialTree, WindBlownFoliageHasValidSummariesWithoutSolidInteriors) {
+    using namespace Vixen::SVO;
+    BodyInstanceGpu body{};
+    SetInstanceTranslationScale(body,{0,0,0},1.f);
+    body.material.color[1]=.75f;
+    const float inputs[]={2.f,.6f,12.f,.3f,.5f,0.f};
+    Layout frame{};
+    frame.selection={Grove::Plant};
+    Grove::Expand(inputs,false,[&](glm::vec3 center,glm::vec3 axis,glm::vec3 radii,bool leaf) {
+        const glm::vec3 reach=glm::abs(axis)*radii.y+std::max(radii.x,radii.z)+.2f;
+        frame.parts.push_back({center-reach,{},center+reach,0,1,0,leaf?2u:1u,
+                               inputs[3],center,0,axis,0,radii,1});
+    });
+    frame.world=std::make_shared<SpatialTree>(frame.parts);
+    auto summaries=Summarize(frame,std::span(&body,1),{},{},{},nullptr);
+    unsigned leaves=0;
+    for (size_t i=0;i<frame.parts.size();++i) {
+        if (frame.parts[i].kind!=2) continue;
+        const auto& row=summaries->rows[frame.world->terminals[i]];
+        EXPECT_EQ(row[13]&1u,1u);
+        EXPECT_EQ(row[0]|row[1]|row[2],0u);
+        EXPECT_GT(row[4],0u);
+        EXPECT_EQ(glm::unpackHalf2x16(row[5]).y,.75f);
+        ++leaves;
+    }
+    EXPECT_EQ(leaves,12u);
+    EXPECT_EQ(summaries->rows.front()[13]&1u,1u);
+    EXPECT_EQ(summaries->rows.front()[0],0u);
+}
+
 TEST(SpatialTree, GridSurvivesRootGrowthAndCameraRebasing) {
     std::vector<Part> parts;
     for (uint32_t i=0;i<9;++i) {

@@ -96,13 +96,40 @@ inline std::shared_ptr<Summaries> Summarize(const Layout& layout,
             for (float value:args) mix(shape,std::bit_cast<uint32_t>(value));
             const auto& transform=body.transform.localToWorld;
             m.projected=faces;
+            glm::dvec3 colour(material.color[0],material.color[1],material.color[2]);
+            // A usable surface estimate and an inscribed solid are separate
+            // claims. Wind can move every point of an organ out of its box.
+            m.valid=false;
+            if ((part.kind==1 || part.kind==2) && part.cut==0 &&
+                glm::all(glm::greaterThan(part.radii,glm::vec3(0)))) {
+                // Project the rest ellipsoid using Plant.glsl's local axes.
+                // Coverage estimates only, never used for occlusion.
+                const glm::dvec3 y(part.axis),r(part.radii);
+                const auto x=glm::normalize(glm::cross(y,std::abs(y.y)<.9999 ?
+                    glm::dvec3(0,1,0) : glm::dvec3(0,0,1)));
+                const auto z=glm::cross(x,y);
+                for (int k=0;k<3;++k)
+                    m.projected[k]=3.141592653589793*r.x*r.y*r.z*
+                        glm::length(glm::dvec3(x[k],y[k],z[k])/r);
+                if (part.kind==1) colour*=glm::dvec3(.65,.48,.28);
+                m.valid=true;
+            }
             if (fixed && part.kind==3 && id==0 && !args.empty() && args[0]>0) {
                 const glm::vec3 center=Vixen::SVO::TransformPoint(transform,glm::vec3(0));
                 const float r=args[0]*part.scale;
                 m.solid={center-r*.5f,center+r*.5f};
                 m.projected=glm::dvec3(3.141592653589793*double(r)*r);
+                m.valid=true;
             } else if (fixed && part.kind==0 && part.chunk<atlas.blocks.size()) {
                 const auto& block=*atlas.blocks[part.chunk];
+                m.valid=!block.emission && !block.expression.empty() &&
+                    std::ranges::all_of(block.expression,[](const auto& op) {
+                        return op.opCode==uint8_t(SdfOpCode::Sphere) ||
+                               op.opCode==uint8_t(SdfOpCode::RoundedBox) ||
+                               op.opCode==uint8_t(SdfOpCode::Ellipsoid) ||
+                               op.opCode==uint8_t(SdfOpCode::Union) ||
+                               op.opCode==uint8_t(SdfOpCode::Subtract);
+                    });
                 // A split call can be only one operand of a subtraction.
                 // A certificate is safe only for the complete drawn recipe.
                 if (block.solid.valid() && !block.emission) {
@@ -114,8 +141,6 @@ inline std::shared_ptr<Summaries> Summarize(const Layout& layout,
                     for (float v:op.data) mix(shape,std::bit_cast<uint32_t>(v));
                 }
             }
-            m.valid=m.solid.valid();
-            const glm::dvec3 colour(material.color[0],material.color[1],material.color[2]);
             m.weight=std::max(1.e-20,m.projected.x+m.projected.y+m.projected.z);
             m.colour=colour*m.weight;
             m.emission=m.colour*double(material.emission);
@@ -138,7 +163,7 @@ inline std::shared_ptr<Summaries> Summarize(const Layout& layout,
         row[8]=glm::packUnorm2x16({0,.5f});
         row[9]=glm::packHalf2x16(glm::vec2(e));
         row[10]=glm::packHalf2x16({float(e.z),0});
-        row[13]=uint32_t(m.valid && m.solid.valid());
+        row[13]=uint32_t(m.valid);
         for (int k:{0,1,2,3,4,7,13}) mix(shape,row[k]);
         for (int k:{5,6,8,9,10}) mix(look,row[k]);
         row[11]=row[12]=result->generation;
