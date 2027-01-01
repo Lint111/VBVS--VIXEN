@@ -2444,11 +2444,12 @@ void VulkanGraphApplication::BuildRenderGraph() {
             previous=current;
         });
         const bool readback = std::getenv("VIXEN_LOOKDEV_READBACK") != nullptr;
-        static_cast<StorageBufferNode*>(renderGraph->GetInstance(lightNodeCache))
-            ->SetExtentSize([readback](VkExtent2D e) {
-                return LightNodeCache::Bytes(e.width, e.height) +
-                    (readback ? LightNodeCache::ObservationBytes(e.width, e.height) : 0);
-            });
+        auto* cache=static_cast<StorageBufferNode*>(renderGraph->GetInstance(lightNodeCache));
+        const uint64_t atlasBytes=8ull*kProbeIrradianceAtlasWidth*kProbeIrradianceAtlasHeight+
+                                  4ull*kProbeVisibilityAtlasWidth*kProbeVisibilityAtlasHeight;
+        cache->SetExtentSize([cache,scene,atlasBytes,readback](VkExtent2D e) {
+            return scene->LightStorage(cache->GetDevice(),e,atlasBytes,readback);
+        });
 
         // W2a (reservoir path opt-in): the gather is 2D over the same scaled
         // extent (8×8 workgroups, the shade's own shape — its fold logic is

@@ -404,15 +404,14 @@ void main() {
         if (index==0u && count==0u) {
             uvec2 size=lightExtent(),grid=spotGrid(size),cells=(size+7u)/8u;
             uint total=cells.x*cells.y*walksPerCell;
-            uint end=grid.x*grid.y+3u*total;
-            if (uint(spots.length())==end+1u) spots[end]=uvec2(total,0u);
+            if (observeWalks()) writePair(uint(nodes.length())*4u-1u,uvec2(total,0u));
         }
         analyticVisibility();
     }
     else if (count!=0u && passId==1u) trackPart(index,brickWord(brickHeader()-1u));
     else if (passId==2u) walkLight(index,count);
     else if (count!=0u && passId==3u) storeSpot(index);
-    else if (passId==4u && index<lightNodeCount) nodes[index]=LightNode(uvec4(0u),uvec4(0u));
+    else if (passId==4u && index<historyCount()) nodes[index]=LightNode(uvec4(0u),uvec4(0u));
 }
 
 #endif  // VIXEN_WAVE_RESERVOIR_PHASE

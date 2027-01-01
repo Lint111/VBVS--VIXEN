@@ -1470,6 +1470,38 @@ void BodyOctreeSceneNode::PrepareDistanceLayout(const DistanceBricks::View& view
         key, instances_, recipeBoundSpheres_, recipeLodBands_, distanceAtlas_, distanceLayout_, GetHostRecipeValues()));
 }
 
+static uint64_t AvailableHeap(VulkanDevice* device) {
+    uint64_t available=0;
+    const auto& memory=device->gpuMemoryProperties;
+    for (uint32_t i=0;i<memory.memoryHeapCount;++i)
+        if (memory.memoryHeaps[i].flags&VK_MEMORY_HEAP_DEVICE_LOCAL_BIT)
+            available+=memory.memoryHeaps[i].size;
+    if (!available) available=UINT32_MAX;
+    if (auto* manager=device->GetBudgetManager()) {
+        const auto stats=manager->GetStats();
+        const auto live=manager->GetLiveBudget();
+        if (stats.totalDeviceMemory) available=std::min(available,stats.availableDeviceMemory);
+        if (live.fromExtension && live.budgetBytes)
+            available=std::min(available,live.budgetBytes-std::min(live.budgetBytes,live.usageBytes));
+    }
+    return available;
+}
+
+VkDeviceSize BodyOctreeSceneNode::LightStorage(VulkanDevice* device,VkExtent2D e,uint64_t atlas,bool readback) {
+    const auto& policy=ActiveRenderSettings().device_budgets;
+    const uint64_t range=device->gpuProperties.limits.maxStorageBufferRange;
+    const auto extra=readback ? LightNodeCache::ObservationBytes(e.width,e.height) : 0;
+    const auto available=AvailableHeap(device);
+    const auto share=uint64_t(double(available-std::min(available,atlas))*policy.lighting_share);
+    const auto minimum=LightNodeCache::fixedBytes+LightNodeCache::SpotBytes(e.width,e.height)+
+                       2*LightNodeCache::nodeBytes+extra;
+    const auto ceiling=std::min<uint64_t>(range,std::max<uint64_t>(minimum,share));
+    if (ceiling<minimum) throw std::length_error("light cache exceeds storage binding");
+    historyBytes_=LightNodeCache::Bytes(e.width,e.height,ceiling-extra)+extra;
+    atlasBytes_=atlas;
+    return historyBytes_;
+}
+
 VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks::View& view) {
     using namespace DistanceBricks;
 
@@ -1589,18 +1621,8 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     const auto& prepared=*distanceLayout_;
     auto* device = GetDevice();
     const auto range=device->gpuProperties.limits.maxStorageBufferRange;
-    uint64_t available=range ? uint64_t(range)*kRingSize : UINT32_MAX;
-    uint64_t history=LightNodeCache::Bytes(uint32_t(view.centerX*2),uint32_t(view.centerY*2));
-    if (auto* manager=device->GetBudgetManager()) {
-        const auto stats=manager->GetStats();
-        const auto live=manager->GetLiveBudget();
-        if (stats.totalDeviceMemory) available=stats.availableDeviceMemory;
-        if (live.fromExtension && live.budgetBytes)
-            available=std::min(available,live.budgetBytes-std::min(live.budgetBytes,live.usageBytes));
-        if (stats.usedDeviceMemory>=history) history=0;
-    }
-    const auto limit=DirectoryCapacity(available,range ? range : UINT32_MAX,
-        0,history,kRingSize,settings.device_budgets.staging_share);
+    const auto limit=DirectoryCapacity(AvailableHeap(device),range ? range : UINT32_MAX,
+        atlasBytes_,historyBytes_,kRingSize,settings.device_budgets.staging_share);
     std::span<const float> hits;
     if (version.scoutCount && version.world.lock()==prepared.world &&
         version.key.recipe==key.recipe && version.key.instances==key.instances) {

@@ -12,7 +12,7 @@ vec3 storedLight(FrameHitPayload hit,ivec2 pixel,ivec2 size) {
     vec4 sum=vec4(0.);
     for (int y=first.y;y<=last.y;++y)
     for (int x=first.x;x<=last.x;++x) {
-        uvec2 word=spots[y*grid.x+x];
+        uvec2 word=readSpot(uint(y*grid.x+x));
         vec2 end=unpackHalf2x16(word.y);
         if (end.y==0.) continue;
         uvec2 q=spotPixel(uvec2(x,y),uvec2(size));

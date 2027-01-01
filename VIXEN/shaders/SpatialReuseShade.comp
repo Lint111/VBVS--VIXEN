@@ -904,7 +904,7 @@ void main() {
     uint budgetView=(recReadback.position._pad0[0]>>1u)&3u;
     if (anyHitRT && useTransport && budgetView!=0u) {
         uvec2 tile=uvec2(pixelCoords)/4u;
-        float rays=unpackHalf2x16(spots[tile.y*spotGrid(uvec2(imgSize)).x+tile.x].y).y;
+        float rays=unpackHalf2x16(readSpot(tile.y*spotGrid(uvec2(imgSize)).x+tile.x).y).y;
         if (budgetView==1u) outColor=rays>0. ? vec3(.1,.8,.2) : vec3(.8,.1,.1);
         if (budgetView==2u) outColor=vec3(log2(1.+rays)/12.);
         if (budgetView==3u) outColor=indirectLight;

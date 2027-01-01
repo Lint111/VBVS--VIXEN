@@ -3,7 +3,7 @@ uint claimNode(NodeKey at,uint tick) {
     if (at.home==noNode) return noNode;
     uint oldest=noNode,age=30u,oldKey=0u;
     for (uint k=0u;k<nodeProbes;++k) {
-        uint j=(at.home+k)&(lightNodeCount-1u);
+        uint j=(at.home+k)&(historyCount()-1u);
         uint old=nodes[j].history.x;
         if (old==0u) old=atomicCompSwap(nodes[j].history.x,0u,at.key);
         if (old==0u || old==at.key) return j;

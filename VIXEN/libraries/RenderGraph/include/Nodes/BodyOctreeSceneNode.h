@@ -138,6 +138,7 @@ public:
     size_t QueryCount() const { return distanceLayout_->parts.size(); }
     void ObserveVisibilityGroup(double ns) { visibilityGroupNs_.store(ns); }
     uint32_t WalkLaunches() const { return walkLaunches_.load(); }
+    VkDeviceSize LightStorage(Vixen::Vulkan::Resources::VulkanDevice* device,VkExtent2D extent,uint64_t atlas,bool readback);
     VkBuffer DistanceFrame(uint32_t frame, const DistanceBricks::View& view);
     // Rows hold ranges in the submitted list. The return value counts rows using
     // fallback values or waiting for a recipe. Only a rendered frame reports them.
@@ -805,6 +806,7 @@ private:
     std::vector<DistanceBricks::Slot> distanceVersions_;
     std::atomic<double> visibilityGroupNs_{0};
     std::atomic<uint32_t> walkLaunches_{0};
+    uint64_t atlasBytes_=0,historyBytes_=0;
     uint32_t previousRayTarget_ = 0;
     uint64_t previousDemand_ = 0;
     uint64_t distanceSerial_ = 0;

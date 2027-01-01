@@ -24,3 +24,9 @@ Job e4cf783f56304099ac4c6255d786ce40 showed unchanged shape and look revisions (
 Job d2ac1be50ed04ed0ba7fa1a898187096 reproduced 233 words for a cold eight-child directory, identical to dense storage. The compact directory keeps tree links, revisions and terminals. Its root and selected descendants reference packed summary rows. Missing or invalid summaries fall through to full evaluation. Job 345740f51b36453d810b626ca6248dc0 stopped at the SDI drift gate (exit 6). Job 77416bd77fde42e1861c945e312b4e95 ran sdi_merged_regen, changed only binding 16 access in ShadowVisibilityWave-SDI.g.h, then passed the gate, 23 core, two lifetime and ten shadow cases. These cases did not exercise GPU scout writes.
 
 Job d4210c051aa54163af21f6fb0bd64de3 passed the new GPU bounce regression. An off-camera sphere absent from the resident set appeared in the mapped scout words after actual walk dispatch, entered the next directory and left all other words byte-identical.
+
+## Device capacity
+
+Job 131e327cc8be4149a093558d9d90baac showed 76,818,944 bytes at 64×64 and eight bytes of misalignment at 65×65. Job bc5342a2385743c3831eda5493f28669 regenerated the light layout and SDI, built the capture application and passed 24 core, two lifetime and eleven shadow cases. Only LightNodeLayout.glsl changed under generated paths for this step.
+
+Readback job a6a50d28242c414690b2f261b42e1b38 ran the four generated CTest commands and environments directly on display :0 (WSL marks them disabled). All passed. The queue capture directory was integl2/20270101T195123.828533. Completed/scheduled walks were 166/1158 default, 549/4035 after growth to 641×361, 885/3680 secondary and 3369/14400 cel. Secondary bounced direct and cached luminance sums were 5.3232 and 7.0832. These are correctness observations only.

@@ -12,8 +12,16 @@ vec3 cosineDirection(vec3 n,vec2 xi) {
     float phi=6.28318530718*xi.x,u=xi.y;
     return sqrt(u)*(cos(phi)*t+sin(phi)*cross(n,t))+sqrt(1.-u)*n;
 }
-uvec2 lightExtent() {
-    return uvec2(occupancyGrid[brickHeader()-5u],occupancyGrid[brickHeader()-4u]);
+// Each invocation owns two scalar words, never a whole shared vector.
+void writePair(uint i,uvec2 value) {
+    uint j=i/4u,k=2u*(i&1u);
+    if ((i&2u)==0u) {
+        nodes[j].flux[k]=value.x;
+        nodes[j].flux[k+1u]=value.y;
+    } else {
+        nodes[j].history[k]=value.x;
+        nodes[j].history[k+1u]=value.y;
+    }
 }
 #include "BodySun.glsl"
 #include "ReceiverSky.glsl"
@@ -64,12 +72,11 @@ void walkLight(uint index,uint count) {
     if (index==0u && count!=0u) turnSources(tick);
     uvec2 size=lightExtent(),cells=(size+7u)/8u;
     uint total=cells.x*cells.y*walksPerCell;
-    uvec2 grid=spotGrid(size);
-    uint start=grid.x*grid.y;
-    bool observe=uint(spots.length())==start+3u*total+1u;
-    uint row=start+3u*index;
-    if (observe && index==0u) spots[start+3u*total]=uvec2(total,count);
-    if (observe && index<total) spots[row]=uvec2(0u);
+    bool observe=observeWalks();
+    uint end=uint(nodes.length())*4u-1u;
+    uint row=end-3u*total+3u*index;
+    if (observe && index==0u) writePair(end,uvec2(total,count));
+    if (observe && index<total) writePair(row,uvec2(0u));
     if (index>=min(count,total)) return;
     // Unique launch lane before rotation. Only this retired slot's
     // feedback tail is writable, never the shared recipe or tree.
@@ -199,9 +206,9 @@ void walkLight(uint index,uint count) {
     }
     if (observe) {
         const vec3 y=vec3(.2126,.7152,.0722);
-        spots[row]=uvec2(1u,surfaces);
-        spots[row+1u]=floatBitsToUint(vec2(dot(sky,y),dot(directBounce,y)));
-        spots[row+2u]=floatBitsToUint(vec2(dot(history,y),dot(lamp,y)));
+        writePair(row,uvec2(1u,surfaces));
+        writePair(row+1u,floatBitsToUint(vec2(dot(sky,y),dot(directBounce,y))));
+        writePair(row+2u,floatBitsToUint(vec2(dot(history,y),dot(lamp,y))));
     }
 }
 
@@ -211,11 +218,12 @@ void storeSpot(uint index) {
     if (index>=grid.x*grid.y) return;
     uvec2 q=spotPixel(uvec2(index%grid.x,index/grid.x),size);
     uint slot=q.y*size.x+q.x;
-    spots[index]=uvec2(0u);
+    uint slotIndex=4u*historyCount()+index;
+    writePair(slotIndex,uvec2(0u));
     uint part=hitRecords[slot]._pad1[0];
     if (PAYLOAD_INSTANCE_INDEX(hitRecords[slot])==0xffffffffu || part==0xffffffffu) return;
     vec3 p=PAYLOAD_POSITION(hitRecords[slot]);
     float rays;
     vec3 light=readNode(part,p,PAYLOAD_NORMAL(hitRecords[slot]),pixelWidth(p,float(size.y)),rays);
-    if (rays>0.) spots[index]=uvec2(packHalf2x16(light.rg),packHalf2x16(vec2(light.b,min(rays,65504.))));
+    if (rays>0.) writePair(slotIndex,uvec2(packHalf2x16(light.rg),packHalf2x16(vec2(light.b,min(rays,65504.)))));
 }

@@ -1,6 +1,8 @@
 #pragma once
 #include <vulkan/vulkan.h>
 #include <algorithm>
+#include <bit>
+#include <stdexcept>
 #include <cstdint>
 
 // The world-keyed light cache and the passes that fill it.
@@ -8,7 +10,7 @@
 namespace LightNodeCache {
 constexpr uint32_t nodeCount=2097152, partCount=40960, movedMax=16, movedTicks=16;
 constexpr uint32_t nodeBytes=32, spotBytes=8, walksPerCell=4;
-constexpr VkDeviceSize sunOffset=VkDeviceSize(nodeCount+partCount+movedTicks*(movedMax+1))*nodeBytes;
+constexpr VkDeviceSize sunOffset=VkDeviceSize(partCount+movedTicks*(movedMax+1))*nodeBytes;
 constexpr VkDeviceSize fixedBytes=sunOffset+VkDeviceSize(nodeCount)*sizeof(uint32_t);
 constexpr uint32_t Spots(uint32_t width,uint32_t height) { return ((width+3)/4)*((height+3)/4); }
 constexpr uint32_t Walks(uint32_t width,uint32_t height) { return ((width+7)/8)*((height+7)/8)*walksPerCell; }
@@ -31,13 +33,21 @@ constexpr WalkBudget Budget(uint32_t width, uint32_t height, uint32_t direct,
     const auto total = mandatory + walks*cost;
     return {walks, total < cap ? uint32_t(cap-total) : 0u, mandatory, total};
 }
-constexpr VkDeviceSize Bytes(uint32_t width,uint32_t height) {
-    return fixedBytes+VkDeviceSize(Spots(width,height))*spotBytes;
+// Round the lookup tail to pairs of records. Only captures append an
+// odd number of records, so the shader can recover both regions from
+// the bound range and extent without an extra argument or descriptor.
+constexpr VkDeviceSize SpotBytes(uint32_t width,uint32_t height) {
+    return ((VkDeviceSize(Spots(width,height))+7)/8)*2*nodeBytes;
 }
-// Capture-only tail of spots[], one three-uvec2 observation per candidate
-// followed by the candidate count and the current walk limit.
 constexpr VkDeviceSize ObservationBytes(uint32_t width,uint32_t height) {
-    return (3ull*Walks(width,height)+1)*spotBytes;
+    return ((3ull*Walks(width,height)/4+1)|1ull)*nodeBytes;
+}
+constexpr VkDeviceSize Bytes(uint32_t width,uint32_t height,VkDeviceSize ceiling=UINT64_MAX) {
+    const auto base=fixedBytes+SpotBytes(width,height);
+    const auto fit=(ceiling-std::min(ceiling,base))/nodeBytes;
+    if (fit<2) throw std::length_error("light cache binding cannot fit mandatory records");
+    const auto demand=std::clamp<VkDeviceSize>(VkDeviceSize(width)*height,2,nodeCount);
+    return base+std::min(std::bit_floor(fit),std::bit_ceil(demand))*nodeBytes;
 }
 // The stage keeps its descriptor set and push constants. Z names a pass.
 inline void Record(VkCommandBuffer cmd,uint32_t parts,uint32_t oldParts,uint32_t width,uint32_t height,

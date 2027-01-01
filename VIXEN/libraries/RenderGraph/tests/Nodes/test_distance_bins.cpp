@@ -26,6 +26,20 @@ TEST(LightNodeBudget, AutomaticTargetKeepsWalksAt1080pAnd4KWithMultipleLights) {
     }
 }
 
+TEST(LightNodeBudget, SmallExtentDoesNotReserveFullHistory) {
+    using namespace LightNodeCache;
+    EXPECT_LT(Bytes(64,64),Bytes(1920,1080)-VkDeviceSize(Spots(1920,1080))*spotBytes);
+    EXPECT_EQ(Bytes(65,65)%nodeBytes,0u);
+    const auto base=fixedBytes+SpotBytes(1920,1080);
+    EXPECT_EQ(Bytes(1920,1080,base+1000*nodeBytes),base+512*nodeBytes);
+    EXPECT_THROW(Bytes(1920,1080,base),std::length_error);
+    for (uint32_t edge:{1,8,65,1280,3840}) {
+        EXPECT_EQ((Bytes(edge,edge)/nodeBytes)%2,0u);
+        EXPECT_EQ((ObservationBytes(edge,edge)/nodeBytes)%2,1u);
+        EXPECT_GE(ObservationBytes(edge,edge),(3ull*Walks(edge,edge)+1)*spotBytes);
+    }
+}
+
 TEST(LightNodeBudget, OverloadReducesTheRotatingSetGradually) {
     using LightNodeCache::Budget;
     const auto full = Budget(1920,1080,1,false,6000000,4);

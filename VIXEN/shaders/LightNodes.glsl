@@ -11,6 +11,20 @@ const float nodePixels=3., nodeScale=4096., nodeError=.05;
 const vec3 luminanceWeights=vec3(.2126,.7152,.0722);
 
 #include "PartDirectory.glsl"
+uvec2 lightExtent() {
+    return uvec2(occupancyGrid[brickHeader()-5u],occupancyGrid[brickHeader()-4u]);
+}
+bool observeWalks() { return (uint(nodes.length())&1u)!=0u; }
+uint historyCount() {
+    uvec2 size=lightExtent(),grid=(size+3u)/4u,cells=(size+7u)/8u;
+    uint extra=observeWalks() ? ((3u*cells.x*cells.y*walksPerCell/4u+1u)|1u) : 0u;
+    return uint(nodes.length())-extra-2u*((grid.x*grid.y+7u)/8u);
+}
+uvec2 readSpot(uint i) {
+    uint j=historyCount()+i/4u;
+    uvec4 pair=(i&2u)==0u ? nodes[j].flux : nodes[j].history;
+    return (i&1u)==0u ? pair.xy : pair.zw;
+}
 uint stir(uint x) {
     x^=x>>16u; x*=0x7feb352du; x^=x>>15u; x*=0x846ca68bu;
     return x^(x>>16u);
@@ -36,12 +50,12 @@ NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
         if ((brickWord(s+14u)|brickWord(s+15u))==0u) return NodeKey(0xffffffffu,0u);
         uint key=stir(brickWord(s+14u)^stir(brickWord(s+15u))^side);
         key=stir(key^brickWord(s+11u)^stir(brickWord(s+12u)));
-        return NodeKey(key&(lightNodeCount-1u),stir(key^uint(level))|2u);
+        return NodeKey(key&(historyCount()-1u),stir(key^uint(level))|2u);
     }
     uint h=stir(part^stir(partRevision(part)^0x51u));
     h=stir(h^uint(level+64)^(side<<8u));
     h=stir(h^uint(c.x)); h=stir(h^uint(c.y)); h=stir(h^uint(c.z));
-    return NodeKey(h&(lightNodeCount-1u),stir(h^0x9e3779b9u^uint(c.x*31+c.y*17+c.z))|2u);
+    return NodeKey(h&(historyCount()-1u),stir(h^0x9e3779b9u^uint(c.x*31+c.y*17+c.z))|2u);
 }
 const uint noNode=0xffffffffu;
 const uint sunLit=1u, sunDark=2u, sunEdge=3u;
@@ -49,7 +63,7 @@ uint sunStamp() { return brickWord(brickHeader()-1u)<<2u; }
 uint findNode(NodeKey at) {
     if (at.home==noNode) return noNode;
     for (uint k=0u;k<nodeProbes;++k) {
-        uint j=(at.home+k)&(lightNodeCount-1u);
+        uint j=(at.home+k)&(historyCount()-1u);
         uint old=nodes[j].history.x;
         if (old==at.key) return j;
         if (old==0u) return noNode;
