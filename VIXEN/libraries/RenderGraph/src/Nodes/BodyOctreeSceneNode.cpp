@@ -6,6 +6,7 @@
 #include "Nodes/Common/ResolveDeviceBudgets.h"
 #include "Generated/RenderSystems.g.h"
 #include "Nodes/PartDirectory.h"
+#include "Memory/DeviceBudgetManager.h"
 #include "Nodes/NodeSummary.h"
 #include "Nodes/Delta.h"
 #include "Nodes/SignedPalette.h"
@@ -1516,7 +1517,7 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
             if (row.kind!=2u && (row.radiance[0] || row.radiance[1] || row.radiance[2])) ++direct;
         }
     }
-    uint32_t launches=0;
+    uint32_t launches=0, spare=0;
     if (gi.transport_enabled) {
         const auto width=uint32_t(view.centerX*2.f),height=uint32_t(view.centerY*2.f);
         // A standalone scene has a device but no graph timeline. Use the
@@ -1532,12 +1533,15 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         const auto budget = LightNodeCache::Budget(width,height,direct,
             settings.shading_sampling_settings.enabled!=0,target,gi.bounce_max);
         launches=budget.launches;
+        spare=std::min(budget.spare,launches);
         const auto full = LightNodeCache::Walks(width,height);
         const auto demand = budget.mandatory + 3ull * gi.bounce_max * full;
         if (target != previousRayTarget_ || demand != previousDemand_) {
             const auto message = "[DeviceBudgets] target=" + std::to_string(target) +
                 " mandatory=" + std::to_string(budget.mandatory) +
                 " walks=" + std::to_string(launches) + "/" + std::to_string(full) +
+                " starved=" + std::to_string(full-launches) +
+                " mandatoryOverrun=" + std::to_string(budget.mandatory>target ? budget.mandatory-target : 0) +
                 " overrun=" + std::to_string(budget.total > target ? budget.total-target : 0);
             // Headless captures do not attach the graph node loggers.
             std::fprintf(stderr, "%s\n", message.c_str());
@@ -1582,9 +1586,38 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
     };
     // Advance even when all geometry and both projections are cached.
     const float phase = std::bit_cast<float>(++distanceVersions_[0].sequence);
+    const auto& prepared=*distanceLayout_;
+    auto* device = GetDevice();
+    const auto range=device->gpuProperties.limits.maxStorageBufferRange;
+    uint64_t available=range ? uint64_t(range)*kRingSize : UINT32_MAX;
+    uint64_t history=LightNodeCache::Bytes(uint32_t(view.centerX*2),uint32_t(view.centerY*2));
+    if (auto* manager=device->GetBudgetManager()) {
+        const auto stats=manager->GetStats();
+        const auto live=manager->GetLiveBudget();
+        if (stats.totalDeviceMemory) available=stats.availableDeviceMemory;
+        if (live.fromExtension && live.budgetBytes)
+            available=std::min(available,live.budgetBytes-std::min(live.budgetBytes,live.usageBytes));
+        if (stats.usedDeviceMemory>=history) history=0;
+    }
+    const auto limit=DirectoryCapacity(available,range ? range : UINT32_MAX,
+        0,history,kRingSize,settings.device_budgets.staging_share);
+    std::span<const float> hits;
+    if (version.scoutCount && version.world.lock()==prepared.world &&
+        version.key.recipe==key.recipe && version.key.instances==key.instances) {
+        const auto* mapped=static_cast<const float*>(distanceFrames_.GetUniformBufferMapped(frame));
+        hits={mapped+version.scoutAt,version.scoutCount};
+    }
+    std::span<const uint32_t> predicted;
+    if (observer_ && observer_->prepared) predicted=observer_->prepared->owners;
+    const Directory directory(prepared,valuesAt+inputs.size(),limit,spare,predicted,hits);
     if (distanceFrames_.IsInitialized() && distanceFrames_.GetUniformBuffer(frame) && version.key == key &&
-        !moved && version.valueCount == inputs.size() && distanceLayout_) {
+        !moved && version.valueCount == inputs.size() && version.resident==directory.resident &&
+        version.scoutCount==directory.scoutCount && version.world.lock()==prepared.world) {
         auto* words = static_cast<float*>(distanceFrames_.GetUniformBufferMapped(frame));
+        if (version.scoutCount) {
+            std::fill_n(words+version.scoutAt,version.scoutCount,0.f);
+            VIXEN_LEDGER_WRITTEN(words+version.scoutAt,version.scoutCount*sizeof(float));
+        }
         publishValues(words, false);
         publishTransport(words);
         report(0,0);
@@ -1594,13 +1627,10 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         return distanceFrames_.GetUniformBuffer(frame);
     }
 
-    const auto& prepared=*distanceLayout_;
     const auto& sources=prepared.sources;
     const auto& pageKeys=prepared.pages;
-    const Directory directory(prepared, valuesAt + inputs.size());
     const size_t words = directory.words;
     const size_t pageStart = directory.pageStart;
-    auto* device = GetDevice();
     CheckDistanceStorage(device, words);
     bool grown = EnsureStorageSlot(distanceFrames_, device, frame, words*sizeof(float));
     const bool uploaded = std::exchange(version.prefixUploaded, false);
@@ -1649,6 +1679,17 @@ VkBuffer BodyOctreeSceneNode::DistanceFrame(uint32_t frame, const DistanceBricks
         !sameParts || version.partsAt != directory.parts,
         !sameWorld || version.nodesAt != directory.nodes, write);
     version.world = prepared.world;
+    version.scoutAt=directory.scoutAt;
+    version.scoutCount=directory.scoutCount;
+    version.peakRows=std::max(version.peakRows,directory.resident.size());
+    size_t kept=0;
+    if (sameWorld && version.key.recipe==key.recipe && version.key.instances==key.instances)
+        for (auto i:version.resident)
+            kept+=std::binary_search(directory.resident.begin(),directory.resident.end(),i);
+    std::printf("[RESIDENCY] slot=%u rows=%zu peak=%zu loads=%zu evictions=%zu scouts=%zu overrunWords=%zu\n",
+        frame,directory.resident.size(),version.peakRows,directory.resident.size()-kept,
+        version.resident.size()-kept,directory.scoutCount,words>limit ? words-limit : 0);
+    version.resident=directory.resident;
     version.nodesAt = directory.nodes;
     version.partsAt = directory.parts;
     publishTransport(data);

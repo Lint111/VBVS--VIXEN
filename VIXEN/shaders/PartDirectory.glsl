@@ -13,16 +13,20 @@ uint partAddress(uint source) { return brickWord(brickHeader()+1u) + 24u*source;
 // Resident rays and either tile list enter the same summary through that id.
 uint treeBase() { return brickWord(brickHeader()-8u); }
 uint treeCount() { return brickWord(brickHeader()-7u); }
-uint treeTerminal(uint part) { return brickWord(treeBase()+25u*treeCount()+part); }
-uint summaryAddress(uint node) { return treeBase()+8u*treeCount()+16u*node; }
+uint terminalBase() { return treeBase()+12u*treeCount(); }
+uint treeTerminal(uint part) { return brickWord(terminalBase()+part); }
+uint summaryLink(uint node) { return treeBase()+8u*treeCount()+4u*node; }
+uint summaryAddress(uint node) { return brickWord(summaryLink(node)+1u); }
 const uint noSummary=0xffffffffu;
 uint summaryLevel(uint part,float footprint) {
     uint j=treeTerminal(part),best=noSummary;
     while (j!=noSummary) {
         uint a=summaryAddress(j);
-        if ((brickWord(a+13u)&1u)==0u || occupancyGrid[a+3u]>footprint) break;
-        best=j;
-        j=brickWord(treeBase()+24u*treeCount()+j);
+        if (a!=noSummary) {
+            if ((brickWord(a+13u)&1u)==0u || occupancyGrid[a+3u]>footprint) break;
+            best=j;
+        }
+        j=brickWord(summaryLink(j));
     }
     return best;
 }
@@ -32,6 +36,7 @@ vec3 summaryColour(uint node) {
 }
 bool summarySolid(uint node,out vec3 low,out vec3 high) {
     uint a=summaryAddress(node),b=treeBase()+8u*node;
+    if (a==noSummary) return false;
     vec3 l=brickVector(b),extent=brickVector(b+4u)-l;
     for (uint k=0u;k<3u;++k) {
         vec2 pair=unpackUnorm2x16(brickWord(a+k));

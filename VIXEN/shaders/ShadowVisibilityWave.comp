@@ -61,7 +61,7 @@ layout(local_size_x = 64, local_size_y = 1, local_size_z = 1) in;
 
 // The generated recipe fields and occupancy data must precede SceneBindings:
 // TraceWorld.glsl resolves registered SDF instances through these declarations.
-layout(std430, binding = VXB_OccupancyGridBuffer) readonly buffer OccupancyGridBuffer { float occupancyGrid[]; };
+layout(std430, binding = VXB_OccupancyGridBuffer) buffer OccupancyGridBuffer { float occupancyGrid[]; };
 #include "RecipeGlyphBindings.glsl"
 #include "recipe/SdfCoreKernels.g.glsl"
 // VIXEN_UBER_RECIPE_SPLICE_MARKER

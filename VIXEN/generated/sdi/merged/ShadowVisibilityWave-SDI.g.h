@@ -170,7 +170,7 @@ namespace Set0 {
         static constexpr uint32_t SET = 0;
         static constexpr uint32_t BINDING = 16;
         static constexpr uint32_t COUNT = 1;
-        static constexpr Access ACCESS = Access::ReadOnly;
+        static constexpr Access ACCESS = Access::ReadWrite;
         static constexpr uint32_t FEATURE_COUNT = 0;
     };
 
@@ -409,7 +409,7 @@ inline constexpr MemberInfo MEMBERS[] = {
     {"LightingConfigSSBO", false, 0, 13, 0, Access::ReadOnly, 0, nullptr},
     {"MaterialBuffer", false, 0, 14, 0, Access::ReadOnly, 0, nullptr},
     {"MipPoolBuffer", false, 0, 15, 0, Access::ReadOnly, 0, nullptr},
-    {"OccupancyGridBuffer", false, 0, 16, 0, Access::ReadOnly, 0, nullptr},
+    {"OccupancyGridBuffer", false, 0, 16, 0, Access::ReadWrite, 0, nullptr},
     {"OctreeConfigsSSBO", false, 0, 17, 0, Access::ReadOnly, 0, nullptr},
     {"PolicyStencilTileBuffer", false, 0, 18, 0, Access::ReadWrite, 2, kFeatures_Set0_Binding18},
     {"RayTraceBuffer", false, 0, 19, 0, Access::ReadWrite, 0, nullptr},

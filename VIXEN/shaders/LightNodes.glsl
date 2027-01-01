@@ -21,8 +21,8 @@ float pixelWidth(vec3 p,float rows) {
 int nodeLevel(float width) { return int(ceil(log2(nodePixels*width))); }
 struct NodeKey { uint home,key; };
 uint partRevision(uint part) {
-    uint s=summaryAddress(treeTerminal(part));
-    return stir(brickWord(s+11u)^stir(brickWord(s+12u)));
+    uint s=summaryLink(treeTerminal(part));
+    return stir(brickWord(s+2u)^stir(brickWord(s+3u)));
 }
 NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
     uint a=partAddress(part);

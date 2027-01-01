@@ -583,6 +583,8 @@ struct Slot {
     size_t inputBytesWritten = 0;  // Last publication into this slot, excluding the grid and directory.
     size_t pageStart=0;
     size_t partsAt=0, nodesAt=0;
+    size_t scoutAt=0, scoutCount=0, peakRows=0;
+    std::vector<uint32_t> resident;
     std::weak_ptr<const SpatialTree> world;
     Key key{};
 

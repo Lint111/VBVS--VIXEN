@@ -3,6 +3,7 @@
 #include "Nodes/DistanceBricks.h"
 #include "Nodes/LightNodeCache.h"
 #include "Nodes/NodeSummary.h"
+#include "Nodes/PartDirectory.h"
 #include "Nodes/ProbeLayout.h"
 #include "Nodes/Common/ResolveDeviceBudgets.h"
 #include "Settings/RenderSettings.h"
@@ -182,6 +183,43 @@ TEST(SpatialTree, ReloadInvalidatesLightRevisionsEvenWithIdenticalBounds) {
         EXPECT_NE(changed->rows[i][12],live.summaries->rows[i][12]);
     }
     EXPECT_EQ(build(live)->rows,live.summaries->rows);
+}
+
+TEST(SpatialTree, ColdDirectoryKeepsParentWithoutEightWarmChildren) {
+    Layout frame{};
+    std::vector<Vixen::SVO::BodyInstanceGpu> bodies(8);
+    frame.selection.resize(8);
+    for (unsigned i=0;i<8;++i) {
+        const glm::vec3 p(i&1 ? 1.f:-2.f,i&2 ? 1.f:-2.f,i&4 ? 1.f:-2.f);
+        frame.parts.push_back({p,{},p+1.f,i,1,0,3});
+    }
+    frame.world=std::make_shared<SpatialTree>(frame.parts);
+    frame.summaries=Summarize(frame,bodies,{},{},{},nullptr);
+    frame.sources=std::make_shared<Publication>(frame.key,frame.parts,Blocks{},bodies,frame.selection,nullptr);
+    frame.light=std::make_shared<List>();
+    const Directory cold(frame,0);
+    const auto count=frame.world->nodes.size();
+    ASSERT_GE(count,9u);
+    EXPECT_LT(cold.words-cold.nodes-Directory::footer,25*count+frame.parts.size());
+    EXPECT_EQ(cold.resident,std::vector<uint32_t>{0});
+    const float hits[]={3,3,0,90};
+    const Directory warm(frame,0,SIZE_MAX,2,{},hits);
+    EXPECT_EQ(warm.scoutCount,2u);
+    EXPECT_EQ(warm.resident,(std::vector<uint32_t>{0,frame.world->terminals[2]}));
+    const Directory tight(frame,0,cold.words,0,{},hits);
+    EXPECT_EQ(tight.resident,cold.resident);
+    const uint32_t forecast[]={6};
+    const Directory turn(frame,0,SIZE_MAX,0,forecast);
+    EXPECT_EQ(turn.resident,(std::vector<uint32_t>{0,frame.world->terminals[6]}));
+    EXPECT_EQ(Directory(frame,0,SIZE_MAX,0,{},hits).resident,warm.resident);
+}
+
+TEST(DeviceBudgetTest, PoolsCompeteWithinRoundedBindingLimit) {
+    using Vixen::RenderGraph::DirectoryCapacity;
+    EXPECT_EQ(DirectoryCapacity(8192,8192,2048,2048,2,0),512u);
+    EXPECT_EQ(DirectoryCapacity(8192,1500,0,0,2,0),256u);
+    EXPECT_EQ(DirectoryCapacity(8192,8192,2048,2048,2,.25f),256u);
+    EXPECT_EQ(DirectoryCapacity(8192,8192,8192,2048,2,0),0u);
 }
 
 TEST(SpatialTree, GridSurvivesRootGrowthAndCameraRebasing) {

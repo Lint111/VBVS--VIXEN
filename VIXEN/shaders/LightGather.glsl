@@ -71,6 +71,11 @@ void walkLight(uint index,uint count) {
     if (observe && index==0u) spots[start+3u*total]=uvec2(total,count);
     if (observe && index<total) spots[row]=uvec2(0u);
     if (index>=min(count,total)) return;
+    // Unique launch lane before rotation. Only this retired slot's
+    // feedback tail is writable, never the shared recipe or tree.
+    uint scoutBase=terminalBase()+brickWord(brickHeader()+15u);
+    bool scout=index<brickWord(scoutBase);
+    uint scoutWord=scoutBase+1u+index;
     // Keep a contiguous rotating block for locality. Stratify launch_share
     // across the rest of the view without changing the funded walk count.
     if (count<total) {
@@ -121,6 +126,11 @@ void walkLight(uint index,uint count) {
             break;
         }
         part=targetPart;
+        if (scout && part<brickWord(brickHeader()+15u) &&
+            summaryAddress(treeTerminal(part))==noSummary) {
+            occupancyGrid[scoutWord]=float(part+1u);
+            scout=false;
+        }
         p+=dir*bracket.x;
         uint a=partAddress(part),material;
         float emission,roughness;

@@ -3,6 +3,7 @@
 #include "Generated/RenderSettings.g.h"
 #include "Nodes/Common/GpuChunkCost.h"
 #include <algorithm>
+#include <bit>
 #include <cstdint>
 
 namespace Vixen::RenderGraph {
@@ -20,6 +21,15 @@ inline uint32_t ResolveRayTarget(const Settings::DeviceBudgetsRow& policy,
     if (previous && std::abs(double(next)-previous) <= previous*GpuChunkCost::kHysteresis)
         return previous;
     return next;
+}
+
+inline uint64_t DirectoryCapacity(uint64_t available, uint64_t range,
+    uint64_t atlas, uint64_t history, uint32_t slots, float headroom) {
+    available-=std::min(available,atlas);
+    available-=std::min(available,history);
+    const auto share=available/std::max(1u,slots);
+    const auto usable=share-uint64_t(double(share)*std::clamp(headroom,0.f,1.f));
+    return std::bit_floor(std::min(usable,range))/sizeof(float);
 }
 
 struct UploadLimits {

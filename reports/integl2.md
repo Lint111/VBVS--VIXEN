@@ -18,3 +18,7 @@ Job 18b0412b00ec453baced330c52ff80f9 rebuilt core and passed all six ray and upl
 ## Publication
 
 Job e4cf783f56304099ac4c6255d786ce40 showed unchanged shape and look revisions (1 vs 1) after a reader serial change with identical bounds. Include the full recipe serial in terminal recipe signatures. Parent revisions propagate and both light lookup and movement tracking consume the terminal revisions instead of the chunk index. Camera-only changes leave them intact. Job a3b345b8fdaa48019563c263bb71cf37 passed 15 spatial, two recipe lifetime (including rollback), and ten shadow cases.
+
+## Level residency
+
+Job d2ac1be50ed04ed0ba7fa1a898187096 reproduced 233 words for a cold eight-child directory, identical to dense storage. The compact directory keeps tree links, revisions and terminals. Its root and selected descendants reference packed summary rows. Missing or invalid summaries fall through to full evaluation. Job 345740f51b36453d810b626ca6248dc0 stopped at the SDI drift gate (exit 6). Job 77416bd77fde42e1861c945e312b4e95 ran sdi_merged_regen, changed only binding 16 access in ShadowVisibilityWave-SDI.g.h, then passed the gate, 23 core, two lifetime and ten shadow cases. These cases did not exercise GPU scout writes.

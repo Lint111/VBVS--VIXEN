@@ -4,6 +4,54 @@
 
 namespace Vixen::RenderGraph::DistanceBricks {
 
+// A request names a terminal in this exact ESVO. Propagate demand up
+// before sorting so no child can displace its fallback on a tight budget.
+inline std::vector<uint32_t> ResidentRows(const Layout& frame, size_t limit,
+    std::span<const uint32_t> predicted, std::span<const float> scouts) {
+    const auto& tree=*frame.world;
+    if (tree.nodes.empty()) return {};
+    std::vector<float> priority(tree.nodes.size());
+    auto request=[&](uint32_t part,float score) {
+        if (part>=tree.terminals.size()) return;
+        for (auto i=tree.terminals[part];i!=UINT32_MAX;i=frame.summaries->parents[i]) {
+            if (priority[i]>=score) break;
+            priority[i]=score;
+        }
+    };
+    priority[0]=FLT_MAX;
+    for (auto entry:frame.camera.entries) {
+        auto part=entry.part&65535u;
+        if (part>=frame.parts.size()) continue;
+        const auto& p=frame.parts[part];
+        const float pixels=glm::length(p.high-p.low)*std::abs(frame.key.view.focalY)/
+                           std::max(entry.nearDepth,1.e-6f);
+        if (pixels>1.f) request(part,1.f+pixels);
+    }
+    for (float hit:scouts)
+        if (hit>=1 && hit<=float(frame.parts.size())) request(uint32_t(hit)-1,2.f);
+    if (!predicted.empty()) {
+        std::vector<float> weights(frame.selection.size());
+        float rank=1.f;
+        for (auto owner:predicted) {
+            if (owner<weights.size()) weights[owner]=1.f+rank;
+            rank-=1.f/float(predicted.size());
+        }
+        for (uint32_t i=0;i<frame.parts.size();++i)
+            if (frame.parts[i].owner<weights.size()) request(i,weights[frame.parts[i].owner]);
+    }
+    std::vector<uint32_t> rows;
+    for (uint32_t i=0;i<priority.size();++i) if (priority[i]>0) rows.push_back(i);
+    if (rows.size()>std::max<size_t>(1,limit)) {
+        const auto end=rows.begin()+std::max<size_t>(1,limit);
+        std::partial_sort(rows.begin(),end,rows.end(),[&](auto a,auto b) {
+            return priority[a]!=priority[b] ? priority[a]>priority[b] : a<b;
+        });
+        rows.erase(end,rows.end());
+        std::sort(rows.begin(),rows.end());
+    }
+    return rows;
+}
+
 // Addresses are words relative to the start of the recipe buffer. The footer
 // is relative to its allocated end, so growth and ring reuse need no new binding.
 struct Directory {
@@ -11,7 +59,11 @@ struct Directory {
     const Layout& layout;
     size_t samples, pageStart, parts, bins, refs, tiles, ranks, fields, nodes, words;
 
-    Directory(const Layout& frame, size_t prefix) : layout(frame) {
+    size_t scoutAt, scoutCount;
+    std::vector<uint32_t> resident;
+    Directory(const Layout& frame, size_t prefix, size_t capacity=SIZE_MAX,
+              size_t spare=0, std::span<const uint32_t> predicted={},
+              std::span<const float> scouts={}) : layout(frame) {
         samples = std::bit_ceil(prefix);
         // Eight-word nodes and the hot bounds prefix of each 24-word
         // part occupy one aligned 32-byte sector, including after an edit.
@@ -24,9 +76,14 @@ struct Directory {
         ranks = (tiles + frame.camera.offsets.size()+1u) & ~size_t(1);
         fields = ranks + 2*frame.camera.entries.size();
         nodes = (fields + frame.selection.size()+7u) & ~size_t(7);
-        // Branches, summaries, parent links, then the part-to-terminal
-        // lookup used by both projected tile lists. No extra descriptor.
-        words = nodes + 25*frame.world->nodes.size() + frame.parts.size() + footer;
+        // One link per branch carries parent, packed address and revisions.
+        scoutAt = nodes + 12*frame.world->nodes.size() + frame.parts.size()+1;
+        constexpr auto stride=sizeof(NodeSummary)/sizeof(float);
+        const auto required=scoutAt+footer;
+        const auto free=capacity-std::min(capacity,required);
+        scoutCount=std::min({spare,frame.parts.size(),free/(stride+1)});
+        resident=ResidentRows(frame,(free-scoutCount)/stride,predicted,scouts);
+        words=required+scoutCount+stride*resident.size();
     }
 
     template<class Write>
@@ -52,10 +109,25 @@ struct Directory {
         write(fields,layout.selection);
         if (writeTree) {
             write(nodes,world);
-            write(nodes+24*world.size(),layout.summaries->parents);
-            write(nodes+25*world.size(),layout.world->terminals);
+            write(nodes+12*world.size(),layout.world->terminals);
         }
-        if (writeTree || writeParts) write(nodes+8*world.size(),layout.summaries->rows);
+        std::vector<uint32_t> links(4*world.size());
+        const auto& summaries=*layout.summaries;
+        for (size_t i=0;i<world.size();++i) {
+            links[4*i]=summaries.parents[i];
+            links[4*i+1]=UINT32_MAX;
+            links[4*i+2]=summaries.rows[i][11];
+            links[4*i+3]=summaries.rows[i][12];
+        }
+        write(scoutAt-1,std::array{uint32_t(scoutCount)});
+        if (scoutCount) write(scoutAt,std::vector<float>(scoutCount));
+        size_t cursor=scoutAt+scoutCount;
+        for (auto i:resident) {
+            links[4*i+1]=uint32_t(cursor);
+            write(cursor,summaries.rows[i]);
+            cursor+=summaries.rows[i].size();
+        }
+        write(nodes+8*world.size(),links);
         auto u = projection.x * projection.scale.x, v = projection.y * projection.scale.y;
         float plane = 0;
         if (!world.empty()) {
