@@ -11,13 +11,13 @@ namespace {
 class CameraProbe final : public CameraNode {
 public:
     explicit CameraProbe(NodeType* type) : CameraNode("camera", type) {}
-    void Compile() {
+    void RunCompile() {
         TypedSetupContext setup(this, 0);
         TypedSetupImpl(setup);
         TypedCompileContext compile(this, 0);
         TypedCompileImpl(compile);
     }
-    void Execute() {
+    void RunExecute() {
         TypedExecuteContext execute(this, 0);
         TypedExecuteImpl(execute);
     }
@@ -25,13 +25,13 @@ public:
 class RaySizeProbe final : public RaySizeCoefNode {
 public:
     explicit RaySizeProbe(NodeType* type) : RaySizeCoefNode("ray_size_coef", type) {}
-    void Compile() {
+    void RunCompile() {
         TypedSetupContext setup(this, 0);
         TypedSetupImpl(setup);
         TypedCompileContext compile(this, 0);
         TypedCompileImpl(compile);
     }
-    float Execute() {
+    float RunExecute() {
         TypedExecuteContext execute(this, 0);
         TypedExecuteImpl(execute);
         return GetOutput(RaySizeCoefNodeConfig::RAY_SIZE_COEF.index)->GetHandle<float>();
@@ -48,7 +48,7 @@ TEST(RaySizeCoef, FollowsTheCameraLensWithoutARecompile) {
     auto targetResource = Resource::Create<Vixen::Vulkan::Resources::IRenderTarget*>(HandleDescriptor{"IRenderTarget*"});
     targetResource.SetHandle<Vixen::Vulkan::Resources::IRenderTarget*>(&target);
     camera.SetInput(CameraNodeConfig::SWAPCHAIN_PUBLIC.index, 0, &targetResource);
-    camera.Compile();
+    camera.RunCompile();
 
     RaySizeCoefNodeType type;
     RaySizeProbe raySize(&type);
@@ -56,17 +56,17 @@ TEST(RaySizeCoef, FollowsTheCameraLensWithoutARecompile) {
     height.SetHandle<uint32_t>(500u);
     raySize.SetInput(RaySizeCoefNodeConfig::HEIGHT.index, 0, &height);
     raySize.SetInput(RaySizeCoefNodeConfig::CAMERA.index, 0, camera.GetOutput(CameraNodeConfig::CAMERA_DATA.index));
-    raySize.Compile();
+    raySize.RunCompile();
 
     // Radians of lens angle per pixel row.
     camera.SetExternalCamera({0, 0, 5}, {0, 0, 0}, {0, 1, 0}, 45.0f);
-    camera.Execute();
-    EXPECT_NEAR(raySize.Execute(), 0.00157080f, 1e-8f);
+    camera.RunExecute();
+    EXPECT_NEAR(raySize.RunExecute(), 0.00157080f, 1e-8f);
     camera.SetExternalCamera({0, 0, 5}, {0, 0, 0}, {0, 1, 0}, 10.0f);
-    camera.Execute();
-    EXPECT_NEAR(raySize.Execute(), 0.00034907f, 1e-8f);
+    camera.RunExecute();
+    EXPECT_NEAR(raySize.RunExecute(), 0.00034907f, 1e-8f);
 
     height.SetHandle<uint32_t>(1000u);
-    raySize.Compile();
-    EXPECT_NEAR(raySize.Execute(), 0.00017453f, 1e-8f);
+    raySize.RunCompile();
+    EXPECT_NEAR(raySize.RunExecute(), 0.00017453f, 1e-8f);
 }
