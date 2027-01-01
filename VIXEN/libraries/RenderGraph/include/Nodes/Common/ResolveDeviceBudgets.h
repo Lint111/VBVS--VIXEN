@@ -14,7 +14,7 @@ inline uint32_t ResolveRayTarget(const Settings::DeviceBudgetsRow& policy,
     uint32_t pin, uint64_t hitCapacity, uint64_t frameNs, double groupNs,
     double utilization, uint32_t previous) {
     if (pin) return pin;
-    const double units = groupNs > 0 ? double(frameNs) * 64 / groupNs : double(hitCapacity);
+    const double units = frameNs && groupNs > 0 ? double(frameNs) * 64 / groupNs : double(hitCapacity);
     const double target = units * policy.lighting_share / std::max(1.0, utilization);
     const auto next = uint32_t(std::clamp(target, 1.0, double(UINT32_MAX)));
     if (previous && std::abs(double(next)-previous) <= previous*GpuChunkCost::kHysteresis)

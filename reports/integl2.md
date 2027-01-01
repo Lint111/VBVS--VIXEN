@@ -7,3 +7,10 @@ Started at 7941bf441. Merged c6324bb92 and b4877513c to fca913a74, retaining bot
 The laptop had load 11.84 on 16 CPUs versus 167.22 on 32 for ws. Used the assigned Linux checkout and vixen-wsl-debug. Logs live under ~/scripts/codex-runs/codex-integl2-0101.jobs/20270101T154111Z-1913468-*.log.
 
 Job 3ca36a2960ac49129f8c23ee61e78b18 exited 2 before configure. The queue refused explicit --parallel even with the grant. Removed that argument for job 84955844f7434fe5b87f2330d3cb9079. Both requested render_settings_check, light_nodes_check, test_rendergraph_core and test_rendergraph_criticalnodes_gpurender2b.
+
+The automatic-width build exited 0 on kernel 8e0c03a85339eb2bdf02ead563647042753be706. No regeneration or exclusions were needed. Job 63dfd9d4512443f5a118083b598366a5 passed 25 focused core tests and all 10 ShadowCorrectnessTest cases on the Dozen route with no skips.
+
+## Work budget
+
+Job 91eea9105290465ead9db3243822d51b reproduced a one-ray target instead of 2000 when a visibility cost arrived without a frame period. Require both inputs before replacing the adapter estimate.
+Job 18b0412b00ec453baced330c52ff80f9 rebuilt core and passed all six ray and upload budget tests.

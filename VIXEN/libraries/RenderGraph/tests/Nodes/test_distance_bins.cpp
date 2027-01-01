@@ -562,6 +562,14 @@ TEST(DeviceBudgetTest, RayThroughputFeedbackAndPin) {
     EXPECT_EQ(ResolveRayTarget(policy,777,4000,10000,measured.MeanUnitNs(),2,500),777u);
 }
 
+TEST(DeviceBudgetTest, MissingFramePeriodKeepsColdDeviceEstimate) {
+    using namespace Vixen::RenderGraph;
+    Vixen::Settings::DeviceBudgetsRow policy{};
+    policy.lighting_share = 0.5f;
+    // A measured group alone cannot predict groups per frame.
+    EXPECT_EQ(ResolveRayTarget(policy,0,4000,0,640,1,0),2000u);
+}
+
 TEST(DeviceBudgetTest, UploadsRespectHeapRangeAndSubmissionWindow) {
     using namespace Vixen::RenderGraph;
     Vixen::Settings::DeviceBudgetsRow policy{};
