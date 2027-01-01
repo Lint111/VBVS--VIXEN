@@ -22,3 +22,5 @@ Job e4cf783f56304099ac4c6255d786ce40 showed unchanged shape and look revisions (
 ## Level residency
 
 Job d2ac1be50ed04ed0ba7fa1a898187096 reproduced 233 words for a cold eight-child directory, identical to dense storage. The compact directory keeps tree links, revisions and terminals. Its root and selected descendants reference packed summary rows. Missing or invalid summaries fall through to full evaluation. Job 345740f51b36453d810b626ca6248dc0 stopped at the SDI drift gate (exit 6). Job 77416bd77fde42e1861c945e312b4e95 ran sdi_merged_regen, changed only binding 16 access in ShadowVisibilityWave-SDI.g.h, then passed the gate, 23 core, two lifetime and ten shadow cases. These cases did not exercise GPU scout writes.
+
+Job d4210c051aa54163af21f6fb0bd64de3 passed the new GPU bounce regression. An off-camera sphere absent from the resident set appeared in the mapped scout words after actual walk dispatch, entered the next directory and left all other words byte-identical.

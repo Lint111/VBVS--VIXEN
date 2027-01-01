@@ -434,6 +434,7 @@ protected:
         pass.compilation = std::async(std::launch::async, [device = logicalDevice_, shader, &pass] {
             VkComputePipelineCreateInfo info{};
             info.sType = VK_STRUCTURE_TYPE_COMPUTE_PIPELINE_CREATE_INFO;
+            info.flags = VK_PIPELINE_CREATE_DISPATCH_BASE_BIT;
             info.stage.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
             info.stage.stage = VK_SHADER_STAGE_COMPUTE_BIT;
             info.stage.module = shader;
@@ -723,7 +724,8 @@ protected:
                            const std::vector<uint32_t>* selectionPixelIndices = nullptr,
                            std::vector<SelectionCandidate>* outSelections = nullptr,
                            SceneProgram* recipes = nullptr,
-                           std::array<uint32_t,4>* sunCounts = nullptr) {
+                           std::array<uint32_t,4>* sunCounts = nullptr,
+                           bool checkScouts = false) {
         ASSERT_TRUE(deviceConfirmed_) << "ABORT: no usable device; refusing to submit.";
         ASSERT_EQ(selectionPixelIndices != nullptr, outSelections != nullptr)
             << "pick readback requires both requested pixel indices and an output vector";
@@ -805,7 +807,8 @@ protected:
             row.material.previousParameterStart = static_cast<uint32_t>(words.size()) + row.previousValues.first;
         }
         words.insert(words.end(), host.begin(), host.end());
-        const DistanceBricks::Directory directory(frame, words.size());
+        const auto walks=checkScouts ? LightNodeCache::Walks(w,h) : 0u;
+        const DistanceBricks::Directory directory(frame, words.size(),SIZE_MAX,walks);
         words.resize(directory.words);
         auto write = [&](size_t offset, const auto& rows) {
             auto span = std::span(rows);
@@ -814,6 +817,14 @@ protected:
         };
         write(directory.samples, frame.sources->records);
         directory.publish(words.size(),std::bit_cast<float>(1u),true,true,write);
+        if (checkScouts) {
+            ASSERT_EQ(directory.scoutCount,2u);
+            ASSERT_FALSE(std::ranges::binary_search(directory.resident,frame.world->terminals[1]));
+            words[words.size()-39]=std::bit_cast<float>(walks);
+            words[words.size()-38]=1.f;
+            words[words.size()-37]=std::bit_cast<float>(1u);
+            words[words.size()-36]=std::bit_cast<float>(2u);
+        }
         VkBuffer photonTiles{}, recipeWords{};
         VkDeviceMemory tileMemory{}, recipeWordsMem{};
         CreateHostBuffer(LightNodeCache::Bytes(w,h), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1231,6 +1242,8 @@ protected:
         // ShadowVisibilityWave.comp is a 1-D buffer pass: waveSlot() indexes
         // gl_GlobalInvocationID.x directly across the flattened hit-record array.
         vkCmdDispatch(cmd, (w * h + 63) / 64, 1, 1);
+        if (checkScouts)
+            LightNodeCache::Record(cmd,uint32_t(frame.parts.size()),0,w,h,walks,true);
 
         // Visibility wave writes both hit bits and the light node visibility.
         VkMemoryBarrier sunBarrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
@@ -1306,6 +1319,19 @@ protected:
         ASSERT_EQ(vkQueueSubmit(queue_, 1, &si, VK_NULL_HANDLE), VK_SUCCESS);
         ASSERT_EQ(vkQueueWaitIdle(queue_), VK_SUCCESS);
 
+        if (checkScouts) {
+            void* feedback=nullptr;
+            ASSERT_EQ(vkMapMemory(logicalDevice_,recipeWordsMem,0,wordBytes,0,&feedback),VK_SUCCESS);
+            const auto* result=static_cast<const float*>(feedback);
+            const std::span<const float> hits(result+directory.scoutAt,directory.scoutCount);
+            EXPECT_NE(std::ranges::find(hits,2.f),hits.end());
+            const DistanceBricks::Directory next(frame,0,SIZE_MAX,walks,{},hits);
+            EXPECT_TRUE(std::ranges::binary_search(next.resident,frame.world->terminals[1]));
+            EXPECT_EQ(std::memcmp(result,words.data(),directory.scoutAt*sizeof(float)),0);
+            const size_t tail=directory.scoutAt+directory.scoutCount;
+            EXPECT_EQ(std::memcmp(result+tail,words.data()+tail,wordBytes-tail*sizeof(float)),0);
+            vkUnmapMemory(logicalDevice_,recipeWordsMem);
+        }
         void* mappedRgba = nullptr;
         ASSERT_EQ(vkMapMemory(logicalDevice_, rgbaMem, 0, rgbaSize, 0, &mappedRgba), VK_SUCCESS);
         // Preserve the test's byte-oriented luma interface while reading the generated half-float
@@ -1674,6 +1700,25 @@ void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
 
 TEST_F(ShadowCorrectnessTest, OccludedPixelMatchesCpuReferenceShadowRay) {
     VerifyDirectionalShadow(false);
+}
+
+TEST_F(ShadowCorrectnessTest, BounceWarmsAnOffscreenChildWithoutChangingTheRecipe) {
+    PushConstants pc{};
+    pc.cameraDir={0,0,-1};
+    pc.cameraPos={0,0,5};
+    pc.cameraRight={1,0,0};
+    pc.cameraUp={0,1,0};
+    pc.fov=2.f;
+    pc.aspect=1.f;
+    pc.accumFrameCount=1u;
+    pc.debugTargetPixel={-1,-1};
+    pc.instanceCount=2;
+    const std::vector<Vixen::SVO::BodyInstanceGpu> bodies{
+        MakeProceduralSphere({0,0,0},2.f,.9f,.9f,.9f),
+        MakeProceduralSphere({0,0,56},50.f,.2f,.2f,.2f)};
+    std::vector<uint8_t> rgba;
+    RenderSceneShaded(bodies,MakeLighting({0,0,1}),MakeShadow(true),pc,8,8,rgba,
+                      nullptr,nullptr,nullptr,nullptr,true);
 }
 
 TEST_F(ShadowCorrectnessTest, ThinBlockerBetweenReceiverRaysMarksSunEdge) {
