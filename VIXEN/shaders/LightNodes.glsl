@@ -3,7 +3,8 @@
 // Light stored on world surfaces. A node is one cell of a part's own grid on
 // one side of the surface. Its size follows the pixel size where it is seen,
 // so near nodes are fine and far nodes coarse. Every sample adds to its node
-// and to three wider parents. Direct light at camera hits is not in here.
+// and to three wider parents. Direct sun visibility has its own word at
+// the finest node's home slot. It never contributes to the indirect sum.
 // Declare the buffer with LIGHT_NODE_MEMBERS after LightNodeLayout.glsl.
 const uint nodeLevels=4u, nodeProbes=6u;
 const float nodePixels=3., nodeScale=4096., nodeError=.05;
@@ -31,6 +32,8 @@ NodeKey nodeAt(uint part,vec3 p,vec3 n,int level) {
     return NodeKey(h&(lightNodeCount-1u),stir(h^0x9e3779b9u^uint(c.x*31+c.y*17+c.z))|2u);
 }
 const uint noNode=0xffffffffu;
+const uint sunLit=1u, sunDark=2u, sunEdge=3u;
+uint sunStamp() { return brickWord(brickHeader()-1u)<<2u; }
 uint findNode(NodeKey at) {
     for (uint k=0u;k<nodeProbes;++k) {
         uint j=(at.home+k)&(lightNodeCount-1u);

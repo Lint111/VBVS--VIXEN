@@ -641,6 +641,15 @@ layout(std430, binding = VXB_LightNodeCache) readonly buffer LightNodeCache { LI
 float directVisibility(uint bit,uint center,ivec2 pixel,ivec2 size,vec3 p,vec3 n) {
     if (shadowConfig.enabled==0u) return 1.;
     float lit=float((center>>bit)&1u);
+    if (bit==0u) {
+        uint address=hitRecords[pixel.y*size.x+pixel.x]._pad1[1];
+        if (address!=0u) {
+            uint visibility=sunVisibility[address-1u];
+            if (visibility==(sunStamp()|sunLit)) lit=1.;
+            if (visibility==(sunStamp()|sunDark)) lit=0.;
+            // A mixed patch keeps this pixel's exact visibility bit.
+        }
+    }
 #ifndef VIXEN_SHADOW_DBG
     if (useTransport) {
         const ivec2 offsets[8]=ivec2[8](ivec2(-2,0),ivec2(2,0),ivec2(0,-2),ivec2(0,2),

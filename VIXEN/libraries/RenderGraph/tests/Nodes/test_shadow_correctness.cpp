@@ -722,7 +722,8 @@ protected:
                            std::vector<uint8_t>& outRgba,
                            const std::vector<uint32_t>* selectionPixelIndices = nullptr,
                            std::vector<SelectionCandidate>* outSelections = nullptr,
-                           SceneProgram* recipes = nullptr) {
+                           SceneProgram* recipes = nullptr,
+                           std::array<uint32_t,4>* sunCounts = nullptr) {
         ASSERT_TRUE(deviceConfirmed_) << "ABORT: no usable device; refusing to submit.";
         ASSERT_EQ(selectionPixelIndices != nullptr, outSelections != nullptr)
             << "pick readback requires both requested pixel indices and an output vector";
@@ -813,6 +814,7 @@ protected:
         };
         write(directory.samples, frame.sources->records);
         directory.publish(words.size(),std::bit_cast<float>(1u),true,true,write);
+        if (sunCounts) words[words.size()-30] = std::bit_cast<float>(2u);
         VkBuffer photonTiles{}, recipeWords{};
         VkDeviceMemory tileMemory{}, recipeWordsMem{};
         CreateHostBuffer(LightNodeCache::Bytes(w,h), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT,
@@ -1231,11 +1233,14 @@ protected:
         // gl_GlobalInvocationID.x directly across the flattened hit-record array.
         vkCmdDispatch(cmd, (w * h + 63) / 64, 1, 1);
 
-        // Visibility wave write -> shade read.
+        // Visibility wave writes both hit bits and the light node visibility.
+        VkMemoryBarrier sunBarrier{VK_STRUCTURE_TYPE_MEMORY_BARRIER};
+        sunBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
+        sunBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         hitRecordBarrier.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT;
         hitRecordBarrier.dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
         vkCmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT,
-                             0, 0, nullptr, 1, &hitRecordBarrier, 0, nullptr);
+                             0, 1, &sunBarrier, 1, &hitRecordBarrier, 0, nullptr);
 
         // Pass 3: generated render-system face. It consumes the generated FrameHitPayload
         // directly and owns ShadedRadiance at the plan-declared rgba16f image binding.
@@ -1313,6 +1318,14 @@ protected:
             outRgba[i] = static_cast<uint8_t>(glm::clamp(value * 255.0f, 0.0f, 255.0f));
         }
         vkUnmapMemory(logicalDevice_, rgbaMem);
+        if (sunCounts) {
+            void* mapped = nullptr;
+            ASSERT_EQ(vkMapMemory(logicalDevice_, tileMemory, LightNodeCache::sunOffset,
+                LightNodeCache::nodeCount * sizeof(uint32_t), 0, &mapped), VK_SUCCESS);
+            for (uint32_t i=0; i<LightNodeCache::nodeCount; ++i)
+                ++(*sunCounts)[static_cast<const uint32_t*>(mapped)[i] & 3u];
+            vkUnmapMemory(logicalDevice_, tileMemory);
+        }
 
         if (outSelections != nullptr) {
             ReadSelectionPixels(idImg, w, h, *selectionPixelIndices, *outSelections);
@@ -1662,6 +1675,34 @@ void ShadowCorrectnessTest::VerifyDirectionalShadow(bool registeredRecipes) {
 
 TEST_F(ShadowCorrectnessTest, OccludedPixelMatchesCpuReferenceShadowRay) {
     VerifyDirectionalShadow(false);
+}
+
+TEST_F(ShadowCorrectnessTest, ThinBlockerBetweenReceiverRaysMarksSunEdge) {
+    // At the receiver the pixel spacing is about .037. The small sphere
+    // sits between the four central rays, well inside a .125-wide node.
+    PushConstants pc{};
+    pc.cameraDir = glm::normalize(glm::vec3(0,-.8660254f,-.5f));
+    pc.cameraPos = -20.f*pc.cameraDir;
+    pc.cameraRight = {1,0,0};
+    pc.cameraUp = glm::cross(pc.cameraRight,pc.cameraDir);
+    pc.fov=1.f;
+    pc.aspect=1.f;
+    pc.accumFrameCount=1u;
+    pc.debugTargetPixel={-1,-1};
+    pc.instanceCount=2;
+    const std::vector<Vixen::SVO::BodyInstanceGpu> bodies{
+        MakeProceduralSphere({0,0,0},3.f,.9f,.9f,.9f),
+        MakeProceduralSphere({0,7,1.5f},.009f,.2f,.2f,.2f)};
+    std::vector<uint8_t> exact, shared;
+    const auto lighting=MakeLighting({0,1,0});
+    const auto shadow=MakeShadow(true);
+    std::array<uint32_t,4> counts{};
+    ASSERT_NO_FATAL_FAILURE(RenderSceneShaded(bodies,lighting,shadow,pc,8,8,exact));
+    ASSERT_NO_FATAL_FAILURE(RenderSceneShaded(bodies,lighting,shadow,pc,8,8,shared,
+        nullptr,nullptr,nullptr,&counts));
+    EXPECT_EQ(exact,shared);
+    EXPECT_GT(counts[3],0u) << "the thin blocker must mark an edge even between samples";
+    EXPECT_GT(counts[1],0u) << "clear neighbours must still store sun visibility";
 }
 
 TEST_F(ShadowCorrectnessTest, RegisteredRecipesCastAndReceiveThroughLastDeclaredLight) {

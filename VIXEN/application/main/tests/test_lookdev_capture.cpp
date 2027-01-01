@@ -2365,6 +2365,14 @@ public:
             NotifyReconstructionCameraCut();
         }
         if (!AddRowsBeforeTheScene() || !MoveRequestedBody()) return false;
+        if (std::getenv("VIXEN_LOOKDEV_MOVE_SUN") && scenarioIndex_ < scenarios_.size()) {
+            auto preset = scenarios_[scenarioIndex_].lighting;
+            const float angle = glm::radians(45.f) * float(framesInScenario_ + 1) / float(framesPerScenario_);
+            const auto d = preset.keyDirection;
+            preset.keyDirection = {d.x * std::cos(angle) - d.z * std::sin(angle), d.y,
+                                   d.x * std::sin(angle) + d.z * std::cos(angle)};
+            Vixen::App::SetSceneLightsLayer(*lighting_, LightSetFor(preset));
+        }
         VIXEN_FRAME_TRACE_END(harnessPre);
         if (!captureError_.empty() || !VulkanGraphApplication::Render()) return false;
         VIXEN_FRAME_TRACE_BEGIN(harnessPost, "harness", "capture-post-render");

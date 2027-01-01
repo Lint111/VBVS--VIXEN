@@ -10,5 +10,6 @@ struct LightNode { uvec4 flux; uvec4 history; };
     LightNode nodes[lightNodeCount]; \
     LightNode parts[lightPartCount]; \
     LightNode moved[movedTicks*(movedMax+1u)]; \
+    uint sunVisibility[lightNodeCount]; \
     uvec2 spots[];
 #endif

@@ -8,7 +8,8 @@
 namespace LightNodeCache {
 constexpr uint32_t nodeCount=2097152, partCount=40960, movedMax=16, movedTicks=16;
 constexpr uint32_t nodeBytes=32, spotBytes=8, walksPerCell=4;
-constexpr VkDeviceSize fixedBytes=VkDeviceSize(nodeCount+partCount+movedTicks*(movedMax+1))*nodeBytes;
+constexpr VkDeviceSize sunOffset=VkDeviceSize(nodeCount+partCount+movedTicks*(movedMax+1))*nodeBytes;
+constexpr VkDeviceSize fixedBytes=sunOffset+VkDeviceSize(nodeCount)*sizeof(uint32_t);
 constexpr uint32_t Spots(uint32_t width,uint32_t height) { return ((width+3)/4)*((height+3)/4); }
 constexpr uint32_t Walks(uint32_t width,uint32_t height) { return ((width+7)/8)*((height+7)/8)*walksPerCell; }
 struct WalkBudget {

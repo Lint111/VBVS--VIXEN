@@ -206,14 +206,18 @@ bool clipOrgan(uint a, vec3 origin, vec3 dir, inout vec2 t, out vec3 local, out 
 // A single forward bracket in world metres. The plant inverse map is
 // affine along a ray, so the directional scale stays constant through
 // the entire march. Every ray sees the same phase and voxel overrides.
-bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool shadow, out vec2 bracket, out uvec2 address) {
-    address=uvec2(0u);
-    g_partSteps=0u;
+vec2 partInterval(uint a,vec3 origin,vec3 dir) {
     // The unspecialized path admits both shapes. In a box-only
     // directory the primary compiler can remove the chord entirely.
     float outer=(fieldKinds&32u)!=0u ? occupancyGrid[a+3u] : 0.;
-    vec2 t=outer>0. ? forwardSphere(brickVector(a+12u)-origin,outer,dir)
+    return outer>0. ? forwardSphere(brickVector(a+12u)-origin,outer,dir)
                     : forwardSlabs(brickVector(a)-origin,brickVector(a+4u)-origin,dir);
+}
+
+bool tracePart(uint a, vec3 origin, vec3 dir, vec2 range, float footprint, bool shadow, out vec2 bracket, out uvec2 address) {
+    address=uvec2(0u);
+    g_partSteps=0u;
+    vec2 t=partInterval(a,origin,dir);
     t.x=max(t.x,range.x);
     float whole=t.y-t.x;
     t.y=min(t.y,range.y);
