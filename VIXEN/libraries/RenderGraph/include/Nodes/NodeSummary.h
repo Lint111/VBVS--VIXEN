@@ -80,7 +80,14 @@ inline std::shared_ptr<Summaries> Summarize(const Layout& layout,
             for (auto j=i+1;j<node.link;j=nodes[j].next(j)) {
                 result->parents[j]=i;
                 const auto& child=moments[j];
-                if (child.solid.volume()>m.solid.volume()) m.solid=child.solid;
+                // Equal volumes must choose the same blocker after a rebuild,
+                // even if the terminal visit order is reversed.
+                const auto corners=[](const SolidBox& box) {
+                    return std::array{box.low.x,box.low.y,box.low.z,box.high.x,box.high.y,box.high.z};
+                };
+                const auto volume=child.solid.volume(),largest=m.solid.volume();
+                if (volume>largest || (volume==largest && corners(child.solid)<corners(m.solid)))
+                    m.solid=child.solid;
                 m.projected+=child.projected;
                 m.colour+=child.colour;
                 m.emission+=child.emission;

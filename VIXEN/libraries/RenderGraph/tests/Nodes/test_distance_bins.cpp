@@ -199,6 +199,7 @@ TEST(SpatialTree, SummaryVersionsFollowKeysAcrossReorderingAndPropagate) {
     EXPECT_EQ(a[1][11],b[2][11]);
     EXPECT_EQ(a[1][12]+1,b[2][12]);
     EXPECT_EQ(a[2],b[1]);
+    for (int k=0;k<3;++k) EXPECT_EQ(a[0][k],b[0][k]);
     EXPECT_EQ(a[0][11],b[0][11]);
     EXPECT_EQ(a[0][12]+1,b[0][12]);
     EXPECT_EQ(b[0][13],1u);
