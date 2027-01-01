@@ -2349,11 +2349,12 @@ public:
                                    std::strtof(step, nullptr) * 0.017453292519943295f * float(framesInScenario_));
         if (scenarios_[scenarioIndex_].posed && camera_) {
             // Fixed-mode pose, re-applied every frame: graph compile re-reads the default
-            // PARAM_CAMERA_* pose. On the walk, frame n shows simulated time (n + 1) * step, so
+            // PARAM_CAMERA_* pose. On the walk, frame n of the whole run shows time (n + 1) * step, so
             // the last frame of capture k lands on k * kRoomWalkCaptureSeconds.
             auto [eye, target] = std::pair{scenarios_[scenarioIndex_].eye, scenarios_[scenarioIndex_].target};
             if (RequestedExposureRoom() == ExposureRoomMode::Walk)
-                std::tie(eye, target) = RoomWalkPose(CaptureStepSeconds() * static_cast<float>(framesInScenario_ + 1));
+                std::tie(eye, target) = RoomWalkPose(CaptureStepSeconds() * static_cast<float>(
+                    scenarioIndex_ * framesPerScenario_ + framesInScenario_ + 1));
             camera_->SetPositionForTest(eye);
             camera_->SetLookTargetNoOrbitForTest(target);
         }
