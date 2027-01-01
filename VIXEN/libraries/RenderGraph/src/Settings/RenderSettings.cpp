@@ -168,7 +168,7 @@ std::string DescribeRenderSettings(const RenderSettingsStore& store) {
         for (std::uint16_t f = 0; f < kind.fieldCount; ++f) {
             const ys::FieldDesc& field = kind.fields[f];
             // The selected profile identifies the source record, not an effective renderer value.
-            if (kind.name == "render_path_settings" && field.name == "quality") continue;
+            if (std::string_view{kind.name} == "render_path_settings" && std::string_view{field.name} == "quality") continue;
             const unsigned char* at = base + kind.storeOffset + field.offset;
             out << kind.name << '.' << field.name << '=';
             switch (field.type) {
