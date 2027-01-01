@@ -87,7 +87,8 @@ protected:
         // A save writes beside the document, so the session opens its own copy.
         const std::string document = (directory_ / "sample.vxd").string();
         std::filesystem::copy_file(VIXEN_EDITOR_DEFAULT_DOCUMENT, document);
-        SetEnv("VIXEN_EDITOR_OFFSCREEN_CAPTURE", "1");
+        if (!std::getenv("VIXEN_EDITOR_OFFSCREEN_CAPTURE"))
+            SetEnv("VIXEN_EDITOR_OFFSCREEN_CAPTURE", "1");
         SetEnv("VIXEN_APPFLOW_DESCRIPTOR", descriptor);
         SetEnv("APPDATA", directory_.string());  // the saved panel layout is this session's own
         SetEnv("XDG_CONFIG_HOME", directory_.string());
