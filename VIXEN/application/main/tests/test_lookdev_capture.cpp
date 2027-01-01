@@ -1763,7 +1763,7 @@ bool RecordCaptureDevice(const Vixen::Vulkan::Resources::VulkanDevice& device,
     return true;
 }
 
-class LookdevCaptureApplication final : public VulkanGraphApplication {
+class LookdevCaptureApplication : public VulkanGraphApplication {
 public:
     // Model a resize after graph construction, before the extent-dependent
     // resources compile. Never submit a frame against an undersized cache.
@@ -3709,6 +3709,72 @@ namespace {
 // Defined with the other frame measurements below; the stored-SDF capture asserts it after rendering.
 bool ValidateVisibleGeometry(const std::filesystem::path& path, std::string& error);
 }  // namespace
+
+TEST(LookdevCapture, EditedAndAddedRecipesPublishCurrentShells) {
+    using Registry = Vixen::SVO::RecipeRegistry;
+    struct EditCapture final : LookdevCaptureApplication {
+        using LookdevCaptureApplication::LookdevCaptureApplication;
+        bool checked = false;
+        std::vector<uint32_t> previousKeys;
+
+        void BuildRenderGraph() override {
+            LookdevCaptureApplication::BuildRenderGraph();
+            Registry::RecipeEntry row{};
+            row.bytecode = LodFixtureInstructions();
+            ASSERT_EQ(RegisterProceduralRecipe(kLodFixtureRecipeId, row), Registry::RegisterResult::Ok);
+            CheckShells(kLodFixtureRecipeId, 1.f);
+            row.bytecode.front().data[3] = 1.1f;
+            ASSERT_EQ(ReplaceProceduralRecipe(kLodFixtureRecipeId, row), Registry::RegisterResult::Ok);
+            CheckShells(kLodFixtureRecipeId, 1.1f);
+        }
+
+        void CheckShells(uint32_t id, float radius) {
+            const auto& registry = ProceduralRecipes();
+            const auto* keys = registry.ShellVariants(id);
+            ASSERT_NE(keys, nullptr) << id;
+            ASSERT_FALSE(keys->empty());
+            ASSERT_EQ(keys->size(), registry.Get(id)->derivedShells.size());
+            if (id == kLodFixtureRecipeId) {
+                for (auto key : previousKeys) EXPECT_EQ(registry.Get(key), nullptr);
+                previousKeys = *keys;
+            }
+            for (auto key : *keys) {
+                const auto* shell = registry.Get(key);
+                ASSERT_NE(shell, nullptr);
+                ASSERT_FALSE(shell->bytecode.empty());
+                EXPECT_FLOAT_EQ(shell->bytecode.front().data[3], radius);
+            }
+        }
+
+        bool Render() override {
+            if (!checked) {
+                Registry::RecipeEntry row{};
+                row.bytecode = LodFixtureInstructions();
+                row.bytecode.resize(7); // remove the final union
+                row.bytecode.front().data[3] = 1.2f;
+                EXPECT_EQ(ReplaceProceduralRecipe(kLodFixtureRecipeId, row), Registry::RegisterResult::Ok);
+                row.bytecode.front().data[3] = 1.3f;
+                EXPECT_EQ(RegisterProceduralRecipe(kLodFixturePadRecipeId, row), Registry::RegisterResult::Ok);
+                RecompileProceduralShader();
+                FlushProceduralShaderSwap();
+                EXPECT_FALSE(IsRecipePicturePending());
+                CheckShells(kLodFixtureRecipeId, 1.2f);
+                CheckShells(kLodFixturePadRecipeId, 1.3f);
+                checked = true;
+            }
+            return LookdevCaptureApplication::Render();
+        }
+    };
+    const char* directory = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");
+    ASSERT_NE(directory, nullptr);
+    std::filesystem::create_directories(directory);
+    EditCapture app(directory, BuildScenarios(), 4);
+    auto config = app.GetRenderPathConfig();
+    config.shellTolerancePx = VulkanGraphApplication::kRealtimeShellTolerancePx;
+    app.SetRenderPathConfig(config);
+    EXPECT_EQ(app.Run(RunOptions{.exitAfterFrames = 6u}), 0);
+    EXPECT_TRUE(app.checked) << app.CaptureError();
+}
 
 TEST(LookdevCapture, LightCacheFollowsGrowthAfterGraphConstruction) {
     const char* directory = std::getenv("VIXEN_LOOKDEV_CAPTURE_DIR");

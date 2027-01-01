@@ -181,6 +181,15 @@ if(TARGET VixenApp AND TARGET GTest::gtest_main)
         ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
     vixen_lock_gpu_tests(TESTS Application.LookdevCapture.LightCacheGrowth)
 
+    vixen_capture_command(_edit_shell_command REBASE VIXEN_LOOKDEV_CAPTURE_DIR
+        COMMAND "$<TARGET_FILE:vixen_lookdev_capture>" "--gtest_filter=LookdevCapture.EditedAndAddedRecipesPublishCurrentShells")
+    add_test(NAME Application.LookdevCapture.EditedAndAddedRecipesPublishCurrentShells COMMAND ${_edit_shell_command})
+    set_tests_properties(Application.LookdevCapture.EditedAndAddedRecipesPublishCurrentShells PROPERTIES
+        LABELS "Application"
+        ENVIRONMENT "${_lookdev_test_environment};VIXEN_LOOKDEV_READBACK=1;VIXEN_LOOKDEV_CAPTURE_STATE=midday;VIXEN_LOOKDEV_CAPTURE_ANGLE=0;VIXEN_WINDOW_WIDTH=320;VIXEN_WINDOW_HEIGHT=180;VIXEN_LOOKDEV_CAPTURE_DIR=${VIXEN_CAPTURE_DEFAULT_ROOT}/edited-shells"
+        ENVIRONMENT_MODIFICATION "${_lookdev_test_environment_modification}")
+    vixen_lock_gpu_tests(TESTS Application.LookdevCapture.EditedAndAddedRecipesPublishCurrentShells)
+
     _vixen_lookdev_add_exe_test(Application.LookdevCapture.SecondarySurfaces
         "--gtest_filter=LookdevCapture.SecondarySurfacesReturnDirectAndCachedLight"
         "--render-settings=${CMAKE_CURRENT_LIST_DIR}/render-settings/secondary-surfaces.json")
