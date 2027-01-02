@@ -40,6 +40,7 @@ if(VIXEN_AUTO_PROVISION_WSL_VULKAN AND CMAKE_HOST_UNIX AND EXISTS "/dev/dxg")
     endif()
     execute_process(
         COMMAND "${CMAKE_COMMAND}" -E env "VIXEN_VULKAN_SDK_VERSION=${VIXEN_VULKAN_SDK_VERSION}"
+                "VIXEN_WSL_VULKAN_ARTIFACTS=${CMAKE_BINARY_DIR}/wsl-vulkan-tool"
                 bash "${CMAKE_CURRENT_LIST_DIR}/provision-wsl-vulkan.sh" "${_wsl_cache}"
         RESULT_VARIABLE _dzn_rc)
     if(_dzn_rc EQUAL 0 AND EXISTS "${_dzn_icd}")
